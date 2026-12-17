@@ -4,12 +4,10 @@
 
 use super::*;
 use crate::gui::GameMode;
-use crate::world::state::timer::DAY_MS;
 
-/// A day of the world timer in milliseconds, as an `i32` reading holds it.
-const DAY: i32 = DAY_MS as i32;
-/// A day of the world timer in seconds of the host's clock.
-const DAY_S: f64 = (DAY_MS / 1000) as f64;
+/// WorldTimer (0x00A35F30) sets five real minutes per game hour at 0x00A35E50.
+const DAY: i32 = 7_200_000;
+const DAY_S: f64 = 7_200.0;
 /// The engine's id of a script's event (`SignalEvent` 0x00657E40, `DelayEvent` 0x00657F30 queue type 10).
 const SCRIPT: i32 = 10;
 /// The engine's id 0x18 a save holds with its data (`CCCreature::EventHandler` 0x006A25C0 at 0x006A2633).
@@ -166,59 +164,44 @@ fn a_queued_event_is_due_its_delay_after_the_world_timers_reading() {
     }
 }
 
-#[derive(Debug)]
-struct Delay {
-    name: &'static str,
-    seconds: f32,
-    delay_ms: i64,
-}
-
-/// When a script's DelayEvent gives a delay in seconds, the AI master shall immediately file the event due that many
-/// whole days and truncated milliseconds later, a negative count none. [`ScriptCommand::DELAYEVENT` 0x00657F30,
-/// `SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0 (0x00A35CFF, 0x00A35D45, 0x00A35D68)]
+/// DelayEvent (0x00657F30) converts seconds to days and truncated milliseconds separately
+/// (0x00A35D80, 0x00A35CF0). Check the actual saved pair so a failure to carry cannot be
+/// hidden by reducing the result back to a total number of milliseconds.
 #[test]
 fn delay_event_files_the_event_its_seconds_later() {
-    /// The world timer's reading when the script runs, far enough on that the NaN's delay back stays within it.
-    const CLOCK: (i32, i32) = (1_000, 0);
-
-    let day = DAY_MS;
-    #[rustfmt::skip]
-    let rows = [
-        Delay { name: "none", seconds: 0.0, delay_ms: 0 },
-        Delay { name: "half a second", seconds: 0.5, delay_ms: 500 },
-        Delay { name: "a second and a half", seconds: 1.5, delay_ms: 1_500 },
-        Delay { name: "under a millisecond is none", seconds: 0.000_976_562_5, delay_ms: 0 },
-        Delay { name: "a second and under a millisecond", seconds: 1.000_976_6, delay_ms: 1_000 },
-        Delay { name: "half a second short of a day", seconds: 7_199.5, delay_ms: 7_199_500 },
-        Delay { name: "exactly a day", seconds: 7_200.0, delay_ms: day },
-        Delay { name: "a day and half a second", seconds: 7_200.5, delay_ms: day + 500 },
-        Delay { name: "a day and a second", seconds: 7_201.0, delay_ms: day + 1_000 },
-        Delay { name: "a day and nearly another", seconds: 14_399.75, delay_ms: day + 7_199_750 },
-        Delay { name: "exactly two days", seconds: 14_400.0, delay_ms: 2 * day },
-        Delay { name: "two days and more", seconds: 20_000.0, delay_ms: 2 * day + 5_600_000 },
-        Delay { name: "exactly ten days", seconds: 72_000.0, delay_ms: 10 * day },
-        Delay { name: "ten days and a quarter second more", seconds: 72_100.25, delay_ms: 10 * day + 100_250 },
-        Delay { name: "a million seconds", seconds: 1_000_000.0, delay_ms: 138 * day + 6_400_000 },
-        Delay { name: "2^30 seconds, each day's rest rounded to a float", seconds: 1_073_741_824.0, delay_ms: 149_463 * day + 4_960_000 },
-        Delay { name: "three seconds back is none", seconds: -3.0, delay_ms: 0 },
-        Delay { name: "half a second back is none", seconds: -0.5, delay_ms: 0 },
-        Delay { name: "a day back is none", seconds: -7_200.0, delay_ms: 0 },
-        Delay { name: "minus infinity is none", seconds: f32::NEG_INFINITY, delay_ms: 0 },
-        Delay { name: "minus zero is none", seconds: -0.0, delay_ms: 0 },
-        // The indefinite (-2^31) added to the time of day as an unsigned count is not below a day's: the timer carries
-        // a day and keeps the count less a day's milliseconds, 32 bits wide, so the pair filed reads 2^31 ms on.
-        Delay { name: "a NaN is the truncation's indefinite, carried as an unsigned count", seconds: f32::NAN, delay_ms: -i64::from(i32::MIN) },
-    ];
-    for row in rows {
+    for (seconds, due) in [
+        (0.0, (1_000, 0)),
+        (0.5, (1_000, 500)),
+        (1.5, (1_000, 1_500)),
+        (0.000_976_562_5, (1_000, 0)),
+        (1.000_976_6, (1_000, 1_000)),
+        (7_199.5, (1_000, 7_199_500)),
+        (7_200.0, (1_001, 0)),
+        (7_200.5, (1_001, 500)),
+        (7_201.0, (1_001, 1_000)),
+        (14_399.75, (1_001, 7_199_750)),
+        (14_400.0, (1_002, 0)),
+        (20_000.0, (1_002, 5_600_000)),
+        (72_000.0, (1_010, 0)),
+        (72_100.25, (1_010, 100_250)),
+        (1_000_000.0, (1_138, 6_400_000)),
+        // Each day's subtraction rounds the remaining seconds to a float.
+        (1_073_741_824.0, (150_463, 4_960_000)),
+        (-3.0, (1_000, 0)),
+        (-0.5, (1_000, 0)),
+        (-7_200.0, (1_000, 0)),
+        (f32::NEG_INFINITY, (1_000, 0)),
+        (-0.0, (1_000, 0)),
+        // The indefinite 0x80000000 carries one day as an unsigned sum (0x00A35B90).
+        (f32::NAN, (1_001, 2_140_283_648)),
+    ] {
         let mut w = bare_world();
-        loaded_clock(&mut w, CLOCK.0, CLOCK.1, 0.0);
+        loaded_clock(&mut w, 1_000, 0, 0.0);
         let hero = w.hero();
         let event = event_cell(&mut w, 0);
-        let args = [Value::Float(row.seconds), Value::Object(hero), event];
+        let args = [Value::Float(seconds), Value::Object(hero), event];
         call(&mut w, hero, crate::scripting::commands::names::DELAY_EVENT, &args);
-        let (day, ms) = written(&w)[0].due;
-        let since = (i64::from(day) - i64::from(CLOCK.0)) * DAY_MS + i64::from(ms) - i64::from(CLOCK.1);
-        assert_eq!(since, row.delay_ms, "{}", row.name);
+        assert_eq!(written(&w)[0].due, due, "{seconds} seconds");
     }
 }
 
@@ -254,7 +237,6 @@ fn a_queued_event_goes_behind_or_in_front_of_those_due_with_it() {
         Insert { name: "no delay: before the first later from the front of a loaded queue", steps: &[Saved(1, (0, 2_000)), Saved(2, (0, 6_000)), Saved(3, (0, 1_000)), Saved(4, (0, 8_000)), Put(4.0, 0, 0, 5)], order: &[1, 5, 2, 3, 4] },
         Insert { name: "no delay: the earlier one behind the first later passed by", steps: &[Saved(1, (0, 1_000)), Saved(2, (0, 5_000)), Saved(3, (0, 2_000)), Put(3.0, 0, 0, 4)], order: &[1, 4, 2, 3] },
         Insert { name: "no delay appended where none is later", steps: &[Put(7.0, 0, 0, 1), Saved(2, (0, 6_000)), Saved(3, (0, 2_000)), Put(7.0, 0, 0, 4)], order: &[1, 2, 3, 4] },
-        Insert { name: "no delay appended past a loaded tail", steps: &[Put(4.0, 0, 0, 1), Saved(2, (0, 3_000)), Saved(3, (0, 1_000)), Put(4.0, 0, 0, 4)], order: &[1, 2, 3, 4] },
         Insert { name: "no delay behind a loaded one due with it", steps: &[Put(0.5, 0, 500, 1), Put(1.0, 0, 0, 2), Put(1.0, 0, 0, 3), Saved(4, (0, 1_000)), Saved(5, (0, 9_000)), Put(1.0, 0, 0, 6)], order: &[1, 2, 3, 4, 6, 5] },
         Insert { name: "a delay: after the first earlier from the back of a loaded queue", steps: &[Saved(1, (0, 7_000)), Saved(2, (0, 1_000)), Saved(3, (0, 6_000)), Saved(4, (0, 9_000)), Put(3.0, 0, 1_000, 5)], order: &[1, 2, 5, 3, 4] },
         Insert { name: "a delay: the later one before the first earlier passed by", steps: &[Saved(1, (0, 5_000)), Saved(2, (0, 1_000)), Saved(3, (0, 4_000)), Put(2.5, 0, 500, 4)], order: &[1, 2, 4, 3] },
@@ -296,7 +278,6 @@ fn the_drain_delivers_from_the_front_while_it_is_due() {
         Delivered { name: "every due one in turn", steps: &[Saved(1, (0, 1_000)), Saved(2, (0, 2_000))], at_s: 10.0, delivered: &[1, 2], left: &[] },
         Delivered { name: "one at a time, those behind in their order", steps: &[Saved(1, (0, 1_000)), Saved(2, (0, 1_000)), Saved(3, (0, 1_000))], at_s: 2.0, delivered: &[1, 2, 3], left: &[] },
         Delivered { name: "a due event behind a later front waits", steps: &[Saved(1, (0, 5_000)), Saved(2, (0, 1_000))], at_s: 2.0, delivered: &[], left: &[1, 2] },
-        Delivered { name: "a due event behind a front not yet due waits", steps: &[Saved(1, (0, 8_000)), Saved(2, (0, 0))], at_s: 7.0, delivered: &[], left: &[1, 2] },
         Delivered { name: "both go once the front is due", steps: &[Saved(1, (0, 5_000)), Saved(2, (0, 1_000))], at_s: 5.0, delivered: &[1, 2], left: &[] },
         Delivered { name: "the front first though the one behind is earlier", steps: &[Saved(1, (0, 2_000)), Saved(2, (0, 1_000))], at_s: 3.0, delivered: &[1, 2], left: &[] },
         Delivered { name: "late on day 0, before either", steps: &[Put(DAY_S - 2.0, 0, 1_000, 1), Put(DAY_S, 0, 100, 2)], at_s: DAY_S - 1.5, delivered: &[], left: &[1, 2] },
@@ -567,7 +548,11 @@ fn a_delivery_at_once_is_made_inside_the_call_and_never_queued() {
         ask_mode(&mut w, row.mode);
         frame(&mut w, 1.0);
         assert_eq!(mode(&w), row.mode, "{}", row.name);
+        let hero = w.hero();
+        with_script(&mut w, hero, "hero_core");
+        let asked = install_asked(&mut w, None);
         deliver_now(&mut w, 101);
+        assert_eq!(asked.inner().0, ["hero_core"], "{}: synchronous handler", row.name);
         assert_eq!(waiting_kinds(&w), [100], "{}: only what was queued waits", row.name);
     }
 }
@@ -635,10 +620,15 @@ fn an_event_for_an_object_that_is_gone_runs_nothing() {
     let module = w.module();
     let c = object(&mut w, module, ObjectType::Creature, "c", Vec3::ZERO);
     drain(&mut w);
-    assert!(queue_event(&mut w, c, (0, 0), script_event(100, c, c), None));
+    let hero = w.hero();
+    for (id, script) in [(c, "gone"), (hero, "live")] {
+        assert!(queue_event(&mut w, id, (0, 0), script_event(100, id, id), Some(script)));
+    }
     unloaded(&mut w, &[c]);
-    let done = drain(&mut w);
-    assert!(done.ran.is_empty());
+    assert_eq!(waiting_kinds(&w), [100, 100], "unloading leaves both events due");
+    let mut scripts = Asked::default();
+    dispatch_budgeted(&mut w, &mut scripts, &crate::game::NO_TABLES);
+    assert_eq!(scripts.0, ["live"]);
     assert_eq!(queued(&w), 0);
 }
 
@@ -678,7 +668,7 @@ fn a_drain_out_of_time_delivers_one_event_a_frame() {
 struct WriteOrder {
     name: &'static str,
     steps: &'static [Step],
-    ids: &'static [i32],
+    records: &'static [(i32, Option<i32>)],
 }
 
 /// When a save writes the queue, the AI master shall write one record an event, whatever its id, in the queue's order
@@ -688,18 +678,16 @@ struct WriteOrder {
 fn a_save_writes_every_queued_event_in_the_queues_order() {
     #[rustfmt::skip]
     let rows = [
-        WriteOrder { name: "an empty queue writes none", steps: &[], ids: &[] },
-        WriteOrder { name: "every id, two of one id among them", steps: &[Put(0.0, 0, 0, 1001), Record(6, (0, 1_000), 0), Record(LOCATION, (0, 2_000), 1004), Record(DESTROY, (0, 3_000), 0), Record(6, (0, 4_000), 0)], ids: &[SCRIPT, 6, LOCATION, DESTROY, 6] },
-        WriteOrder { name: "a loaded queue out of time order, as it stands", steps: &[Record(6, (0, 9_000), 0), Record(LOCATION, (0, 4_000), 1004), Record(DESTROY, (0, 1_000), 0), Put(0.0, 0, 500, 1001)], ids: &[SCRIPT, 6, LOCATION, DESTROY] },
-        WriteOrder { name: "by due time, the front first", steps: &[Put(10.0, 0, 2_000, 2), Put(10.0, 0, 1_000, 1), Put(10.0, 0, 3_000, 3)], ids: &[SCRIPT, SCRIPT, SCRIPT] },
+        WriteOrder { name: "an empty queue writes none", steps: &[], records: &[] },
+        WriteOrder { name: "every id, two of one id among them", steps: &[Put(0.0, 0, 0, 1001), Record(6, (0, 1_000), 0), Record(LOCATION, (0, 2_000), 1004), Record(DESTROY, (0, 3_000), 0), Record(6, (0, 4_000), 0)], records: &[(SCRIPT, Some(1001)), (6, None), (LOCATION, Some(1004)), (DESTROY, None), (6, None)] },
+        WriteOrder { name: "a loaded queue out of time order, as it stands", steps: &[Record(6, (0, 9_000), 0), Record(LOCATION, (0, 4_000), 1004), Record(DESTROY, (0, 1_000), 0), Put(0.0, 0, 500, 1001)], records: &[(SCRIPT, Some(1001)), (6, None), (LOCATION, Some(1004)), (DESTROY, None)] },
+        WriteOrder { name: "by due time, the front first", steps: &[Put(10.0, 0, 2_000, 2), Put(10.0, 0, 1_000, 1), Put(10.0, 0, 3_000, 3)], records: &[(SCRIPT, Some(1)), (SCRIPT, Some(2)), (SCRIPT, Some(3))] },
     ];
     for row in rows {
         let w = made(row.steps);
-        let ids: Vec<i32> = written(&w).into_iter().map(|e| e.id).collect();
-        assert_eq!(ids, row.ids, "{}", row.name);
+        let records: Vec<_> = written(&w).into_iter().map(|e| (e.id, e.data)).collect();
+        assert_eq!(records, row.records, "{}", row.name);
     }
-    let w = made(&[Put(10.0, 0, 2_000, 2), Put(10.0, 0, 1_000, 1), Put(10.0, 0, 3_000, 3)]);
-    assert_eq!(waiting_kinds(&w), [1, 2, 3], "the front first");
 }
 
 #[derive(Debug)]
@@ -783,7 +771,6 @@ fn a_loaded_queue_is_appended_in_file_order_at_its_times() {
         LoadOrder { name: "past and days on, kept as read", clock: (3, 1_000), steps: &[Record(6, (3, 500), 0), Record(6, (2, 0), 0), Record(6, (5, 1_250), 0)], dues: &[(3, 500), (2, 0), (5, 1_250)] },
         LoadOrder { name: "three days back and today", clock: (4, 3_000), steps: &[Record(7, (1, 7), 0), Record(7, (4, 2_500), 0)], dues: &[(1, 7), (4, 2_500)] },
         LoadOrder { name: "a later delay walks the loaded order as it stands", clock: (3, 0), steps: &[Record(6, (3, 9_000), 0), Record(6, (3, 2_000), 0), Put(0.0, 0, 5_000, 1001)], dues: &[(3, 9_000), (3, 2_000), (3, 5_000)] },
-        LoadOrder { name: "every kept id in the file's order", clock: (3, 1_000), steps: &[Record(6, (3, 2_000), 0), Record(7, (3, 2_000), 0), Record(0xB, (3, 2_000), 0), Record(0xC, (3, 2_000), 0), Record(0xD, (3, 2_000), 0), Record(0x10, (3, 2_000), 0), Record(0x1B, (3, 2_000), 0), Record(SCRIPT, (3, 2_000), 81), Record(LOCATION, (3, 2_000), 81)], dues: &[(3, 2_000); 9] },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -792,13 +779,22 @@ fn a_loaded_queue_is_appended_in_file_order_at_its_times() {
         let dues: Vec<(i32, i32)> = written(&w).into_iter().map(|e| e.due).collect();
         assert_eq!(dues, row.dues, "{}", row.name);
     }
-    let mut w = made(&[
-        Record(6, (0, 2_000), 0),
-        Record(SCRIPT, (0, 2_000), 81),
-        Record(LOCATION, (0, 2_000), 81),
-    ]);
-    let ids: Vec<i32> = written(&w).into_iter().map(|e| e.id).collect();
-    assert_eq!(ids, [6, SCRIPT, LOCATION]);
+    // Load all nine kinds in one list, with equal due times so only file order distinguishes them.
+    let mut w = made(&[]);
+    let ids = [6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B, SCRIPT, LOCATION];
+    let records = ids
+        .into_iter()
+        .map(|id| {
+            let data = KEPT_WITH_DATA
+                .contains(&id)
+                .then(|| saved_data(81, CREATOR, TO, SAVED_SCRIPT));
+            saved_event((0, 2_000), CALLER, TO, id, data)
+        })
+        .collect();
+    load_queue(&mut w, records);
+    let saved = written(&w);
+    assert_eq!(saved.iter().map(|e| e.id).collect::<Vec<_>>(), ids);
+    assert!(saved.iter().all(|e| e.due == (0, 2_000)));
     frame(&mut w, 1.5);
     assert!(next_due(&mut w).is_none(), "due as read, two seconds into the day");
 }

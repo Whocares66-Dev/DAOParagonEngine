@@ -13,7 +13,7 @@ const NEUTRAL: i32 = 4;
 /// GetPerceivedCreatureList(c, filter).
 fn list(w: &mut World, c: u32, filter: i32) -> Vec<Value> {
     match &call(w, c, GET_PERCEIVED_CREATURE_LIST, &[O(c), I(filter)])[..] {
-        [Value::Array(_, ids)] => ids.to_vec(),
+        [Value::Array(crate::scripting::value::OBJECTS, ids)] => ids.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -61,22 +61,22 @@ fn is_perceiving_hostiles_answers_whether_the_set_holds_a_hostile() {
             creature(&mut w, area, HOSTILE, Vec3::new(50.0, 0.0, 0.0));
         }
         frames(&mut w, &Sight::default(), &[16.0]);
-        assert_eq!(list(&mut w, me, 0).len(), taken.len(), "fixture: {name}");
         match then {
             FirstOverride(v) => _ = call(&mut w, me, SET_REACTION_OVERRIDE, &[O(taken[0]), I(v)]),
             OwnOverride(v) => _ = call(&mut w, me, SET_REACTION_OVERRIDE, &[O(me), I(v)]),
             FirstKilled => set(&mut w, taken[0], HEALTH, CURRENT, 0.0),
             Nothing | HostileBeyond => {}
         }
-        let before = list(&mut w, me, 0);
+        let before: Vec<_> = taken.into_iter().map(O).collect();
+        assert_eq!(list(&mut w, me, 0), before, "{name}: perceived before asking");
         assert_eq!(int(&mut w, me, IS_PERCEIVING_HOSTILES, &[O(me)]), answer, "{name}");
         assert_eq!(list(&mut w, me, 0), before, "{name}: asking changes nothing");
     }
 }
 
 /// When a script asks GetPerceivedCreatureList with filter 0, perception shall immediately answer the whole set in
-/// ascending id, one destroyed since too; with a filter not 0 or 1, none. [ForScript_ GetPerceivedCreatureList
-/// 0x006B3330: the filter 0x006B33C4, push_back with no lookup 0x006B33CD]
+/// ascending id, including a destroyed creature until UpdatePerception drops it at 0x006B8C40.
+/// [ForScript_GetPerceivedCreatureList 0x006B3330, push_back with no lookup 0x006B33CD]
 #[test]
 fn the_perceived_list_is_the_whole_set_for_filter_0() {
     let (mut w, area) = world();
@@ -86,9 +86,9 @@ fn the_perceived_list_is_the_whole_set_for_filter_0() {
     let gone = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
     frames(&mut w, &Sight::default(), &[16.0]);
     w.destroy(gone);
-    // (filter, the list)
-    let cases = [(0, vec![O(seen), O(gone)]), (2, vec![]), (-1, vec![])];
-    for (filter, want) in cases {
+    for (filter, want) in [(0, vec![O(seen), O(gone)]), (2, vec![]), (-1, vec![])] {
         assert_eq!(list(&mut w, me, filter), want, "filter {filter}");
     }
+    frames(&mut w, &Sight::default(), &[16.0]);
+    assert_eq!(list(&mut w, me, 0), [O(seen)]);
 }

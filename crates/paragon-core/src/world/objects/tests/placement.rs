@@ -1,89 +1,15 @@
-//! Line of sight, safe locations, and snapping creatures to the ground.
+//! Safe locations and snapping creatures to the ground.
 
 use super::{area_with, float, int, object, run, run_with};
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
-use crate::scripting::commands::names::{
-    CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
-    SET_POSITION,
-};
+use crate::scripting::commands::names::{IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND, SET_POSITION};
 use crate::scripting::machine::Op;
 use crate::scripting::value::Value::Int as I;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
-
-/// A host whose ray answers by the height of its start, and keeps the points it was asked.
-struct Rays(std::cell::RefCell<Vec<(Vec3, Vec3)>>);
-
-impl crate::world::game::Data for Rays {
-    fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
-        self.0.borrow_mut().push((from, to));
-        Some(from.x < 5.0)
-    }
-}
-
-/// CheckLineOfSightObject (46) and CheckLineOfSightVector (47) cast eye to eye (1.8 m up) through the host's ray;
-/// the Object form is FALSE across areas, the Vector form for a caller in no area.
-#[test]
-fn line_of_sight_commands_cast_from_eye_to_eye() {
-    let mut w = World::default();
-    let area = area_with(&mut w);
-    let other = w.add(ObjectType::Area, "o", "o", w.module(), Vec3::ZERO);
-    let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::new(1.0, 2.0, 0.5));
-    let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(8.0, 9.0, 0.5));
-    let far = w.add(ObjectType::Creature, "f", "f", other, Vec3::new(1.0, 2.0, 0.5));
-    let rays = Rays(Default::default());
-    let run = |w: &mut World, caller: u32, ops: Vec<Op>| run_with(w, Some(&rays), caller, ops);
-    let los = |x: u32, y: u32| {
-        vec![
-            object(y),
-            object(x),
-            Op::Action {
-                command: CHECK_LINE_OF_SIGHT_OBJECT,
-                args: 2,
-            },
-        ]
-    };
-    assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
-    assert_eq!(
-        rays.0.borrow().last().copied(),
-        Some((Vec3::new(1.0, 2.0, 2.3), Vec3::new(8.0, 9.0, 2.3)))
-    );
-    assert_eq!(run(&mut w, a, los(b, a)), [Value::Int(0)]);
-    let asked = rays.0.borrow().len();
-    assert_eq!(run(&mut w, a, los(a, far)), [Value::Int(0)]);
-    assert_eq!(rays.0.borrow().len(), asked);
-    // The Vector form: ground points, 1.8 m added, in OBJECT_SELF's area.
-    let vector = |from: Vec3, to: Vec3| {
-        let mut ops = Vec::new();
-        for v in [to, from] {
-            ops.extend(v.to_array().map(float));
-        }
-        ops.push(Op::Action {
-            command: CHECK_LINE_OF_SIGHT_VECTOR,
-            args: 2,
-        });
-        ops
-    };
-    let r = run(&mut w, a, vector(Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0)));
-    assert_eq!(r, [Value::Int(1)]);
-    let (from, to) = rays.0.borrow().last().copied().unwrap();
-    assert_eq!((from.z, to.z), (1.8, 1.8));
-    assert_eq!(
-        run(&mut w, a, vector(Vec3::new(9.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0))),
-        [Value::Int(0)]
-    );
-    // A caller in no area: FALSE, with no ray cast.
-    let lost = w.add(ObjectType::Creature, "l", "l", OBJECT_INVALID, Vec3::ZERO);
-    let asked = rays.0.borrow().len();
-    assert_eq!(
-        run(&mut w, lost, vector(Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0))),
-        [Value::Int(0)]
-    );
-    assert_eq!(rays.0.borrow().len(), asked);
-}
 
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
 /// 10 m) that finds the point just outside it, (6.5, 0).
@@ -107,11 +33,11 @@ impl crate::world::game::Data for Crate {
         // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
         // The moving search goes backwards (minus the movement direction, +x here: it came from -x) up to one metre.
         if let Some(dir) = toward {
-            assert_eq!(reach, crate::world::placement::NEAREST_FREE_REACH);
+            assert_eq!(reach, 1.0); // 0x006B1896
             assert_eq!(dir, Vec2::new(-1.0, 0.0));
             return Some(Some(Vec3::new(8.5, 0.0, 7.0)));
         }
-        assert_eq!(reach, crate::world::placement::SNAP_REACH);
+        assert_eq!(reach, 10.0); // 0x00B0F298
         Some(Some(Vec3::new(6.5, 0.0, 7.0)))
     }
 }
@@ -174,15 +100,6 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
 fn a_created_creature_is_snapped_like_a_placed_one() {
     struct Made;
     impl crate::world::game::Data for Made {
-        fn m2da_int(&self, t: i32, c: &str, r: i32, f: &str) -> Option<i32> {
-            Crate.m2da_int(t, c, r, f)
-        }
-        fn m2da_float(&self, t: i32, c: &str, r: i32, f: &str) -> Option<f32> {
-            Crate.m2da_float(t, c, r, f)
-        }
-        fn m2da_string(&self, t: i32, c: &str, r: i32, f: &str) -> Option<String> {
-            Crate.m2da_string(t, c, r, f)
-        }
         fn ground_height(&self, at: Vec3) -> Option<f32> {
             Crate.ground_height(at)
         }

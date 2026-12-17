@@ -226,6 +226,87 @@ fn accept_data_checks_the_base_mode_and_queue_for_saves_only() {
     }
 }
 
+fn save(save_kind: i32) -> LoadRequest {
+    LoadRequest::for_kind(LoadKind::Save as i32, save_kind)
+}
+
+/// `AcceptData` (0x006C6D90) reads the mode of the controller's base request (+0x8C at 0x006C6DEE), not the current
+/// mode (+0x78): a save asked from a GUI standing over explore is taken, and one asked in explore once combat has
+/// been asked for is refused.
+#[test]
+fn accept_data_judges_a_save_by_the_base_requests_mode_not_the_current() {
+    let manual = save(crate::save::ask::SaveKind::Manual.number());
+    let mut world = crate::world::World::default();
+    world.enter_gui_mode(false);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
+    assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Explore);
+    assert!(accepts_load_request(manual, world.game_mode_controller()));
+
+    let mut world = crate::world::World::default();
+    world.set_game_mode(GameMode::Combat, false);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
+    assert_eq!(world.game_mode_controller().base_request_mode(), GameMode::Combat);
+    assert!(!accepts_load_request(manual, world.game_mode_controller()));
+}
+
+/// Fixture: a kind no `LoadKind` has, below the table.
+const KIND_NEGATIVE: i32 = -1;
+/// Fixture: no kind.
+const KIND_NONE: i32 = 0;
+/// Fixture: the kind `UpdateAreaTransition` sets when the arrival point is read, which no request carries.
+const KIND_ARRIVED: i32 = 1;
+/// Fixture: a kind past the table's last (8).
+const KIND_PAST_TABLE: i32 = 9;
+/// Fixture: a save's kind that is not the post-campaign one.
+const SAVE_KIND_AUTO: i32 = 1;
+
+/// `SetLoadKind` (0x006C63F0): the area load steps' kind (6) alone runs `BeginFade` (0x006C64C4); every other case
+/// begins the load's state or clears it, and the jump table's default (0x006C64F5) does nothing.
+#[test]
+fn begin_fade_is_the_area_load_steps_kind_alone() {
+    assert!(LoadKind::AreaLoadSteps.begins_fade());
+    for kind in [
+        LoadKind::GameLoad,
+        LoadKind::Save,
+        LoadKind::AreaListSwap,
+        LoadKind::LightLoading,
+        LoadKind::AreaTransition,
+        LoadKind::NewGame,
+    ] {
+        assert!(!kind.begins_fade(), "{kind:?}");
+    }
+}
+
+/// `AcceptData` (0x006C6D90): the jump table 0x006C6EC0 (JMP at 0x006C6E0B) indexed by kind - 2 sends 2 and 8 to the
+/// game's case, 3 to the save's and 4, 5 and 7 to the area's; its entry for 6, and a kind outside 2 to 8 (JA at
+/// 0x006C6E09), return false: the request is refused.
+#[test]
+fn accept_data_refuses_kind_six_and_kinds_out_of_range() {
+    for kind in [
+        LoadKind::AreaLoadSteps as i32,
+        KIND_NONE,
+        KIND_ARRIVED,
+        KIND_PAST_TABLE,
+        KIND_NEGATIVE,
+    ] {
+        let request = LoadRequest::for_kind(kind, 0);
+        assert_eq!(request, LoadRequest::Refused);
+        assert!(!accepts_load_request(request, &controller(GameMode::Explore, false)));
+    }
+    for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
+        assert_eq!(LoadRequest::for_kind(kind as i32, 0), LoadRequest::Game);
+    }
+    assert_eq!(
+        LoadRequest::for_kind(LoadKind::Save as i32, SAVE_KIND_AUTO),
+        LoadRequest::Save {
+            save_kind: SAVE_KIND_AUTO
+        }
+    );
+    for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
+        assert_eq!(LoadRequest::for_kind(kind as i32, 0), LoadRequest::Area);
+    }
+}
+
 /// AcceptData (0x006C6D90) calls SetLoadKind (0x006C63F0) for the actual request.
 /// Kinds 4 and 5 are subsequent transition steps in Paragon, covered by the area transition tests.
 #[test]
@@ -579,6 +660,10 @@ fn loading_flags_gate_base_and_queued_requests_independently() {
         let mut w = crate::world::World::default();
         w.begin_loading(7);
         w.interface_mut().loading = LoadingFlags { active, interruptible };
+        // IsInterruptible 0x006C58C0 (`MOV AL, [ECX+0x148]`) answers its byte and IsFinished 0x006C51E0 the active
+        // byte clear, each whatever the other holds.
+        assert_eq!(w.interface().loading.is_interruptible(), interruptible);
+        assert_eq!(w.interface().loading.is_finished(), !active);
         w.set_game_mode(GameMode::Movie, false);
         assert_eq!(w.takes_base_request_now(), base);
         assert_eq!(w.takes_request_now(), queued);

@@ -81,7 +81,8 @@ fn a_plain_set_position_puts_the_object_at_the_vector() {
 }
 
 #[derive(Debug)]
-struct Safe {
+struct Move {
+    safe: bool,
     name: &'static str,
     finds: bool,
     at: Vec3,
@@ -94,11 +95,12 @@ struct Safe {
 /// at 0x00655639, sync effects 0x00655643, the rates 0x00655656 and 0x0065565D, `RootMotion::Reset` 0x00A65CF0 at
 /// 0x00655671, `SetPosition` at 0x0065567F]
 #[test]
-fn a_safe_set_position_resets_the_creature_before_placing_it_where_the_search_found() {
+fn only_a_successful_safe_move_breaks_sync_and_resets_root_motion() {
     #[rustfmt::skip]
     let rows = [
-        Safe { name: "a place found", finds: true, at: SAFE_SPOT, root_motion_held: false, syncs_run: false },
-        Safe { name: "nothing found", finds: false, at: Vec3::new(2.0, 2.0, 0.0), root_motion_held: true, syncs_run: true },
+        Move { safe: false, name: "a plain move", finds: true, at: Vec3::new(9.0, 9.0, GROUND_Z), root_motion_held: true, syncs_run: true },
+        Move { safe: true, name: "a place found", finds: true, at: SAFE_SPOT, root_motion_held: false, syncs_run: false },
+        Move { safe: true, name: "nothing found", finds: false, at: Vec3::new(2.0, 2.0, 0.0), root_motion_held: true, syncs_run: true },
     ];
     for row in rows {
         let (mut w, here) = creating_world();
@@ -106,14 +108,18 @@ fn a_safe_set_position_resets_the_creature_before_placing_it_where_the_search_fo
         let partner = object(&mut w, here, ObjectType::Creature, "p", Vec3::new(3.0, 2.0, 0.0));
         synced(&mut w, c, partner);
         holding_root_motion(&mut w, c);
+        let host = Ground::finding(row.finds);
+        let to = Vec3::new(9.0, 9.0, 0.0);
         assert!(
-            set_position(
-                &mut w,
-                &Ground::finding(row.finds),
-                &position_cells(c, Vec3::new(9.0, 9.0, 0.0), true)
-            )
-            .0
-            .is_ok()
+            set_position(&mut w, &host, &position_cells(c, to, row.safe)).0.is_ok(),
+            "{}",
+            row.name
+        );
+        assert_eq!(
+            host.asked.borrow().as_slice(),
+            row.safe.then_some(to).as_slice(),
+            "{}",
+            row.name
         );
         assert_eq!(position_of(&w, c), row.at, "{}", row.name);
         assert_eq!(holds_root_motion(&w, c), row.root_motion_held, "{}", row.name);
@@ -124,29 +130,6 @@ fn a_safe_set_position_resets_the_creature_before_placing_it_where_the_search_fo
             row.name
         );
     }
-}
-
-/// When a script sets a creature's position plainly, the object shall never end its sync or reset its root motion.
-/// [`SETPOSITION` 0x006554B0: 0x00655698 reached without 0x00655656, 0x0065565D or 0x00655671]
-#[test]
-fn a_plain_set_position_keeps_the_syncs_and_the_root_motion() {
-    let (mut w, here) = creating_world();
-    let c = object(&mut w, here, ObjectType::Creature, "c", Vec3::new(2.0, 2.0, 0.0));
-    let partner = object(&mut w, here, ObjectType::Creature, "p", Vec3::new(3.0, 2.0, 0.0));
-    synced(&mut w, c, partner);
-    holding_root_motion(&mut w, c);
-    assert!(
-        set_position(
-            &mut w,
-            &Ground::finding(true),
-            &position_cells(c, Vec3::new(9.0, 9.0, 0.0), false)
-        )
-        .0
-        .is_ok()
-    );
-    assert_eq!(position_of(&w, c), Vec3::new(9.0, 9.0, GROUND_Z));
-    assert!(sync_runs(&w, c) && sync_runs(&w, partner));
-    assert!(holds_root_motion(&w, c));
 }
 
 /// If a script sets the position of a creature in no area safely, then the object shall immediately leave it where it
@@ -177,8 +160,7 @@ fn a_safe_set_position_of_a_creature_in_no_area_moves_nothing() {
             .0
             .is_ok()
     );
-    let at = position_of(&w, c);
-    assert_eq!((at.x, at.y), (9.0, 9.0));
+    assert_eq!(position_of(&w, c), Vec3::new(9.0, 9.0, 1.0));
 }
 
 /// If SetPosition is asked of an area, the module or the party, then the object shall immediately move nothing, in

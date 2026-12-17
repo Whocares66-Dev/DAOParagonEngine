@@ -4,7 +4,8 @@
 use super::*;
 use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::pool::PARKING;
+// CreatePoolCreatures (0x00687570) supplies this position to the template factory.
+const PARKING: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
 
 /// CreateObject of a creature from the template "hurlock" at [`spot`] in `area`, every template loading: what it made.
 fn hurlock(w: &mut World, area: u32) -> u32 {
@@ -16,6 +17,8 @@ fn hurlock(w: &mut World, area: u32) -> u32 {
     )
 }
 
+/// CreateMeleeRings (0x006AC2A0) builds the rings at model creation. The first attack
+/// can query them before any claim has tried to initialise them.
 #[test]
 fn script_created_creatures_have_melee_rings_before_the_first_attack() {
     let (mut w, area) = creating_world();
@@ -353,19 +356,15 @@ fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     for _ in 0..2 {
         hurlock(&mut w, area);
     }
+    assert!(
+        is_active(&w, second) && !available(&w, second),
+        "active is not available"
+    );
     decapitated(&mut w, second);
     deactivated(&mut w, first);
     deactivated(&mut w, second);
     assert_eq!((available(&w, first), available(&w, second)), (true, false));
     assert_eq!(hurlock(&mut w, area), first);
-    let (mut w, area, [_, second]) = pooled();
-    for _ in 0..2 {
-        hurlock(&mut w, area);
-    }
-    assert!(
-        is_active(&w, second) && !available(&w, second),
-        "active is not available"
-    );
 }
 
 /// When a pooled corpse's decay ends, the area shall immediately deactivate it and so free it for the pool, never
@@ -378,7 +377,6 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     decayed(&mut w, first);
     assert!(exists(&w, first), "not destroyed");
     assert_eq!((is_active(&w, first), available(&w, first)), (false, true));
-    pool_available(&mut w, first, true);
     assert_eq!(hurlock(&mut w, area), first);
 }
 
@@ -506,10 +504,9 @@ fn a_taken_corpse_is_alive_again_with_its_original_team() {
     teams(&mut w, first, 7, 2);
     health_total(&mut w, first, 30.0);
     dead(&mut w, first);
-    assert!(is_dead(&w, first));
     assert_eq!(hurlock(&mut w, area), first);
     assert!(!is_dead(&w, first));
-    assert_eq!(state_of(&w, first, "allegiance.team"), Some(2));
+    assert_eq!(team_now(&w, first), 2);
 }
 
 /// A host whose templates all load and whose ground is at [`RAISED`] everywhere.
@@ -728,11 +725,11 @@ fn a_pool_reference_once_made_keeps_its_name_and_availability() {
 #[test]
 fn a_pooled_creatures_resref_is_its_pools_resource() {
     let (mut w, area) = creating_world();
-    let plain = object(&mut w, area, ObjectType::Creature, "t", Vec3::ZERO);
-    of_template(&mut w, plain, "hurlock");
-    let member = object(&mut w, area, ObjectType::Creature, "pool_hurlock0", Vec3::ZERO);
-    of_template(&mut w, member, "hurlock");
-    with_pool_ref(&mut w, member, "hurlock.utc", None);
+    let plain = hurlock(&mut w, area);
+    in_mode(&mut w, GameMode::Loading);
+    assert!(create_pool(&mut w, area, "Hurlock.UTC", 1));
+    make_pool_creatures(&mut w, area, false);
+    let member = pool_slots(&w, area, "hurlock.utc").expect("pool")[0];
     assert_eq!(get_resref(&mut w, plain, plain), text("hurlock"));
     assert_eq!(get_resref(&mut w, plain, member), text("hurlock.utc"));
 }

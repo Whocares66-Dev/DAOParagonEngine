@@ -98,11 +98,10 @@ fn set_orientation_holds_the_unit_vector_with_its_tilt() {
     }
 }
 
-/// A row of SetFacingPosition(o, p): o's place and activity, the point, and the vector o then holds.
+/// A row of SetFacingPosition(o, p): an inactive object's place, the point, and the vector o then holds.
 struct FacingPoint {
     name: &'static str,
     at: Vec3,
-    active: bool,
     point: Vec3,
     held: Vec3,
 }
@@ -114,16 +113,14 @@ struct FacingPoint {
 fn set_facing_position_turns_the_object_to_face_the_point() {
     #[rustfmt::skip]
     let rows = [
-        FacingPoint { name: "inactive: the direction itself", at: Vec3::ZERO, active: false, point: Vec3::new(0.0, 3.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
-        FacingPoint { name: "from its own place", at: Vec3::new(1.0, 1.0, 0.0), active: false, point: Vec3::new(1.0, 4.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
-        FacingPoint { name: "its own spot: east", at: Vec3::new(2.0, 3.0, 0.0), active: false, point: Vec3::new(2.0, 3.0, 0.0), held: Vec3::X },
+        FacingPoint { name: "inactive: the direction itself", at: Vec3::ZERO, point: Vec3::new(0.0, 3.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
+        FacingPoint { name: "from its own place", at: Vec3::new(1.0, 1.0, 0.0), point: Vec3::new(1.0, 4.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
+        FacingPoint { name: "its own spot: east", at: Vec3::new(2.0, 3.0, 0.0), point: Vec3::new(2.0, 3.0, 0.0), held: Vec3::X },
     ];
     for row in rows {
         let (mut w, area) = world();
         let c = creature(&mut w, area, "c", row.at);
-        if !row.active {
-            engine_set_active(&mut w, c, false, None);
-        }
+        engine_set_active(&mut w, c, false, None);
         with_vector(&mut w, c, SET_FACING_POSITION, row.point);
         assert!(
             near(orientation_of(&w, c), row.held),
@@ -232,11 +229,10 @@ fn get_orientation_pushes_the_vector_as_held() {
     );
 }
 
-/// A row of SetFacingObject(a, b, invert): b's place, a's activity, the invert given, and a's facing and vector after.
+/// A row of SetFacingObject(a, b, invert): b's place, the invert given, and a's facing and vector after.
 struct FacingObject {
     name: &'static str,
     target_at: Vec3,
-    active: bool,
     invert: Option<i32>,
     facing: f32,
     vector: Vec3,
@@ -249,19 +245,19 @@ struct FacingObject {
 fn set_facing_object_turns_the_facer_toward_the_target() {
     #[rustfmt::skip]
     let rows = [
-        FacingObject { name: "toward, east", target_at: Vec3::new(5.0, 0.0, 0.0), active: false, invert: Some(1), facing: -90.0, vector: Vec3::X },
-        FacingObject { name: "invert 0: away", target_at: Vec3::new(5.0, 0.0, 0.0), active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
-        FacingObject { name: "no invert: toward", target_at: Vec3::new(0.0, 5.0, 0.0), active: false, invert: None, facing: 0.0, vector: Vec3::Y },
-        FacingObject { name: "the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(1), facing: -90.0, vector: Vec3::new(0.6, 0.0, 0.8) },
-        FacingObject { name: "away, the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-0.6, 0.0, -0.8) },
-        FacingObject { name: "the same spot: east", target_at: Vec3::ZERO, active: false, invert: Some(1), facing: -90.0, vector: Vec3::X },
-        FacingObject { name: "the same spot, away: west", target_at: Vec3::ZERO, active: false, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
+        FacingObject { name: "toward, east", target_at: Vec3::new(5.0, 0.0, 0.0), invert: Some(1), facing: -90.0, vector: Vec3::X },
+        FacingObject { name: "invert 0: away", target_at: Vec3::new(5.0, 0.0, 0.0), invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
+        FacingObject { name: "no invert: toward", target_at: Vec3::new(0.0, 5.0, 0.0), invert: None, facing: 0.0, vector: Vec3::Y },
+        FacingObject { name: "the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), invert: Some(1), facing: -90.0, vector: Vec3::new(0.6, 0.0, 0.8) },
+        FacingObject { name: "away, the height kept", target_at: Vec3::new(3.0, 0.0, 4.0), invert: Some(0), facing: 90.0, vector: Vec3::new(-0.6, 0.0, -0.8) },
+        FacingObject { name: "the same spot: east", target_at: Vec3::ZERO, invert: Some(1), facing: -90.0, vector: Vec3::X },
+        FacingObject { name: "the same spot, away: west", target_at: Vec3::ZERO, invert: Some(0), facing: 90.0, vector: Vec3::new(-1.0, 0.0, 0.0) },
     ];
     for row in rows {
         let (mut w, area) = world();
         let a = facer(&mut w, area, Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0));
         let b = creature(&mut w, area, "b", row.target_at);
-        active_byte(&mut w, a, row.active);
+        active_byte(&mut w, a, false);
         told_placed(&mut w);
         set_facing_object(&mut w, a, b, row.invert);
         assert!(
@@ -314,17 +310,17 @@ struct Bearing {
 fn get_facing_answers_the_bearing_of_the_orientation() {
     #[rustfmt::skip]
     let rows = [
-        Bearing { case: "(-1, 1) mirrored reads 135", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 1, facing: bearing(0.75) },
-        Bearing { case: "(1, 1) mirrored reads -135", orientation: Vec3::new(1.0, 1.0, 0.0), mirror: 1, facing: bearing(-0.75) },
-        Bearing { case: "(-1, 1) with 0 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 0, facing: bearing(0.25) },
-        Bearing { case: "(-1, 1) with 2 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 2, facing: bearing(0.25) },
-        Bearing { case: "(-1, 1) with -1 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: -1, facing: bearing(0.25) },
-        Bearing { case: "(0, -1) unmirrored reads -180", orientation: Vec3::new(0.0, -1.0, 0.0), mirror: 0, facing: bearing(-1.0) },
-        Bearing { case: "(0, 1) mirrored reads -180", orientation: Vec3::Y, mirror: 1, facing: bearing(-1.0) },
-        Bearing { case: "(-0, -1) unmirrored reads +180", orientation: Vec3::new(-0.0, -1.0, 0.0), mirror: 0, facing: bearing(1.0) },
-        Bearing { case: "tilted and long, the ground's bearing", orientation: Vec3::new(-2.0, 2.0, 5.0), mirror: 0, facing: bearing(0.25) },
-        Bearing { case: "tilted and long, mirrored", orientation: Vec3::new(-2.0, 2.0, -5.0), mirror: 1, facing: bearing(0.75) },
-        Bearing { case: "the engine's 30 mirrored reads 150", orientation: Vec3::from_angle(30.0), mirror: 1, facing: 150.0 },
+        Bearing { case: "(-1, 1) mirrored reads 135", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 1, facing: 135.000_1 },
+        Bearing { case: "(1, 1) mirrored reads -135", orientation: Vec3::new(1.0, 1.0, 0.0), mirror: 1, facing: -135.000_1 },
+        Bearing { case: "(-1, 1) with 0 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 0, facing: 45.000_04 },
+        Bearing { case: "(-1, 1) with 2 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: 2, facing: 45.000_04 },
+        Bearing { case: "(-1, 1) with -1 reads the engine's 45", orientation: Vec3::new(-1.0, 1.0, 0.0), mirror: -1, facing: 45.000_04 },
+        Bearing { case: "(0, -1) unmirrored reads -180", orientation: Vec3::new(0.0, -1.0, 0.0), mirror: 0, facing: -180.000_15 },
+        Bearing { case: "(0, 1) mirrored reads -180", orientation: Vec3::Y, mirror: 1, facing: -180.000_15 },
+        Bearing { case: "(-0, -1) unmirrored reads +180", orientation: Vec3::new(-0.0, -1.0, 0.0), mirror: 0, facing: 180.000_15 },
+        Bearing { case: "tilted and long, the ground's bearing", orientation: Vec3::new(-2.0, 2.0, 5.0), mirror: 0, facing: 45.000_04 },
+        Bearing { case: "tilted and long, mirrored", orientation: Vec3::new(-2.0, 2.0, -5.0), mirror: 1, facing: 135.000_1 },
+        Bearing { case: "the engine's 30 mirrored reads 150", orientation: Vec3::new(-0.499_999_64, 0.866_025_6, 0.0), mirror: 1, facing: 150.0 },
     ];
     for row in rows {
         let f = get_facing_of(row.orientation, row.mirror);
@@ -359,49 +355,30 @@ fn get_facing_of_no_object_answers_minus_one() {
     }
 }
 
-/// A row of SetFacing: the facing and bMirrorYAxis given, the direction stored, and whether bit for bit or within
-/// [`NEAR`].
-struct Stored {
-    case: &'static str,
-    facing: f32,
-    mirror: i32,
-    direction: Vec3,
-    exact: bool,
-}
-
-/// When a script sets an object's facing, the object shall immediately take FromAngle of the float as given, its y
-/// negated for bMirrorYAxis exactly 1, z 0: an inactive creature stores that direction. [SetFacing 0x006551D0:
-/// FromAngle 0x004EAE30 at 0x0065523B, the `JNZ` at 0x00655248, 0x0065524E, the apply 0x00655170 at 0x00655272]
+/// SetFacing (0x006551D0) supplies the unwrapped angle to FromAngle (0x004EAE30).
+/// These ground vectors use the exe's float radians (factor at 0x00AF14C0) and rounded sine and cosine.
+/// Even 270 and -90 have distinct y components. Only mirror 1 negates y.
 #[test]
 fn set_facing_stores_from_angle_of_the_float() {
-    #[rustfmt::skip]
-    let mut rows = vec![
-        Stored { case: "mirrored 0 is south", facing: 0.0, mirror: 1, direction: Vec3::new(0.0, -1.0, 0.0), exact: false },
-        Stored { case: "mirrored 90 is west", facing: 90.0, mirror: 1, direction: Vec3::new(-1.0, 0.0, 0.0), exact: false },
-        Stored { case: "mirrored 180 is north", facing: 180.0, mirror: 1, direction: Vec3::Y, exact: false },
-        Stored { case: "mirrored 270 is mirrored -90", facing: 270.0, mirror: 1, direction: set_facing_stored(-90.0, 1), exact: false },
+    let rows = [
+        (0.0, 0.0, 1.0),
+        (30.0, -0.499_999_64, 0.866_025_6),
+        (-170.0, 0.173_650_4, -0.984_807_4),
+        (90.0, -1.0, 1.148_381_6e-6),
+        (-90.0, 1.0, 1.148_381_6e-6),
+        (180.0, -2.296_763_1e-6, -1.0),
+        (270.0, 1.0, -3.325_935_3e-6),
+        (1000.0, 0.984_81, 0.173_635_35),
+        (-725.5, 0.095_836_54, 0.995_397_1),
     ];
-    for mirror in [0, 2, -1] {
-        #[rustfmt::skip]
-        rows.extend([
-            Stored { case: "unmirrored 0 is north", facing: 0.0, mirror, direction: Vec3::Y, exact: false },
-            Stored { case: "unmirrored 90 is (-1, 0)", facing: 90.0, mirror, direction: Vec3::new(-1.0, 0.0, 0.0), exact: false },
-        ]);
-    }
-    for facing in [0.0_f32, 30.0, -170.0, 270.0, 1000.0, -725.5] {
-        let from = Vec3::from_angle(facing);
-        let mirrored = Vec3::new(from.x, -from.y, 0.0);
-        #[rustfmt::skip]
-        rows.extend([
-            Stored { case: "as given, unmirrored, exactly", facing, mirror: 0, direction: from, exact: true },
-            Stored { case: "as given, mirrored, exactly", facing, mirror: 1, direction: mirrored, exact: true },
-        ]);
-    }
-    for row in rows {
-        let got = set_facing_stored(row.facing, row.mirror);
-        let (case, facing, mirror, want) = (row.case, row.facing, row.mirror, row.direction);
-        let agrees = if row.exact { got == want } else { near(got, want) };
-        assert!(agrees, "{case} ({facing}, {mirror}): {got:?}, not {want:?}");
+    for (angle, x, y) in rows {
+        for (mirror, expected_y) in [(0, y), (1, -y), (2, y), (-1, y)] {
+            assert_eq!(
+                set_facing_stored(angle, mirror),
+                Vec3::new(x, expected_y, 0.0),
+                "angle {angle}, mirror {mirror}"
+            );
+        }
     }
 }
 
@@ -459,7 +436,6 @@ fn set_facing_asks_an_active_creatures_controller_and_leaves_its_orientation() {
     for row in rows {
         let mut p = places();
         let c = p.c;
-        assert!(is_active(&p.w, c));
         let before = orientation_of(&p.w, c);
         told_placed(&mut p.w);
         p.cmd(SET_FACING, &[O(c), F(row.facing), I(row.mirror)]);

@@ -43,10 +43,11 @@ impl Functions<'_> {
         // name attribute (+0xD4) given the string id with its text empty, so a name SetName
         // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
         // 0x00669370) reads the dword at +4 of the +0xD4 attribute, the strref of the same attribute (SetLocName's slot
-        // +0x130, 0x00699F80, writes the name attribute at object+0xD4: DAOLib bio_appearance.md, checked).
+        // +0x130, 0x00699F80, writes the name attribute at object+0xD4: DAOLib bio_appearance.md, checked). The object
+        // is `GetObjectById`'s (0x005D5BE0), a `CCObject`: an area, the module, the party, a map or a pin is none.
         let o = m.pop_object()?;
         let id = m.pop_int()?;
-        if let Some(x) = self.game.world.get_mut(o) {
+        if let Some(x) = self.game.world.get_mut(o).filter(|x| x.kind.is_object()) {
             x.name.text = None;
             x.name.strref = Some(id);
         }

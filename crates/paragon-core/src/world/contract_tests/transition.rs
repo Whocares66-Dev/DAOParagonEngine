@@ -344,6 +344,18 @@ fn a_pool_creature_is_sent_spawn_at_its_first_placement_alone() {
     assert_eq!(spawns_queued(&mut w), Vec::<u32>::new(), "a later placement");
 }
 
+/// PlaceParty (0x006C73C0) calls SetLocation even for an inactive pool member. At 0x006B6BC0
+/// the area comparison precedes the first-entry flag, so an unset flag alone cannot cause SPAWN.
+#[test]
+fn same_area_pool_member_does_not_receive_spawn() {
+    let (mut w, _, _, new) = party_crossing();
+    let away = object(&mut w, new, ObjectType::Creature, "away", Vec3::new(1.0, 1.0, 0.0));
+    follower_state(&mut w, away, 3);
+    spawns_queued(&mut w);
+    place_party(&mut w, new, arrival(), |_, spot| Some(spot));
+    assert!(!spawns_queued(&mut w).contains(&away));
+}
+
 /// When the party is placed, the area transition shall immediately stop every pool creature hard and clear its path,
 /// and a follower in no pool neither. [`GameModeLoading::PlaceParty` 0x006C73C0: 0x006C74C9 `HardStop` 0x00A63AF0,
 /// 0x006C74D7 `MovementPath::Clear` 0x00A62F30]

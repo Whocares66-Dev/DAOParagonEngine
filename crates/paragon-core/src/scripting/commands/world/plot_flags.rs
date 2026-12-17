@@ -17,16 +17,16 @@ impl Functions<'_> {
         // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
         // names it by what it was given).
         let plot = m.pop_string()?;
-        let resref = find_plot(self.game.world, &plot).map_or_default(|p| p.resref.clone());
+        let resref = self.party_plot(&plot).map_or_default(|p| p.resref.clone());
         m.push(Value::String(Arc::from(resref)));
         Ok(())
     }
 
-    // GetPlotEntryName 0x00660390: handler (DAOLib dev/script_commands)
+    // GetPlotEntryName 0x00660390 (PlotManager::GetPlotName), the party's manager's as GetPlotResRef's
     pub(crate) fn get_plot_entry_name(&self, m: &mut Machine) -> Result<(), String> {
         // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
         let plot = m.pop_string()?;
-        let name = find_plot(self.game.world, &plot).map_or(-1, |p| p.name as i32);
+        let name = self.party_plot(&plot).map_or(-1, |p| p.name as i32);
         m.push(Value::Int(name));
         Ok(())
     }
@@ -36,11 +36,19 @@ impl Functions<'_> {
         // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
         let plot = m.pop_string()?;
         let flag = m.pop_int()?;
-        let name = find_plot(self.game.world, &plot)
+        let name = self
+            .party_plot(&plot)
             .and_then(|p| p.flag(flag).map(|f| f.name.clone()))
             .unwrap_or_default();
         m.push(Value::String(Arc::from(name)));
         Ok(())
+    }
+
+    /// The plot a plot-metadata command names, read from the client party's plot manager (+0x210): none without a
+    /// party (`GetParty` 0x005D57C0 null, GetPlotResRef 0x0065FD30, GetPlotName 0x00660390 and GetPlotFlagName
+    /// 0x0065FFB0 alike), whatever plots are loaded.
+    fn party_plot(&self, plot: &str) -> Option<Arc<crate::world::plots::plot::PlotData>> {
+        self.has_party().then(|| find_plot(self.game.world, plot)).flatten()
     }
 
     // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)

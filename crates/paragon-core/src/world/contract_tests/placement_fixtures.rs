@@ -42,7 +42,7 @@ impl crate::world::game::Data for Ground {
         reach: f32,
         _: &crate::world::placement::SafeProbe,
     ) -> Option<Option<Vec3>> {
-        assert_eq!(reach, crate::world::objects::script_commands::SAFE_POSITION_REACH);
+        assert_eq!(reach, 5.0, "SETPOSITION 0x006554B0");
         self.asked.borrow_mut().push(at);
         Some(self.finds.then_some(SAFE_SPOT))
     }
@@ -107,12 +107,9 @@ pub(super) fn party_byte(w: &mut World, c: u32) {
     w.creature_data_mut(c).timers.party_byte = true;
 }
 
-/// A load's reading of `o`'s placement struct (`CCObject::LoadPlacementFromStruct` 0x00697B50): field 5's quaternion,
-/// or none where the struct lacks it (the object's own rotation its default).
-pub(super) fn placement_loaded(w: &mut World, o: u32, rotation: Option<crate::math::Quat>) {
-    let x = w.place_mut(o).expect("the object");
-    let q = rotation.unwrap_or(x.rotation);
-    x.load_rotation(q);
+/// Load the quaternion from field 5 of the placement struct (0x00697B50).
+pub(super) fn placement_loaded(w: &mut World, o: u32, rotation: crate::math::Quat) {
+    w.place_mut(o).expect("the object").load_rotation(rotation);
 }
 
 /// A waypoint an area's load reads at `at` with the quaternion `rotation` (`CCArea::ReadFromSave`'s waypoints).

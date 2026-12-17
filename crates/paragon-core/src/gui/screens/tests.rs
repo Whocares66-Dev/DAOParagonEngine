@@ -988,6 +988,27 @@ fn register_class_0x00717560_leaves_the_four_messages_routed() {
     assert!(!tree.bookback.back_up);
 }
 
+/// The registration is done once (s_classInfo checked at 0x00717580): a message sent again goes to the same one
+/// handler, and leaves the book as the first one did.
+#[test]
+fn register_class_0x00717560_registers_each_handler_once() {
+    let mut once = Tree::default();
+    let mut twice = Tree::default();
+    let world = World::default();
+    for name in ["GUIBookback.ShowBookContents", "GUIBookback.ShowBookFront"] {
+        assert!(once.book_message(name, world.world_map().travel_state().number()));
+        assert!(twice.book_message(name, world.world_map().travel_state().number()));
+        assert!(twice.book_message(name, world.world_map().travel_state().number()));
+    }
+    assert_eq!(once.bookback, twice.bookback);
+    for name in ["GUIBookback.HideBookFront", "GUIBookback.HideBookBack"] {
+        assert!(once.book_message(name, world.world_map().travel_state().number()));
+        assert!(twice.book_message(name, world.world_map().travel_state().number()));
+        assert!(twice.book_message(name, world.world_map().travel_state().number()));
+    }
+    assert_eq!(once.bookback, twice.bookback);
+}
+
 /// A hero chosen in the list is the current hero before the frame's messages run (#328): the Load scene the
 /// movie plays right after its send reads the new name. An index past the list leaves the hero.
 #[test]

@@ -7,7 +7,7 @@ use super::*;
 use crate::game::carry_out::use_object;
 use crate::scripting::commands::names::SET_PLACEABLE_ACTION_RESULT;
 use crate::world::objects::placeable::set_placeable_state;
-use crate::world::objects::placeable::{StateRow, placeable_action, state_row};
+use crate::world::objects::placeable::{StateRow, placeable_action};
 use crate::world::objects::placeables::can_perform_placeable_action;
 use crate::world::objects::placeables::refresh_action_labels;
 
@@ -103,7 +103,7 @@ fn a_use_must_name_an_action_the_state_offers() {
             standing_of(&mut w, p).protection.plot = true;
         }
         let answer = use_object(&mut w, &DOORS, p, user, case.action);
-        assert_eq!(answer == 1, case.taken, "{}: the answer {answer}", case.name);
+        assert_eq!(answer, if case.taken { 1 } else { -1 }, "{}", case.name);
         assert_eq!(
             action_in_use(&mut w, p),
             Value::Int(if case.taken { case.action } else { 0 }),
@@ -123,17 +123,15 @@ fn a_use_must_name_an_action_the_state_offers() {
 /// creator, int 0 1 when the user stands on the side the placeable faces and 0 otherwise. [UseObject 0x007A78F0]
 #[test]
 fn a_use_tells_the_script_who_used_it_and_from_which_side() {
-    for (user_at, front) in [(Vec3::new(0.0, 1.0, 0.0), 1), (Vec3::new(0.0, -1.0, 0.0), 0)] {
+    for (user_at, front) in [(Vec3::Y, 1), (Vec3::X, 1), (Vec3::new(0.0, -1.0, 0.0), 0)] {
         let (mut w, p, user) = stage(DOOR, CLOSED);
         w.place_mut(p).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         w.place_mut(user).unwrap().position = user_at;
         use_object(&mut w, &DOORS, p, user, OPEN);
-        let used = events(&mut w, EVENT_USE);
-        assert_eq!(used.len(), 1);
-        assert_eq!(
-            (used[0].target, used[0].creator, used[0].data.ints()[0]),
-            (p, user, front)
-        );
+        assert_eq!(w.queue_len(), 1);
+        let used = w.take_last_queued(p, EVENT_USE).expect("USE queued to the placeable");
+        assert_eq!((used.at, used.event.creator), (w.world_ms(), user));
+        assert_eq!(used.event.data.ints(), [front], "user at {user_at:?}");
     }
     // GetPlaceableAction answers the action the use stored.
     let (mut w, door) = made_of(1);
@@ -211,13 +209,6 @@ fn a_rows_result_is_its_first_matching_actions_success() {
             case.name
         );
     }
-    // A state below 0 or not below the table's count has no row.
-    let (w, p) = made();
-    let two = rows()
-        .state(crate::test_support::ANY, 0, ROW)
-        .state(crate::test_support::ANY, 1, ROW);
-    let result = |state| state_row(&w, &two, p, Some(state)).and_then(|r| r.result_of(1, false));
-    assert_eq!([0, 1, 2, -1].map(result), [Some(2), Some(2), None, None]);
 }
 
 /// When a script runs SetPlaceableActionResult(o, A, success, variation), the placeable shall immediately change to its
@@ -303,14 +294,36 @@ fn the_scripts_answer_to_a_use_moves_the_state_by_the_row() {
             case.name
         );
     }
+    // GetActionResult (0x00A3BB10) cannot move a state outside the controller.
+    let two = rows()
+        .count(1, 2)
+        .state(1, 0, [1, 1, 0, 0, 0, 0, 0])
+        .state(1, 1, [1, 0, 0, 0, 0, 0, 0]);
+    for (initial, after) in [(0, 1), (1, 0), (2, 2), (0xffff, 0xffff)] {
+        let (mut w, p) = made_of(1);
+        words(&mut w, p).load(initial);
+        let args = [Value::Object(p), Value::Int(1), Value::Int(1), Value::Int(0)];
+        call_with(&mut w, Some(&two), OBJECT_INVALID, SET_PLACEABLE_ACTION_RESULT, &args);
+        assert_eq!(stored(&w, p), after, "initial state {initial}");
+    }
+
     // The door install.
     #[rustfmt::skip]
     let doors_cases = [("an unlock that succeeds", LOCKED, UNLOCK, true, false, CLOSED), ("an unlock that fails", LOCKED, UNLOCK, false, false, LOCKED), ("an open", CLOSED, OPEN, true, false, OPENED), ("an open with the variation", CLOSED, OPEN, true, true, OPENED_AWAY), ("an action the row has not", OPENED, OPEN, true, false, OPENED), ("the action of none", OPENED, 0, true, false, OPENED)];
     for (case, s, action, success, variation, after) in doors_cases {
-        let (mut w, p, _) = stage(DOOR, s);
-        words(&mut w, p).begin_use(action);
+        let (mut w, p, user) = stage(DOOR, s);
+        if action == UNLOCK {
+            assert_eq!(placeable_action(&w, &DOORS, p, 0), UNLOCK);
+            assert_eq!(use_object(&mut w, &DOORS, p, user, UNLOCK), 1);
+        } else {
+            words(&mut w, p).begin_use(action);
+        }
         action_result(&mut w, p, action, success, variation);
         assert_eq!(state(&mut w, p), Value::Int(after), "{case}");
+        if action == UNLOCK {
+            assert_eq!(placeable_action(&w, &DOORS, p, 0), if success { OPEN } else { UNLOCK });
+            assert!(crate::world::objects::door::door_blocks(&w, &DOORS, p));
+        }
     }
 }
 
@@ -353,7 +366,7 @@ fn the_scripts_answer_clears_the_action_in_use_either_way() {
             "object {o}"
         );
     }
-    assert_eq!((stored(&w, c), stored(&w, area)), (0, 0));
+    assert!(w.placeable(c).is_none() && w.placeable(area).is_none());
 }
 
 /// When statecnt_door's door is used and answered, the placeable shall immediately go by its rows: Open_2 by the
@@ -516,6 +529,8 @@ fn an_unlock_is_enabled_by_the_rogue_on_a_light_lock_or_by_the_key() {
         row("Unlock, another tag", UNLOCK, 1, 0, Some("key"), false, &["other"], false),
         row("Unlock, the key among others", UNLOCK, 1, 0, Some("key"), false, &["other", "key"], true),
         row("Unlock, the tag in another case", UNLOCK, 1, 0, Some("key"), false, &["KEY"], false),
+        row("Unlock, rogue with wrong-case key", UNLOCK, 1, 10, Some("KeepKey"), true, &["keepkey"], false),
+        row("Unlock, rogue with matching key", UNLOCK, 1, 10, Some("KeepKey"), true, &["keepkey", "KeepKey"], true),
         row("Unlock, no key tag, an item tagged", UNLOCK, 1, 0, None, false, &["key"], false),
         row("Unlock, no key tag, an item of an empty tag", UNLOCK, 1, 0, None, false, &["key", ""], true),
     ];

@@ -277,7 +277,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     crate::game::party::membership::set_follower_state(w, m, crate::game::party::membership::ACTIVE);
     w.abilities_mut(m).unwrap().give(
-        crate::game::abilities::held::AbilityType::Talent,
+        crate::game::abilities::held::AbilityType::Skill,
         crate::game::combat::perception::SURVIVAL_ABILITY + 3,
     );
     let o = w.properties_mut(m).unwrap();
@@ -307,7 +307,7 @@ fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_p
     let (mut w, c) = health_handler_world();
     let m = tracking_member(&mut w, c);
     w.abilities_mut(m).unwrap().give(
-        crate::game::abilities::held::AbilityType::Talent,
+        crate::game::abilities::held::AbilityType::Skill,
         crate::game::combat::perception::SURVIVAL_ABILITY + 4,
     );
     write_health(&mut w, c, 0.0, false);

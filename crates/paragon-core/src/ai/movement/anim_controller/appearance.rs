@@ -1,13 +1,14 @@
 //! Movement tree names and speeds loaded from an appearance row.
 
+use crate::scripting::strings::string_left;
 use crate::tables::apr_base;
 use crate::world::game::Data;
 
 /// What a female's tree is named past its stem where the install has it (the wide strings at 0x00B0F400, `_fem.anb`,
 /// and 0x00B59AD4, `_fem`).
 const FEMALE_TREE_SUFFIX: &str = "_fem";
-/// A blend tree's extension, the four characters `LoadAppearance` cuts off each name (`resize(length - 4)`, 0x00A6B3D7
-/// and 0x00A6B3EC).
+/// A blend tree's extension, the four UTF-16 units `LoadAppearance` cuts off each name (`resize(length - 4)` of the
+/// `std::wstring`, 0x00A6B3D7 and 0x00A6B3EC).
 const TREE_EXTENSION: &str = ".anb";
 /// The gender whose trees are the `_fem` ones (`CMP byte ptr [ESP + 0x60], 0x2` at 0x00A6B403).
 const FEMALE: i32 = 2;
@@ -57,8 +58,9 @@ impl AppearanceMovement {
 /// `MovementAnimController::LoadAppearance` (0x00A6B2B0): the movement trees and speeds of the apr_base row
 /// `appearance` for a creature of `gender`, through apr_base's declarations.
 /// - The trees: `MovementTree` into +0x140, then, only where that was found, `CombatMoveTree` into +0x15C (0x00A6B3A3
-///   skips the second read). Each name that is not empty loses its last four characters, the extension (0x00A6B3D7,
-///   0x00A6B3EC), whether or not both were found. Where both were found and the gender is 2, each takes `_fem` where
+///   skips the second read). Each name that is not empty loses its last four UTF-16 units, the extension
+///   (0x00A6B3D7, 0x00A6B3EC, [`string_left`]), whether or not both were found; a name shorter than that, on which
+///   the exe's `resize` throws, is kept whole as `ECString::Left` (0x004C30F0) keeps it. Where both were found and the gender is 2, each takes `_fem` where
 ///   the install has `<name>_fem.anb` (`ECResMan::ResMan::HasResource` 0x004C5E40, `has_resource`), one tree apart from
 ///   the other.
 /// - The speeds: all seven start at 1 (`FLD1` at 0x00A6B4C6, copied to +0x20..+0x38 by the `MOVSD.REP` at 0x00A6B4FB)
@@ -75,7 +77,7 @@ impl AppearanceMovement {
 /// - The movement tree's own weight sent to 0 at 4 a second (slot +0x88 of the model's animation at +0x10, with the
 ///   current tree's name +0x178; `ActivateTree` 0x00A69CC0 is the same slot with weight 1): Paragon keeps no weight of
 ///   the tree itself, only its leaves' (`movement_controller::MovementController::weights`).
-/// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters
+/// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four units
 ///   again: here a column not found is an empty name, the first load's.
 pub fn load_appearance(
     tables: &dyn Data,
@@ -89,13 +91,9 @@ pub fn load_appearance(
         .and_then(|_| apr_base::combat_move_tree(tables, appearance));
     let both = combat.is_some();
     let named = |cell: Option<String>| {
-        let mut name = cell.unwrap_or_default();
-        let stem_end = name
-            .char_indices()
-            .rev()
-            .nth(TREE_EXTENSION.len() - 1)
-            .map_or(0, |(index, _)| index);
-        name.truncate(stem_end);
+        let cell = cell.unwrap_or_default();
+        let mut name = string_left(&cell, cell.encode_utf16().count() as i32 - TREE_EXTENSION.len() as i32);
+        let stem_end = name.len();
         if both && gender == FEMALE {
             name.push_str(FEMALE_TREE_SUFFIX);
             let female_end = name.len();

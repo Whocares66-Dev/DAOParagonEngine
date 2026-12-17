@@ -280,32 +280,31 @@ fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
 /// can still leave those systems unordered, so check the conflicts on the fade's typed writes.
 #[test]
 fn the_camera_fade_orders_its_model_writes() {
-    use paragon_core::world::resources::VisibleOrder;
     use paragon_core::world::state::object::model_state::ModelState;
 
     let mut app = game_app();
     app.world_mut().schedule_scope(PostUpdate, |world, schedule| {
         schedule.initialize(world).unwrap();
         let model = world.component_id::<ModelState>().unwrap();
-        let visible = world.component_id::<VisibleOrder>().unwrap();
+        let near = world.component_id::<crate::camera::near_fade::NearFade>().unwrap();
         let (fade, _) = schedule
             .systems_with_access()
             .unwrap()
             .find(|(_, system)| match system.access() {
                 bevy::ecs::system::SystemAccess::Shared(access) => {
                     let access = access.combined_access();
-                    access.has_write(model) && access.has_write(visible)
+                    access.has_write(model) && access.has_write(near)
                 }
                 _ => false,
             })
-            .expect("the camera fade writes the model and visibility order");
+            .expect("the camera fade writes the model and its fade list");
         assert!(
             schedule
                 .graph()
                 .conflicting_systems()
                 .0
                 .iter()
-                .all(|(a, b, on)| { (*a != fade && *b != fade) || (!on.contains(&model) && !on.contains(&visible)) }),
+                .all(|(a, b, on)| (*a != fade && *b != fade) || !on.contains(&model)),
             "camera fade writes must be ordered in PostUpdate"
         );
     });

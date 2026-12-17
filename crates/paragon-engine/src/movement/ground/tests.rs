@@ -274,9 +274,11 @@ fn creature_and_waypoint(at: [f32; 3]) -> (World, u32, u32) {
     (w, creature, waypoint)
 }
 
-/// A creature's `GetHeight(0)` as the install gives it (`CCCreature::GetHeight` 0x006A1A30).
-fn creature_height(install: &Index, w: &World, id: u32) -> f32 {
+/// A creature's `GetHeight(0)` as the install gives it (`CCCreature::GetHeight` 0x006A1A30), once its appearance is
+/// sized as its template's read sizes it (`CAppearance::SizeFromAprBase` 0x00748A40).
+fn creature_height(install: &Index, w: &mut World, id: u32) -> f32 {
     let data = InstallData::new(install, None);
+    paragon_core::world::creature::appearance::size_from_apr_base(w, &data, id);
     paragon_core::world::objects::get_height(w, &data, id, true)
 }
 

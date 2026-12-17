@@ -35,19 +35,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::worldmap::WorldMap;
 
-/// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`.
-#[cfg(test)]
-pub(super) const WORLD_MAP_CLOSED: i32 = world_map_events::CLOSED;
-/// script.ldf's `EVENT_TYPE_BEGIN_TRAVEL`.
-#[cfg(test)]
-pub(super) const BEGIN_TRAVEL: i32 = world_map_events::BEGIN_TRAVEL;
-/// script.ldf's `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
-#[cfg(test)]
-pub(super) const PRE_TRANSITION: i32 = world_map_events::PRE_TRANSITION;
-/// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
-#[cfg(test)]
-pub(super) const POST_TRANSITION: i32 = world_map_events::POST_TRANSITION;
-
 /// Where a journey stands (`GUITravelStatus`, `WorldMap` +0xA8), as the movie reads it: 0, 1 or 2. The engine's three
 /// writers set no other value (0x00700990, 0x00700A60, 0x00700610), and a save does not keep it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

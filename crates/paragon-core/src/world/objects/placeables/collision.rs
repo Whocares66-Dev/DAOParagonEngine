@@ -135,11 +135,10 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 /// ([`Shapes::Dead`]). As the walk patch's ([`crate::world::doors::patch_lost_dead`]), the state's health stands for
 /// the call. An inactive placeable's shapes are out of the scene all the same.
 ///
-/// Left: a door (BaseType 1) keeps its state's shapes. The call makes no base-type test, but a door's mask is written
-/// again by `UpdateDoorCollision` (0x0074E850: `SetCollisionBlocking(DoorBlocks())`) at its next state change
-/// (`ForScript_SetPlaceableState` 0x0074F9D0), at `AddToScene` (0x0074F7A0) and at `ShowRoofsForScene` (0x006403F0), so
-/// which mask a dead door has is the order of those calls, which the health alone does not give; and no door type is
-/// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).
+/// The call makes no base-type test: a door's mask is opened too, and stays open
+/// ([`Placeable::collision_opened_by_death`](crate::world::objects::placeable::Placeable)) until `UpdateDoorCollision`
+/// (0x0074E850: `SetCollisionBlocking(DoorBlocks())`) writes it again, at its next state change
+/// (`ForScript_SetPlaceableState` 0x0074F9D0), at `AddToScene` (0x0074F7A0) or at `ShowRoofsForScene` (0x006403F0).
 pub fn placeable_shapes(
     placeable: Option<&crate::world::objects::placeable::Placeable>,
     activity: &crate::world::state::activity::Activity,
@@ -147,7 +146,8 @@ pub fn placeable_shapes(
     door_blocks: bool,
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Shapes {
-    match shapes_of(activity.active, door, door_blocks) {
+    let opened = placeable.is_some_and(|p| p.collision_opened_by_death);
+    match shapes_of(activity.active, door, door_blocks && !opened) {
         Shapes::Own if doors::patch_lost_dead(placeable, removed_when_dead) => Shapes::Dead,
         shapes => shapes,
     }

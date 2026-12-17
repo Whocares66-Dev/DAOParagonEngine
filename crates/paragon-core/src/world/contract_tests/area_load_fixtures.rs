@@ -101,14 +101,7 @@ pub(super) const LIST_SCRIPT_EVENT: i32 = 0x50;
 /// A module whose list "l" holds the areas "a" and "b", in that order, nothing of it built.
 pub(super) fn list_of_two() -> World {
     let mut w = bare_world();
-    let entries = [("a", "l"), ("b", "l")];
-    w.module_lists_mut().list_order = crate::world::transition::ListOrder(
-        entries
-            .iter()
-            .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
-            .collect(),
-    );
-    w.set_area_lists(entries.iter().map(|(a, l)| (a.to_string(), l.to_string())));
+    super::lists(&mut w, &[("a", "l", None), ("b", "l", None)]);
     w.take_due_for_test();
     w
 }

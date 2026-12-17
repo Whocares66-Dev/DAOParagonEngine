@@ -74,9 +74,11 @@ pub fn post_transition(module: u32) -> EventData {
     e
 }
 
-/// `WorldMap::HandleMessage_WorldMapClosedMessage` (0x00700610): creator and target the module, int 0 `kind`.
+/// `WorldMap::HandleMessage_WorldMapClosedMessage` (0x00700610): creator the module, the target left invalid
+/// (`CScriptEvent::CScriptEvent` 0x0069BAC0; the module is `DeliverNow`'s recipient), int 0 `kind`.
 pub fn closed(module: u32, kind: i32) -> EventData {
-    let mut e = EventData::for_self(CLOSED, module);
+    let mut e = EventData::new(CLOSED);
+    e.creator = module;
     e.data.set(CLOSE_KIND, kind);
     e
 }

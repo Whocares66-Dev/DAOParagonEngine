@@ -48,12 +48,6 @@ pub(super) fn level_pass_drawing(w: &mut World, bound: i32) -> Vec<(u32, i32)> {
     drawn
 }
 
-/// The next `n` values `Random(bound)` would answer from the world's stream, the stream itself left where it stands.
-pub(super) fn draws_ahead(w: &World, bound: i32, n: usize) -> Vec<i32> {
-    let mut stream = *w.random();
-    (0..n).map(|_| stream.below(bound)).collect()
-}
-
 /// A frame's milliseconds where a set-up does not count them.
 const FRAME_MS_UNCOUNTED: f32 = 16.0;
 

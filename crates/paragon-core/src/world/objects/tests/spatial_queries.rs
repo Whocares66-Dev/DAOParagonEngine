@@ -31,6 +31,10 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     w.model_state_mut(chest).unwrap().appearance = 7;
     let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
     let d: &dyn crate::world::game::Data = &HEIGHTS;
+    // ReadFromGff3 (0x00748AE0) sizes the appearance before GetHeight reads it.
+    for id in [man, woman, unknown] {
+        crate::world::creature::appearance::size_from_apr_base(&mut w, d, id);
+    }
     assert_eq!(get_height(&w, d, man, true), 1.75);
     assert_eq!(get_height(&w, d, woman, true), 1.6);
     assert_eq!(get_height(&w, d, unknown, true), 1.8);
@@ -39,26 +43,31 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     assert_eq!(get_height(&w, d, waypoint, true), 0.0);
 }
 
-/// `CCCreature::GetHeight` (0x006A1A30) with an appearance object (+0x7B0, 0x006A1A61) and the argument 0 (0x006A1A65):
-/// the appearance's height ([+0x7B0]+0x64, 0x006A1A6B), the head node not looked at.
+/// CCCreature::GetHeight (0x006A1A30) takes the appearance height only with the argument
+/// clear and an appearance present. The head path falls back to 1.75 (0x00B0F44C).
 #[test]
-fn creature_get_height_0x006a1a30_zero_answers_the_appearance() {
-    assert_eq!(creature_get_height(Some(1.55), false, Some(1.6)), 1.55);
-    assert_eq!(creature_get_height(Some(3.03), false, None), 3.03);
-}
-
-/// `CCCreature::GetHeight` (0x006A1A30): the argument 1 (0x006A1A69), or no appearance object (+0x7B0 null,
-/// 0x006A1A63), answers the `head` node's z over the model's (0x006A1B3C), whatever the appearance's height.
-#[test]
-fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
-    assert_eq!(creature_get_height(Some(1.55), true, Some(1.6)), 1.6);
-    assert_eq!(creature_get_height(None, false, Some(2.9)), 2.9);
-    assert_eq!(creature_get_height(None, true, Some(2.9)), 2.9);
+fn creature_height_selects_appearance_head_or_default() {
+    for (appearance, use_head, head, expected) in [
+        (Some(1.55), false, Some(1.6), 1.55),
+        (Some(3.03), false, None, 3.03),
+        (Some(1.55), true, Some(1.6), 1.6),
+        (None, false, Some(2.9), 2.9),
+        (None, true, Some(2.9), 2.9),
+        (Some(1.55), true, None, 1.75),
+        (None, false, None, 1.75),
+        (None, true, None, 1.75),
+    ] {
+        assert_eq!(
+            creature_get_height(appearance, use_head, head),
+            expected,
+            "{appearance:?} {use_head} {head:?}"
+        );
+    }
 }
 
 /// `UpdateTargetHeight` (0x007EEA70) asks `GetHeight` (0x006A1A30) with the follow list's answer: off the list, a
-/// creature with an appearance (a row above 0) is the height its sizing stored, else its row's, the head not looked
-/// at; on the list, or with no appearance, its head's, 1.75 with none.
+/// creature with an appearance gives the stored height. The camera host (camera/explore.rs) supplies a
+/// lazy row lookup while the height is unavailable and a head lookup on the follow list or without a row.
 #[test]
 fn update_target_height_0x007eea70_asks_the_appearance_off_the_follow_list_else_the_head() {
     let no_head = || -> Option<f32> { panic!("the head is not looked at") };
@@ -73,71 +82,33 @@ fn update_target_height_0x007eea70_asks_the_appearance_off_the_follow_list_else_
         );
         assert_eq!(
             followed_height(on_list, appearance, Some(1.55), no_row, || None),
-            crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
+            1.75,
             "{case}, no head"
         );
     }
 }
 
-/// `CCCreature::GetHeight` (0x006A1A30): on the head path with no model, animation base or `head` node (0x006A1A8F,
-/// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6), 1.75 (0x00B0F44C), even with an appearance asked past.
+/// CCObject::MeleeRingSpot (0x0069A0E0) answers its current position. Creatures (0x006A8EE0)
+/// and placeables (0x0074F240) have their own overrides, so the base helper defers to them.
 #[test]
-fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
-    assert_eq!(crate::game::combat::attack::line_of_sight::DEFAULT_HEAD, 1.75);
-    assert_eq!(
-        creature_get_height(Some(1.55), true, None),
-        crate::game::combat::attack::line_of_sight::DEFAULT_HEAD
-    );
-    assert_eq!(
-        creature_get_height(None, false, None),
-        crate::game::combat::attack::line_of_sight::DEFAULT_HEAD
-    );
-}
-
-/// `CCObject::MeleeRingSpot` (0x0069A0E0): an object that is no creature nor placeable answers its own position, x, y
-/// and z (+0x120..+0x128, the `MOVAPS` at 0x0069A0E9), always found (0x0069A0F3 `MOV AL, 0x1`).
-#[test]
-fn melee_ring_spot_0x0069a0e0_answers_the_objects_own_position() {
+fn melee_ring_spot_uses_the_objects_position_unless_overridden() {
     let mut w = World::default();
     let at = Vec3::new(3.0, -4.0, 1.5);
-    for kind in [
-        ObjectType::Item,
-        ObjectType::Waypoint,
-        ObjectType::Trigger,
-        ObjectType::Store,
-        ObjectType::Sound,
-        ObjectType::AreaOfEffect,
+    for (kind, expected) in [
+        (ObjectType::Item, Some(at)),
+        (ObjectType::Waypoint, Some(at)),
+        (ObjectType::Trigger, Some(at)),
+        (ObjectType::Store, Some(at)),
+        (ObjectType::Sound, Some(at)),
+        (ObjectType::AreaOfEffect, Some(at)),
+        (ObjectType::Creature, None),
+        (ObjectType::Placeable, None),
     ] {
-        let o = w.add(kind, "o", "o", 0, at);
+        let o = w.add(kind, "o", "o", 0, Vec3::ZERO);
+        w.place_mut(o).unwrap().position = at;
         assert_eq!(
             melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()),
-            Some(at),
-            "{kind:?}"
-        );
-    }
-}
-
-/// `CCObject::MeleeRingSpot` (0x0069A0E0) reads only the object (ECX and the out pointer): the spot is where the object
-/// is now, whoever asks.
-#[test]
-fn melee_ring_spot_0x0069a0e0_follows_the_object_where_it_is() {
-    let mut w = World::default();
-    let o = w.add(ObjectType::Item, "o", "o", 0, Vec3::new(1.0, 1.0, 0.0));
-    let moved = Vec3::new(-2.0, 5.0, 0.75);
-    w.place_mut(o).unwrap().position = moved;
-    assert_eq!(melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()), Some(moved));
-}
-
-/// A creature (`CCCreature::MeleeRingSpot` 0x006A8EE0) and a placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240) answer
-/// with their own slot 0x98, not the base's position.
-#[test]
-fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
-    let mut w = World::default();
-    for kind in [ObjectType::Creature, ObjectType::Placeable] {
-        let o = w.add(kind, "o", "o", 0, Vec3::new(2.0, 2.0, 0.0));
-        assert_eq!(
-            melee_ring_spot(w.get(o).unwrap(), w.place(o).unwrap()),
-            None,
+            expected,
             "{kind:?}"
         );
     }

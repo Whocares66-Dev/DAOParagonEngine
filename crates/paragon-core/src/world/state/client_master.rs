@@ -37,13 +37,18 @@ impl World {
 }
 
 impl World {
-    /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet
-    /// faded out, is on it, appended when it first is (`SetVisible` 0x0069A950 -> `AddObject` 0x00649BE0, once: the
-    /// registered byte), and taken off when its fade ends at nothing (`UpdateFade` 0x00695A90 -> `UnregisterObject`).
+    /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the object's registered byte now is ([`Scene::listed`]): appended
+    /// when it is first registered (`SetVisible` 0x0069A950 -> `AddObject` 0x00649BE0, once), taken off when it is
+    /// unregistered (`UpdateFade` 0x00695A90 or `SetVisible`'s immediate hide -> `UnregisterObject` 0x00649C30).
+    ///
+    /// [`Scene::listed`]: crate::world::objects::scene::Scene::listed
     pub(crate) fn track_visible(&mut self, id: u32) {
-        let Some(c) = self.model_state_mut(id) else { return };
-        let Some(on) = c.scene.relist() else { return };
-        self.visible_objects_mut().set_listed(id, on);
+        let Some(on) = self.model_state(id).map(|c| c.scene.listed()) else {
+            return;
+        };
+        if self.visible_objects().0.contains(&id) != on {
+            self.visible_objects_mut().set_listed(id, on);
+        }
     }
 
     /// The objects on `ClientAIMaster`'s id list, in the order they were put on it.

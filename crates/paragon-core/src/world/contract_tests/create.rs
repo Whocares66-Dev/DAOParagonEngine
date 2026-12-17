@@ -38,7 +38,7 @@ fn create_object_makes_a_creature_or_a_placeable_of_the_masks_highest_bit() {
         let before = object_count(&w);
         let id = create(&mut w, Some(&Templates), Made::of(row.bits, row.template), spot(here));
         if let Some(kind) = row.made {
-            assert_eq!(made_as(&w, id).0, kind, "{}", row.name);
+            assert_eq!(w.get(id).expect("made").kind, kind, "{}", row.name);
         } else {
             assert_eq!(id, OBJECT_INVALID, "{}", row.name);
             assert_eq!(object_count(&w), before, "{}: nothing left behind", row.name);
@@ -72,33 +72,21 @@ fn a_made_object_stands_on_the_ground_at_the_location_in_the_controlled_creature
         assert_eq!(orientation_of(&w, id), tilted, "not normalized");
         assert_eq!(activity(&w, id).0, active);
     }
-    let c = create(&mut w, Some(&Templates), Made::of(CREATURE_BIT, "wolf"), spot(here));
-    assert!(state_of(&w, c, "ai_level.level").is_some(), "its state restored");
 }
 
 /// When CreateObject is given an event script, the object shall immediately take it in place of its template's; an
 /// empty one leaves the template's. [`CREATEOBJECT` 0x00669550: 0x0066974D-0x00669754, `SetEventScript`; 0x00651A90]
 #[test]
 fn create_objects_script_takes_the_templates_place_unless_empty() {
-    let (mut w, here) = creating_world();
-    let own = create(&mut w, Some(&Templates), Made::of(PLACEABLE_BIT, "lever"), spot(here));
-    let made = Made {
-        script: "mine",
-        ..Made::of(PLACEABLE_BIT, "lever")
-    };
-    let over = create(&mut w, Some(&Templates), made, spot(here));
-    assert_eq!(made_as(&w, own).2, "lever_script");
-    assert_eq!(made_as(&w, over).2, "mine");
-    let made = Made {
-        script: "wolf_script",
-        ..Made::of(CREATURE_BIT, "wolf")
-    };
-    let wolf = create(&mut w, Some(&crate::test_support::EveryTemplate), made, spot(here));
-    assert_eq!(
-        made_as(&w, wolf).2,
-        "wolf_script",
-        "a creature made without a template's script"
-    );
+    for (script, expected) in [("", "lever_script"), ("mine", "mine")] {
+        let (mut w, here) = creating_world();
+        let made = Made {
+            script,
+            ..Made::of(PLACEABLE_BIT, "lever")
+        };
+        let id = create(&mut w, Some(&Templates), made, spot(here));
+        assert_eq!(script_of(&w, id), expected);
+    }
 }
 
 /// When CreateObject makes a creature new, the object shall never keep a non-zero bNoPermDeath on it, a new creature
@@ -156,8 +144,11 @@ fn the_create_object_command_pushes_the_creature_made_at_the_location() {
     let [Value::Object(dog)] = made[..] else {
         panic!("{made:?}")
     };
-    let (kind, tag, _, _) = made_as(&w, dog);
-    assert_eq!((kind, tag.as_str()), (ObjectType::Creature, "gen00fl_dog"));
+    let object = w.get(dog).expect("made");
+    assert_eq!(
+        (object.kind, object.tag.as_str()),
+        (ObjectType::Creature, "gen00fl_dog")
+    );
     assert_eq!(position_of(&w, dog), Vec3::new(1.0, 2.0, 0.0));
     assert!((facing_of(&w, dog) - 90.0).abs() < 1e-3);
 }

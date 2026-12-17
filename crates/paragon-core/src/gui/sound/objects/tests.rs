@@ -143,10 +143,12 @@ fn soundobject_commands_push_nothing() {
 }
 
 /// A new sound has no event instance (0x007C1F10). Play (0x007C20F0) only sets playingAsked inside
-/// the eventInstance guard. SetActive(inWorld) (0x007C2090) supplies the instance in the live cases below.
+/// the eventInstance guard. SetActive(inWorld) (0x007C2090) supplies the instance in the live cases below (and in
+/// [`sound_world`]'s sound, which is why this one is made new).
 #[test]
 fn play_without_an_event_instance_leaves_playing_clear() {
-    let (mut world, _, sound) = sound_world();
+    let (mut world, area, _) = sound_world();
+    let sound = world.add(ObjectType::Sound, "new", "new", area, Vec3::ZERO);
     run_script(&mut world, vec![Op::Const(Value::Object(sound)), play_sound_object()]).unwrap();
     assert_eq!(flags(&world, sound), (true, false));
 }
@@ -154,7 +156,8 @@ fn play_without_an_event_instance_leaves_playing_clear() {
 /// Stop (0x007C1FF0) has the same guard. Seed the playing flag so a write past that guard is visible.
 #[test]
 fn stop_without_an_event_instance_preserves_playing() {
-    let (mut world, _, sound) = sound_world();
+    let (mut world, area, _) = sound_world();
+    let sound = world.add(ObjectType::Sound, "new", "new", area, Vec3::ZERO);
     set_flags(&mut world, sound, false, true);
     run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
     assert_eq!(flags(&world, sound), (false, true));

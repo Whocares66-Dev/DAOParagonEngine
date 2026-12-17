@@ -2,7 +2,7 @@
 //! how far a frame of it steps (`StepLength`, `SlopeFactor`), and the rate the anim controller's cycles play at
 //! for it (`ComputePlayRate`, `IsRunSpeed`).
 
-use crate::ai::ai_slice::SECONDS_PER_MS;
+use crate::ai::ai_slice::{SECONDS_PER_MS, ms_of};
 use crate::math::{TOLERANCE, Vec3};
 use crate::tables::apr_base;
 use crate::world::World;
@@ -25,11 +25,10 @@ const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
 /// `ComputePlayRate` (0x00A6AA70) as `UpdatePlayRate` (0x00A6B5D0) asks it of the input's speed (+0x134): equal speeds
 /// (|run - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both
 /// its combat speeds) always do. Above the run's threshold ([`is_run_speed`]'s own: `FSUB double` 0x00A6AB0F) the run's
-/// rate; under the walk speed less [`TOLERANCE`] (0x00A6AB45) the walk's; at it or between, the line. What the exe
-/// keeps in the FPU's register is taken as a double, as `IsRunSpeed`'s difference is, and what it stores as a float is
-/// a float: the two rates (0x00A6AB7B, 0x00A6AB85) and the speed's fraction of the span (0x00A6AB9F) are stored; the
-/// span, the rates' difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) are not, until the
-/// answer is.
+/// rate; under the walk speed less [`TOLERANCE`] (0x00A6AB45) the walk's; at it or between, the line. Every step is a
+/// float's, the rates (0x00A6AB7B, 0x00A6AB85) and the fraction (0x00A6AB9F) the exe stores as much as the cutoffs, the
+/// span, the rates' difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) it keeps in the FPU's
+/// register: the game thread's x87 rounds each to 24 bits (device flags 0x00865610, see [`ms_of`]).
 ///
 /// Not ported: the multiplier at +0x48 the rate is scaled by (0x00A6AB30), only ever the constructor's 1 (0x00A69F25,
 /// the field's one store); the exe's bare division by the authored speeds (0x00A6AACA), floored here at 0.01 for a
@@ -43,12 +42,10 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let span = game_run - game_walk;
     if span.abs() <= PLAY_RATE_SPAN_EPSILON || is_run_speed(speed, game_run) {
         speed / anim_run.max(0.01)
-    } else if f64::from(speed) < f64::from(game_walk) - TOLERANCE {
+    } else if speed < game_walk - TOLERANCE as f32 {
         speed / anim_walk.max(0.01)
     } else {
-        let span = f64::from(game_run) - f64::from(game_walk);
-        let along = ((f64::from(speed) - f64::from(game_walk)) / span) as f32;
-        (f64::from(kw) + (f64::from(kr) - f64::from(kw)) * f64::from(along)) as f32
+        kw + (speed - game_walk) / span * (kr - kw)
     }
 }
 
@@ -59,9 +56,8 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
 /// frame at the source (the engine's `WorldTimer::Update` 0x00A358F0, a microsecond clock) are fractional, so the loss
 /// is real: 4 percent of the speed at 60 Hz, 14 at 144 Hz.
 pub fn controller_ms(seconds: f32) -> i32 {
-    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0) on the float loaded, the product not rounded to a
-    // float, then `_ftol2_sse` (0x008E34F0). A float's product by 1000 is exact in a double.
-    (f64::from(seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32
+    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0), rounded to a float, then `_ftol2_sse` (0x008E34F0).
+    ms_of(seconds) as i32
 }
 
 /// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`)
@@ -207,13 +203,12 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
 
 /// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed (+0x34) less
 /// [`TOLERANCE`], the double at 0x00AE09B0 it subtracts at 0x00A69C79 (`FSUB double`). The lean's gate
-/// (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the animation's speed. The difference is
-/// taken in the FPU's register and not stored (the `FSUB double` at 0x00A69C79), so it is taken here as a double; what
-/// that gives a run speed of 32 or more, whose float step is wider than the epsilon, rests on the FPU's width and is
-/// pinned by no test. The test is `FCOMPP`, `TEST AH, 5`, `JNP` (0x00A69C7F-0x00A69C88): true only where the difference
-/// is less than the speed, so a NaN is not a run.
+/// (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the animation's speed. The difference stays
+/// in the FPU's register but is a float's, the game thread's x87 rounding to 24 bits (device flags 0x00865610, see
+/// [`ms_of`]): a speed of 4.5 - 1e-6 as a float is not a run of 4.5. The test is `FCOMPP`, `TEST AH, 5`, `JNP`
+/// (0x00A69C7F-0x00A69C88): true only where the difference is less than the speed, so a NaN is not a run.
 pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
-    f64::from(speed) > f64::from(run_speed) - TOLERANCE
+    speed > run_speed - TOLERANCE as f32
 }
 
 /// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by

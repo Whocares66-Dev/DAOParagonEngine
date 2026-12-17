@@ -320,11 +320,7 @@ fn the_stamp_is_sized_by_the_brush_scale_of_the_width() {
     for width in [180.0_f32, 360.0] {
         let mut g = Grid::new(0.0, 0.0, width, width);
         assert!(g.mark_position(width / 2.0, width / 2.0));
-        let side = f64::from(RADIUS) / f64::from(width)
-            * BRUSH_DOUBLE
-            * BRUSH_DOUBLE
-            * BRUSH_SPREAD
-            * (MASK as f64 / CLIP_SCALE);
+        let side = f64::from(RADIUS / width * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) * (MASK as f64 / CLIP_SCALE);
         let area = lit(&g.mask(&[255; 16], 4, 4, &mut Randoms::default())).len() as f64;
         assert!(
             (area - side * side).abs() < side * side * 0.03,

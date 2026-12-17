@@ -105,26 +105,6 @@ pub struct Advance {
 /// last waypoint the follower takes the waypoint as reached ([`aim_along_path`]).
 pub const STOP_RADIUS: f32 = 0.05;
 
-/// The direction the follower aims in before it is blended and the position it steps to: from `here`, with `path` the
-/// waypoints (the creature's start is the first, so `next` is 1 when it sets out) and `step` the frame's distance.
-/// - A waypoint no farther than the step is the target and passed at once, whatever the controller then does with the
-///   step; the aim is at the waypoint after it (the last one stays the last). So a waypoint the controller holds a few
-///   centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the one after.
-/// - A farther one is stepped toward. Within [`LOOK_PAST`] of it, if it is not the last, the aim is at the one after
-///   it.
-/// - At the last waypoint under the path's stop radius (`MovementPath` +0x90; the test is `radius <= distance` for the
-///   normal step) the waypoint is taken as reached at once, the creature set on it, the path done, the aim unchanged
-///   (the compare at 0x00A64131). The move update writes the radius before each path request ([`STOP_RADIUS`]).
-///
-/// - A waypoint farther than the step but at no distance (a step below 0) is neither stepped toward nor passed: the
-///   creature stays and the aim is `previous` (0x00A641FB, `0 < distance` failing, to 0x00A642D9).
-/// - `next` past the last waypoint steps nothing and aims at `previous`; the path is done only at exactly one past it
-///   (0x00A63F99: `NextWaypoint == count`), or when it has no points (0x00A63F84).
-///
-/// The distance is the squared ground length rounded to a float and its root (0x00A640B9 to 0x00A640F9), and every
-/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::NO_DIRECTION_SQUARED`]).
-/// Distances and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's
-/// points on the creature's ground, which Paragon's grid heights are not.
 /// A path waypoint whose horizontal `(x, y)` coordinates can be read directly without allocating a `Vec<Vec2>`.
 pub trait PathPoint {
     fn xy(self) -> Vec2;
@@ -142,6 +122,27 @@ impl PathPoint for Vec3 {
     }
 }
 
+/// The direction the follower aims in before it is blended and the position it steps to: from `here`, with `path` the
+/// waypoints (the creature's start is the first, so `next` is 1 when it sets out) and `step` the frame's distance.
+/// - A waypoint no farther than the step is the target and passed at once, whatever the controller then does with the
+///   step; the aim is at the waypoint after it (the last one stays the last). So a waypoint the controller holds a few
+///   centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the one after.
+/// - A farther one is stepped toward. Within [`LOOK_PAST`] of it, if it is not the last, the aim is at the one after
+///   it.
+/// - At the last waypoint under the path's stop radius (`MovementPath` +0x90; the test is `radius <= distance` for the
+///   normal step) the waypoint is taken as reached at once, the creature set on it, the path done, the aim unchanged
+///   (the compare at 0x00A64131). The move update writes the radius before each path request ([`STOP_RADIUS`]).
+///
+/// - A waypoint farther than the step but at no distance (a step below 0) is neither stepped toward nor passed: the
+///   creature stays and the aim is `previous` (0x00A641FB, `0 < distance` failing, to 0x00A642D9).
+/// - `next` past the last waypoint steps nothing and aims at `previous`; the path is done only at exactly one past it
+///   (0x00A63F99: `NextWaypoint == count`), or when it has no points (0x00A63F84).
+///
+/// The distance is the root of x*x + y*y (0x00A640B9 to 0x00A640F9), each step a float's by the game thread's 24-bit
+/// x87 (device flags 0x00865610, see [`crate::ai::ai_slice::ms_of`]), and every direction `Vector3::Normalized`
+/// (0x00451A30): (1, 0) for one too short ([`crate::math::NO_DIRECTION_SQUARED`]).
+/// Distances and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's
+/// points on the creature's ground, which Paragon's grid heights are not.
 pub fn aim_along_path<P: PathPoint + Copy>(
     here: Vec2,
     path: &[P],
@@ -161,8 +162,7 @@ pub fn aim_along_path<P: PathPoint + Copy>(
     }
     let wp = path[next].xy();
     let to = wp - here;
-    let squared = f64::from(to.x) * f64::from(to.x) + f64::from(to.y) * f64::from(to.y);
-    let distance = (squared as f32).sqrt();
+    let distance = (to.x * to.x + to.y * to.y).sqrt();
     let last = next == n - 1;
     let toward = |p: Vec2| (Vec2::new(p.x - here.x, p.y - here.y)).normalized();
     if last && stop_radius > distance {

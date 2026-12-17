@@ -362,13 +362,7 @@ impl PlayingAnimation {
     /// (0x007A4723).
     pub fn step(&mut self, data: &dyn Data, rows: &PlayRows) -> AnimationStep {
         // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
-        let has_row = |a: i32| {
-            a != 0
-                && anim_base::anim_name(data, a).is_some_and(|name| {
-                    name.chars()
-                        .any(|c| !crate::animation::rows::ANIM_NAME_TRIM.contains(&c))
-                })
-        };
+        let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
         let looping = rows.loops;
         let length = rows.length;
         let transition = |a: i32| anim_base::transition_to(data, a);

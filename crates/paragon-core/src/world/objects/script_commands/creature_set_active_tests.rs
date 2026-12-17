@@ -74,55 +74,36 @@ fn alive(w: &mut World, area: u32) -> u32 {
     c
 }
 
-/// 0x006B5DCB-0x006B5DE6: an activation of a creature active with a deactivation pending clears the mark and
-/// returns: its commands are kept and no controller is made, so it is not snapped.
+/// CCCreature::SetActive (0x006B5D90) clears a pending deactivation on both early returns:
+/// activation of an active creature, or deactivation of a party member. Ordinary deactivation
+/// proceeds through CCObject::SetActive (0x00698CD0) and clears the wait.
 #[test]
-fn creature_set_active_0x006b5d90_an_activation_while_pending_only_clears_the_mark() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.activity_mut(c).unwrap().deactivating = true;
-    w.orders_mut(c).unwrap().commands.push_back(wait());
-    let host = Ground::default();
-    set(&mut w, &host, c, true);
-    let a = w.activity(c).unwrap();
-    assert!(a.active && !a.deactivating);
-    assert_eq!(w.orders(c).unwrap().commands.len(), 1);
-    assert_eq!(position(&w, c), Vec3::ZERO);
-    assert_eq!(host.searches.get(), 0);
-}
-
-/// 0x006B5D9C-0x006B5DC6: a party member is not deactivated: its mark is cleared and it stays active with its
-/// commands; its pool reference is not made available.
-#[test]
-fn creature_set_active_0x006b5d90_a_party_member_only_has_its_mark_cleared() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
-    w.activity_mut(c).unwrap().deactivating = true;
-    w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
-        name: "p".into(),
-        available: false,
-    });
-    w.orders_mut(c).unwrap().commands.push_back(wait());
-    w.set_active(c, false);
-    let a = w.activity(c).unwrap();
-    assert!(a.active && !a.deactivating);
-    assert_eq!(w.orders(c).unwrap().commands.len(), 1);
-    assert!(!w.get_pool_available(c));
-}
-
-/// 0x006B5DF8: otherwise `CCObject::SetActive` runs: the byte written, the mark cleared, and a deactivation's clear
-/// of the commands.
-#[test]
-fn creature_set_active_0x006b5d90_otherwise_runs_the_objects_set_active() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    w.activity_mut(c).unwrap().deactivating = true;
-    w.orders_mut(c).unwrap().commands.push_back(wait());
-    w.set_active(c, false);
-    let a = w.activity(c).unwrap();
-    assert!(!a.active && !a.deactivating);
-    assert!(w.orders(c).unwrap().commands.is_empty());
+fn pending_deactivation_is_cancelled_or_completed() {
+    for (case, in_party, activate, stays_active, waits, available) in [
+        ("cancel", false, true, true, 1, false),
+        ("party exception", true, false, true, 1, false),
+        ("deactivate", false, false, false, 0, true),
+    ] {
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        if in_party {
+            crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
+        }
+        w.activity_mut(c).unwrap().deactivating = true;
+        w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
+            name: "p".into(),
+            available: false,
+        });
+        w.orders_mut(c).unwrap().commands.push_back(wait());
+        let host = Ground::default();
+        set(&mut w, &host, c, activate);
+        let a = w.activity(c).unwrap();
+        assert_eq!((a.active, a.deactivating), (stays_active, false), "{case}");
+        assert_eq!(w.orders(c).unwrap().commands.len(), waits, "{case}");
+        assert_eq!(w.get_pool_available(c), available, "{case}");
+        assert_eq!(position(&w, c), Vec3::ZERO, "{case}");
+        assert_eq!(host.searches.get(), 0, "{case}");
+    }
 }
 
 /// `SetRate(0)` (0x006B5E0B) and `StopPartnerRate` (0x006B5E12) after the base call: a deactivated creature's pair
@@ -133,14 +114,21 @@ fn creature_set_active_0x006b5d90_lets_go_of_the_pair_but_for_a_party_member() {
     let (mut w, area) = world();
     let a = creature(&mut w, area, 0, Vec3::ZERO);
     let b = creature(&mut w, area, 0, Vec3::ZERO);
-    w.sync_bind(a, b);
-    w.sync_align_mut(a).unwrap().record_mut().rate = 1.0;
     crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
+    // StopPartnerRate (0x007C1EA0) follows the link from a only if b is bound back to a.
+    for (owner, partner) in [(a, b), (b, a)] {
+        w.sync_bind(owner, partner);
+        crate::animation::sync_align::attach_record(&mut w, owner, owner == a);
+        w.sync_align_mut(owner).unwrap().record_mut().rate = 1.0;
+    }
     w.set_active(a, false);
-    assert!(w.sync_rate_runs(a), "a party member returns before the pair");
+    assert!(
+        w.sync_rate_runs(a) && w.sync_rate_runs(b),
+        "a party member keeps both rates"
+    );
     crate::game::party::membership::set_follower_state(&mut w, a, 0);
     w.set_active(a, false);
-    assert!(!w.sync_rate_runs(a));
+    assert!(!w.sync_rate_runs(a) && !w.sync_rate_runs(b));
 }
 
 /// `RefreshTriggerMembership` (0x006B5E86) inside the call for a creature in an area: deactivated it is in no
@@ -159,6 +147,9 @@ fn creature_set_active_0x006b5d90_refreshes_the_triggers_inside_the_call() {
         ],
     )]);
     let c = alive(&mut w, area);
+    // Exercise both transitions with the creature already inside when deactivated.
+    w.set_active(c, true);
+    assert!(w.creature_data(c).regions.contains(&t));
     w.set_active(c, false);
     assert!(!w.creature_data(c).regions.contains(&t));
     w.set_active(c, true);
@@ -193,38 +184,31 @@ fn creature_set_active_0x006b5d90_a_deactivation_makes_the_pool_reference_availa
     assert!(!w.get_pool_available(active), "an activation leaves it");
 }
 
-/// 0x006B5ECD -> `CreatePhysicsController` (0x006B1ED0): a change to active outside the loading mode snaps the
-/// creature with `SnapToGround(1)` (0x006B21C2), the search run whatever the overlap, to the spot found; in the
-/// loading mode (0x006B21B8) it stays where it stands.
+/// CCCreature::SetActive (0x006B5D90) creates a controller only on a change to active.
+/// CreatePhysicsController (0x006B1ED0) forces a ground search outside loading mode.
 #[test]
-fn creature_set_active_0x006b5d90_an_activation_snaps_outside_the_loading_mode() {
-    let (mut w, area) = world();
-    let c = alive(&mut w, area);
-    w.set_active(c, false);
-    let host = Ground::default();
-    set(&mut w, &host, c, true);
-    assert_eq!(position(&w, c), FOUND);
-    assert_eq!(host.searches.get(), 1);
-    let d = alive(&mut w, area);
-    w.set_active(d, false);
-    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
-    let host = Ground::default();
-    set(&mut w, &host, d, true);
-    assert!(w.activity(d).unwrap().active);
-    assert_eq!(position(&w, d), Vec3::ZERO);
-    assert_eq!(host.searches.get(), 0);
-}
-
-/// SETNZ at 0x006B5DF3: an activation that leaves the byte as it was makes no controller and snaps nothing.
-#[test]
-fn creature_set_active_0x006b5d90_an_activation_of_an_active_creature_snaps_nothing() {
-    let (mut w, area) = world();
-    let c = alive(&mut w, area);
-    assert!(w.activity(c).unwrap().active);
-    let host = Ground::default();
-    set(&mut w, &host, c, true);
-    assert_eq!(position(&w, c), Vec3::ZERO);
-    assert_eq!(host.searches.get(), 0);
+fn activation_snaps_only_when_becoming_active_outside_loading() {
+    for (mode, already_active, landing, searches) in [
+        (GameMode::Explore, false, FOUND, 1),
+        (GameMode::Explore, true, Vec3::ZERO, 0),
+        (GameMode::Loading, false, Vec3::ZERO, 0),
+    ] {
+        let (mut w, area) = world();
+        let c = alive(&mut w, area);
+        if !already_active {
+            w.set_active(c, false);
+        }
+        w.game_mode_controller_mut().set_mode_for_test(mode);
+        let host = Ground::default();
+        set(&mut w, &host, c, true);
+        assert!(w.activity(c).unwrap().active);
+        assert_eq!(position(&w, c), landing, "{mode:?}, already active {already_active}");
+        assert_eq!(
+            host.searches.get(),
+            searches,
+            "{mode:?}, already active {already_active}"
+        );
+    }
 }
 
 /// The snap moves the creature through its own `CCObject::SetPosition(spot, 0)` (CALL 0x00695540 at 0x006B18FD),
@@ -255,28 +239,16 @@ fn creature_set_active_0x006b5d90_the_activations_snap_refreshes_the_triggers_wh
 /// build with the host's ground: the creature is snapped inside the command.
 #[test]
 fn creature_set_active_0x006b5d90_a_scripts_activation_snaps_the_creature() {
-    use crate::scripting::{
-        machine::{Machine, Op, Script},
-        value::Value,
-    };
+    use crate::scripting::commands::names::SET_OBJECT_ACTIVE;
+    use crate::scripting::value::Value::{Int as I, Object as O};
     let (mut w, area) = world();
     let c = alive(&mut w, area);
     w.set_active(c, false);
     let host = Ground::default();
-    let cells = [Value::Object(c), Value::Int(1), Value::Int(0), Value::Int(0)];
-    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-    ops.push(Op::Action {
-        command: crate::scripting::commands::names::SET_OBJECT_ACTIVE,
-        args: 4,
-    });
-    ops.push(Op::Retn);
-    let script = std::sync::Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = &host;
-    machine.run(&script, &mut f).unwrap();
-    drop(f);
+    let cells = [O(c), I(1), I(0), I(0)];
+    let (ran, stack) = crate::test_support::call_with_data(&mut w, Some(&host), c, SET_OBJECT_ACTIVE, &cells, 4);
+    ran.unwrap();
+    assert!(stack.is_empty());
     assert!(w.activity(c).unwrap().active);
     assert_eq!(position(&w, c), FOUND);
     assert_eq!(host.searches.get(), 1);

@@ -35,6 +35,7 @@ fn the_save_is_written_half_a_second_after_the_key_frame() {
         Wait { case: "the frames add up below the wait", frames: &[0.125, 0.125, 0.125, 0.125, 0.125], key_frame: None, written: Some(4) },
         Wait { case: "exactly the wait is not past it", frames: &[0.25, 0.25], key_frame: None, written: None },
         Wait { case: "one long frame is past it at once", frames: &[0.75], key_frame: None, written: Some(0) },
+        Wait { case: "later frames and a key frame cannot write twice", frames: &[1.0, 1.0, 0.0], key_frame: Some(2), written: Some(0) },
         Wait { case: "the key frame starts the wait again", frames: &[0.3, 0.1, 0.4, 0.1], key_frame: Some(1), written: Some(3) },
         Wait { case: "a sum already past the wait waits again from the key frame", frames: &[0.375, 0.25, 0.25, 0.125], key_frame: Some(1), written: Some(3) },
     ];
@@ -55,15 +56,6 @@ fn the_save_is_written_half_a_second_after_the_key_frame() {
             "{case}: once, at that frame"
         );
     }
-}
-
-/// After the save is written, the loading mode's save worker shall never ask for a second writing, whatever the
-/// frames bring. [Worker 0x006C6520: the save's step, one a frame]
-#[test]
-fn a_save_is_written_once() {
-    let mut w = worker();
-    assert!(w.update(1.0, false));
-    assert!(!w.update(1.0, false) && !w.update(0.0, true));
 }
 
 /// When the save is finished, the loading mode shall at the next update give the game back to the mode the save was
@@ -213,11 +205,19 @@ fn an_autosave_goes_to_the_lowest_unused_slot_else_over_the_oldest() {
     }
 }
 
-/// When a manual save names no slot, the save screen chooses the lowest unused positive slot with no 500-slot cap.
+/// GatherSaves (0x006D0A50) searches manual slots 1 through 500 in ascending order.
 #[test]
 fn a_manual_save_of_no_slot_goes_to_the_lowest_unused() {
     assert_eq!(free_manual_slot([1, 2, 4]), 3);
-    assert_eq!(free_manual_slot(1..=500), 501, "no artificial 500-slot cap");
+    assert_eq!(free_manual_slot(1..500), 500);
+}
+
+/// A full list of 500 manual saves still opens the next slot, skipping one taken past it. Improvement over the exe
+/// (A33): `GatherSaves` 0x006D0A50 stops at 0x1F5 (0x006D0AB3), so `RefreshSaves` 0x006D1160 leaves the open slot 0
+/// and a 501st manual save cannot be made.
+#[test]
+fn a_full_manual_list_opens_the_slot_past_500() {
+    assert_eq!(free_manual_slot(1..=500), 501);
     assert_eq!(free_manual_slot((1..=500).chain([501, 503])), 502);
 }
 
@@ -246,6 +246,7 @@ fn each_kind_of_save_has_its_folders_prefix_and_its_picture() {
     }
 }
 
+/// The host reports a failed write to the player and must release the loading mode even on error.
 #[test]
 fn a_failed_save_unpauses_finishes_loading_records_outcome_and_alerts_the_player() {
     use crate::gui::FloatyRequest;

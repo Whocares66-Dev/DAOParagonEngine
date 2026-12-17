@@ -1,7 +1,3 @@
-/// The event type a click on a plot action sends (`HandleMessage_UsePlotActionMessage` 0x006FC480 sets +0x20 to 0x44).
-#[cfg(test)]
-pub(super) const USE_PLOT_ACTION: i32 = crate::scripting::event_types::plot_action::USE;
-
 /// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by
 /// the controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the
 /// target (+0x28) left invalid from the constructor. The caller delivers it at once to the creature's area
@@ -23,6 +19,8 @@ pub fn handle_message_use_plot_action_message(
 ) -> Option<(u32, crate::scripting::events::EventData)> {
     let controlled = crate::game::party::selection::controlled(world.party_state());
     let area = world.place(controlled)?.area;
-    let id = world.plots().actions.shown.get(slot).copied()?;
+    let shown = &world.plots().actions;
+    let row = *shown.shown.get(slot)?;
+    let id = row.map_or(0, |r| shown.table[r].id);
     Some((area, use_plot_action_event(controlled, id)))
 }

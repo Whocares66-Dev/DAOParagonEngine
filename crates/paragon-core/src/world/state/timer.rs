@@ -186,12 +186,6 @@ pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -
     of_day.wrapping_add(ms)
 }
 
-/// A calendar date and time as the world timer's total milliseconds: [`day_number`] days of [`DAY_MS`] and
-/// [`milliseconds_of_day`] at the constructor's hour, the time `EC::WorldTimer::SetDateTime` (0x00A35E80) sets.
-pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
-    day_number(year, month, day) as i64 * DAY_MS + milliseconds_of_day(hour, minute, second, ms) as i64
-}
-
 /// The date the constructor (`EC::WorldTimer::WorldTimer` 0x00A35F30) passes `SetDateTime`: year 1340 (`PUSH 0x53c` at
 /// 0x00A35F96), month 6 (`PUSH 0x6` at 0x00A35F91), day 1 (`PUSH 0x1` at 0x00A35F88).
 const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
@@ -199,16 +193,12 @@ const NEW_GAME_DATE: (u32, u32, u32) = (0x53C, 6, 1);
 /// 0x17` at 0x00A35F86, `PUSH 0x3b` at 0x00A35F84, `PUSH 0x38` at 0x00A35F82) and 0 ms (`PUSH 0x0` at 0x00A35F80).
 const NEW_GAME_TIME: (u32, u32, u32, i32) = (0x17, 0x3B, 0x38, 0);
 
-/// The timer a new game starts at: the constructor's date, which `WorldTime` reads as day 450,381 and 3,296,000 ms.
-pub(crate) const NEW_GAME_TIMER_MS: f64 = date_time_ms(
-    NEW_GAME_DATE.0,
-    NEW_GAME_DATE.1,
-    NEW_GAME_DATE.2,
-    NEW_GAME_TIME.0,
-    NEW_GAME_TIME.1,
-    NEW_GAME_TIME.2,
-    NEW_GAME_TIME.3,
-) as f64;
+/// The timer a new game starts at, as (day, ms of day): the constructor's date (`EC::WorldTimer::SetDateTime`
+/// 0x00A35E80: [`day_number`] and [`milliseconds_of_day`]), which `WorldTime` reads as day 450,381 and 3,296,000 ms.
+const NEW_GAME_TIMER: (i32, i32) = (
+    day_number(NEW_GAME_DATE.0, NEW_GAME_DATE.1, NEW_GAME_DATE.2),
+    milliseconds_of_day(NEW_GAME_TIME.0, NEW_GAME_TIME.1, NEW_GAME_TIME.2, NEW_GAME_TIME.3),
+);
 
 /// The microseconds in a millisecond by which `SetWorldTime` (0x00A35A80) divides the timer's running total (`__alldiv`
 /// by 1,000) before setting the offsets.
@@ -292,12 +282,17 @@ impl ObjectTimer {
 /// last stamped at the menu gives the whole gap on its next update. The host reads the machine's clock; the rest is
 /// this.
 pub fn world_timer(clock: &mut WorldClock, clock_us: i64) {
-    let ((year, month, day), (hour, minute, second, ms)) = (NEW_GAME_DATE, NEW_GAME_TIME);
-    clock.set_timer(
-        day_number(year, month, day),
-        milliseconds_of_day(hour, minute, second, ms),
-    );
-    clock.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
+    clock.set_timer(NEW_GAME_TIMER.0, NEW_GAME_TIMER.1);
+    let (days, ms) = split_world_time(clock_us);
+    clock.timer_offset.0 -= days;
+    clock.timer_offset.1 -= ms;
+}
+
+/// A running total of microseconds as `SplitWorldTime` cuts it for `SetWorldTime` (0x00A35A80) and `WorldTime`
+/// (0x00A35AF0): its whole milliseconds (`__alldiv` by 1,000) as whole days of [`DAY_MS`] and the milliseconds left.
+fn split_world_time(us: i64) -> (i32, i32) {
+    let ms = us / TIMER_US_PER_MS;
+    ((ms / DAY_MS) as i32, (ms % DAY_MS) as i32)
 }
 
 /// The world's clock: the world timer (`EC::WorldTimer`, the app's +0xD4) with what stops it, held once. One resource
@@ -308,12 +303,12 @@ pub fn world_timer(clock: &mut WorldClock, clock_us: i64) {
 pub struct WorldClock {
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
-    /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
-    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
-    /// offsets, the running total, which is the host's `now`, left alone). The first world's is the constructor's date
-    /// ([`world_timer`]); a new game's goes on from it, the unload keeping the application's
-    /// ([`Self::keep_world_timer`]).
-    pub timer_offset_ms: f64,
+    /// The world timer's offsets (`EC::WorldTimer` +0x10 days, +0x14 milliseconds; DAOLib dev/SAVES.md "the world
+    /// timer"), which `WorldTime` adds to the running total's days and milliseconds ([`Self::timer_after`]). A load sets
+    /// them (`SetWorldTime`, 0xA35A80: the time less the running total, which is the host's `now`, left alone). The first
+    /// world's are the constructor's date ([`world_timer`]); a new game's goes on from it, the unload keeping the
+    /// application's ([`Self::keep_world_timer`]).
+    timer_offset: (i32, i32),
     /// The world timer's frozen reading, (day, milliseconds), while it is frozen (`WorldTimer::Freeze` 0x00A35DE0 saves
     /// `WorldTime` at +0x38/+0x3C and sets the flag; `SetWorldTime` 0x00A35A80 keeps it up to date while frozen).
     timer_frozen: Option<(i32, i32)>,
@@ -359,7 +354,7 @@ impl Default for WorldClock {
     fn default() -> Self {
         Self {
             now: 0.0,
-            timer_offset_ms: NEW_GAME_TIMER_MS,
+            timer_offset: NEW_GAME_TIMER,
             timer_frozen: None,
             frame_clock: None,
             held: false,
@@ -485,8 +480,8 @@ impl WorldClock {
     /// `WorldTimer::SetWorldTime` (0x00A35A80): the offsets are the given time less the running total; a frozen timer's
     /// kept reading is the given time too.
     fn set_timer(&mut self, day: i32, time_ms: i32) {
-        let total_ms = world_timer_advance(self.now) / TIMER_US_PER_MS;
-        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - total_ms as f64;
+        let (days, ms) = split_world_time(world_timer_advance(self.now));
+        self.timer_offset = (day - days, time_ms - ms);
         if self.timer_frozen.is_some() {
             self.timer_frozen = Some((day, time_ms));
         }
@@ -508,13 +503,22 @@ impl WorldClock {
         i64::from(day) * DAY_MS + i64::from(ms)
     }
 
-    /// The world timer `seconds` from now: what an event due then is saved with. The running total there is
-    /// [`world_timer_advance`]'s whole microseconds, of which `WorldTime` (0x00A35AF0) takes the whole milliseconds
-    /// (`__alldiv` by 1,000 at 0x00A35B25).
+    /// The world timer `seconds` from now: what an event due then is saved with (`WorldTime` 0x00A35AF0). The running
+    /// total there is [`world_timer_advance`]'s whole microseconds, split into days and milliseconds ([`split_world_time`],
+    /// `__alldiv` by 1,000 at 0x00A35B25) and each added to its offset; the milliseconds are summed as an unsigned word,
+    /// which borrows a day only while within a day of wrapping and then carries whole days, so an offset more than a day
+    /// below zero reads as a count near 2^32 carried forward.
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
-        let total_ms = world_timer_advance(self.now + seconds) / TIMER_US_PER_MS;
-        let total = self.timer_offset_ms as i64 + total_ms;
-        (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
+        let (days, ms) = split_world_time(world_timer_advance(self.now + seconds));
+        let day_ms = DAY_MS as u32;
+        let mut day = self.timer_offset.0.wrapping_add(days);
+        let mut elapsed = self.timer_offset.1.wrapping_add(ms) as u32;
+        while elapsed > u32::MAX - day_ms {
+            day = day.wrapping_sub(1);
+            elapsed = elapsed.wrapping_add(day_ms);
+        }
+        day = day.wrapping_add((elapsed / day_ms) as i32);
+        (day, (elapsed % day_ms) as i32)
     }
 }
 

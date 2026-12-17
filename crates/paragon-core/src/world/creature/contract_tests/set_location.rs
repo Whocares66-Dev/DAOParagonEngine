@@ -36,15 +36,16 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
             (inside, Vec3::X),
             "{case}: placed and turned"
         );
-        assert_eq!(w.creature_data(c).regions == [trigger], listed, "{case}");
+        let expected_regions = listed.then_some(trigger);
+        assert_eq!(w.creature_data(c).regions, expected_regions.as_slice(), "{case}");
         let entered: Vec<i32> = std::iter::from_fn(|| w.next_given_to())
             .filter(|(to, _)| *to == trigger)
             .map(|(_, q)| q.event.kind)
             .collect();
         assert_eq!(
-            entered == [crate::game::combat::aoe::ENTER],
-            listed,
-            "{case}: {entered:?}"
+            entered,
+            listed.then_some(crate::game::combat::aoe::ENTER).as_slice(),
+            "{case}"
         );
     }
 }
@@ -158,7 +159,6 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
         let trigger =
             p.w.add(ObjectType::Trigger, "t", "t", area, Vec3::new(centre.x, centre.y, 0.0));
         p.w.set_trigger_outlines(vec![(trigger, square(centre))]);
-        assert!(!crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
         let mut f = crate::scripting::delivery::functions(&mut p.w);
         if snapped {
             f.game.world.model_state_mut(c).unwrap().appearance = 1;
@@ -216,13 +216,12 @@ fn a_creature_set_into_an_area_has_its_ai_level_worked_out() {
     let (mut w, _, here, there) = controlled_in_area();
     let d = w.add(ObjectType::Creature, "d", "d", there, Vec3::ZERO);
     crate::ai::ai_level::clear_ai_level(&mut w, d);
-    assert_eq!(crate::ai::ai_level::ai_level(&w, d), -1);
     class_set_location(&mut w, d, here, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     assert!(crate::ai::ai_level::ai_level(&w, d) >= 0);
 }
 
 /// When a creature first enters an area other than its own, `CCCreature::SetLocation` shall immediately queue SPAWN,
-/// creator and target itself, where the event is enabled, and set its first-entry flag to 1. [`CCCreature::SetLocation`
+/// addressed to itself with creator and target unset, where enabled, and set its first-entry flag to 1. [`CCCreature::SetLocation`
 /// 0x006B6BC0: 0x006B6BF5, 0x006B6C07, +0xC54 at 0x006B6C13, `IsEventEnabled(3)` 0x00698490 at 0x006B6C21, SPAWN at
 /// 0x006B6C7F, the flag at 0x006B6C87]
 #[test]
@@ -252,8 +251,12 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
             }
             class_set_location(&mut w, c, area, Vec3::new(i as f32, 0.0, 0.0), SET_LOCATION_MODE_MOVE);
         }
-        let spawn = std::iter::from_fn(|| w.next_given_to()).find(|(_, q)| q.event.kind == SPAWN);
-        assert_eq!(spawn.as_ref().map(|(to, _)| *to), spawned.then_some(c), "{case}");
+        let spawns: Vec<_> = std::iter::from_fn(|| w.next_given_to())
+            .filter(|(_, q)| q.event.kind == SPAWN)
+            .map(|(to, q)| (to, q.event.creator, q.event.target))
+            .collect();
+        let expected = spawned.then_some((c, OBJECT_INVALID, OBJECT_INVALID));
+        assert_eq!(spawns, expected.as_slice(), "{case}");
         let got = i32::from(w.creature_data(c).lifecycle.spawned);
         assert_eq!(got, flag, "{case}");
     }
@@ -271,9 +274,12 @@ fn a_creatures_first_entry_into_an_area_queues_spawn() {
     let marker = template_creature(&mut w, area, 0, Vec3::ZERO);
     let c = template_creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));
     let here = call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
-    assert!(!w.has_queued(SPAWN), "fixture: none queued");
+    while w.next_given().is_some() {}
     call(&mut w, c, SET_LOCATION, &[O(c), here]);
-    assert!(w.has_queued(SPAWN));
+    let recipients: Vec<_> = std::iter::from_fn(|| w.next_given_to())
+        .filter_map(|(to, q)| (q.event.kind == SPAWN).then_some(to))
+        .collect();
+    assert_eq!(recipients, [c]);
     assert_eq!(w.place(c).unwrap().area, area);
 }
 
@@ -288,11 +294,9 @@ fn a_creatures_movement_path_is_set_up_with_its_models_level() {
     class_set_location(&mut w, c, here, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     assert_eq!(path_setups(&w), [(c, None)], "no band yet");
     crate::rendering::lod_band::set_band(&mut w, c, Some(BAND));
-    let level = crate::rendering::lod_band::band(&w, c);
-    assert!(level.is_some());
     w.forget_told::<crate::world::state::movement_controller::MovementPathSetUp>();
     class_set_location(&mut w, c, there, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
-    assert_eq!(path_setups(&w), [(c, level)], "the band's level");
+    assert_eq!(path_setups(&w), [(c, Some(BAND))], "the band's level");
 }
 
 /// The movement paths set up that the host was told of, each creature with the model level read, in the order told.
@@ -365,46 +369,32 @@ fn a_creatures_map_icon_is_put_at_its_place() {
     assert_eq!(drawn, (GIVEN.x, GIVEN.y), "drawn there at once");
 }
 
-/// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall immediately ask its barks cleared with
-/// the voice's fade cut, one request however often it is removed. [`CCCreature::RemoveFromArea` 0x006B6E60:
-/// `CAmbientDialogManager::Clear(id, 0, 1)` at 0x006B6E81]
+/// RemoveFromArea (0x006B6E60) clears barks with a voice cut (0x006B6E81) and clears the path
+/// (0x006B6E93), even for a creature already in no area. The host coalesces pending bark clears
+/// for the same creature.
 #[test]
-fn a_creature_removed_from_its_area_has_its_barks_cleared() {
-    let mut p = places();
-    let c = p.c;
-    for _ in 0..2 {
-        crate::game::commands::script_commands::remove_from_area(
-            &mut crate::scripting::delivery::functions(&mut p.w).game,
-            c,
-        );
-        assert_eq!(
-            p.w.bark_clears().0,
-            [crate::conversation::ambient::BarkClear::of(c, true)]
-        );
-    }
-}
-
-/// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall immediately clear its movement path,
-/// whether it is in an area or not. [`CCCreature::RemoveFromArea` 0x006B6E60: `MovementPath::Clear` at 0x006B6E93]
-#[test]
-fn a_creature_removed_from_its_area_has_its_movement_path_cleared() {
+fn area_removal_clears_barks_and_the_movement_path() {
+    use crate::conversation::ambient::BarkClear;
+    use crate::world::state::movement_controller::PathCleared;
     let mut p = places();
     let c = p.c;
     let d = p.w.add(ObjectType::Creature, "d", "d", OBJECT_INVALID, Vec3::ZERO);
-    crate::game::commands::script_commands::remove_from_area(
-        &mut crate::scripting::delivery::functions(&mut p.w).game,
-        c,
-    );
-    crate::game::commands::script_commands::remove_from_area(
-        &mut crate::scripting::delivery::functions(&mut p.w).game,
-        d,
-    );
-    let cleared: Vec<u32> =
-        p.w.told::<crate::world::state::movement_controller::PathCleared>()
-            .into_iter()
-            .map(|p| p.creature)
-            .collect();
-    assert_eq!(cleared, [c, d]);
+    for (id, paths, barks) in [
+        (c, &[c][..], &[c][..]),
+        (d, &[c, d][..], &[c, d][..]),
+        (c, &[c, d, c][..], &[c, d][..]),
+    ] {
+        crate::game::commands::script_commands::remove_from_area(
+            &mut crate::scripting::delivery::functions(&mut p.w).game,
+            id,
+        );
+        let cleared: Vec<_> = p.w.told::<PathCleared>().into_iter().map(|p| p.creature).collect();
+        assert_eq!(cleared, paths);
+        assert_eq!(
+            p.w.bark_clears().0,
+            barks.iter().map(|&id| BarkClear::of(id, true)).collect::<Vec<_>>()
+        );
+    }
 }
 
 /// When a creature in an area is removed from it, `CCCreature::RemoveFromArea` shall immediately clear its commands
@@ -413,9 +403,15 @@ fn a_creature_removed_from_its_area_has_its_movement_path_cleared() {
 /// `CCObject::RemoveFromArea` at 0x006B6F4B]
 #[test]
 fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
+    let play_animation = |w: &mut World, c| {
+        let play = call(w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
+        call(w, c, ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
+        w.start_next(c, &crate::game::NoTables);
+    };
     for (case, in_area) in [("in an area", true), ("in no area", false)] {
         let mut p = places();
-        let c = playing(&mut p);
+        let c = p.c;
+        play_animation(&mut p.w, c);
         if !in_area {
             p.w.put_in_area(c, OBJECT_INVALID);
         }
@@ -438,9 +434,7 @@ fn a_creature_removed_from_its_area_has_its_commands_cleared_hard() {
     }
     // Set into no area: cleared while still in the area, then out of it with the controlled creature's EXIT.
     let (mut w, c, _, _) = controlled_in_area();
-    let play = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
-    call(&mut w, c, ADD_COMMAND, &[O(c), play, I(0), I(0), I(0)]);
-    w.start_next(c, &crate::game::NoTables);
+    play_animation(&mut w, c);
     class_set_location(&mut w, c, OBJECT_INVALID, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
     let place = w.place(c).unwrap();
     assert!(w.orders(c).unwrap().current.is_none() && place.area == OBJECT_INVALID && w.has_queued(EXIT));

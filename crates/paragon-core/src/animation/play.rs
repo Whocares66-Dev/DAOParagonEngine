@@ -23,8 +23,9 @@ const PAUSE: i32 = 1;
 /// The draws a pause's speed move is taken from, `rand() % 90`: the 0x5A of `CCObject::Play` at 0x0069B47E.
 const PAUSE_SPEED_DRAWS: u32 = 90;
 
-/// What the pause's speed move is lowered by, so it spans -0.45 to 0.44: the double 0.45 at 0x00B0F120 (0x0069B493).
-const PAUSE_SPEED_OFFSET: f64 = 0.45;
+/// What the pause's speed move is lowered by, so it spans -0.45 to 0.44: the double at 0x00B0F120 (0x0069B493), the
+/// float 0.45 widened (0x3FDCCCCCC0000000).
+const PAUSE_SPEED_OFFSET: f32 = 0.45;
 
 /// `CCCreature::Play` (0x006AA7E0) of `row` at `speed` and `blend`, every caller's, the rules' and the host's:
 /// [`play`] (`CCObject::Play`) with the creature's
@@ -200,10 +201,11 @@ pub fn play(
             if animation.base {
                 let mut speed = speed;
                 if row == PAUSE {
-                    // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in
-                    // doubles and stored as a float (0x0069B499) before the speed is added to it.
-                    let share = f64::from(world.random_mut().crt_rand() % PAUSE_SPEED_DRAWS) / 100.0;
-                    speed += (share - PAUSE_SPEED_OFFSET) as f32;
+                    // The draw at 0x0069B478 over 100.0 (the double 0x00AED110), less the offset, stored as a float
+                    // (0x0069B499) before the speed is added: each step a float's by the game thread's 24-bit x87
+                    // (device flags 0x00865610, see [`crate::ai::ai_slice::ms_of`]).
+                    let share = (world.random_mut().crt_rand() % PAUSE_SPEED_DRAWS) as f32 / 100.0;
+                    speed += share - PAUSE_SPEED_OFFSET;
                 }
                 played = Some(play_on_anim_base(world, data, object, row, speed, blend));
             }

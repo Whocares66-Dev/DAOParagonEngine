@@ -30,19 +30,16 @@ impl PlotActions {
         target: u32,
         script: &str,
     ) {
-        if self.find_army_info_by_id(id).is_some() && seconds >= 0.0 {
-            self.cooldowns.insert(
-                id,
-                Cooldown {
-                    total: seconds,
-                    remaining: seconds,
-                    percent: 1.0,
-                    event,
-                    caller,
-                    target,
-                    script: script.to_owned(),
-                },
-            );
+        if let Some(a) = self.info_mut(id).filter(|_| seconds >= 0.0) {
+            a.cooldown = Some(Cooldown {
+                total: seconds,
+                remaining: seconds,
+                percent: 1.0,
+                event,
+                caller,
+                target,
+                script: script.to_owned(),
+            });
         }
     }
 }
@@ -81,9 +78,13 @@ pub(super) fn update_army_cooldowns(game: &mut Game<'_>, dt: f32) {
     }
     // The list is read again at each step (0x006FCA1B): a script the event runs may change it.
     let mut i = 0;
-    while let Some(&id) = game.world.plots().actions.shown.get(i) {
+    while let Some(&row) = game.world.plots().actions.shown.get(i) {
         i += 1;
-        let Some(c) = game.world.plots_mut().actions.cooldowns.get_mut(&id) else {
+        let Some(a) = row.map(|r| &mut game.world.plots_mut().actions.table[r]) else {
+            continue;
+        };
+        let id = a.id;
+        let Some(c) = a.cooldown.as_mut() else {
             continue;
         };
         if c.remaining <= 0.0 {

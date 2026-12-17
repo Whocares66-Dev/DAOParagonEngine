@@ -34,25 +34,23 @@ pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
 /// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column
 /// 0x7A398AF9) as `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the
 /// row has none. The name a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to
-/// take a row as valid. The trim is [`crate::trim`]; a name of only spaces and tabs, where the exe's `substr` throws,
-/// is taken as empty.
+/// take a row as valid.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     get_anim_name(data, row).unwrap_or_default()
 }
 
 /// `GdaTables::GetAnimName` (0x005CB720): the row's `AnimName` as `LoadAnimNames` (0x005CB4F0) files it by the row's
 /// ID, trimmed of [`ANIM_NAME_TRIM`] at both ends (0x005CB5C2), with the found flag (0x005CB767) as `Some`. `None`
-/// where no name is filed under the row (0x005CB75B): a row the table lacks, or one whose `AnimName` is empty or only
-/// spaces and tabs. So a found name is never empty.
+/// where no name is filed under the row (0x005CB75B): a row the table lacks, or one whose cell cannot be read
+/// (`M2DA::GetStringByIndices` 0x004EC250 answers false only past the rows or the row's fields). An empty name, or one
+/// of only spaces and tabs, is filed and found, empty: `ECString::Trim` (0x004C3310) hands its `npos` to
+/// `CheckedSubstring` (0x004C3250), whose guard (`offset <= size()`, the `JA` at 0x004C32A2) answers an empty string.
 ///
-/// Left: on such a name the exe's trim throws (`ECString::Trim` 0x004C3310, its `substr` past the text's end) before
-/// the row is filed (0x005CB5DA) and before the loaded flag is set (0x005CB655), so every ask would throw again: no
-/// shipped Animations row has one, and here the row is only not found. The load on first ask (0x005CB731) with its
-/// empty answer where the table is missing (0x005CB73A), and the null rules (0x005CB741): the cell is read through
-/// [`Data`] each time, and the install always has the table.
+/// Left: the load on first ask (0x005CB731) with its empty answer where the table is missing (0x005CB73A), and the
+/// null rules (0x005CB741): the cell is read through [`Data`] each time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
     let name = anim_base::anim_name(data, row)?;
-    crate::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
+    Some(name.trim_matches(ANIM_NAME_TRIM).to_owned())
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both

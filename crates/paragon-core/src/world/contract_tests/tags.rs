@@ -57,7 +57,7 @@ fn get_object_by_tag_compares_the_first_64_units_with_their_case() {
         asked: String,
         found: bool,
     }
-    let stem = "x".repeat(crate::world::module::TAG_INDEX_UNITS);
+    let stem = "x".repeat(64);
     #[rustfmt::skip]
     let rows = [
         Asked { name: "the same", registered: "Chest".into(), asked: "Chest".into(), found: true },
@@ -67,6 +67,12 @@ fn get_object_by_tag_compares_the_first_64_units_with_their_case() {
             name: "agreeing in the first 64",
             registered: format!("{stem}a"),
             asked: format!("{stem}b"),
+            found: true,
+        },
+        Asked {
+            name: "a supplementary character takes two units",
+            registered: format!("{}𐐀a", "x".repeat(62)),
+            asked: format!("{}𐐀b", "x".repeat(62)),
             found: true,
         },
         Asked { name: "the first 64 alone", registered: format!("{stem}a"), asked: stem.clone(), found: true },
@@ -184,7 +190,6 @@ fn get_object_by_tag_finds_what_is_in_memory_after_a_swap() {
 /// older of two guards it is, made first).
 struct Retag {
     name: &'static str,
-    who: fn(&World, u32, u32) -> u32,
     tag: &'static str,
     char_type: Option<i32>,
     kept: bool,
@@ -196,11 +201,9 @@ struct Retag {
 /// `RemoveObjectFromTagIndex` 0x00600270, `SetNamedSlot` 0x00602650]
 #[test]
 fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
-    let older: fn(&World, u32, u32) -> u32 = |_, a, _| a;
     let rows = [
         Retag {
             name: "a tag as given",
-            who: older,
             tag: "Watcher_2 b",
             char_type: None,
             kept: false,
@@ -208,7 +211,6 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
         },
         Retag {
             name: "its own tag: first",
-            who: older,
             tag: "guard",
             char_type: None,
             kept: true,
@@ -216,7 +218,6 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
         },
         Retag {
             name: "an empty tag: nothing",
-            who: older,
             tag: "",
             char_type: None,
             kept: true,
@@ -224,7 +225,6 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
         },
         Retag {
             name: "Player is another tag",
-            who: older,
             tag: "Player",
             char_type: None,
             kept: false,
@@ -232,7 +232,6 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
         },
         Retag {
             name: "player for a creature of type 1",
-            who: older,
             tag: "player",
             char_type: Some(1),
             kept: false,
@@ -240,7 +239,6 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
         },
         Retag {
             name: "player refused: the old tag again, first",
-            who: older,
             tag: "player",
             char_type: Some(0),
             kept: true,
@@ -249,9 +247,8 @@ fn set_tag_gives_the_tag_and_puts_the_object_first_under_it() {
     ];
     for row in rows {
         let (mut w, area) = world();
-        let a = object(&mut w, area, ObjectType::Creature, "guard", Vec3::ZERO);
+        let o = object(&mut w, area, ObjectType::Creature, "guard", Vec3::ZERO);
         let b = object(&mut w, area, ObjectType::Creature, "guard", Vec3::ZERO);
-        let o = (row.who)(&w, a, b);
         if let Some(t) = row.char_type {
             of_char_type(&mut w, o, t);
         }
@@ -429,7 +426,7 @@ fn get_object_id_by_tag_walks_from_the_lower_bound_without_case() {
     }
     let mut w = bare_world();
     let m = w.module();
-    let stem = "x".repeat(crate::world::module::TAG_INDEX_UNITS);
+    let stem = "x".repeat(64);
     let o = object(&mut w, m, W, &format!("{stem}a"), Vec3::ZERO);
     assert_eq!(id_by_tag(&w, &format!("{stem}B"), W, 0), Some(o), "the first 64 units");
     assert_eq!(id_by_tag(&w, &stem[1..], W, 0), None, "63 of them");

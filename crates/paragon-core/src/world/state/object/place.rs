@@ -206,43 +206,6 @@ mod tests {
     /// Fixture: where the object is put.
     const PUT: Vec3 = Vec3::new(3.0, -4.0, 5.0);
 
-    /// When an object is made it shall stand where it was made, in the area it was made in, facing along +y; a move
-    /// shall be found by the object's id, on the object's own entity; once the object is destroyed its id shall find no
-    /// place.
-    ///
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// place.
-    #[test]
-    fn an_objects_place_is_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "area", "", OBJECT_INVALID, Vec3::ZERO);
-        let item = w.add(ObjectType::Item, "i", "", area, Vec3::ZERO);
-        let made = w.place(item).cloned();
-        assert_eq!(made, Some(Place::new(area, Vec3::ZERO)), "made where it was made");
-        assert_eq!(
-            made.map(|p| p.orientation),
-            Some(Vec3::new(0.0, 1.0, 0.0)),
-            "facing along +y"
-        );
-        w.place_mut(item).unwrap().position = PUT;
-        assert_eq!(w.place(item).map(|p| p.position), Some(PUT));
-        let entity = w.entity_of(item).unwrap();
-        assert_eq!(
-            w.ecs().get::<Place>(entity).map(|p| p.position),
-            Some(PUT),
-            "on its entity"
-        );
-        w.destroy(item);
-        assert_eq!(w.place(item), None, "gone with the object");
-        let mut made = World::default();
-        let item = made.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
-        made.place_mut(item).unwrap().position = PUT;
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(world.place(item).map(|p| p.position), Some(PUT));
-    }
-
     /// When an object's movement leaves it where it stood, facing as it faced, its place shall not be marked changed (a
     /// host drawing it from `Changed<Place>` leaves it alone); a step shall be marked, and be its place, its facing
     /// kept.

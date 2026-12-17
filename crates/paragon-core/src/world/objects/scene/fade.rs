@@ -8,9 +8,6 @@ use crate::world::state::object_table::ObjectId;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::prelude::Mut;
 
-/// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
-const FADE_SECONDS: f32 = 0.5;
-
 /// The double 500.0 at 0x00B03AA8, which `CCObject::UpdateFade` (0x00695A90, `FDIV` at 0x00695B0F and 0x00695B9F)
 /// divides the frame's milliseconds by: a fade's length in milliseconds.
 const FADE_MILLISECONDS: f64 = 500.0;
@@ -29,7 +26,6 @@ fn get_delta_milliseconds(delta: f32) -> i32 {
 
 pub(super) struct FadeFrame {
     step: f64,
-    dt: f32,
     game_dt: f32,
 }
 
@@ -38,7 +34,6 @@ impl FadeFrame {
         let ms = get_delta_milliseconds(dt) as u32;
         Self {
             step: f64::from(ms) / FADE_MILLISECONDS,
-            dt: ms as f32 / MS_PER_SECOND as f32,
             game_dt,
         }
     }
@@ -46,8 +41,8 @@ impl FadeFrame {
 
 /// One `UpdateFade` (0x00695A90) of a scene: the alpha moves by the frame's whole milliseconds over 500 (the render
 /// timer's `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a
-/// frame by `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. The part of the frame past the fade's
-/// end is spent out of the scene, and `game_dt` of it is counted for [`Scene::away`]. A frame of no whole millisecond
+/// frame by `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. A frame spent out of the scene counts its
+/// `game_dt` for [`Scene::away`]. A frame of no whole millisecond
 /// still steps: past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target
 /// is reached settles on it, the alpha moving by nothing.
 ///
@@ -56,13 +51,12 @@ impl FadeFrame {
 /// precision and rounded to a float once (`FSTP float` at 0x00695BAE). Whatever the branch, the alpha handed to
 /// `SetFade` is then held to 0..1, 0 for one at or below 0 (0x00695BB2-0x00695BD7).
 ///
-/// The step that brings a hidden object's alpha to 0 leaves it registered ([`Scene::relist`]), and the next update's
-/// end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]). Left: the exe's object stays in the scene
-/// drawn at nothing for that frame; here it is out of it at alpha 0 ([`in_scene`](super::in_scene),
-/// [`drawn`](super::drawn)), which draws the same.
+/// The step that brings a hidden object's alpha to 0 leaves it registered and in the scene, drawn at nothing, and the
+/// next update's end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]). An object off the client
+/// master's list is not stepped: `ClientAIMaster::Update` (0x0064A2D0) walks the list alone.
 pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
-    let FadeFrame { step, dt, game_dt } = *frame;
-    if scene.settled {
+    let FadeFrame { step, game_dt, .. } = *frame;
+    if scene.settled || !scene.listed {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
         if scene.alpha <= 0.0 {
             scene.away += f64::from(game_dt);
@@ -79,17 +73,13 @@ pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
         }
     } else if target < scene.alpha {
         // Below the alpha (`TEST AH, 0x1` at 0x00695B42): the alpha falls by the step (0x00695BAC).
-        let fading = (scene.alpha - target) * FADE_SECONDS;
-        if dt > 0.0 {
-            // The part of the frame past the fade's end, in the frame's game time (none in a frame of no millisecond).
-            scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
-        }
         (f64::from(scene.alpha) - step) as f32
     } else {
         // The hidden branch's end: the alpha is the target, and the object is unregistered and out of the scene
         // (0x00695B47-0x00695B85, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the
         // alpha is 0.
         scene.settled = true;
+        scene.listed = false;
         if target <= 0.0 {
             scene.away += f64::from(game_dt);
         }
@@ -121,17 +111,18 @@ pub(super) fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
     }
 }
 
-/// Step one frame of fades across `models`, collecting `(id, listed)` transitions into `changes`.
+/// Step one frame of fades across `models`, collecting into `unlisted` the objects whose fade's end took them off the
+/// client master's list (`UnregisterObject`, 0x00695A90's end branch); a fade never puts one on it.
 pub fn step_scene_fades<'a>(
     models: impl IntoIterator<Item = (&'a ObjectId, Option<&'a Object>, Mut<'a, ModelState>)>,
     nobody_controlled: bool,
     dt: f32,
     game_dt: f32,
-    changes: &mut Vec<(u32, bool)>,
+    unlisted: &mut Vec<u32>,
 ) {
     let frame = FadeFrame::new(dt, game_dt);
-    changes.clear();
-    changes.extend(models.into_iter().filter_map(|(id, object, mut model)| {
+    unlisted.clear();
+    unlisted.extend(models.into_iter().filter_map(|(id, object, mut model)| {
         let mut scene = model.scene;
         if let Some(object) = object.filter(|o| o.kind.is_object()) {
             let target = if (object.kind == ObjectType::Creature && nobody_controlled) || scene.shown {
@@ -141,7 +132,7 @@ pub fn step_scene_fades<'a>(
             };
             step_fade(&mut scene, &frame, target);
         }
-        let relist = scene.relist();
+        let unregistered = model.scene.listed && !scene.listed;
         if scene != model.scene {
             let only_away = scene.alpha == model.scene.alpha
                 && scene.shown == model.scene.shown
@@ -153,28 +144,16 @@ pub fn step_scene_fades<'a>(
                 model.scene = scene;
             }
         }
-        relist.map(|on| (id.0, on))
+        unregistered.then_some(id.0)
     }));
 }
 
-/// Apply `(id, listed)` transitions to `visible`, keeping existing entries in place and appending newly listed objects
-/// in ascending id order.
-pub fn apply_visible_changes(visible: &mut VisibleOrder, changes: &mut Vec<(u32, bool)>) {
-    if changes.is_empty() {
-        return;
-    }
-    // Keep existing entries in place and append newly listed objects in id order.
-    changes.sort_unstable_by_key(|&(id, _)| id);
-    if changes.iter().any(|&(_, on)| !on) {
-        visible.0.retain(|id| {
-            changes
-                .binary_search_by_key(id, |&(changed, _)| changed)
-                .map_or(true, |index| changes[index].1)
-        });
-    }
-    visible
-        .0
-        .extend(changes.drain(..).filter_map(|(id, on)| on.then_some(id)));
+/// The objects a frame's fades unregistered taken off `visible`, the others kept in their order
+/// (`ClientAIMaster::FlushDeferredRemovals` 0x00649C80 after the walk).
+pub fn apply_visible_changes(visible: &mut VisibleOrder, unlisted: &mut Vec<u32>) {
+    unlisted.sort_unstable();
+    visible.0.retain(|id| unlisted.binary_search(id).is_err());
+    unlisted.clear();
 }
 
 /// A frame of the fades: an object hidden fades out and, at nothing, its model leaves the scene (the object's slot 67,
@@ -188,10 +167,10 @@ pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     let nobody_controlled = world.get(controlled(world.party_state())).is_none();
     let ecs = world.ecs_mut();
     let mut models = ecs.query::<(&ObjectId, Option<&Object>, &mut ModelState)>();
-    let mut changes = Vec::new();
-    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, game_dt, &mut changes);
-    if !changes.is_empty() {
-        apply_visible_changes(&mut ecs.resource_mut::<VisibleOrder>(), &mut changes);
+    let mut unlisted = Vec::new();
+    step_scene_fades(models.iter_mut(ecs), nobody_controlled, dt, game_dt, &mut unlisted);
+    if !unlisted.is_empty() {
+        apply_visible_changes(&mut ecs.resource_mut::<VisibleOrder>(), &mut unlisted);
     }
 }
 
@@ -226,8 +205,8 @@ pub fn scene_alpha(world: &World, o: u32) -> f32 {
 /// (`CameraRig::SetObjectFade` 0x006C2520, [`crate::camera::near_fade::set_object_fade`]). The flag stored with it
 /// (+0x1A4) is not modelled. The fade's state and target are not touched (the function writes those two fields alone).
 pub fn set_fade(world: &mut World, o: u32, alpha: f32) {
-    if let Some(listed) = world.model_state_mut(o).and_then(|m| m.scene.set_alpha(alpha)) {
-        world.visible_objects_mut().set_listed(o, listed);
+    if let Some(m) = world.model_state_mut(o) {
+        m.scene.set_alpha(alpha);
     }
 }
 

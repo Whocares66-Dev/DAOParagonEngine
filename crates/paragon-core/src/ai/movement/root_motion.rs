@@ -242,12 +242,7 @@ impl<C> RootMotion<C> {
         let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
             return false;
         };
-        let name = crate::tables::anim_base::anim_name(data, row);
-        let name = name
-            .as_deref()
-            .and_then(|name| crate::trim(name, &crate::animation::rows::ANIM_NAME_TRIM))
-            .unwrap_or_default();
-        if name != clip {
+        if crate::animation::rows::name_or_empty(data, row) != clip {
             return false;
         }
         self.reset();

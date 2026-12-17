@@ -283,18 +283,18 @@ fn the_module_is_updated_only_where_the_mode_allows() {
         } else {
             w.game_mode_controller_mut().set_mode_for_test(current);
         }
-        let before = w.plots().actions.cooldowns[&1].remaining;
+        let before = w.plots().actions.cooldown_of(1).remaining;
         let mut at_step = None;
         let mut host = Passes::default();
         frame(&mut w, &mut host, &mut |w, id| {
             if id == hero {
-                at_step = Some(w.plots().actions.cooldowns[&1].remaining);
+                at_step = Some(w.plots().actions.cooldown_of(1).remaining);
             }
         });
         if let Some(step_val) = at_step {
             assert_eq!(step_val, before, "{current:?}: not before objects' step");
         }
-        let after = w.plots().actions.cooldowns[&1].remaining;
+        let after = w.plots().actions.cooldown_of(1).remaining;
         let expected = if runs { FRAME } else { 0.0 };
         assert!(
             ((before - after) - expected).abs() < 1e-6,

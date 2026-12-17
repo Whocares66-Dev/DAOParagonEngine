@@ -29,31 +29,6 @@ crate::record! { Outer {
     name: Tlk;
 } }
 
-/// When a record is viewed, the walker shall give every declared field by its name with its value, in the
-/// declaration's order, a held record as its own named list.
-#[test]
-fn a_view_gives_each_field_by_its_name_in_order() {
-    let r = Outer {
-        flag: true,
-        int: 7,
-        object: Some(3),
-        maybe: None,
-        inner: Inner { name_set: true },
-        name: Default::default(),
-    };
-    assert_eq!(
-        view(&r),
-        [
-            ("flag", Value::Flag(true)),
-            ("int", Value::Int(7)),
-            ("object", Value::Object(Some(3))),
-            ("maybe", Value::MaybeInt(None)),
-            ("inner", Value::Record(vec![("name_set", Value::Flag(true))])),
-            ("name", Value::Tlk(Default::default())),
-        ]
-    );
-}
-
 /// When a field is set by its path, the walker shall store a value of its kind as it is and an int word as a list
 /// by name holds it, and shall store nothing for a path that names no field or a value that does not fit it.
 #[test]
@@ -163,6 +138,10 @@ fn a_set_by_path_stores_a_value_or_a_word() {
     ];
     for c in cases {
         let mut r = base();
+        if c.path == "object" {
+            // Both sentinel words must clear an existing reference.
+            r.object = Some(7);
+        }
         assert_eq!(set(&mut r, c.path, c.value), c.stored, "{}", c.name);
         assert_eq!(r, c.after, "{}", c.name);
     }
@@ -173,11 +152,25 @@ fn a_set_by_path_stores_a_value_or_a_word() {
 #[test]
 fn a_get_by_path_answers_the_fields_value() {
     let r = Outer {
+        flag: true,
         int: 5,
+        object: Some(3),
         inner: Inner { name_set: true },
         ..Outer::default()
     };
-    assert_eq!(get(&r, "int"), Some(Value::Int(5)));
+    // Remote inspection consumes the view as a dictionary, including nested records.
+    let fields = view(&r);
+    for (key, expected) in [
+        ("flag", Value::Flag(true)),
+        ("int", Value::Int(5)),
+        ("object", Value::Object(Some(3))),
+        ("maybe", Value::MaybeInt(None)),
+        ("inner", Value::Record(vec![("name_set", Value::Flag(true))])),
+        ("name", Value::Tlk(Default::default())),
+    ] {
+        assert!(fields.contains(&(key, expected.clone())), "{key}");
+        assert_eq!(get(&r, key), Some(expected), "{key}");
+    }
     assert_eq!(get(&r, "inner.name_set"), Some(Value::Flag(true)));
     assert_eq!(get(&r, "inner.other"), None);
     assert_eq!(get(&r, "int.x"), None);
@@ -185,8 +178,6 @@ fn a_get_by_path_answers_the_fields_value() {
     assert_eq!(get(&r, ""), None);
     assert_eq!(get(&r, "inner."), None);
     assert_eq!(get(&r, "inner.name_set.x"), None);
-    assert_eq!(get(&r, "inner"), Some(Value::Record(view(&r.inner))));
-    assert_eq!(get(&r, "name"), Some(Value::Tlk(r.name.clone())));
 }
 
 /// When a talk-table string's strref is set by its path, the walker shall store it as the string's strref, leaving
@@ -323,15 +314,12 @@ fn a_save_read_stores_what_the_struct_has() {
 fn a_save_write_sets_every_saved_field_the_template_has() {
     let mut save = Fields::template(&[OBJECT_PICK_LOCK, OBJECT_HEALTH, OBJECT_DC_DETECT_CHECK]);
     write_save(&before(), &mut save);
-    assert_eq!(
-        save.set,
-        [
-            (Label::Number(OBJECT_PICK_LOCK), Width::I32),
-            (Label::Number(OBJECT_HEALTH), Width::I32),
-            (Label::Number(OBJECT_DC_DETECT_CHECK), Width::I32),
-        ],
-        "the corpse's label is not in the struct's template"
-    );
+    // The template defines the fields' positions. Only the labels and widths matter here.
+    assert_eq!(save.set.len(), 3);
+    for label in [OBJECT_PICK_LOCK, OBJECT_HEALTH, OBJECT_DC_DETECT_CHECK] {
+        assert!(save.set.contains(&(Label::Number(label), Width::I32)), "{label}");
+    }
+    assert_eq!(save.values[&Label::Number(OBJECT_PICK_LOCK)], Some(Value::Int(10)));
     assert_eq!(save.values[&Label::Number(OBJECT_HEALTH)], Some(Value::Int(5)));
     assert_eq!(save.values[&Label::Number(OBJECT_DC_DETECT_CHECK)], Some(Value::Int(1)));
 }

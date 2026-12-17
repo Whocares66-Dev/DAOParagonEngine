@@ -515,7 +515,6 @@ fn a_total_moved_by_an_attribute_leaves_the_current_until_the_next_write() {
         set(&mut w, c, HEALTH, BASE, 90.0);
         set(&mut w, c, CON, BASE, 20.0);
         set(&mut w, c, HEALTH, CURRENT, 140.0);
-        assert_eq!(get(&mut w, c, HEALTH, CURRENT), 140.0, "{}: fixture", case.name);
         write(&mut w, c, CON, case.write);
         assert_eq!(get(&mut w, c, HEALTH, TOTAL), case.total, "{}", case.name);
         assert_eq!(get(&mut w, c, HEALTH, CURRENT), 140.0, "{}: as it was", case.name);

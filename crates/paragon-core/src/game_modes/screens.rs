@@ -133,8 +133,6 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
             chosen.push(o);
         }
     }
-    let active = world.party_state().membership.active();
-    chosen.sort_by_key(|id| active.iter().position(|a| a == id).unwrap_or(usize::MAX));
     (chosen, locked)
 }
 

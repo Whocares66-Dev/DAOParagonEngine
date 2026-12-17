@@ -321,7 +321,15 @@ fn keep_figure(
         return;
     }
     let world = paragon_core::world::World::from_ecs(world);
-    let look = crate::creature::character::hero_look(world);
+    let mut look = crate::creature::character::hero_look(world);
+    // Part of `GUIPaperdoll::Refresh` (0x007B8470): a hero with no head of its own stands in the race and gender's
+    // first preset, which the refresh builds the figure's head from.
+    if let (Some(look), Some(c)) = (look.as_mut(), world.creature(world.hero()))
+        && look.head_morph.is_empty()
+    {
+        look.head_morph =
+            paragon_core::animation::character::hero_preset(Some(c.identity.race), Some(c.identity.gender));
+    }
     if let Some((old, figure)) = figures.iter().next() {
         if figure.look == look && !morphs.is_some_and(|m| m.is_changed()) {
             return;

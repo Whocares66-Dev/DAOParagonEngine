@@ -81,16 +81,16 @@ pub struct TutorialControl {
     /// The client option `ShowTutorials` (on at first; the host sets it from its options).
     pub show: bool,
     /// The training step the control waits on (the attribute at +0x8C, `Tutorials.TrainingStep`; 0 for none), the event
-    /// type it waits for (+0x9C) and the one event (+0xA0, by identity; None for any) that counts. 0 from the
+    /// type it waits for (+0x9C) and the one event (+0xA0, by identity) that counts. 0 from the
     /// constructor (0x006939E0: the attribute from a 0 at 0x00693A80/0x00693A84, then 0x00693A97, 0x00693A9D); the
     /// training mode beside them (+0x88, 0 at 0x00693A7A) is `Interface::training_mode`. The script command
     /// BeginTrainingStep stores them (`ForScript_BeginTrainingStep` 0x00693190: +0x9C at 0x00693198, +0xA0 at
     /// 0x006931A7, the step through the attribute's setter at 0x006931B8), and the copy (0x00693D10) carries them.
-    pub waiting: Option<Waiting>,
+    pub waiting: Waiting,
 }
 
-/// What `TutorialControl::SendEvent` waits for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What `TutorialControl::SendEvent` waits for: all 0 until a step is begun, an event of type 0 then counting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waiting {
     pub step: i32,
     pub kind: i32,
@@ -113,7 +113,7 @@ impl Default for TutorialControl {
             enabled: false,
             paused: false,
             show: true,
-            waiting: None,
+            waiting: Waiting::default(),
         }
     }
 }
@@ -122,7 +122,7 @@ impl TutorialControl {
     /// `Tutorials.TrainingStep`, the attribute at +0x8C the constructor (0x006939E0) makes from 0 (0x00693A80) and
     /// files in the token (0x00693B95): the step `BeginTrainingStep` stores, 0 while none is waited on.
     pub fn training_step(&self) -> i32 {
-        self.waiting.map_or(0, |w| w.step)
+        self.waiting.step
     }
 
     /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else

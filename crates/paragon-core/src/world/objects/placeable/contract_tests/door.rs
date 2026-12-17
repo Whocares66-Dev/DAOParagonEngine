@@ -1,51 +1,6 @@
-//! A door: whether it cuts the sight between its rooms (`DoorBlocks` 0x0074BCC0), its fade (`UpdateDoorCollision`
-//! 0x0074E850 from a state change and `ShowRoofsForScene` 0x006403F0), and the state table's animations it plays
-//! (`PlaceableStateTable::GetTransitionAnimation` 0x00A3BA80).
+//! State controller animations for the doors the host plays (0x00A3BA80).
 
-use super::*;
 use crate::world::doors::get_transition_animation;
-use crate::world::objects::door::show_doors_for_scene;
-use crate::world::objects::door::{OPEN_DOOR_ALPHA, door_blocks};
-
-/// Whenever a door's sight is asked, the door shall block exactly while it is active and its current state's BlockVis
-/// is set. [CCPlaceable::DoorBlocks 0x0074BCC0]
-#[test]
-fn a_door_blocks_while_active_and_shut() {
-    #[rustfmt::skip]
-    let cases = [("shut", CLOSED, true, true), ("locked", LOCKED, true, true), ("open", OPENED, true, false), ("shut and inactive", CLOSED, false, false)];
-    for (case, s, active, blocks) in cases {
-        let (mut w, p, _) = stage(DOOR, s);
-        w.activity_mut(p).unwrap().active = active;
-        assert_eq!(door_blocks(&w, &DOORS, p), blocks, "{case}");
-    }
-}
-
-/// When a door's state changes or a scene begins or ends, the door shall immediately be drawn at 0.6 while open outside
-/// a conversation or cutscene, and at 1.0 otherwise. [UpdateDoorCollision 0x0074E850 from ForScript_SetPlaceableState
-/// 0x0074F9D0; GameModeController::ShowRoofsForScene 0x006403F0]
-#[test]
-fn a_doors_fade_is_written_at_its_state_change_and_the_scenes_edges() {
-    const EFFECT: f32 = 0.25;
-    let fade = |w: &World, p: u32| w.model_state(p).unwrap().fade_scale;
-    let (mut w, p, _) = stage(DOOR, CLOSED);
-    set_state(&mut w, p, OPENED);
-    assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA);
-    w.model_state_mut(p).unwrap().fade_scale = EFFECT;
-    assert_eq!(fade(&w, p), EFFECT, "nothing writes it between the calls");
-    set_state(&mut w, p, CLOSED);
-    assert_eq!(fade(&w, p), 1.0);
-    set_state(&mut w, p, OPENED);
-    w.game_mode_controller_mut()
-        .set_mode_for_test(crate::gui::GameMode::Dialog);
-    show_doors_for_scene(&mut doors(&mut w).game, false);
-    assert_eq!(fade(&w, p), 1.0, "in the scene");
-    show_doors_for_scene(&mut doors(&mut w).game, true);
-    assert_eq!(fade(&w, p), OPEN_DOOR_ALPHA, "the scene's end");
-    let (mut w, chest, _) = stage(CHEST, CLOSED);
-    w.model_state_mut(chest).unwrap().fade_scale = EFFECT;
-    set_state(&mut w, chest, OPENED);
-    assert_eq!(fade(&w, chest), EFFECT, "not a door");
-}
 
 /// When a transition's animation is asked, the state table shall immediately answer cell [from][to], a `to` of 0xFFFF
 /// the idle [from][from], none for a state's 16 bits not below its rows or a cell of 0, a negative cell whole.

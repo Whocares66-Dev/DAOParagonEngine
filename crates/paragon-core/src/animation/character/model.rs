@@ -118,29 +118,28 @@ pub fn build_appearance_model_takes_player_morph(appearance: i32, original: Opti
     original.is_none_or(|original| original as u16 == appearance as u16)
 }
 
-/// The hero's head morph by name: what `BuildAppearanceModel` (0x006C0DE0) leaves `CAppearance::GetHeadMorph`
-/// (0x0074A7C0) to load. In its own appearance ([`build_appearance_model_takes_player_morph`]) the save's morph
-/// (`embedded`), else the appearance's named morph, else the race and gender's first preset ([`hero_preset`]: Paragon's
-/// stand-in for a player with none, `inferred`). In a shape the scripts gave it, `SETAPPEARANCETYPE` (0x00674C80)
-/// clears the loaded morph and keeps the name (`CopyFrom`, then an empty `morphRef`), the saved morph is not taken, and
-/// `GetHeadMorph` loads the name again only where there is one: so only the named morph, and with none the head is the
-/// shape's own, of its head rows in its worksheets (`PartModelName` 0x0074AB40, kind `h`: the Fade's spirit form is an
-/// arcane horror with the arcane horror's head). A preset there would leave the shape headless.
-pub fn hero_head_morph(
-    own_appearance: bool,
-    embedded: Option<String>,
-    named: Option<String>,
-    race: Option<i32>,
-    gender: Option<i32>,
-) -> String {
-    let named = named.filter(|name| !name.is_empty());
-    if !own_appearance {
-        return named.unwrap_or_default();
-    }
-    embedded.or(named).unwrap_or_else(|| hero_preset(race, gender))
+/// The hero's head morph by name, as `BuildAppearanceModel` (0x006C0DE0) leaves it on the hero's appearance: first
+/// the appearance's named morph (`named`), which its `GetHeadMorph(true)` (0x0074A7C0) loads where the name is not
+/// empty; only where that loads none, and only in the hero's own appearance
+/// ([`build_appearance_model_takes_player_morph`]), the morph its save holds (`embedded`). With neither the head is the
+/// model's own (`HeadModels` 0x0074B010), empty here. In a shape the scripts gave the hero, `SETAPPEARANCETYPE`
+/// (0x00674C80) keeps the name (`CopyFrom`, then an empty `morphRef`), so only the named morph, and with none the head
+/// is the shape's own, of its head rows in its worksheets (`PartModelName` 0x0074AB40, kind `h`: the Fade's spirit
+/// form is an arcane horror with the arcane horror's head).
+///
+/// Left: a named morph the install lacks loads none in the exe, which then takes the save's; here the name is kept
+/// and the host finds no such morph.
+pub fn hero_head_morph(own_appearance: bool, embedded: Option<String>, named: Option<String>) -> String {
+    named
+        .filter(|name| !name.is_empty())
+        .or_else(|| embedded.filter(|_| own_appearance))
+        .unwrap_or_default()
 }
 
-/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
+/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another: the
+/// paperdoll's figure's head where the hero has none of its own, as `GUIPaperdoll::Refresh` (0x007B8470) with its
+/// second argument set loads entry 0 of the race and gender's `heads` list (chargenmorphcfg.xml) and builds the
+/// figure's head from it. The name is read as `<race><gender>_cps_p01.mop`, not from the list (`inferred`).
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
         Some(1) => 'd',

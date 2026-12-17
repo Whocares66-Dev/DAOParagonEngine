@@ -48,7 +48,7 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
         return;
     }
     // A change resets the step and the event waited for (0x00692F18).
-    ui.tutorials.waiting = None;
+    ui.tutorials.waiting = crate::gui::tutorials::Waiting::default();
     let old = ui.training_mode;
     if old != 0 {
         // SHL by CL = old - 1 (0x00692F3E): the CPU masks the count to five bits.

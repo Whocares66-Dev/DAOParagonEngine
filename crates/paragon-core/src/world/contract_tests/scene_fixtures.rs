@@ -167,12 +167,6 @@ pub(super) fn corpse_fade(w: &World, c: u32) -> Option<f32> {
     crate::game::combat::decay::corpse_fade(w, c)
 }
 
-/// The scene-controlled list, the placeables of `loaded` having their models loaded (`CCObject::SetSceneControlled`
-/// 0x00698E50).
-pub(super) fn scene_controlled(w: &World, loaded: &[u32]) -> Vec<u32> {
-    crate::world::objects::scene::scene_controlled_list(w, |id| loaded.contains(&id))
-}
-
 /// Whether the band pass placing `o` at `distance` from the camera shows it (`LodManager::PutInBand` 0x006184E0).
 pub(super) fn shown_at(w: &World, o: u32, distance: f32) -> bool {
     crate::world::objects::scene::shown_at(w, o, distance)

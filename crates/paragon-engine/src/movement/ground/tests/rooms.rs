@@ -249,13 +249,14 @@ fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
 #[test]
 fn update_room_raises_the_point_by_the_objects_height() {
     let Some((install, g)) = tower() else { return };
-    let (probe, creature, _) = creature_and_waypoint([0.0; 3]);
-    let h = creature_height(&install, &probe, creature);
+    let (mut probe, creature, _) = creature_and_waypoint([0.0; 3]);
+    let h = creature_height(&install, &mut probe, creature);
     assert!(h > 0.0, "a creature's height: {h}");
     let z = where_a_raise_of(&g, h);
     let [x, y] = TOWER_FLOOR;
     let at = [x, y, z];
     let (mut w, creature, waypoint) = creature_and_waypoint(at);
+    assert_eq!(creature_height(&install, &mut w, creature), h);
     let area = w.place(creature).unwrap().area;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, CoreVec3::from_array(at));
     assert_eq!(
@@ -280,7 +281,7 @@ fn update_room_follows_the_object_where_it_moves() {
     let [x, y] = TOWER_FLOOR;
     let floor = g.height([x, y, 1.0]);
     let (mut w, creature, _) = creature_and_waypoint([x, y, floor]);
-    let h = creature_height(&install, &w, creature);
+    let h = creature_height(&install, &mut w, creature);
     let on = g.room_of(&w, creature);
     assert_eq!(on, Some(g.room_at([x, y, floor + h])));
     // Far enough under the floor that even the raised point is under it.

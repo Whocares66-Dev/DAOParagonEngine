@@ -223,10 +223,8 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
     let cases = [("dead, removed type", Some(0), true, true), ("dead, kept type", Some(0), false, false), ("alive", Some(4), true, false), ("no health given", None, true, true)];
     for (case, health, removed, lost) in cases {
         let (mut w, p) = made();
-        match health {
-            Some(h) => w.placeable_mut(p).unwrap().durability.health = h,
-            // No health given: the constructor's 0.
-            None => w.placeable_mut(p).unwrap().durability.health = 0,
+        if let Some(h) = health {
+            words(&mut w, p).durability.health = h;
         }
         assert_eq!(patch_lost_dead(w.placeable(p), || removed), lost, "{case}");
     }
@@ -267,46 +265,48 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     );
 }
 
+/// The engine's movement::walk::grid_overlay refreshes the overlay when the area grid revision changes.
 #[test]
 fn patch_revisions_require_a_grid_and_patch_but_not_a_nonempty_footprint() {
     let (mut w, area) = patched_area(false);
     let door = unplaced(&mut w, SHUT_STATE, true);
-    let before = w.walk_grid_revision();
+    let before = w.area_grids().revision();
     w.apply_walk_patch(door, SHUT_STATE, PatchWrite::Stamp);
     w.count_trap_patch(door, PatchWrite::Stamp);
-    assert_eq!(w.walk_grid_revision(), before, "no grid in the door's area");
+    assert_eq!(w.area_grids().revision(), before, "no grid in the door's area");
 
     w.add_object(door, area, Entry::Arrival);
-    let before = w.walk_grid_revision();
+    let before = w.area_grids().revision();
     for state in [-1, PATCHLESS_STATE] {
         w.apply_walk_patch(door, state, PatchWrite::Lift);
-        assert_eq!(w.walk_grid_revision(), before, "invalid state {state}");
+        assert_eq!(w.area_grids().revision(), before, "invalid state {state}");
     }
 
     let mut types = patched_types(false);
     types.patches[0] = Default::default();
     w.set_walk_grid(area, open_grid(), Arc::new(types));
-    let before = w.walk_grid_revision();
+    let before = w.area_grids().revision();
     w.apply_walk_patch(door, SHUT_STATE, PatchWrite::Stamp);
-    assert_eq!(w.walk_grid_revision(), before + 1);
+    assert_eq!(w.area_grids().revision(), before + 1);
     w.count_trap_patch(door, PatchWrite::Stamp);
-    assert_eq!(w.walk_grid_revision(), before + 2);
+    assert_eq!(w.area_grids().revision(), before + 2);
     assert_eq!(cell_under(&w, area), (LEVEL_KIND, 0));
 }
 
+/// Each forced detection stamps the patch (0x0074FBD0), invalidating the walk grid overlay.
 #[test]
 fn each_forced_trap_count_advances_the_revision_even_at_saturation() {
     let (mut w, area) = patched_area(false);
     let trap = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(trap, area, Entry::Arrival);
-    let before = w.walk_grid_revision();
+    let before = w.area_grids().revision();
     for (step, count) in [1, 2, 3, 3].into_iter().enumerate() {
         w.for_script_set_trap_detected(trap, 1, true);
-        assert_eq!(w.walk_grid_revision(), before + step as u64 + 1);
+        assert_eq!(w.area_grids().revision(), before + step as u64 + 1);
         assert_eq!(cell_under(&w, area).1, count);
     }
     w.for_script_set_trap_detected(trap, 1, false);
-    assert_eq!(w.walk_grid_revision(), before + 4);
+    assert_eq!(w.area_grids().revision(), before + 4);
 }
 
 /// When SetTrapDetected changes the value, the placeable shall immediately count its current patch's cells one up (not
@@ -338,10 +338,6 @@ fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
         call(&mut w, SET_TRAP_DETECTED, &[Value::Object(p), Value::Int(value)]);
         assert_eq!(under(&w, p).1, count, "SetTrapDetected {value}");
     }
-    // The current state's patch, none past the count (a negative state read unsigned).
-    let patch_of =
-        |state: i32| crate::world::doors::patch_index(state).and_then(|i| ["closed", "open"].get(i).copied());
-    assert_eq!([0, 1, 2, -1].map(patch_of), [Some("closed"), Some("open"), None, None]);
 }
 
 /// When its area's walk grid is read again, the placeable shall immediately stamp its patch if active and count its

@@ -72,8 +72,9 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 ///   0x00521268), the cell by place (`Gui_Get2DACellAsString` 0x0051C580).
 /// - `Get2DAValueByRowIndexColumnHash` 0x00520F80, "<table> <row index> <column hash>": two ints (0x00521015,
 ///   0x00521027) and an unsigned int (0x00521039); the column's place by the hash (slot +0x18, 0x00521071).
-/// - `GetM2DAValueByIndex` 0x00520870, "<table> <row index> <column hash>": two ints (0x00520906, 0x00520918) and an
-///   unsigned int (0x0052092A), the column a hash, not a place; the cell typed.
+/// - `GetM2DAValueByIndex` 0x00520870, "<table> <row index> <column index>": two ints (0x00520906, 0x00520918) and an
+///   unsigned int (0x0052092A); the cell's type and value by the row's place and the column's place
+///   (`GetCellTypeByIndices` and the typed `Get*ByIndices`), typed.
 /// - `GetM2DAValue` 0x00520AD0, "<table> <row ID> <column hash>": two ints (0x00520B66, 0x00520B78) and an unsigned int
 ///   (0x00520B8A); the cell by the row's ID and the column's hash (the table's slots +0x50 for its type, 0x00520BEA,
 ///   then +0x28 int, +0x24 float, +0x2C bool, +0x20 text), typed.
@@ -95,7 +96,7 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
         "Get2DAValueByRowIndexColumnName" => (true, ColumnRead::Name, false),
         "Get2DAValueByRowIndexColumnHash" => (true, ColumnRead::Hash, false),
         "Get2DAValueByIndex" => (true, ColumnRead::Place, false),
-        "GetM2DAValueByIndex" => (true, ColumnRead::Hash, true),
+        "GetM2DAValueByIndex" => (true, ColumnRead::Place, true),
         "GetM2DAValue" => (false, ColumnRead::Hash, true),
         _ => return None,
     };

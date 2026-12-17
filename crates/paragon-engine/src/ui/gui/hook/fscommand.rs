@@ -44,10 +44,11 @@ impl Hook {
             // The markup the designers wrote (`<header>`, `<b>`...; FS `ReplaceDesignerTags` 0x0051F410, EI 0x0051F2F0)
             // turned into what a text field takes: left as it is, the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
-                let text = self
-                    .tree
-                    .lock()
-                    .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
+                let text = paragon_core::gui::system::gui_external_replace_designer_tags(Some(args), |text| {
+                    self.tree
+                        .lock()
+                        .replace_designer_tags(text, &self.tags, |id| self.talks.string(id))
+                });
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
                 // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's
                 // Ruffle (the fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out
@@ -197,7 +198,9 @@ impl Hook {
             // `GuiFSCommand::GetValue` 0x0051D3B0: the attribute the argument names (`TokenManager::Find` 0x005C6E80),
             // its text into `fsc_retval`; nothing for a path the tree lacks (the movie keeps its preset). The same
             // reader as `GuiExternal::GetValue`'s.
-            "GetValue" => self.tree_value(name, args, |text| ExternalValue::String(text.into_owned()).into()),
+            "GetValue" => self
+                .tree_value(name, args)
+                .map(|text| ExternalValue::String(text).into()),
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
             // sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
@@ -217,7 +220,7 @@ impl Hook {
                     paragon_core::gui::system::gui_fs_command_set_value_unicode(args)
                 } else {
                     let (path, value) = paragon_core::gui::system::gui_fs_command_set_value(args);
-                    (path, std::borrow::Cow::Borrowed(value))
+                    (path.to_owned(), value.to_owned())
                 };
                 // Creature attributes belong to the lent world. Even without a current
                 // creature, never cache them under a path shared by every selection.
@@ -235,7 +238,7 @@ impl Hook {
                     });
                     return None;
                 }
-                let message = self.tree.lock().set_attribute(path, &value);
+                let message = self.tree.lock().set_attribute(&path, &value);
                 if let Some(message) = message {
                     self.messages.lock().unwrap().push(message);
                 }

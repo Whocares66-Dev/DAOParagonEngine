@@ -1,11 +1,11 @@
 //! The creature's requirements: shown in its room or not, the client update's flag from the room's darkness, what is
-//! drawn and what emits by it, and a cut's suspend and resume of an area's objects (`CCCreature::GetShownInRoom`,
+//! drawn, and a cut's suspend and resume of an area's objects (`CCCreature::GetShownInRoom`,
 //! `SetShownInRoom`, `RefreshIsInParty`, `CCObject::ApplyShownInRoomFlag`, `CCArea::SuspendForCutscene`,
 //! `ResumeAfterCutscene`).
 
 use super::*;
 use crate::world::creature::room_visibility::{
-    holder_emits, refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, shown_in_its_room, shown_in_room,
+    refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, shown_in_its_room, shown_in_room,
     suspend_for_cutscene,
 };
 use crate::world::rooms::{DARK_HIDDEN, DARK_SEEN_BEFORE, RoomVisibility};
@@ -67,7 +67,7 @@ fn the_client_update_shows_a_creature_in_a_room_below_0_7_dark() {
         Row { case: "in view", darkness: Some(0.0), shown: true },
         Row { case: "fading in", darkness: Some(FADING_IN), shown: true },
         Row { case: "just below 0.7", darkness: Some(0.69), shown: true },
-        Row { case: "seen before", darkness: Some(DARK_SEEN_BEFORE), shown: false },
+        Row { case: "seen before", darkness: Some(0.7), shown: false },
         Row { case: "never seen", darkness: Some(DARK_HIDDEN), shown: false },
         Row { case: "a NaN darkness", darkness: Some(f32::NAN), shown: false },
         Row { case: "no room", darkness: None, shown: false },
@@ -222,74 +222,10 @@ fn an_object_is_drawn_as_its_room_showing_says() {
     }
 }
 
-/// Whenever an effect's visuals would give birth to particles, the creature shall let them emit as its holder's room
-/// showing says (a creature's GetShownInRoom, a placeable's flag), and always for no holder.
-/// [CCObject::ApplyShownInRoomFlag 0x0069A7A0: 0x0069A7CF, 0x0069A81C; VfxManager::CollectEffectsOfObject 0x0079E4C0;
-/// the emit bit's test 0x005530DC]
+/// SuspendForCutscene (0x0067C980) hides party members and disables their automatic showing. Other objects
+/// in the same area take the requested emit flag. Objects outside the area keep their own settings.
 #[test]
-fn an_effect_emits_as_its_holders_room_showing_says() {
-    struct Row {
-        case: &'static str,
-        holder: Option<bool>,
-        darkness: Option<f32>,
-        emits: bool,
-    }
-    // holder: Some(true) a creature, Some(false) a placeable, None no holder.
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "a creature in view", holder: Some(true), darkness: Some(0.0), emits: true },
-        Row { case: "a creature in a room fading in", holder: Some(true), darkness: Some(FADING_IN), emits: true },
-        Row { case: "a creature in a room seen before", holder: Some(true), darkness: Some(DARK_SEEN_BEFORE), emits: false },
-        Row { case: "a creature in a room never seen", holder: Some(true), darkness: Some(DARK_HIDDEN), emits: false },
-        Row { case: "a creature with no room", holder: Some(true), darkness: None, emits: false },
-        Row { case: "a placeable with its flag set", holder: Some(false), darkness: Some(0.0), emits: true },
-        Row { case: "a placeable with its flag clear", holder: Some(false), darkness: None, emits: false },
-        Row { case: "no holder", holder: None, darkness: None, emits: true },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let holder = match row.holder {
-            Some(true) => {
-                let c = creature(&mut w, area, 0, Vec3::ZERO);
-                refresh_shown_in_room(&mut w, c, row.darkness);
-                Some(c)
-            }
-            Some(false) => {
-                let p = placeable(&mut w, area, Vec3::ZERO);
-                set_shown_in_room(&mut w, p, row.darkness.is_some());
-                Some(p)
-            }
-            None => None,
-        };
-        assert_eq!(holder_emits(&w, holder), row.emits, "{}", row.case);
-    }
-}
-
-/// When a cut suspends its area, the creature shall immediately turn each party member's room flag and automatic
-/// showing off, for the cut's emit 1 or 0, and leave the automatic showing of every other object. [SuspendForCutscene
-/// 0x0067C980: 0x0067CAA6, 0x0067CAA8, 0x0067CAB1]
-#[test]
-fn a_cut_turns_the_party_off() {
-    for emit in [true, false] {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let c = creature(&mut w, area, 1, Vec3::ZERO);
-        set_shown_in_room(&mut w, hero, true);
-        suspend_for_cutscene(&mut w, area, emit);
-        assert!(!shown_in_room(&w, hero), "emit {emit}: the member's flag off");
-        assert!(
-            !w.model_state(hero).unwrap().shown_automatic,
-            "emit {emit}: its automatic showing off"
-        );
-        assert!(w.model_state(c).unwrap().shown_automatic, "emit {emit}: another's kept");
-    }
-}
-
-/// When a cut suspends its area, the creature shall immediately give every object of the area outside the party,
-/// creature or placeable, the cut's emit value as its room flag, and touch no object of another area.
-/// [SuspendForCutscene 0x0067C980: 0x0067CAB1; CutscenePlayer::Update 0x007E3F76]
-#[test]
-fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
+fn a_cut_hides_the_party_and_sets_the_rest_of_its_area_to_emit() {
     for emit in [true, false] {
         let (mut w, area) = world();
         let module = w.module();
@@ -297,21 +233,26 @@ fn a_cut_gives_the_rest_of_its_area_the_emit_value() {
         let c = creature(&mut w, area, 1, Vec3::ZERO);
         let p = placeable(&mut w, area, Vec3::ZERO);
         let far = creature(&mut w, other_area, 1, Vec3::ZERO);
-        for o in [c, p] {
+        let hero = w.hero();
+        set_shown_in_room(&mut w, hero, true);
+        for o in [c, p, far] {
             set_shown_in_room(&mut w, o, !emit);
         }
         suspend_for_cutscene(&mut w, area, emit);
+        assert!(!shown_in_room(&w, hero), "emit {emit}: the member's flag off");
+        assert!(
+            !w.model_state(hero).unwrap().shown_automatic,
+            "emit {emit}: automatic showing off"
+        );
+        assert!(w.model_state(c).unwrap().shown_automatic, "emit {emit}: another's kept");
         assert_eq!(
             [c, p].map(|o| w.model_state(o).unwrap().shown_in_room),
             [emit, emit],
             "emit {emit}"
         );
-        assert!(
-            holder_emits(&w, Some(p)) == emit,
-            "emit {emit}: the placeable's effects"
-        );
-        assert!(
-            !w.model_state(far).unwrap().shown_in_room,
+        assert_eq!(
+            w.model_state(far).unwrap().shown_in_room,
+            !emit,
             "emit {emit}: another area untouched"
         );
     }
@@ -335,7 +276,7 @@ fn a_cuts_resume_shows_its_area_again() {
         let x = w.model_state(o).unwrap();
         assert!(x.shown_in_room && x.shown_automatic, "{o}");
     }
-    assert!(shown_in_room(&w, hero) && holder_emits(&w, Some(p)));
+    assert!(shown_in_room(&w, hero));
     assert!(!w.model_state(far).unwrap().shown_in_room, "another area untouched");
     set_shown_in_room(&mut w, hero, false);
     assert!(

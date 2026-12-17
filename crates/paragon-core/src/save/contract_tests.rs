@@ -4,7 +4,7 @@
 //! or a load to the loading mode (`World::tick`), steps the save's worker, or makes a saved game's load's steps the
 //! host makes (the save's events held, the party placed), and reads what a script, the player or the host is given: the
 //! save begun and its slot, the clicks heard, the events the scripts hear and their order, the marks the holders read,
-//! the mode the game is handed back in, the ids, the clocks.
+//! the mode the game is handed back in and the clocks.
 //!
 //! Each requirement is in the crate's form ([contract tests](crate#contract-tests)). A case table's rows have their
 //! fields named.
@@ -64,7 +64,7 @@
 //! 3. Sub-action metadata: GOG `SubAction::Read` keeps interruptable (0x0074503F..46), last elapsed
 //!    (0x00745057..67), and delay (0x0074507B..97). Core's `carry_out/sub_actions.rs` Entry drops
 //!    interruptable and delay and writes last elapsed as elapsed. Sub-actions themselves are restored now,
-//!    but preserving those independent fields requires changes outside this audit's permitted paths.
+//!    but the ignored timing and interruptability test still exposes the lost fields.
 
 use crate::gui::GameMode;
 use crate::math::Vec3;

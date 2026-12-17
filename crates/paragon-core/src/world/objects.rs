@@ -110,7 +110,7 @@ pub fn object_height(
         return 0.0;
     };
     match object.kind {
-        ObjectType::Creature => crate::world::creature::appearance::creature_height(data, creature, Some(model)),
+        ObjectType::Creature => crate::world::creature::appearance::creature_height(creature),
         // A decayed bag's corpse model is drawn whatever its type names (`InitBodyBagFromCreature` 0x007526F0).
         ObjectType::Placeable if has_model || placeable.is_some_and(|p| p.container.decayed_appearance().is_some()) => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.

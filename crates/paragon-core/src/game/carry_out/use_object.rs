@@ -74,7 +74,6 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
         (Some(p), Some(u)) => p.orientation.dot((u.position - p.position).normalized()) >= 0.0,
         _ => true,
     };
-    let e = use_object_event::use_object(user, target, front);
-    world.add_event_now(e.target, e);
+    world.add_event_now(target, use_object_event::use_object(user, front));
     SUCCESSFUL
 }

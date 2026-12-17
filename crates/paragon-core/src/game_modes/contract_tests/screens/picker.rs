@@ -97,16 +97,8 @@ fn the_picker_opens_with_the_active_chosen_and_the_leader_and_state_seven_locked
         let (chosen, locked) = picker_start(&w);
         let expected: Vec<u32> = case.locked.iter().map(|&i| all[i]).collect();
         assert_eq!(locked, expected, "{}", case.case);
-        let mut expected: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
-        if case.leader.is_some() {
-            // Keep checking membership while the slot order after a change of leader is outstanding.
-            let mut members = chosen;
-            members.sort_unstable();
-            expected.sort_unstable();
-            assert_eq!(members, expected, "{}", case.case);
-        } else {
-            assert_eq!(chosen, expected, "{}", case.case);
-        }
+        let expected: Vec<u32> = case.chosen.iter().map(|&i| all[i]).collect();
+        assert_eq!(chosen, expected, "{}", case.case);
     }
 }
 

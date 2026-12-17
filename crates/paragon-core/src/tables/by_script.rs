@@ -75,52 +75,55 @@ pub fn columns(tables: &dyn Data, table: i32) -> Option<i32> {
 mod tests {
     use super::*;
 
-    /// Fixture: a table of one number cell, kept as a float or as an int.
-    struct OneCell {
-        float: Option<f32>,
-        int: Option<i32>,
+    // Expose only the stored type. The script reader must choose the right getter
+    // before interpreting those four bytes as the requested type.
+    enum Cell {
+        Float(f32),
+        Int(i32),
     }
 
-    impl Data for OneCell {
+    impl Data for Cell {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-            self.int.or(self.float.map(|f| f as i32))
+            match self {
+                Self::Int(value) => Some(*value),
+                Self::Float(_) => None,
+            }
         }
+
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            self.float.or(self.int.map(|i| i as f32))
+            match self {
+                Self::Float(value) => Some(*value),
+                Self::Int(_) => None,
+            }
         }
+
         fn m2da_cell_is_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<bool> {
-            Some(self.float.is_some())
+            Some(matches!(self, Self::Float(_)))
         }
-        fn m2da_int_hashed(&self, _: i32, _: i32, _: i32) -> Option<i32> {
-            self.m2da_int(0, "", 0, "")
+
+        fn m2da_int_hashed(&self, table: i32, _: i32, row: i32) -> Option<i32> {
+            self.m2da_int(table, "", row, "")
         }
-        fn m2da_float_hashed(&self, _: i32, _: i32, _: i32) -> Option<f32> {
-            self.m2da_float(0, "", 0, "")
+
+        fn m2da_float_hashed(&self, table: i32, _: i32, row: i32) -> Option<f32> {
+            self.m2da_float(table, "", row, "")
         }
-        fn m2da_cell_is_float_hashed(&self, _: i32, _: i32, _: i32) -> Option<bool> {
-            Some(self.float.is_some())
+
+        fn m2da_cell_is_float_hashed(&self, table: i32, _: i32, row: i32) -> Option<bool> {
+            self.m2da_cell_is_float(table, "", row, "")
         }
     }
 
-    /// When a script asks a table's cell at another number type than the cell is kept at, the engine shall answer the
-    /// cell's four bytes read at the type asked, not the number converted: GetM2DAInt of a float cell holding 1.0 is
-    /// 0x3F800000, and GetM2DAFloat of an int cell holding 0x3F800000 is 1.0; a cell asked at its own type is itself.
-    /// [M2DA::GetIntByIndices 0x004EC420; M2DA::GetFloatByIndices 0x004EC370; Gff4::StructReader::ReadDword 0x004E4300]
+    /// GetIntByIndices (0x004EC420) and GetFloatByIndices (0x004EC370) read the same field
+    /// as a dword or a float. The signed bit pattern survives both named and hashed reads.
     #[test]
-    fn a_cell_asked_at_another_number_type_is_its_bytes_not_its_value() {
-        const ONE_AS_BITS: i32 = 0x3F80_0000;
-        let float_cell = OneCell {
-            float: Some(1.0),
-            int: None,
-        };
-        assert_eq!(int(&float_cell, 1, "c", 1, ""), Some(ONE_AS_BITS));
-        assert_eq!(int_hashed(&float_cell, 1, 1, 1), Some(ONE_AS_BITS));
-        assert_eq!(float(&float_cell, 1, "c", 1, ""), Some(1.0));
-        let int_cell = OneCell {
-            float: None,
-            int: Some(ONE_AS_BITS),
-        };
-        assert_eq!(float(&int_cell, 1, "c", 1, ""), Some(1.0));
-        assert_eq!(int(&int_cell, 1, "c", 1, ""), Some(ONE_AS_BITS));
+    fn script_numeric_reads_preserve_the_cells_four_bytes() {
+        for (number, bits) in [(1.0, 0x3F80_0000), (-2.5, -0x3FE0_0000)] {
+            for cell in [Cell::Float(number), Cell::Int(bits)] {
+                assert_eq!(int(&cell, 1, "c", 3, ""), Some(bits));
+                assert_eq!(int_hashed(&cell, 1, 123, 3), Some(bits));
+                assert_eq!(float(&cell, 1, "c", 3, ""), Some(number));
+            }
+        }
     }
 }

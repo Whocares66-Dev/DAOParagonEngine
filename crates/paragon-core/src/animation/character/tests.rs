@@ -1109,13 +1109,7 @@ fn hero_head_morph_in_a_shape_is_only_the_named_morph() {
         (false, Some("saved"), Some(""), ""),
         (false, Some("saved"), Some("named"), "named"),
     ] {
-        let morph = hero_head_morph(
-            own,
-            embedded.map(str::to_owned),
-            named.map(str::to_owned),
-            Some(2),
-            Some(1),
-        );
+        let morph = hero_head_morph(own, embedded.map(str::to_owned), named.map(str::to_owned));
         assert_eq!(morph, expected);
     }
 }
@@ -1125,20 +1119,16 @@ fn hero_head_morph_in_a_shape_is_only_the_named_morph() {
 #[test]
 fn a_loaded_named_morph_takes_precedence_over_the_save() {
     let named = "hf_lel000_leliana";
-    assert_eq!(
-        hero_head_morph(true, Some("saved".into()), Some(named.into()), Some(3), Some(2)),
-        named
-    );
+    assert_eq!(hero_head_morph(true, Some("saved".into()), Some(named.into())), named);
 }
 
 /// GetHeadMorph (0x0074A7C0) skips the resource lookup for an empty name.
-/// With no player morph in the save, BuildAppearanceModel (0x006C0DE0) uses HeadModels.
+/// With no player morph in the save, BuildAppearanceModel (0x006C0DE0) uses HeadModels: no race and gender's preset,
+/// which only the paperdoll's figure takes (GUIPaperdoll::Refresh 0x007B8470).
 #[test]
 fn no_named_or_saved_morph_leaves_the_head_to_the_model() {
-    for (race, gender) in [(Some(2), Some(1)), (Some(3), Some(2)), (Some(1), None), (None, Some(1))] {
-        for name in [None, Some(String::new())] {
-            assert_eq!(hero_head_morph(true, None, name, race, gender), "");
-        }
+    for name in [None, Some(String::new())] {
+        assert_eq!(hero_head_morph(true, None, name), "");
     }
 }
 

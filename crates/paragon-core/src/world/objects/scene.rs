@@ -34,9 +34,11 @@ pub struct Scene {
     /// the animation for is put back by this much (see [`Scene::away`]).
     away: f64,
     /// Whether the object is on `ClientAIMaster`'s list (app+0xC4, +0x431 "registered", 0x0069A991): `SetVisible(true)`
-    /// puts it there (`AddObject` 0x00649BE0, the one caller 0x0069A9A6), and the fade's end at nothing takes it off
-    /// (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject`, also `SetVisible`'s immediate hide). Kept by
-    /// [`World::track_visible`], which keeps the list's order.
+    /// puts it there (`AddObject` 0x00649BE0, the one caller 0x0069A9A6), and the end of a hide's fade takes it off
+    /// (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject`, also `SetVisible`'s immediate hide); nothing else
+    /// does, `SetVisibilityTarget` 0x00695C00 and `SetVisibilityImmediate` 0x00695C20 included. Only a listed object's
+    /// fade is stepped (`ClientAIMaster::Update` 0x0064A2D0 walks the list). [`World::track_visible`] keeps the list's
+    /// order.
     listed: bool,
     /// A hidden object whose fade has ended (`UpdateFade`'s else branch: the target alpha is not below the alpha, so
     /// the alpha is set to the target, the object unregistered and taken out of the scene) and is not shown again.
@@ -89,13 +91,6 @@ impl Scene {
         }
     }
 
-    /// Brings [`Scene::listed`] to what the scene asks (shown, or hidden and its fade not yet ended: `UpdateFade`
-    /// 0x00695A90 unregisters only in its end branch, the update after the alpha reached 0); whether it changed.
-    pub(crate) fn relist(&mut self) -> Option<bool> {
-        let on = self.shown || !self.settled;
-        (std::mem::replace(&mut self.listed, on) != on).then_some(on)
-    }
-
     /// Whether its model is in the scene's object list now: registered by a show, taken out at the end of a hide's
     /// fade.
     pub fn listed(&self) -> bool {
@@ -112,15 +107,16 @@ impl Scene {
         self.alpha
     }
 
-    /// Stores the fade alpha and reports any change to the object's visibility-list membership.
-    pub fn set_alpha(&mut self, alpha: f32) -> Option<bool> {
+    /// Stores the fade alpha (`SetFade` 0x00695060 writes nothing else).
+    pub fn set_alpha(&mut self, alpha: f32) {
         self.alpha = alpha;
-        self.relist()
     }
 
-    /// Whether its model is in the scene: shown, or hidden and not yet faded out.
+    /// Whether its model is in the scene: on the client master's list (a hide's fade at nothing stays there until the
+    /// next update's end branch, 0x00695A90), or off it but still drawn at some alpha (a creature hidden while nobody
+    /// is controlled).
     pub fn in_scene(&self) -> bool {
-        self.shown || self.alpha > 0.0
+        self.listed || self.alpha > 0.0
     }
 
     /// The creature's movement controller drawn byte (+0xAA4 / +0x74), as `SetVisible` last stored it.
@@ -135,10 +131,6 @@ impl Scene {
         self.shown = shown;
         self.settled = false;
         true
-    }
-
-    pub(crate) fn set_listed(&mut self, listed: bool) {
-        self.listed = listed;
     }
 
     /// The seconds this creature has spent out of the scene. An animation does not advance while its model is out of it

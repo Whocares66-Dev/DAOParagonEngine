@@ -565,11 +565,7 @@ pub(in crate::movement::walk) fn walk(
                     capsule: state.controller(tables),
                     mover_feet: state.place.map_or(CoreVec3::ZERO, |p| p.position),
                     radius: paragon_core::game::combat::attack::reach::per_space_of(tables, appearance),
-                    lift: paragon_core::world::creature::appearance::creature_height(
-                        tables,
-                        state.creature,
-                        state.model,
-                    ),
+                    lift: paragon_core::world::creature::appearance::creature_height(state.creature),
                     clearance: readers
                         .area_grids
                         .as_deref()

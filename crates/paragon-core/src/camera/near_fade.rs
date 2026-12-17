@@ -308,6 +308,7 @@ mod tests {
             0.0,
         );
         tick_scene(&mut w, 1.0, 1.0);
+        tick_scene(&mut w, 0.0, 0.0); // the end branch of the update after the alpha reached 0 (0x00695A90)
         assert!(!in_scene(&w, p));
         pass_world(&mut near, &mut w, 0.1, &[]);
         assert_eq!(scene_alpha(&w, p), 0.0);

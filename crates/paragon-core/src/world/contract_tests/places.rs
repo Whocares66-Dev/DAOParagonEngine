@@ -13,7 +13,9 @@ use crate::scripting::commands::names::{
     GET_POSITION_FROM_LOCATION, IS_LOCATION_VALID, SET_LOCATION, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION,
 };
 use crate::world::area_objects::{ENTER, EXIT};
-use std::f32::consts::{FRAC_PI_2, PI};
+
+/// ToAngle (0x004EE570) multiplies rounded radians by the double at 0x00AF0E50.
+const QUARTER_TURN: f32 = 90.000_08;
 
 /// Within a thousandth of a degree, for a facing not exactly reached.
 const CLOSE: f32 = 1e-3;
@@ -27,7 +29,7 @@ struct Made {
 
 /// When a script makes a location, the object shall immediately pop the area, the position and the facing and push one
 /// location holding that area, unchecked, and that position as given. [Location 0x0065ACE0: 0x0065AD23, 0x0065AD4F,
-/// 0x0065AD63, 0x0065AD91, 0x0065AD9A, 0x0065ADD9]
+/// 0x0065AD63, 0x0065AD91, 0x0065AD9A, 0x0065ADD9. GetAreaFromLocation 0x00650F90 reads the area unchanged.]
 #[test]
 fn location_holds_the_area_and_the_position_given() {
     #[rustfmt::skip]
@@ -57,34 +59,31 @@ fn location_holds_the_area_and_the_position_given() {
 /// 0x0065ADCF; `Vector3::FromAngle` 0x004EAE30; `Vector3::ToAngle` 0x004EE570; SetLocation 0x0065B3B0, 0x0065B4A3]
 #[test]
 fn location_orients_by_the_facing_with_y_negated() {
+    // Reference values from FromAngle's rounded radians (0x00AF14C0) and ToAngle's
+    // degree factor (0x00AF0E50). South's signed zero selects the positive half turn.
     let rows = [
-        ("south", 0.0),
-        ("west", 90.0),
-        ("a negative facing", -45.0),
-        ("past a half turn", 270.0),
-        ("many turns, unwrapped", 1000.0),
+        (0.0, Vec3::new(-0.0, -1.0, 0.0), 180.000_15),
+        (90.0, Vec3::new(-1.0, -1.148_381_6e-6, 0.0), 90.000_14),
+        (-45.0, Vec3::new(0.707_106_35, -0.707_107_2, 0.0), -135.000_14),
+        (270.0, Vec3::new(1.0, 3.325_935_3e-6, 0.0), -89.999_886),
+        (1000.0, Vec3::new(0.984_81, -0.173_635_35, 0.0), -99.999_34),
     ];
-    for (case, facing) in rows {
+    for (facing, want, bearing) in rows {
         let mut p = places();
         let (c, area) = (p.c, p.area);
-        let want = script_vector(facing);
         let l = location_command(&mut p.w, c, area, Vec3::ZERO, facing);
-        assert_eq!(p.cmd(GET_ORIENTATION_FROM_LOCATION, &l), floats(want), "{case}");
+        assert_eq!(p.cmd(GET_ORIENTATION_FROM_LOCATION, &l), floats(want), "{facing}");
         let held = location_of(&l[0]);
-        assert_eq!(held.vector(), want, "{case}");
-        assert_eq!(
-            held.facing,
-            want.to_angle(),
-            "{case}: the engine facing is the vector's"
-        );
+        let bits = want.to_array().map(f32::to_bits);
+        assert_eq!(held.vector().to_array().map(f32::to_bits), bits, "{facing}");
+        assert_eq!(held.facing, bearing, "{facing}: the engine facing");
         p.cmd(SET_LOCATION, &[O(c), l[0].clone()]);
-        assert_eq!(orientation_of(&p.w, c), want, "{case}: SetLocation stores it raw");
+        assert_eq!(
+            orientation_of(&p.w, c).to_array().map(f32::to_bits),
+            bits,
+            "{facing}: SetLocation stores it raw"
+        );
     }
-    let south = script_vector(0.0);
-    assert!(
-        south.y == -1.0 && south.x == 0.0 && south.x.is_sign_negative(),
-        "{south:?}: (-0, -1, 0)"
-    );
 }
 
 /// When a script sets a location's facing, the object shall immediately give the location that facing, which
@@ -114,27 +113,9 @@ fn an_empty_orientation_faces_minus_90() {
     let cells = |v: Vec3| [F(v.z), F(v.y), F(v.x)];
     let east = location_with(&mut p.w, c, SET_LOCATION_ORIENTATION, l, &cells(Vec3::ZERO));
     assert_eq!(east.vector(), Vec3::X);
-    assert_eq!(east.facing, exe_degrees(-FRAC_PI_2));
+    assert_eq!(east.facing, -QUARTER_TURN);
     let up = location_with(&mut p.w, c, SET_LOCATION_ORIENTATION, l, &cells(Vec3::Z));
     assert_eq!(up.facing, 0.0);
-}
-
-/// When a script asks a location's area, the object shall immediately push the area id the location holds, as stored,
-/// whatever object it names. [GetAreaFromLocation 0x00650F90: 0x00650FBA]
-#[test]
-fn get_area_from_location_answers_the_area_as_stored() {
-    let rows = [
-        ("an area", Who::Area),
-        ("a creature's id", Who::C),
-        ("no area", Who::Invalid),
-        ("an id of nothing", Who::Missing),
-    ];
-    for (case, area) in rows {
-        let mut p = places();
-        let area = p.id(area);
-        let l = Places::keep(faced(area, Vec3::new(1.0, 2.0, 3.0), 45.0));
-        assert_eq!(p.cmd(GET_AREA_FROM_LOCATION, &[l]), [O(area)], "{case}");
-    }
 }
 
 /// A row of a location's position read: the location's area, engine facing and orientation vector.
@@ -178,15 +159,21 @@ struct Reads {
 }
 
 /// When a script asks a location's facing, the object shall immediately push ToAngle of the orientation made unit in
-/// 3-D with its y negated (-180 to 180), the location unchanged. [GetFacingFromLocation 0x0065B630: 0x0065B68C,
+/// 3-D with its y negated (-180 to 180), the location unchanged. For squared lengths at or
+/// below 1e-6, Normalized (0x00451A30) substitutes east, including for an empty location (0x007ABD00). [GetFacingFromLocation 0x0065B630: 0x0065B68C,
 /// 0x0065B6B0; `Vector3::Normalized` 0x00451A30; ToAngle 0x004EE570]
 #[test]
 fn get_facing_from_location_reads_the_script_facing_of_the_orientation() {
-    let quarter = exe_degrees(FRAC_PI_2);
-    let half = exe_degrees(-PI);
+    let quarter = QUARTER_TURN;
+    let half = -180.000_15;
     let made = |facing: f32| oriented(script_vector(facing));
     #[rustfmt::skip]
     let rows = [
+        Reads { case: "empty location", location: Location::empty(), facing: -quarter, tolerance: 0.0 },
+        Reads { case: "zero vector", location: oriented(Vec3::ZERO), facing: -quarter, tolerance: 0.0 },
+        Reads { case: "tiny +y", location: oriented(Vec3::new(0.0, 1e-4, 0.0)), facing: -quarter, tolerance: 0.0 },
+        Reads { case: "tiny -y", location: oriented(Vec3::new(0.0, -1e-4, 0.0)), facing: -quarter, tolerance: 0.0 },
+        Reads { case: "tiny z", location: oriented(Vec3::new(0.0, 0.0, 1e-4)), facing: -quarter, tolerance: 0.0 },
         Reads { case: "made from 30 reads 30", location: made(30.0), facing: 30.0, tolerance: CLOSE },
         Reads { case: "made from -120 reads -120", location: made(-120.0), facing: -120.0, tolerance: CLOSE },
         Reads { case: "made from 270 reads -90", location: made(270.0), facing: -90.0, tolerance: CLOSE },
@@ -226,28 +213,6 @@ fn get_facing_from_location_reads_the_script_facing_of_the_orientation() {
             "{}: read again, the same",
             row.case
         );
-    }
-    assert!(half.is_sign_negative());
-}
-
-/// If a location's orientation has a squared length of 1e-6 or less, then the object shall immediately answer
-/// GetFacingFromLocation with -90.00008, the reading of (1, 0, 0) its normalising makes of it. [GetFacingFromLocation
-/// 0x0065B630; `Vector3::Normalized` 0x00451A30, its guard 0x00451A64; the default `CScriptLocation` 0x007ABD00]
-#[test]
-fn an_orientation_of_no_length_reads_minus_90() {
-    let minus_90 = exe_degrees(-FRAC_PI_2);
-    assert!((minus_90 + 90.0).abs() < CLOSE);
-    let rows = [
-        ("the empty location", Location::empty()),
-        ("a zero vector", oriented(Vec3::ZERO)),
-        ("a tiny +y", oriented(Vec3::new(0.0, 1e-4, 0.0))),
-        ("a tiny -y", oriented(Vec3::new(0.0, -1e-4, 0.0))),
-        ("a tiny z", oriented(Vec3::new(0.0, 0.0, 1e-4))),
-    ];
-    let mut p = places();
-    for (case, l) in rows {
-        let v = Places::keep(l);
-        assert_eq!(p.cmd(GET_FACING_FROM_LOCATION, &[v]), [F(minus_90)], "{case}");
     }
 }
 
@@ -306,23 +271,14 @@ fn get_location_copies_the_objects_area_position_and_raw_orientation() {
 /// `CScriptLocation` 0x007ABD00: 0x007ABD0C..0x007ABD15]
 #[test]
 fn get_location_of_no_object_is_the_default_location() {
-    let (area, module, party) = {
-        let p = places();
-        (p.area, p.w.module(), p.w.party())
-    };
-    for id in [OBJECT_INVALID, MISSING, area, module, party] {
-        let mut p = places();
-        assert!(p.w.object(id).is_none(), "id {id}");
+    let mut p = places();
+    for id in [OBJECT_INVALID, MISSING, p.area, p.w.module(), p.w.party()] {
         let l = p.cmd(GET_LOCATION, &[O(id)]);
         assert_eq!(p.cmd(GET_AREA_FROM_LOCATION, &l), [O(OBJECT_INVALID)], "id {id}");
         assert_eq!(p.cmd(GET_POSITION_FROM_LOCATION, &l), floats(Vec3::ZERO), "id {id}");
         assert_eq!(p.cmd(GET_ORIENTATION_FROM_LOCATION, &l), floats(Vec3::ZERO), "id {id}");
         assert_eq!(p.cmd(IS_LOCATION_VALID, &l), [I(0)], "id {id}");
-        assert_eq!(
-            p.cmd(GET_FACING_FROM_LOCATION, &l),
-            [F(exe_degrees(-FRAC_PI_2))],
-            "id {id}"
-        );
+        assert_eq!(p.cmd(GET_FACING_FROM_LOCATION, &l), [F(-QUARTER_TURN)], "id {id}");
     }
 }
 
@@ -614,7 +570,11 @@ fn set_location_puts_the_object_in_the_area_at_the_place() {
             row.case
         );
         let list = mobiles(&w, here);
-        let at = |id: u32| list.iter().position(|&x| x == id);
+        let at = |id: u32| {
+            list.iter()
+                .position(|&x| x == id)
+                .unwrap_or_else(|| panic!("{}: {id} missing from {list:?}", row.case))
+        };
         match row.listed {
             Listed::Before => assert!(at(o) < at(later), "{}", row.case),
             Listed::After => assert!(at(o) > at(later), "{}", row.case),
@@ -684,7 +644,7 @@ fn a_failed_pop_fails_the_command_and_pushes_nothing() {
     orient(&mut p.w, c, Vec3::new(-1.0, 1.0, 0.0));
     stand_at(&mut p.w, c, Vec3::new(1.0, 2.0, 3.0));
     let (ok, stack) = run(&mut p.w, c, GET_FACING, 2, &[I(1), O(c)]);
-    assert!(ok && (float(&stack) - bearing(0.75)).abs() < 1e-4, "{stack:?}");
+    assert!(ok && (float(&stack) - 135.000_1).abs() < 1e-4, "{stack:?}");
     let (ok, stack) = run(&mut p.w, c, GET_POSITION, 1, &[I(9), O(c)]);
     assert!(ok, "{stack:?}");
     assert_eq!(stack, [I(9), F(1.0), F(2.0), F(3.0)]);

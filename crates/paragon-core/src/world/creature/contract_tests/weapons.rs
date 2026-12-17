@@ -5,9 +5,7 @@
 use super::*;
 use crate::game::combat::combat_data::WeaponSet;
 use crate::scripting::commands::names::{GET_WEAPON_STYLE, GET_WEAPONS_UNSHEATHED_STATUS};
-use crate::world::creature::drawn_weapons::{
-    Recheck, equip_animation_event, recheck_instant, recheck_weapons_drawn, refresh_wielded_weapons,
-};
+use crate::world::creature::drawn_weapons::{Recheck, equip_animation_event, recheck_instant, recheck_weapons_drawn};
 use crate::world::creature::model_loaded::{MODEL_LOADED, on_created, on_model_loaded};
 use crate::world::properties::TreeOrder::{self, WeaponTrees};
 
@@ -107,7 +105,6 @@ fn the_unsheathed_status_asks_the_weapon_sets_hands() {
         if let Some(record) = row.record {
             arm(&mut w, c, record, row.hands.0, row.hands.1, false);
         }
-        assert_eq!(hands(&w, c), row.hands, "{}", row.case);
         assert_eq!(
             int(&mut w, c, GET_WEAPONS_UNSHEATHED_STATUS, &[O(c)]),
             row.answer,
@@ -134,7 +131,7 @@ fn the_weapon_style_is_the_records_as_written() {
         Row { case: "dual", creature: true, set: Some(WeaponSet::DualWield), answer: 2 },
         Row { case: "two-handed, no weapon equipped", creature: true, set: Some(WeaponSet::TwoHanded), answer: 3 },
         Row { case: "never written", creature: true, set: None, answer: 0 },
-        Row { case: "a placeable holding a style", creature: false, set: Some(WeaponSet::DualWield), answer: 0 },
+        Row { case: "a placeable", creature: false, set: None, answer: 0 },
     ];
     for row in rows {
         let (mut w, area) = world();
@@ -145,41 +142,9 @@ fn the_weapon_style_is_the_records_as_written() {
         };
         if let Some(set) = row.set {
             // `SetWeaponSetRecord`'s write of the record and its style (+0x1C, +0x5C).
-            if let Some(c) = w.creature_mut(o) {
-                c.combat.set_weapon_set(set);
-            }
+            w.creature_data_mut(o).combat.set_weapon_set(set);
         }
         assert_eq!(int(&mut w, o, GET_WEAPON_STYLE, &[O(o)]), row.answer, "{}", row.case);
-    }
-}
-
-/// When an item is equipped or unequipped, the creature shall immediately keep drawn weapons drawn for a slot other
-/// than the two weapon hands (both draws raised again), and sheathe both hands otherwise. [RefreshWieldedWeapons
-/// 0x006A6640; OnItemEquipped 0x006C16E0, OnItemUnequipped 0x006C19F0]
-#[test]
-fn a_change_of_gear_keeps_or_sheathes_the_weapons() {
-    struct Row {
-        case: &'static str,
-        before: Hands,
-        slot: i32,
-        after: Hands,
-        orders_equip: &'static [bool],
-    }
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "drawn, another slot: kept drawn", before: BOTH, slot: 2, after: BOTH, orders_equip: &[true, true] },
-        Row { case: "drawn, the main hand's slot: sheathed", before: BOTH, slot: 0, after: SHEATHED, orders_equip: &[false] },
-        Row { case: "drawn, the off hand's slot: sheathed", before: BOTH, slot: 1, after: SHEATHED, orders_equip: &[false] },
-        Row { case: "sheathed, another slot: sheathed", before: SHEATHED, slot: 2, after: SHEATHED, orders_equip: &[false] },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        arm(&mut w, c, SHIELD, row.before.0, row.before.1, false);
-        refresh_wielded_weapons(w.creature_data_mut(c), row.slot);
-        assert_eq!(hands(&w, c), row.after, "{}", row.case);
-        let orders: Vec<TreeOrder> = row.orders_equip.iter().map(|&equip| WeaponTrees { equip }).collect();
-        assert_eq!(tree_orders(&w, c), orders, "{}", row.case);
     }
 }
 
@@ -213,18 +178,23 @@ fn the_idle_recheck_queues_a_sheathing_where_the_template_differs() {
         queue_command(&mut w, c, crate::game::commands::WAIT);
         let answer = recheck_weapons_drawn(&mut w, c, row.force);
         let o = w.orders(c).unwrap();
-        let behind: Vec<(i32, Vec<i32>, bool)> = o
+        assert_eq!(
+            o.commands.front().map(|q| q.kind),
+            Some(crate::game::commands::WAIT),
+            "{}",
+            row.case
+        );
+        let behind: Vec<_> = o
             .commands
             .iter()
             .skip(1)
-            .map(|q| (q.kind, q.ints.clone(), q.silent))
+            .map(|q| (q.kind, q.ints.as_slice(), q.silent))
             .collect();
-        let want: Vec<(i32, Vec<i32>, bool)> = row
-            .int0
-            .map(|int0| (crate::game::commands::SHEATHING, vec![int0, 0], true))
-            .into_iter()
-            .collect();
-        assert_eq!(behind, want, "{}: behind the WAIT already queued", row.case);
+        let ints = row.int0.map(|int0| [int0, 0]);
+        let want = ints
+            .as_ref()
+            .map(|v| (crate::game::commands::SHEATHING, v.as_slice(), true));
+        assert_eq!(behind, want.as_slice(), "{}: behind the WAIT already queued", row.case);
         let queued = if row.int0.is_some() {
             Recheck::Queued
         } else {

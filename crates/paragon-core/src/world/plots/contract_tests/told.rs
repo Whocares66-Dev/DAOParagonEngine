@@ -3,10 +3,13 @@
 //! nobody.
 
 use super::*;
-use crate::gui::GameMode;
+use crate::gui::{GameMode, QuestBanner, QuestNotice};
 use crate::test_support::{ANY, Fixture, Strings, TableRows};
-use crate::world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
-use crate::world::plots::plot::{JOB_BOARD_TYPE, QUEST_TYPE};
+use crate::world::codex::{Codex, CodexAlert, CodexUpdate};
+
+// PlotEntryType values used in the journal branch of SetPlotFlag (0x0075F7E0).
+const QUEST_TYPE: i32 = 1;
+const JOB_BOARD_TYPE: i32 = 12;
 
 /// `jobboardplots`, the table SetPlotFlag asks for a board quest's VisibleFlag (0x0075FD41).
 const JOB_BOARD_PLOTS: i32 = 116;
@@ -49,11 +52,6 @@ const QUESTS: [(&str, i32, &str, i32, u32); 10] = [
     ("story", 2, "", 0, 58),
     ("tut", TUTORIAL_KIND, "", 5, 59),
 ];
-
-/// The name of the quest of `resref` in [`QUESTS`].
-fn name_of(resref: &str) -> u32 {
-    QUESTS.iter().find(|q| q.0 == resref).map(|q| q.4).unwrap()
-}
 
 /// A quest's flag of `id` with this journal text.
 fn quest_flag(id: i32, journal: u32, ends_plot: bool) -> PlotFlagData {
@@ -135,83 +133,53 @@ fn set_all(w: &mut World, sets: &[(&str, i32)]) {
     }
 }
 
-/// What the player has been told: the banners, the alerts, the three lists, the completions, the codex's alerts and
-/// events queued, and the tutorial pages.
-fn told(w: &World) -> String {
-    let codex = (w.told::<CodexUpdate>().len(), queued(w, CODEX_UPDATED_EVENT).len());
-    let lists = (listed(w), done(w), waiting(w));
-    format!(
-        "{:?} {:?} {lists:?} {:?} {codex:?} {}",
-        banners(w),
-        notices(w),
-        completions(w),
-        pages(w)
-    )
-}
-
-/// If a flag already TRUE is set TRUE, then the plot manager shall immediately file, alert, complete, unlock and queue
-/// nothing more, and leave the entry's Updated as it is. [SetPlotFlag 0x0075F7E0: the gate at 0x0075FC78]
+/// A repeated TRUE or a FALSE set files nothing (SetPlotFlag 0x0075F7E0, gates at 0x0075FBA9 and
+/// 0x0075FC78). FALSE also skips the destination changes at 0x0075FAB2.
 #[test]
-fn a_flag_already_true_tells_nothing_again() {
-    struct Case {
-        name: &'static str,
-        before: &'static [(&'static str, i32)],
-        key: &'static str,
-        flag: i32,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "a quest's first flag", before: &[], key: QUEST, flag: 0 },
-        Case { name: "an ending flag", before: &[(QUEST, 0)], key: QUEST, flag: 1 },
-        Case { name: "a codex flag", before: &[], key: CODEX, flag: 0 },
-        Case { name: "a tutorial flag", before: &[], key: TUTORIAL, flag: 0 },
-    ];
-    for case in cases {
+fn a_repeat_or_a_clear_leaves_the_journal_and_notifications_alone() {
+    let none: &[(&str, i32)] = &[];
+    let listed_quest: &[(&str, i32)] = &[(QUEST, 0), (QUEST, 5)];
+    for (before, key, flag, value) in [
+        (none, QUEST, 0, true),
+        (&[(QUEST, 0)], QUEST, 1, true),
+        (none, CODEX, 0, true),
+        (none, TUTORIAL, 0, true),
+        (listed_quest, QUEST, 1, false),
+        (listed_quest, QUEST, 5, false),
+        (listed_quest, QUEST, 6, false),
+        (listed_quest, CODEX, 0, false),
+        (listed_quest, TUTORIAL, 0, false),
+    ] {
         let (mut w, _) = game();
-        for &(key, flag) in case.before {
-            set(&mut w, key, flag, true);
+        for &(plot, n) in before {
+            set(&mut w, plot, n, true);
         }
-        set(&mut w, case.key, case.flag, true);
-        w.plots_mut()
-            .journal
-            .in_progress
-            .iter_mut()
-            .for_each(|e| e.updated = false);
-        let before = told(&w);
-        set(&mut w, case.key, case.flag, true);
-        assert_eq!(told(&w), before, "{}", case.name);
-        assert!(
-            w.plots().journal.in_progress.iter().all(|e| !e.updated),
-            "{}",
-            case.name
-        );
-    }
-}
-
-/// When a flag is set FALSE, the plot manager shall immediately tell the journal, the codex, the tutorials and the map
-/// nothing. [SetPlotFlag 0x0075F7E0: 0x0075FBA9, the assist walk at 0x0075FAB2 for a non-zero value only]
-#[test]
-fn a_flag_set_false_tells_nothing() {
-    struct Case {
-        name: &'static str,
-        key: &'static str,
-        flag: i32,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "an ending flag of a listed quest", key: QUEST, flag: 1 },
-        Case { name: "a flag that points the map", key: QUEST, flag: 5 },
-        Case { name: "a flag that stops pointing it", key: QUEST, flag: 6 },
-        Case { name: "a codex flag", key: CODEX, flag: 0 },
-        Case { name: "a tutorial flag", key: TUTORIAL, flag: 0 },
-    ];
-    for case in cases {
-        let (mut w, _) = game();
-        set(&mut w, QUEST, 0, true);
-        set(&mut w, QUEST, 5, true);
-        let before = (told(&w), destinations(&w));
-        set(&mut w, case.key, case.flag, false);
-        assert_eq!((told(&w), destinations(&w)), before, "{}", case.name);
+        if value {
+            set(&mut w, key, flag, true);
+            for entry in &mut w.plots_mut().journal.in_progress {
+                entry.updated = false;
+            }
+        }
+        let journal = w.plots().journal.clone();
+        let messages = |w: &World| {
+            (
+                w.told::<QuestBanner>(),
+                w.told::<QuestNotice>(),
+                w.told::<CodexUpdate>(),
+                completions(w),
+                queued(w, 100),
+                w.interface().tutorials.entries.clone(),
+            )
+        };
+        let before = messages(&w);
+        set(&mut w, key, flag, value);
+        let after = &w.plots().journal;
+        assert_eq!(messages(&w), before, "{key} flag {flag} set {value}");
+        assert_eq!(after.in_progress, journal.in_progress);
+        assert_eq!(after.completed, journal.completed);
+        assert_eq!(after.orphans, journal.orphans);
+        assert_eq!(after.codex, journal.codex);
+        assert_eq!(after.destinations, journal.destinations);
     }
 }
 
@@ -340,45 +308,28 @@ fn an_ending_flag_of_a_listed_quest_alerts_then_completes_it() {
 /// [SetPlotFlag 0x0075F7E0: 0x0075FE83, 0x00760006, 0x0076000E, UpdateEntry 0x006F5040 at 0x0076003D]
 #[test]
 fn a_quests_flag_with_text_files_its_entry() {
-    struct Case {
-        name: &'static str,
-        before: &'static [(&'static str, i32)],
-        key: &'static str,
-        flag: i32,
-        parent: &'static str,
-        group: &'static str,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "a top quest", before: &[], key: "top2", flag: 2, parent: "", group: "" },
-        Case { name: "a quest under a heading", before: &[], key: "top1", flag: 0, parent: "", group: "grp" },
-        Case { name: "a part under its listed quest", before: &[("top1", 0)], key: "sub", flag: 5, parent: "top1", group: "" },
-        Case { name: "by the GUID in capitals", before: &[], key: "TOP2", flag: 2, parent: "", group: "" },
-    ];
-    for case in cases {
+    let none: &[(&str, i32)] = &[];
+    for (before, key, flag, resref, title, text, parent, group, area, offer) in [
+        (none, "top2", 2, "top2", 51, 12, "", "", "area2", "offer2"),
+        (none, "top1", 0, "top1", 50, 10, "", "grp", "area0", "offer0"),
+        (&[("top1", 0)], "sub", 5, "sub", 52, 15, "top1", "", "area5", "offer5"),
+        (none, "TOP2", 2, "top2", 51, 12, "", "", "area2", "offer2"),
+    ] {
         let mut w = quests();
-        set_all(&mut w, case.before);
-        set_all(&mut w, &[(case.key, case.flag)]);
-        let resref = case.key.to_ascii_lowercase();
-        let filed = w
-            .plots()
-            .journal
-            .in_progress
-            .iter()
-            .find(|e| e.resref == resref)
-            .cloned();
+        set_all(&mut w, before);
+        set_all(&mut w, &[(key, flag)]);
         let want = JournalEntry {
-            resref,
-            parent: case.parent.into(),
-            group: case.group.into(),
-            title: Some(name_of(&case.key.to_ascii_lowercase())),
-            text: Some(10 + case.flag as u32),
+            resref: resref.into(),
+            parent: parent.into(),
+            group: group.into(),
+            title: Some(title),
+            text: Some(text),
             updated: true,
-            area: format!("area{}", case.flag),
-            offer_id: format!("offer{}", case.flag),
+            area: area.into(),
+            offer_id: offer.into(),
             ..Default::default()
         };
-        assert_eq!(filed, Some(want), "{}", case.name);
+        assert_eq!(w.plots().journal.in_progress.last(), Some(&want), "{key} flag {flag}");
     }
     // A Chanter's quest (type 12) under the board's quest (type 1) under a heading, and its own part.
     let chanter = |resref: &str, entry_type, parent: &str| PlotData {
@@ -454,7 +405,7 @@ fn a_part_of_a_quest_not_listed_waits_unseen() {
     let waits = JournalEntry {
         resref: "orphan".into(),
         parent: "nolist".into(),
-        title: Some(name_of("orphan")),
+        title: Some(54),
         text: Some(12),
         area: "area2".into(),
         offer_id: "offer2".into(),
@@ -615,15 +566,16 @@ fn codex_tables() -> Fixture {
         .strings(Strings::default().string(7, "text"))
 }
 
-/// A world of one codex plot of `entry_type`, priority 0, resref "cod_a", its flag 2 of text 7, with its locked
+/// A world of one codex plot of `entry_type` and `priority`, resref "cod_a", its flag 2 of text 7, with its locked
 /// article.
-fn one_article(entry_type: i32) -> World {
+fn one_article(entry_type: i32, priority: i32) -> World {
     let flags = vec![PlotFlagData {
         journal: 7,
         ..bare_flag(2)
     }];
     let mut w = plot_world([PlotData {
         entry_type,
+        priority,
         ..quest_plot("abc", "cod_a", u32::MAX, flags)
     }]);
     w.plots_mut().journal.codex = Codex::with_groups([entry_type]);
@@ -632,7 +584,8 @@ fn one_article(entry_type: i32) -> World {
 }
 
 /// When a codex plot's flag with text is set TRUE, the codex shall immediately unlock its article with that text at the
-/// flag's index and mark it unread; a flag with no text leaves it locked. [SetPlotFlag 0x0075F7E0 at 0x0075FE19;
+/// flag's index and mark it unread. Only its first update reports an unlock in event 100. A flag
+/// with no text leaves it locked. [SetPlotFlag 0x0075F7E0 at 0x0075FE19;
 /// UpdateCodexEntry 0x006F42D0, 0x006F2C50]
 #[test]
 fn a_codex_flag_with_text_unlocks_its_article_unread() {
@@ -645,50 +598,31 @@ fn a_codex_flag_with_text_unlocks_its_article_unread() {
     assert!(!unlocked.locked && unlocked.updated);
     assert_eq!(unlocked.descriptions[..2], [400, 401]);
     assert_eq!(w.plots().journal.codex.get_unread_codex_entry_names(), ["codex_art"]);
-}
-
-/// When a codex article is updated by a set of a plot not of a tutorial type, the codex shall immediately queue event
-/// 100 to the module, string 0 the resref, int 0 = 1 when the article was locked. [UpdateCodexEntry 0x006F42D0, notify
-/// from SetPlotFlag 0x0075F7E0: !IsTutorialType 0x0075BCF0]
-#[test]
-fn a_codex_update_queues_event_100_to_the_module() {
-    let (mut w, _) = game();
-    set(&mut w, CODEX, 1, true);
-    set(&mut w, CODEX, 0, true);
-    let events = queued(&w, CODEX_UPDATED_EVENT);
-    let got: Vec<(&str, i32, u32)> = events
-        .iter()
-        .map(|e| (&*e.data.strings()[0], e.data.ints()[0], e.target))
+    let events: Vec<_> = w
+        .pending_events()
+        .into_iter()
+        .filter(|(_, q)| q.event.kind == 100)
+        .map(|(to, q)| (to, q.event.data.strings()[0].as_str(), q.event.data.ints()[0]))
         .collect();
-    assert_eq!(got, [("codex_art", 1, w.module()), ("codex_art", 0, w.module())]);
-    let mut w = one_article(CODEX_TUTORIAL);
-    set_by(&mut w, &codex_tables(), "cod_a", 2, true);
-    assert!(
-        !article(&w, "cod_a").locked,
-        "a tutorial codex plot unlocks its article"
-    );
-    assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
+    assert_eq!(events, [(w.module(), "codex_art", 1), (w.module(), "codex_art", 0)]);
 }
 
-/// When a codex article that was locked is unlocked by a set of a plot of priority 0 or 1 and not of a tutorial type,
-/// the codex shall immediately raise the codex banner. [UpdateCodexEntry 0x006F42D0, AddUberCodexAlert]
+/// SetPlotFlag (0x0075F7E0) passes priority 0 and 1 to UpdateCodexEntry (0x006F42D0) as banner
+/// requests. A tutorial still unlocks its article but suppresses both the alert and event 100.
 #[test]
-fn a_newly_unlocked_article_raises_the_codex_banner() {
-    struct Case {
-        name: &'static str,
-        entry_type: i32,
-        alerts: &'static [Option<CodexAlert>],
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "a codex plot", entry_type: CODEX_PLAIN, alerts: &[Some(CodexAlert::Banner)] },
-        Case { name: "a tutorial codex plot", entry_type: CODEX_TUTORIAL, alerts: &[] },
-    ];
-    for case in cases {
-        let mut w = one_article(case.entry_type);
+fn codex_priority_selects_the_alert_and_tutorials_suppress_notification() {
+    for (entry_type, priority, alert, events) in [
+        (CODEX_PLAIN, 0, Some(CodexAlert::Banner), 1),
+        (CODEX_PLAIN, 1, Some(CodexAlert::Banner), 1),
+        (CODEX_PLAIN, 2, Some(CodexAlert::Entry), 1),
+        (CODEX_TUTORIAL, 0, None, 0),
+    ] {
+        let mut w = one_article(entry_type, priority);
         set_by(&mut w, &codex_tables(), "cod_a", 2, true);
-        let alerts: Vec<_> = w.told::<CodexUpdate>().iter().map(|u| u.alert).collect();
-        assert_eq!(alerts, case.alerts, "{}", case.name);
+        let alerts: Vec<_> = w.told_iter::<CodexUpdate>().map(|u| u.alert).collect();
+        assert!(!article(&w, "cod_a").locked);
+        assert_eq!(alerts, vec![alert; events], "type {entry_type}, priority {priority}");
+        assert_eq!(queued(&w, 100).len(), events);
     }
 }
 

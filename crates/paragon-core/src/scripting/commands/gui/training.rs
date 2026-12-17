@@ -24,7 +24,7 @@ impl Functions<'_> {
             return Ok(());
         }
         let ui = self.game.world.interface_mut(); // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
-        ui.tutorials.waiting = Some(crate::gui::tutorials::Waiting { step, kind, event: arg });
+        ui.tutorials.waiting = crate::gui::tutorials::Waiting { step, kind, event: arg };
         ui.gui_highlights = [None; GUI_HIGHLIGHTS];
         Ok(())
     }
@@ -120,7 +120,7 @@ mod tests {
             let (mut w, _) = crate::test_support::world();
             w.interface_mut().gui_highlights[1] = Some(3);
             assert!(!begin_training_step(&mut w, &cells, 3, &[]).ok(), "{cells:?}");
-            assert!(w.interface().tutorials.waiting.is_none());
+            assert!(w.interface().tutorials.waiting == crate::gui::tutorials::Waiting::default());
             assert_eq!(w.interface().gui_highlights[1], Some(3));
         }
     }
@@ -135,12 +135,12 @@ mod tests {
         let ran = begin_training_step(&mut w, &[I(99), I(7), I(4)], 2, &[]);
         assert!(ran.ok());
         assert_eq!(ran.stack, [I(99)]);
-        let waiting = w.interface().tutorials.waiting.unwrap();
+        let waiting = w.interface().tutorials.waiting;
         assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, 0));
         let ran = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[I(8)]);
         assert!(ran.ok());
         assert_eq!(ran.stack, [I(8)]);
-        assert_eq!(w.interface().tutorials.waiting.unwrap().event, 9);
+        assert_eq!(w.interface().tutorials.waiting.event, 9);
     }
 
     /// `BeginTrainingStep` (0x00663760): with no module (`GetModule` null, `JZ` at 0x006637C8) the arguments are popped
@@ -154,14 +154,14 @@ mod tests {
         let ran = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
         assert!(ran.ok());
         assert!(ran.stack.is_empty());
-        assert!(w.interface().tutorials.waiting.is_none());
+        assert!(w.interface().tutorials.waiting == crate::gui::tutorials::Waiting::default());
         assert_eq!(w.interface().gui_highlights[2], Some(5));
     }
 
     /// The step a BeginTrainingStep(step, kind, arg) leaves the tutorial control waiting on (cells pushed last first).
     fn step_after(w: &mut World, step: i32, kind: i32, arg: i32) -> Waiting {
         assert!(begin_training_step(w, &[I(arg), I(kind), I(step)], 3, &[]).ok());
-        w.interface().tutorials.waiting.expect("a step is stored")
+        w.interface().tutorials.waiting
     }
 
     /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD) stores the step given through the step

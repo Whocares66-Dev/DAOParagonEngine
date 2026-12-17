@@ -24,10 +24,10 @@ pub enum Toggled {
 impl Tree {
     /// `HandleMessage_SetFullScreenGUIMessage` (0x0060B260): a name that is no scene pops every screen (0x0060B27F);
     /// the world map is refused while its GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, the `JZ` at
-    /// 0x0060B299), with no screen changed; any other scene is shown alone (`ShowOnlyFullScreen`, the GUI mode's show
-    /// of its screen). Under a conversation or a cutscene (`mode`) the mode's request waits, and the scene is kept as
-    /// the mode's screen (`SetScreen` 0x0060B2C2 stores it however the request fares), shown when that mode is over
-    /// ([`super::FullScreenStack::take_waiting`]). Answers the scene shown.
+    /// 0x0060B299), with no screen changed; any other scene is asked of the GUI mode (`SetGameMode(3)` at 0x0060B2B1)
+    /// and kept as its screen (`GameModeGUI::SetScreen` 0x007183C0), which shows it alone (`ShowOnlyFullScreen`) at
+    /// once only in the GUI mode (`mode`); in any other the mode's enter shows it ([`Tree::follow_gui_mode`]), after a
+    /// conversation or a cutscene that holds the request. Answers the scene shown.
     pub fn handle_message_set_full_screen_gui_message(
         &mut self,
         name: &str,
@@ -45,7 +45,7 @@ impl Tree {
         if screen == Screen::WorldMap && world_map_status == 0 {
             return None;
         }
-        if mode.is_dialog_or_cutscene() {
+        if mode != GameMode::Gui {
             self.full_screens.waiting = Some(screen);
             return None;
         }

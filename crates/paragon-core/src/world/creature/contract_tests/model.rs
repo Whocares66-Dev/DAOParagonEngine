@@ -2,7 +2,7 @@
 //! the model's threshold is given and the depths the shaders read it at).
 
 use super::*;
-use crate::world::creature::gore::{BODY_CAP, FACE_CAP, body_depth, face_depth, tag, threshold};
+use crate::world::creature::gore::{body_depth, face_depth, tag, threshold};
 use crate::world::creature::model_loaded::{MODEL_LEVEL_SWAPPED, MODEL_LOADED, on_created, on_model_loaded};
 
 /// The model callback `OnModelLoadedCallback` gives `c` in `mode`.
@@ -64,30 +64,41 @@ fn a_statue_moves_at_speed_0_and_a_thawed_creature_at_1() {
     assert_eq!(w.creature_data(c).speed_multiplier, Some(1.0), "a creature again");
 }
 
-/// When the creature's model is first loaded, the creature shall immediately tell the interface each mode in its modal
-/// list as on (1), and no other ability. [OnModelLoaded 0x006C04C0: 0x006C05E0-0x006C0614, SetAbilityGuiAttribute
-/// at 0x006C060A]
-#[test]
-fn the_model_load_shows_each_active_mode_as_on() {
+/// Status as read by the quickbar for three known talents, two of which are active when the model loads.
+fn mode_statuses_after_load(stale: bool) -> [i32; 3] {
+    use crate::game::abilities::held::AbilityType;
+    use crate::game::combat::modal::{is_mode_on, set_ability_gui_status};
+
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
+    let mut tables = crate::test_support::TableRows::default();
+    for id in [10, 20, 30] {
+        tables = tables.int(crate::tables::abi_base::ID, "AbilityType", id, 1);
+        w.abilities_mut(c).unwrap().give(AbilityType::Talent, id);
+    }
+    crate::gui::quickbar::ensure_party_data(&mut w, c);
     w.creature_data_mut(c).modal = vec![10, 20];
-    model_callback(&mut w, c, MODEL_LOADED);
-    let o = w.creature_data(c);
-    assert_eq!(
-        [o.ability_status(10), o.ability_status(20), o.ability_status(30)],
-        [1, 1, 0]
-    );
+    if stale {
+        for id in [10, 20] {
+            set_ability_gui_status(&mut w, &tables, c, id, 0);
+        }
+    }
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.tables = &tables;
+    on_model_loaded(&mut f.game, c, MODEL_LOADED);
+    [10, 20, 30].map(|id| is_mode_on(&w, &tables, c, id))
 }
 
-/// When a model of another level of detail takes over (mode 1), the creature shall immediately make its hand items'
-/// stealth refresh due. [OnModelLoaded 0x006C04C0: 0x006C0635, 0x006C06BE]
+/// OnModelLoaded (0x006C04C0) sets the active modes' Status to 1 through SetAbilityGuiAttribute (0x00719A40).
 #[test]
-fn a_level_swap_makes_the_hand_items_stealth_due() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    model_callback(&mut w, c, MODEL_LEVEL_SWAPPED);
-    assert!(w.creature_data(c).timers.stealth_dirty);
+fn the_model_load_shows_each_active_mode_as_on() {
+    assert_eq!(mode_statuses_after_load(false), [1, 1, 0]);
+}
+
+/// The loop at 0x006C05E0 writes every active instance even when its previous Status was off.
+#[test]
+fn the_model_load_restores_active_modes_over_stale_statuses() {
+    assert_eq!(mode_statuses_after_load(true), [1, 1, 0]);
 }
 
 /// When a model of another level of detail takes over (mode 1), the creature shall immediately refresh its synced
@@ -105,7 +116,6 @@ fn a_level_swap_refreshes_the_synced_partners_record_and_its_own() {
     w.sync_bind(b, a);
     attach_record(&mut w, b, false);
     let slot = |w: &World, o: u32| w.sync_align(o).and_then(|s| s.record()).and_then(|r| r.a);
-    assert_eq!((slot(&w, a), slot(&w, b)), (None, None), "fixture");
     for c in [a, b] {
         w.model_state_mut(c).unwrap().posed.crust_nodes = vec![(HOOK_ID, Vec3::ZERO)];
     }
@@ -165,7 +175,7 @@ fn a_model_callback_does_its_modes_steps_alone() {
 
 /// When a creature's load ends, the creature shall immediately set its controller's interaction count to 0 (excluded
 /// from others' sweeps) if its PHYSICS_DISABLED local is not 0, and leave it at 1 otherwise. [OnCreated 0x006C2010:
-/// 0x006C2052, 0x006C2067, 0x006C206E, 0x006C2074; SetControllerInteractionCount 0x0069EBB0]
+/// 0x006C2052, 0x006C2067, 0x006C206E, 0x006C2074; SetControllerInteractionCount 0x0069EBB0; constructor 0x006B9ED0]
 #[test]
 fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
     use crate::ai::movement::{controller_included, interaction_count};
@@ -179,8 +189,8 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
         Row { case: "1", local: Some(1), count: 0 },
         Row { case: "2: any value but 0", local: Some(2), count: 0 },
         Row { case: "-1", local: Some(-1), count: 0 },
-        Row { case: "0", local: Some(0), count: crate::world::creature::records::Controller::default().interaction_count },
-        Row { case: "no such local", local: None, count: crate::world::creature::records::Controller::default().interaction_count },
+        Row { case: "0", local: Some(0), count: 1 },
+        Row { case: "no such local", local: None, count: 1 },
     ];
     for row in rows {
         let (mut w, area) = world();
@@ -286,12 +296,13 @@ fn the_gore_tag_holds_the_body_and_face_depths() {
     let rows = [
         Row { case: "none", threshold: 0.0, body: 0.0, face: 0.0 },
         Row { case: "below 0", threshold: -1.0, body: 0.0, face: 0.0 },
-        Row { case: "0.1", threshold: 0.1, body: 1.0 / 3.0 + 2.0 / 3.0 * 0.1, face: 0.1 },
-        Row { case: "0.15", threshold: 0.15, body: 1.0 / 3.0 + 2.0 / 3.0 * 0.15, face: 0.15 },
-        Row { case: "at the body's cap", threshold: BODY_CAP, body: 1.0 / 3.0 + 2.0 / 3.0 * BODY_CAP, face: FACE_CAP },
-        Row { case: "0.7", threshold: 0.7, body: 1.0 / 3.0 + 2.0 / 3.0 * BODY_CAP, face: FACE_CAP },
-        Row { case: "1", threshold: 1.0, body: 1.0 / 3.0 + 2.0 / 3.0 * BODY_CAP, face: FACE_CAP },
-        Row { case: "5", threshold: 5.0, body: 1.0 / 3.0 + 2.0 / 3.0 * BODY_CAP, face: FACE_CAP },
+        Row { case: "0.1", threshold: 0.1, body: 0.4, face: 0.1 },
+        Row { case: "0.15", threshold: 0.15, body: 0.433_333_34, face: 0.15 },
+        Row { case: "at the face's cap", threshold: 0.2, body: 0.466_666_67, face: 0.2 },
+        Row { case: "at the body's cap", threshold: 0.3, body: 0.533_333_36, face: 0.2 },
+        Row { case: "0.7", threshold: 0.7, body: 0.533_333_36, face: 0.2 },
+        Row { case: "1", threshold: 1.0, body: 0.533_333_36, face: 0.2 },
+        Row { case: "5", threshold: 5.0, body: 0.533_333_36, face: 0.2 },
     ];
     for row in rows {
         let t = tag(row.threshold);

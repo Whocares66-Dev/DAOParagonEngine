@@ -164,24 +164,25 @@ pub const FRAME_SECONDS: f32 = 1.0 / 30.0;
 
 /// `PartLookAtController::NormalizedToClipTime` (0x007F53C0): the clips' time for `u`, the sweep's place from 0 at the
 /// least yaw to 1 at the most: the sweep's length (`sweep_length`, the controller's +0x20, the clips' length less the
-/// placeholder frame) times `u`, plus one frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). The product is
-/// not rounded before the frame is added (`FMUL` then `FADD` at 0x007F53C3 and 0x007F53C7); the sum is stored as a
-/// float once (`FSTP` 0x007F53CD).
+/// placeholder frame) times `u`, plus one frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). The product
+/// and the sum (`FMUL`, `FADD` at 0x007F53C3, 0x007F53C7) are each a float's though kept in the FPU's register: the
+/// game thread's x87 rounds to 24 bits (device flags 0x00865610, see [`crate::ai::ai_slice::ms_of`]).
 pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
-    (f64::from(sweep_length) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32
+    sweep_length * u + FRAME_SECONDS
 }
 
 /// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the
 /// row `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds
 /// (`AnimBase::GetNodeLengthById` 0x00A5F7A0 at 0x007F5AC8, [`crate::animation::get_node_length_by_id`]), in seconds
 /// (the double 0.001 at 0x00AE7118, [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at
-/// 0x00B231B8, [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The
+/// 0x00B231B8, [`FRAME_SECONDS`] widened), each step a float's by the game thread's 24-bit x87 (0x007F5AD7 to
+/// 0x007F5AEE; device flags 0x00865610, see [`crate::ai::ai_slice::ms_of`]). The
 /// length is asked only of a clip the creature has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole
 /// milliseconds by either of `GetNodeLengthById`'s ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName`
 /// 0x00A5EE50's truncation at 0x00A5EEA6).
 pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
     let ms = crate::animation::get_node_length_by_id(center_row, Some(center_seconds), true);
-    (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+    crate::ai::ai_slice::secs_of_ms(ms as f32) - FRAME_SECONDS
 }
 
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part

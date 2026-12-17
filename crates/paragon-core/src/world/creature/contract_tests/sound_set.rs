@@ -19,98 +19,45 @@ fn steps(w: &mut World) -> Vec<ProjectStep> {
     steps_told(w.take_told::<crate::gui::sound::SoundRequest>())
 }
 
-/// When SetSoundSet gives a name unlike the creature's set (case-sensitive), the creature shall immediately store it as
-/// its set, and as its default with `default`; its own set again changes nothing. [ForScript_SetSoundSet 0x006BD0E0:
-/// 0x006BD12D, 0x006BD134, 0x006BD155, 0x006BD15A, 0x006BD16B]
+/// ForScript_SetSoundSet (0x006BD0E0) skips equal names, including the default write. For a change
+/// it unloads the old project (0x006BD14D), stores the names (0x006BD155..0x006BD16B), then requests
+/// the new project (0x006BD182). Empty names have no project.
 #[test]
-fn set_sound_set_stores_a_new_name_and_its_default() {
-    struct Row {
-        case: &'static str,
-        name: &'static str,
-        default: bool,
-        set: &'static str,
-        default_after: Option<&'static str>,
-    }
-    // Each row after the creature was given "ss_a" without `default`.
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "a new name", name: "ss_b", default: false, set: "ss_b", default_after: Some("") },
-        Row { case: "a new name as the default", name: "ss_b", default: true, set: "ss_b", default_after: Some("ss_b") },
-        Row { case: "the set it has, as the default: nothing", name: "ss_a", default: true, set: "ss_a", default_after: Some("") },
-        Row { case: "another case is another name", name: "SS_A", default: false, set: "SS_A", default_after: Some("") },
-        Row { case: "the empty name", name: "", default: true, set: "", default_after: Some("") },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        set_sound_set(&mut w, c, "ss_a", false);
-        set_sound_set(&mut w, c, row.name, row.default);
-        assert_eq!(sound_set(&w, c), row.set, "{}", row.case);
-        assert_eq!(Some(default_set(&w, c)).as_deref(), row.default_after, "{}", row.case);
-    }
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_sound_set(&mut w, c, "ss_own", true);
-    set_sound_set(&mut w, c, "ss_other", false);
-    assert_eq!(
-        Some(default_set(&w, c)).as_deref(),
-        Some("ss_own"),
-        "without `default` the default stays"
-    );
-}
-
-/// When SetSoundSet changes the creature's set, the creature shall immediately ask the host's audio, in this order, to
-/// unload the set it had (if not empty) and load the new one (if not empty), after both stores. [ForScript_SetSoundSet
-/// 0x006BD0E0: 0x006BD13C, 0x006BD14D, 0x006BD173, 0x006BD182; SoundManager::UnloadProject 0x005B8630]
-#[test]
-fn a_set_change_unloads_the_old_project_then_loads_the_new() {
-    struct Row {
-        case: &'static str,
-        name: &'static str,
-        default: bool,
-        steps: Vec<ProjectStep>,
-    }
-
+fn set_sound_set_updates_the_default_and_orders_audio_projects() {
     use ProjectStep::{Load, Unload};
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let load = |name: &str| Load(c, name.to_owned());
     let unload = |name: &str| Unload(name.to_owned());
-    // In this order, on one creature.
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "no set before: a load alone", name: "ss_a", default: false, steps: vec![load("ss_a")] },
-        Row { case: "the same name: nothing", name: "ss_a", default: true, steps: vec![] },
-        Row { case: "a new set: the old unloaded, then the new loaded", name: "ss_b", default: false, steps: vec![unload("ss_a"), load("ss_b")] },
-        Row { case: "one the install lacks is asked all the same", name: "ss_missing", default: true, steps: vec![unload("ss_b"), load("ss_missing")] },
-        Row { case: "the empty name: an unload alone", name: "", default: false, steps: vec![unload("ss_missing")] },
-        Row { case: "from none: a load alone", name: "ss_c", default: false, steps: vec![load("ss_c")] },
-    ];
-    for row in rows {
-        set_sound_set(&mut w, c, row.name, row.default);
-        assert_eq!(steps(&mut w), row.steps, "{}", row.case);
-        assert_eq!(
-            sound_set(&w, c),
-            row.name,
-            "{}: stored though the load may fail",
-            row.case
-        );
+    // Successive changes to one creature. Even a missing project leaves the name stored.
+    for (name, make_default, default_after, projects) in [
+        ("ss_a", false, "", vec![load("ss_a")]),
+        ("ss_a", true, "", vec![]),
+        ("ss_b", false, "", vec![unload("ss_a"), load("ss_b")]),
+        (
+            "ss_missing",
+            true,
+            "ss_missing",
+            vec![unload("ss_b"), load("ss_missing")],
+        ),
+        ("", false, "ss_missing", vec![unload("ss_missing")]),
+        ("ss_c", false, "ss_missing", vec![load("ss_c")]),
+        ("ss_a", true, "ss_a", vec![unload("ss_c"), load("ss_a")]),
+        ("SS_A", false, "ss_a", vec![unload("ss_a"), load("SS_A")]),
+        ("", true, "", vec![unload("SS_A")]),
+    ] {
+        set_sound_set(&mut w, c, name, make_default);
+        assert_eq!(steps(&mut w), projects, "{name:?}");
+        assert_eq!(sound_set(&w, c), name);
+        assert_eq!(default_set(&w, c), default_after, "{name:?}");
     }
-}
 
-/// When a creature with a sound set is destroyed, the creature shall immediately ask the host's audio to unload that
-/// set; one with none unloads nothing. [~CCCreature 0x006BAFE0: 0x006BB3CD, 0x006BB3E4; SoundManager::UnloadProject
-/// 0x005B8630]
-#[test]
-fn a_destroyed_creature_unloads_its_set() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    let bare = creature(&mut w, area, 0, Vec3::ZERO);
-    set_sound_set(&mut w, c, "ss_a", false);
-    steps(&mut w);
-    w.destroy(bare);
-    w.destroy(c);
-    assert_eq!(steps(&mut w), [ProjectStep::Unload("ss_a".to_owned())]);
+    // The script's SetSoundSet (0x00664350) may name a non-creature.
+    let p = placeable(&mut w, area, Vec3::ZERO);
+    let before = (w.object_records(c).unwrap(), w.object_records(p).unwrap());
+    set_sound_set(&mut w, p, "ss_a", true);
+    assert_eq!((w.object_records(c).unwrap(), w.object_records(p).unwrap()), before);
+    assert!(steps(&mut w).is_empty());
 }
 
 /// While the creatures change their sets and are destroyed, the host's audio shall be asked for their projects' unloads
@@ -122,12 +69,14 @@ fn the_projects_are_asked_in_the_order_of_the_calls() {
     use ProjectStep::{Load, Unload};
     let (mut w, area) = world();
     let first = creature(&mut w, area, 0, Vec3::ZERO);
+    let bare = creature(&mut w, area, 0, Vec3::ZERO);
     let doomed = creature(&mut w, area, 0, Vec3::ZERO);
     let second = creature(&mut w, area, 0, Vec3::ZERO);
     set_sound_set(&mut w, doomed, "ss_x", false);
     set_sound_set(&mut w, second, "ss_y", false);
     steps(&mut w);
     set_sound_set(&mut w, first, "ss_a", false);
+    w.destroy(bare); // No set to unload (0x006BB3CD).
     w.destroy(doomed);
     set_sound_set(&mut w, second, "ss_b", false);
     assert_eq!(
@@ -147,8 +96,8 @@ fn the_projects_are_asked_in_the_order_of_the_calls() {
 fn the_disable_2da_probabilities_flag_is_never_lowered() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
-    assert!(!ignores_2da_probabilities(&w, c), "fixture");
     set_sound_set(&mut w, c, "ss_a", false);
+    assert!(!ignores_2da_probabilities(&w, c), "no project flag yet");
     set_ignores_2da_probabilities(&mut w, c);
     for (name, default) in [("ss_b", false), ("ss_c", true), ("", false)] {
         set_sound_set(&mut w, c, name, default);

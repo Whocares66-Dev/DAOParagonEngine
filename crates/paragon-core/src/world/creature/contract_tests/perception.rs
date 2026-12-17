@@ -9,7 +9,7 @@ use crate::scripting::event_types::perception;
 
 /// One frame of 16 ms.
 const FRAME: [f32; 1] = [16.0];
-/// The perceiver's own perception range in these tests, in metres.
+/// The usual perception range, in metres.
 const RANGE: f32 = 10.0;
 /// The other's group: the perceiver's own, or one the default matrix makes hostile to it.
 const FRIEND: i32 = 0;
@@ -61,15 +61,6 @@ impl Who {
     }
 }
 
-/// What the perceiver's update does with a newcomer: takes it in with its APPEAR, announces it without taking it in, or
-/// passes it by unannounced. The APPEAR's ints are the newcomer's hostility and stealth mode, 0, 0.
-#[derive(Clone, Copy, PartialEq)]
-enum Meets {
-    Taken,
-    Announced,
-    Passed,
-}
-
 /// Where a newcomer stands: 5 m off on the ground, past the 10 m range, 10 m off in three dimensions, 11 m above.
 const NEAR: Vec3 = Vec3::new(5.0, 0.0, 0.0);
 const PAST: Vec3 = Vec3::new(15.0, 0.0, 0.0);
@@ -79,25 +70,30 @@ const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 11.0);
 /// When a creature's update meets one of its area within its range that it does not perceive, perception shall
 /// immediately take it in or pass it by, with APPEAR (25), as the row says. [FindPerceptionNewcomers 0x006B8540: the
 /// range 0x006B8790-0x006B879D, the hostile's sight 0x006B88C8 and 0x006B88DF, its stealth 0x006B887A, 0x006B890D;
-/// AddPerceived 0x006B3240; SendPerceptionAppear 0x006AFCF0, its ints 0x006AFDAE]
+/// AddPerceived 0x006B3240, SendPerceptionAppear 0x006AFCF0, its ints 0x006AFDAE. LoadFromTemplate
+/// 0x0071F60D supplies the creature's own range.]
 #[test]
 fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
-    use {Meets::*, View::*, Who::*};
-    // (case, the newcomer, how it is seen, where it stands, what the update does)
-    const CASES: [(&str, Who, View, Vec3, Meets); 9] = [
-        ("a friend out of sight", Friend, Blind, NEAR, Taken),
-        ("a hostile in sight", Hostile, Clear, NEAR, Taken),
-        ("a hostile out of sight", Hostile, Blind, NEAR, Passed),
-        ("a hostile in stealth, in sight", HiddenHostile, Clear, NEAR, Announced),
-        ("a friend in stealth, unseen", HiddenFriend, Blind, NEAR, Taken),
-        ("a friend in a room not seen", Friend, RoomUnseen, NEAR, Passed),
-        ("a friend past the range", Friend, Clear, PAST, Passed),
-        ("a friend at the range in 3-D", Friend, Clear, EDGE, Taken),
-        ("a friend above the range", Friend, Clear, ABOVE, Passed),
+    use {View::*, Who::*};
+    const HIGH: Vec3 = Vec3::new(0.0, 28.0, 21.0); // 35 m away
+    // (case, newcomer, sight, position, range, taken into the set, APPEAR integers)
+    #[rustfmt::skip]
+    let cases = [
+        ("a friend out of sight", Friend, Blind, NEAR, RANGE, true, Some([0, 0, 0, 0])),
+        ("a hostile in sight", Hostile, Clear, NEAR, RANGE, true, Some([1, 0, 0, 0])),
+        ("a hostile out of sight", Hostile, Blind, NEAR, RANGE, false, None),
+        ("a hostile in stealth, in sight", HiddenHostile, Clear, NEAR, RANGE, false, Some([1, 1, 0, 0])),
+        ("a friend in stealth, unseen", HiddenFriend, Blind, NEAR, RANGE, true, Some([0, 1, 0, 0])),
+        ("a friend in a room not seen", Friend, RoomUnseen, NEAR, RANGE, false, None),
+        ("a friend past the range", Friend, Clear, PAST, RANGE, false, None),
+        ("a friend at the range in 3-D", Friend, Clear, EDGE, RANGE, true, Some([0, 0, 0, 0])),
+        ("a friend above the range", Friend, Clear, ABOVE, RANGE, false, None),
+        ("a hostile within 40 m", Hostile, Clear, HIGH, 40.0, true, Some([1, 0, 0, 0])),
+        ("a hostile beyond 30 m", Hostile, Clear, HIGH, 30.0, false, None),
     ];
-    for (name, who, view, at, meets) in CASES {
+    for (name, who, view, at, range, taken, appear) in cases {
         let (mut w, area) = world();
-        let (me, other) = perceiver_and(&mut w, area, who.group(), at, RANGE);
+        let (me, other) = perceiver_and(&mut w, area, who.group(), at, range);
         template_field(&mut w, other, "creature.concealment.stealth_mode", who.stealth());
         let only = |v: View| if view == v { vec![(me, other)] } else { Vec::new() };
         let sight = Sight {
@@ -106,25 +102,12 @@ fn a_newcomer_in_range_is_taken_in_by_the_rules_of_its_kind() {
             ..Sight::default()
         };
         frames(&mut w, &sight, &FRAME);
-        assert_eq!(perceives(&mut w, me, other), meets == Taken, "{name}");
-        let ints = vec![i32::from(who.group() == HOSTILE), who.stealth(), 0, 0];
-        let want: Vec<Vec<i32>> = if meets == Passed { Vec::new() } else { vec![ints] };
-        assert_eq!(appears_of(&mut w, me, other), want, "{name}");
-    }
-}
-
-/// When a creature's range is the one its template gives, perception shall at its next update take in a newcomer within
-/// that range in three dimensions and pass by one past it. [FindPerceptionNewcomers 0x006B8540: 0x006B8790-0x006B879D;
-/// the stats' +0x68, LoadFromTemplate 0x0071F60D]
-#[test]
-fn a_newcomer_is_met_within_the_creatures_own_range() {
-    // (case, range, a hostile 35 m off at (0, 28, 21) taken in or not)
-    const CASES: [(&str, f32, Set); 2] = [("a range of 40", 40.0, Set::In), ("a range of 30", 30.0, Set::Out)];
-    for (case, range, set) in CASES {
-        let (mut w, area) = world();
-        let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(0.0, 28.0, 21.0), range);
-        frames(&mut w, &Sight::default(), &FRAME);
-        assert_eq!(perceives(&mut w, me, foe), set == Set::In, "{case}");
+        assert_eq!(perceives(&mut w, me, other), taken, "{name}");
+        assert_eq!(
+            appears_of(&mut w, me, other),
+            appear.map(Vec::from).as_slice(),
+            "{name}"
+        );
     }
 }
 
@@ -259,7 +242,7 @@ fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
         let (me, other) = perceiver_and(&mut w, area, group, Vec3::new(5.0, 0.0, 0.0), RANGE);
         let mut sight = Sight::default();
         frames(&mut w, &sight, &FRAME);
-        assert!(perceives(&mut w, me, other), "fixture: {name}");
+        assert!(perceives(&mut w, me, other), "in range before the change: {name}");
         told(&mut w, me);
         change(&mut w, &mut sight, me, other);
         frames(&mut w, &sight, &FRAME);
@@ -308,15 +291,11 @@ fn the_lost_are_let_go_in_ascending_id_before_the_newcomers_are_met() {
     let (me, low) = perceiver_and(&mut w, area, FRIEND, Vec3::new(50.0, 0.0, 0.0), RANGE);
     let high = creature(&mut w, area, FRIEND, Vec3::new(5.0, 0.0, 0.0));
     let newcomer = creature(&mut w, area, FRIEND, Vec3::new(0.0, 50.0, 0.0));
-    assert!(low < high, "fixture: the ids");
     frames(&mut w, &Sight::default(), &FRAME);
+    assert_eq!(told(&mut w, me), [(APPEAR, high, vec![0, 0, 0, 0])]);
     w.place_mut(low).unwrap().position = Vec3::new(6.0, 0.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
-    assert!(
-        perceives(&mut w, me, low) && perceives(&mut w, me, high),
-        "fixture: the high one taken in first"
-    );
-    told(&mut w, me);
+    assert_eq!(told(&mut w, me), [(APPEAR, low, vec![0, 0, 0, 0])]);
     w.place_mut(low).unwrap().position = Vec3::new(70.0, 0.0, 0.0);
     w.place_mut(high).unwrap().position = Vec3::new(0.0, -70.0, 0.0);
     w.place_mut(newcomer).unwrap().position = Vec3::new(0.0, 3.0, 0.0);
@@ -339,7 +318,8 @@ fn leaves_every_room(_: &mut World, s: &mut Sight, me: u32) {
 }
 
 /// Whenever a creature is dead, in no area or in no room, perception shall at its next update change nothing: its set
-/// stands, it takes in no newcomer and it is told nothing. [UpdatePerception 0x006B89B0: dead 0x006B89F8, no area
+/// stands (OnHealthChanged 0x006BC4B0 already cleared it on death), it takes in no newcomer and it is told
+/// nothing. [UpdatePerception 0x006B89B0: dead 0x006B89F8, no area
 /// 0x006B8A0B, no room 0x006B8A1D, each to 0x006B8D08]
 #[test]
 fn a_dead_arealess_or_roomless_perceiver_keeps_its_set() {
@@ -493,11 +473,11 @@ fn the_party_marks_what_it_takes_in() {
             control(&mut w, me);
         }
         frames(&mut w, &Sight::default(), &FRAME);
-        assert!(perceives(&mut w, me, foe), "fixture: {name}");
+        assert!(perceives(&mut w, me, foe), "taken in at 5 m: {name}");
         assert_eq!(mark(&w, foe), taken, "{name}: taken in");
         w.place_mut(foe).unwrap().position = Vec3::new(90.0, 0.0, 0.0);
         frames(&mut w, &Sight::default(), &FRAME);
-        assert!(!perceives(&mut w, me, foe), "fixture: {name}");
+        assert!(!perceives(&mut w, me, foe), "lost at 90 m: {name}");
         assert_eq!(mark(&w, foe), after, "{name}: let go");
     }
 }
@@ -671,44 +651,4 @@ fn a_perceivers_query_passes_by_a_branch_of_rooms_its_room_cannot_see() {
     };
     frames(&mut w, &both, &FRAME);
     assert!(perceives(&mut w, me, friend) && perceives(&mut w, me, second));
-}
-
-/// Whether a door is active, and whether it blocks sight.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Door {
-    Active,
-    Inactive,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Blocks {
-    Blocking,
-    Clear,
-}
-
-/// Whenever a door is active and its state controller's row for its state has BlockVis, perception shall immediately
-/// find it blocking sight; open or inactive, it shall not. [0x0074BCC0; statecnt_door's BlockVis column]
-#[test]
-fn a_door_blocks_sight_while_closed_and_active() {
-    // (case, its state, active or not, blocking or not)
-    const CASES: [(&str, i32, Door, Blocks); 3] = [
-        ("closed", 0, Door::Active, Blocks::Blocking),
-        ("open", 2, Door::Active, Blocks::Clear),
-        ("closed and inactive", 0, Door::Inactive, Blocks::Clear),
-    ];
-
-    let rows = crate::test_support::Placeables::default()
-        .state(crate::test_support::ANY, 0, [0, 0, 0, 0, 0, 0, 1])
-        .state(
-            crate::test_support::ANY,
-            crate::test_support::ANY,
-            [0, 0, 0, 0, 0, 0, 0],
-        );
-    for (case, state, door_is, blocks) in CASES {
-        let (mut w, area) = world();
-        let door = placeable(&mut w, area, Vec3::ZERO);
-        w.placeable_mut(door).unwrap().load(state);
-        w.activity_mut(door).unwrap().active = door_is == Door::Active;
-        let seen = crate::world::objects::door::door_blocks(&w, &rows, door);
-        assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");
-    }
 }

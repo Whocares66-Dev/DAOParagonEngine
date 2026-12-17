@@ -151,7 +151,7 @@ pub(super) fn local_loaded(w: &mut World, o: u32, name: &str, value: crate::worl
 pub(super) const STRING_TEXT: u8 = 3;
 
 /// A VarTable entry's `Type` for a resource (case 12).
-pub(super) const RESOURCE_TEXT: u8 = crate::world::area::RESOURCE_TEXT;
+pub(super) const RESOURCE_TEXT: u8 = 12;
 
 /// A VarTable's entries: ints, floats, and texts with their type.
 pub(super) type VarTable<'a> = (&'a [(&'a str, i64)], &'a [(&'a str, f32)], &'a [(&'a str, u8, &'a str)]);

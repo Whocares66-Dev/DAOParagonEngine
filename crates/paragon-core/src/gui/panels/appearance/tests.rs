@@ -1310,6 +1310,8 @@ fn get_morph_slider_scales_by_race_and_gender() {
     ] {
         assert_scales(rg, table);
     }
+    assert_eq!(scales(2, 2), (1.0, 1.0));
+    assert_eq!(scales(2, 0x1D), (1.0, 1.0));
     for id in unlisted(ELF) {
         let expected = ELF_WOMAN
             .iter()
@@ -1317,6 +1319,8 @@ fn get_morph_slider_scales_by_race_and_gender() {
             .map_or((1.0, 1.0), |&(_, pair)| pair);
         assert_eq!(scales(4, id), expected, "elf fallthrough, id {id:#x}");
     }
+    assert_eq!(scales(4, 0x17), (0.2, 0.5));
+    assert_eq!(scales(4, 0x1E), (1.0, 1.0));
 }
 
 /// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi,
@@ -1657,6 +1661,13 @@ fn eye_shape_sets_the_face_and_lashes_together() {
         [0.7, 0.8, 0.8, 0.6],
     ];
     for (rg, row) in codes.iter().enumerate() {
+        // Every eye shape of the hero is set to 0 first (0x00808C21), so a preset holding another shape keeps none
+        // of it once the value picks this one (0x00808D3F).
+        let held: Vec<String> = row
+            .iter()
+            .flat_map(|c| [format!("UHM_{c}_0"), format!("ULM_{c}_0")])
+            .collect();
+        let all: Vec<(&str, f32)> = held.iter().map(|n| (n.as_str(), 0.5)).collect();
         for (shape, code) in row.iter().enumerate() {
             let face = format!("UHM_{code}_0");
             let lashes = format!("ULM_{code}_0");
@@ -1667,6 +1678,15 @@ fn eye_shape_sets_the_face_and_lashes_together() {
             for name in [&face, &lashes] {
                 assert_eq!(weight_of(&cleared, name), 0.0, "{name}");
                 assert_eq!(weight_of(&m, name), weights[rg][shape], "{name}");
+            }
+            let m = applied_for(rg as u8, &all, &[(0xA, (shape + 1) as f32)]);
+            for name in &held {
+                let expected = if *name == face || *name == lashes {
+                    weights[rg][shape]
+                } else {
+                    0.0
+                };
+                assert_eq!(weight_of(&m, name), expected, "{code}: {name}");
             }
         }
     }

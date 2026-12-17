@@ -6,8 +6,8 @@ use crate::gui::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
 use crate::gui::views::{HeroEntry, PartyHero, SaveEntry, SaveView};
 use crate::save::ask::{
-    LoadGameAsk, LoadGameMessage, MANUAL_SAVE_CLICK, MODULE_PRESAVE, QUICK_SAVE_CLICK, SINGLE_SAVE_SLOT, ask_for_save,
-    find_resume_path, load_game_message, module_presave_event, raise_module_presave, resume_game, saving_enabled,
+    LoadGameAsk, LoadGameMessage, ask_for_save, find_resume_path, load_game_message, module_presave_event,
+    raise_module_presave, resume_game, saving_enabled,
 };
 use crate::scripting::machine::Script;
 use std::sync::Arc;
@@ -41,17 +41,17 @@ struct Save {
 fn a_save_is_begun_at_its_slot_or_refused_with_its_click_first() {
     use GameMode::{Combat, Cutscene, Dead, Dialog, Movie};
     use Setting::*;
-    const M: &[i32] = &[MANUAL_SAVE_CLICK];
-    const Q: &[i32] = &[QUICK_SAVE_CLICK];
-    const S: Option<i32> = Some(SINGLE_SAVE_SLOT);
+    const M: &[i32] = &[0x46];
+    const Q: &[i32] = &[0x47];
+    const S: Option<i32> = Some(1);
     #[rustfmt::skip]
     let cases = [
         Save { case: "a manual save takes the message's slot", setting: Explore, kind: 0, slot: 7, proxy: 3, begun: Some(7), clicks: M },
         Save { case: "a manual save of slot 0 is taken", setting: Explore, kind: 0, slot: 0, proxy: 3, begun: Some(0), clicks: M },
         Save { case: "a manual save of no slot takes the proxy's next", setting: Explore, kind: 0, slot: -1, proxy: 3, begun: Some(3), clicks: M },
-        Save { case: "a manual save past vanilla 500 is accepted", setting: Explore, kind: 0, slot: 501, proxy: 1, begun: Some(501), clicks: M },
-        Save { case: "a manual save at a high slot is accepted", setting: Explore, kind: 0, slot: 10_000, proxy: 1, begun: Some(10_000), clicks: M },
-        Save { case: "a manual save with no free slot is refused, heard", setting: Explore, kind: 0, slot: -1, proxy: -1, begun: None, clicks: M },
+        Save { case: "slot zero returned by a full manual list", setting: Explore, kind: 0, slot: -1, proxy: 0, begun: Some(0), clicks: M },
+        Save { case: "the last manual slot", setting: Explore, kind: 0, slot: 500, proxy: 1, begun: Some(500), clicks: M },
+        Save { case: "a negative proxy slot is refused, heard", setting: Explore, kind: 0, slot: -1, proxy: -1, begun: None, clicks: M },
         Save { case: "an autosave takes the proxy's autosave slot", setting: Explore, kind: 1, slot: -1, proxy: 2, begun: Some(2), clicks: &[] },
         Save { case: "an autosave's slot 4 is the last", setting: Explore, kind: 1, slot: -1, proxy: 4, begun: Some(4), clicks: &[] },
         Save { case: "an autosave's slot 0 is none", setting: Explore, kind: 1, slot: -1, proxy: 0, begun: None, clicks: &[] },
@@ -93,19 +93,39 @@ fn a_save_is_begun_at_its_slot_or_refused_with_its_click_first() {
     }
 }
 
+/// A manual save of a slot past 500 clicks and begins. Improvement over the exe (A33): `SaveLoadProxy::HandleMessage`
+/// 0x006D1C60 refuses a slot at or past `ManualSlotCount` (501) after the click.
+#[test]
+fn manual_saves_above_slot_500_click_and_begin() {
+    for slot in [501, 10_000] {
+        let mut w = world();
+        let asked = ask(&mut w, SaveKind::Manual, slot, 1);
+        assert_eq!(clicks(&w), [0x46], "slot {slot}");
+        assert_eq!(asked.map(|a| a.slot), Some(slot), "slot {slot}");
+    }
+}
+
+/// RaiseModulePresave (0x005D6C40) sets the type and creator. DeliverNow (0x0064AD80)
+/// takes the module as a separate recipient, leaving the target from 0x0069BAC0 intact.
+#[test]
+fn presave_leaves_the_script_event_target_invalid() {
+    let (w, _) = presave_world();
+    assert_eq!(module_presave_event(&w).unwrap().target, OBJECT_INVALID);
+}
+
 /// When a save is begun, the save proxy shall immediately give it the save screen's description for a manual save and
 /// none for any other kind. [HandleMessage_SaveGameMessage 0x006D1C60: 0x006D1DD4]
 #[test]
 fn only_a_manual_save_keeps_its_description() {
-    for (kind, kept) in [
-        (SaveKind::Manual, true),
-        (SaveKind::Auto, false),
-        (SaveKind::Quick, false),
-        (SaveKind::PostCampaign, false),
+    for (kind, description) in [
+        (SaveKind::Manual, "Before the Landsmeet"),
+        (SaveKind::Auto, ""),
+        (SaveKind::Quick, ""),
+        (SaveKind::PostCampaign, ""),
     ] {
         let mut w = world();
         let asked = ask_for_save(&mut w, kind.number(), -1, 1, "Before the Landsmeet".to_owned()).expect("begun");
-        assert_eq!(asked.description.is_empty(), !kept, "{kind:?}");
+        assert_eq!(asked.description, description, "{kind:?}");
         assert_eq!(asked.kind, kind);
     }
 }
@@ -198,17 +218,16 @@ fn raise(w: &mut World) -> (Vec<String>, bool, usize) {
 #[test]
 fn a_save_runs_presave_at_once_from_the_controlled_creature_before_the_save_mode() {
     let (mut w, a) = presave_world();
-    assert_ne!(a, w.hero());
     let before = w.queue_len();
     let (log, raised, queued) = raise(&mut w);
     assert!(raised);
-    assert_eq!(log, [MODULE_PRESAVE.to_string(), format!("{a:x}")]);
+    assert_eq!(log, ["62".to_owned(), format!("{a:x}")]);
     assert_eq!(queued, before, "run, not queued");
 
     let (mut w, a) = presave_world();
     let asked = ask(&mut w, SaveKind::Manual, 2, 1).expect("begun");
     let presave = module_presave_event(&w).expect("a controlled creature and a module");
-    assert_eq!((presave.creator, presave.target), (a, w.module()));
+    assert_eq!((presave.kind, presave.creator), (62, a));
     w.ask_save(asked);
     assert_eq!(
         w.game_mode_controller().mode(),
@@ -242,9 +261,11 @@ fn no_presave_without_a_controlled_creature_or_a_module() {
 /// +0x8C at 0x006C6DEE; BeginSave 0x005D7FC0]
 #[test]
 fn a_save_over_a_base_mode_that_disables_saving_is_dropped_after_presave() {
-    let mut w = world();
+    let (mut w, controlled) = presave_world();
     let asked = ask(&mut w, SaveKind::Auto, -1, 1).expect("begun");
-    assert!(module_presave_event(&w).is_some(), "PRESAVE at the ask");
+    let (log, raised, _) = raise(&mut w);
+    assert!(raised);
+    assert_eq!(log, ["62".to_owned(), format!("{controlled:x}")]);
     w.set_game_mode(GameMode::Combat, false);
     w.ask_save(asked);
     update(&mut w, 1.0);
@@ -301,8 +322,7 @@ fn a_load_is_asked_inside_its_kinds_slots() {
     #[rustfmt::skip]
     let cases = [
         Load { case: "a manual load of slot 0", slot: 0, kind: 0, asked: Slot { slot: 0, kind: SaveKind::Manual } },
-        Load { case: "a manual load past vanilla 500", slot: 501, kind: 0, asked: Slot { slot: 501, kind: SaveKind::Manual } },
-        Load { case: "a manual load at a high slot", slot: 10_000, kind: 0, asked: Slot { slot: 10_000, kind: SaveKind::Manual } },
+        Load { case: "the last manual slot", slot: 500, kind: 0, asked: Slot { slot: 500, kind: SaveKind::Manual } },
         Load { case: "a manual load of no slot", slot: -1, kind: 0, asked: Nothing },
         Load { case: "an autoload of slot 4", slot: 4, kind: 1, asked: Slot { slot: 4, kind: SaveKind::Auto } },
         Load { case: "an autoload of slot 5", slot: 5, kind: 1, asked: Nothing },
@@ -312,6 +332,7 @@ fn a_load_is_asked_inside_its_kinds_slots() {
         Load { case: "a post-campaign load of slot 0", slot: 0, kind: 3, asked: Slot { slot: 0, kind: SaveKind::PostCampaign } },
         Load { case: "a post-campaign load of no slot", slot: -1, kind: 3, asked: Nothing },
         Load { case: "a kind above 3", slot: 0, kind: 9, asked: Nothing },
+        // The host catalog adds 10 to distinguish read-only original-profile saves (FOLDER_KINDS).
         Load { case: "an original manual load", slot: 4, kind: 10, asked: Slot { slot: 4, kind: SaveKind::Manual } },
         Load { case: "an original autoload", slot: 4, kind: 11, asked: Slot { slot: 4, kind: SaveKind::Auto } },
         Load { case: "an original autoload out of range", slot: 5, kind: 11, asked: Nothing },
@@ -333,6 +354,25 @@ fn a_load_is_asked_inside_its_kinds_slots() {
             assert_eq!(r.ask, asked, "{case}, screen {screen}");
             assert!(r.click, "{case}: the click plays");
             assert_eq!(r.choose_hero, screen != MODE_LOAD, "{case}, screen {screen}");
+        }
+    }
+}
+
+/// A manual load of a slot past 500 clicks and loads. Improvement over the exe (A33): `SaveLoadProxy::HandleMessage`
+/// 0x006D1E60 refuses a slot at or past `ManualSlotCount` (501) before `LoadGameFromSlot`.
+#[test]
+fn manual_loads_above_slot_500_click_and_load() {
+    let w = world();
+    for slot in [501, 10_000] {
+        for screen in [MODE_NONE, MODE_SAVE, MODE_LOAD, 7] {
+            let result = load_game_message(&w, screen, slot, 0);
+            assert!(result.click);
+            assert_eq!(result.choose_hero, screen != MODE_LOAD);
+            let want = LoadGameAsk::Slot {
+                slot,
+                kind: SaveKind::Manual,
+            };
+            assert_eq!(result.ask, want, "slot {slot}, screen {screen}");
         }
     }
 }
@@ -434,10 +474,10 @@ fn resume_chooses_the_hero_and_lists_its_saves() {
     let w = world();
     for screen in [MODE_NONE, MODE_LOAD] {
         let mut view = resume_view(screen, &["first", "second"], "old");
-        let (_, listed) = resume(&w, &mut view, Some("party"), &["s1", "s2"], None, &[]);
+        let (load, listed) = resume(&w, &mut view, Some("party"), &["s1", "s2"], None, &["s1", "stale"]);
         assert_eq!(listed.as_deref(), Some("party"), "screen {screen}");
-        let files: Vec<_> = view.files.iter().map(|e| e.load.as_str()).collect();
-        assert_eq!((view.hero.as_str(), files), ("party", vec!["s1", "s2"]));
+        assert_eq!(view.hero, "party");
+        assert_eq!(load.as_deref(), Some("s1"), "use the refreshed list");
         let mut view = resume_view(screen, &["first", "second"], "old");
         let (_, listed) = resume(&w, &mut view, None, &["s1"], None, &[]);
         assert_eq!((listed.as_deref(), view.hero.as_str()), (Some("first"), "first"));
@@ -497,8 +537,7 @@ fn resume_loads_the_last_game_played_or_the_newest_save() {
         let w = world();
         let mut view = resume_view(MODE_LOAD, &["a"], "");
         let (load, _) = resume(&w, &mut view, None, listed, last, opens);
-        let through_resume = if listed.is_empty() { None } else { loaded };
-        assert_eq!(load.as_deref(), through_resume, "{case}: through Resume");
+        assert_eq!(load.as_deref(), loaded, "{case}: through Resume");
     }
     let mut view = resume_view(MODE_LOAD, &["a"], "");
     let (load, _) = resume(&world(), &mut view, None, &[], Some("last"), &["last"]);

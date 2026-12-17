@@ -394,22 +394,24 @@ fn hero_look_uses_creatures_named_morph_for_preset_campaign_heroes() {
     world.creature_mut(hero).expect("hero creature").morph_name = "hf_lel000_leliana".to_owned();
     world.model_state_mut(hero).expect("hero model").appearance = 15;
 
-    // Embedded save morph and CharGen made_head still take precedence over creature.morph_name.
+    // BuildAppearanceModel (0x006C0DE0) loads the named morph first (GetHeadMorph 0x0074A7C0) and reads the save's
+    // embedded morph only where that loads none: the unsaved placeholder "Head_Morph" names no morph a load finds.
     {
         let mut morphs = world.ecs_mut().get_resource_or_init::<HeroMorphs>();
         morphs.embed_morph(b"saved".to_vec());
     }
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
+    world.creature_mut(hero).expect("hero creature").morph_name =
+        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
     assert_eq!(
         hero_look(&world).expect("looks").head_morph,
         super::morph::EMBEDDED_MORPH_NAME
     );
 
-    // Clearing embedded morph restores creature.morph_name; unsaved placeholder "Head_Morph" falls back.
+    // With neither the head is the model's own (HeadModels 0x0074B010): no preset, which only the paperdoll's figure
+    // takes (GUIPaperdoll::Refresh 0x007B8470).
     world.ecs_mut().resource_mut::<HeroMorphs>().clear_player_char_morph();
-    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_lel000_leliana");
-    world.creature_mut(hero).expect("hero creature").morph_name =
-        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
-    assert_eq!(hero_look(&world).expect("looks").head_morph, "hf_cps_p01.mop");
+    assert_eq!(hero_look(&world).expect("looks").head_morph, "");
 }
 
 #[test]

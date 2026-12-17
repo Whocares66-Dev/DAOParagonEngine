@@ -9,7 +9,6 @@ use bevy::prelude::*;
 use paragon_core::gui::tree::Tree;
 use paragon_gui::player::{ExternalValue, Host, Reply};
 use paragon_plugin::gui::{ModScaleform, ScaleformReply, ScaleformValue};
-use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 pub(super) fn external_to_scaleform(v: &ExternalValue) -> ScaleformValue {
@@ -127,13 +126,10 @@ impl Hook {
 
     /// The text of the attribute a `GetValue`/`GetString`/`GetNumber` path names (`TokenManager::Find` 0x005C6E80),
     /// none for a path the tree lacks, which is logged the first time it is asked for.
-    fn tree_value<T>(&self, name: &str, path: &str, read: impl FnOnce(Cow<'_, str>) -> T) -> Option<T> {
+    fn tree_value(&self, name: &str, path: &str) -> Option<String> {
         let mut tree = self.tree.lock();
-        if let Some(text) = tree.written.get(path) {
-            return Some(read(Cow::Borrowed(text)));
-        }
         if let Some(text) = tree.get(path) {
-            return Some(read(Cow::Owned(text)));
+            return Some(text);
         }
         if !tree.missing.contains(path) {
             tree.missing.insert(path.to_owned());

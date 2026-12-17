@@ -34,21 +34,21 @@ pub const SHOT_DISTANCE: f32 = 0.9;
 /// The share of the speaker's facing (no partner) or of a placeable's way to the partner the close-up stands at (the
 /// double at 0x00B0E1F8, which holds the float 0.9 widened, `FLD` at 0x0068D525 and 0x0068D662): each float times it on
 /// the x87 stack, rounded to a float.
-pub const SHOT_SCALE: f64 = 0.9_f32 as f64;
+pub const SHOT_SCALE: f32 = 0.9;
 /// The close-up is swung about z from the line to the partner by a turn of this cosine (0x0068D4B0: the double at
 /// 0x00B0E1E8, a float widened, `FLD` at 0x0068D6CA; 15 degrees').
-pub const SHOT_SWING_COS: f64 = 0.965_925_8_f32 as f64;
+pub const SHOT_SWING_COS: f32 = 0.965_925_8;
 /// The swing's sine (the double at 0x00B0E1E0, a float widened, `FLD` at 0x0068D6D8).
-pub const SHOT_SWING_SIN: f64 = 0.258_819_04_f32 as f64;
+pub const SHOT_SWING_SIN: f32 = 0.258_819_04;
 /// The look target is nudged from the eyes by this much of the swung offset (`s_nudgeScale` 0x00C34DB0, set once from
 /// the float at 0x00B0E1D8, 0x0068D7A3; 1 - cos 2 degrees) and by [`SHOT_NUDGE_SIN`] of it turned a quarter: the way
 /// back from the camera turned 2 degrees.
 pub const SHOT_NUDGE_SCALE: f32 = 0.000_609_159_47;
 /// The nudge's sine (the double at 0x00B0E1D0, a float widened, `FLD` at 0x0068D7D5; sin 2 degrees).
-pub const SHOT_NUDGE_SIN: f64 = 0.034_899_496_f32 as f64;
+pub const SHOT_NUDGE_SIN: f32 = 0.034_899_496;
 /// The camera looks this far below the eyes, metres (0x0068D4B0: the double at 0x00B0E1F0, the float 0.06 widened,
 /// taken off the look target's z, `FSUB` at 0x0068D6AE).
-pub const SHOT_DROP: f64 = 0.06_f32 as f64;
+pub const SHOT_DROP: f32 = 0.06;
 /// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: the double 40 at 0x00AF70C8 over the
 /// renderer's aspect, `FDIVR` at 0x0068D750; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
@@ -154,10 +154,10 @@ impl LineTimer {
 /// the rig a look target, the speaker plus an offset (`CameraRig::StartLookAt`, 0x0068D802): the offset's xy nudged by
 /// [`SHOT_NUDGE_SCALE`] of the swung way and [`SHOT_NUDGE_SIN`] of it turned a quarter, its z [`SHOT_DROP`] low
 /// (0x0068D6AE, 0x0068D7B5-0x0068D7F5). The look answered is the way the rig aims, the speaker plus that offset less
-/// the camera (the rig's look-at, camera_rig.rs). The x87 sums are rounded to a float once each, as the exe stores
-/// them.
+/// the camera (the rig's look-at, camera_rig.rs). Each x87 product and sum is a float's, the swing's two products
+/// rounded before their difference (0x0068D6BF-0x0068D6F0): the game thread's x87 rounds to 24 bits, the device made
+/// without D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610).
 pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option<Vec3>) -> (Vec3, Vec3) {
-    let scale = |a: f32| (f64::from(a) * SHOT_SCALE) as f32;
     let (off, v) = match partner {
         Some(p) => {
             let off = match eyes {
@@ -172,25 +172,23 @@ pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option
             let v = if eyes.is_some() {
                 d.normalized() * SHOT_DISTANCE // CALL 0x00451A30 at 0x0068D641, Scale3 at 0x0068D64F
             } else {
-                Vec3::new(scale(d.x), scale(d.y), 0.0)
+                d * SHOT_SCALE
             };
             (off, v)
         }
-        None => (Vec3::ZERO, Vec3::new(scale(facing.x), scale(facing.y), scale(facing.z))),
+        None => (Vec3::ZERO, facing * SHOT_SCALE),
     };
-    let (vx, vy) = (f64::from(v.x), f64::from(v.y));
     let swung = Vec3::new(
-        (vx * SHOT_SWING_COS - vy * SHOT_SWING_SIN) as f32,
-        (vx * SHOT_SWING_SIN + vy * SHOT_SWING_COS) as f32,
+        v.x * SHOT_SWING_COS - v.y * SHOT_SWING_SIN,
+        v.x * SHOT_SWING_SIN + v.y * SHOT_SWING_COS,
         v.z,
     );
     let from = (at + off) + swung;
-    let (sx, sy) = (f64::from(swung.x), f64::from(swung.y));
-    let nudge = f64::from(SHOT_NUDGE_SCALE);
+    let (sx, sy) = (swung.x, swung.y);
     let target = Vec3::new(
-        (nudge * sx + sy * SHOT_NUDGE_SIN + f64::from(off.x)) as f32,
-        (sy * nudge - sx * SHOT_NUDGE_SIN + f64::from(off.y)) as f32,
-        (f64::from(off.z) - SHOT_DROP) as f32,
+        SHOT_NUDGE_SCALE * sx + sy * SHOT_NUDGE_SIN + off.x,
+        sy * SHOT_NUDGE_SCALE - sx * SHOT_NUDGE_SIN + off.y,
+        off.z - SHOT_DROP,
     );
     (from, (at + target) - from)
 }

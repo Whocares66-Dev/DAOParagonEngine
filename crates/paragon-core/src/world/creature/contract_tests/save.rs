@@ -346,14 +346,14 @@ fn a_load_reads_each_element_back_as_written() {
     let saved = write_to_save(&w, w.properties(c).unwrap(), false);
     let again = creature(&mut w, area, 0, Vec3::ZERO);
     load(&mut w, again, &saved.own, &[], &[]);
-    for (p, kind) in [
-        (HEALTH, BASE),
-        (HEALTH, MODIFIER),
-        (HEALTH, CURRENT),
-        (STR, BASE),
-        (STR, TOTAL),
+    for (p, kind, expected) in [
+        (HEALTH, BASE, 80.0),
+        (HEALTH, MODIFIER, 5.0),
+        (HEALTH, CURRENT, 60.0),
+        (STR, BASE, 14.0),
+        (STR, TOTAL, 14.0),
     ] {
-        assert_eq!(get(&mut w, again, p, kind), get(&mut w, c, p, kind), "{p} {kind}");
+        assert_eq!(get(&mut w, again, p, kind), expected, "{p} {kind}");
     }
     let resaved = write_to_save(&w, w.properties(again).unwrap(), false).own;
     let health = resaved.iter().find(|s| s.index == HEALTH).unwrap();

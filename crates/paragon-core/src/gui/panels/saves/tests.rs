@@ -1168,7 +1168,7 @@ fn save_game_read_0x00645650_takes_the_hero_folder_and_the_picture_after_the_cha
         let read = taken(path, players);
         assert_eq!(read.hero, hero, "{name}");
         if hero.is_empty() {
-            assert_eq!(read.picture, None, "{name}");
+            assert_eq!(read, SaveGameRead::default(), "{name}");
         }
     }
     // 0x00645891 to 0x0064599F: `<the save's folder>\<hero>.jpg` (0x00B06A84), the folder the path up to its last

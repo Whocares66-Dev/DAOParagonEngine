@@ -4,26 +4,23 @@ use crate::game::NoTables;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::creature::appearance::size_from_apr_base;
 use crate::world::state::object::ObjectType;
 
-/// `GetControllerHeight` (0x0069EE10): a height below 1.7 is returned as it is (0x0069EE39).
+/// GetControllerHeight (0x0069EE10) keeps only heights strictly below 1.7.
+/// The unordered branch at 0x0069EE2B takes the cap too.
 #[test]
-fn a_height_below_the_cap_is_returned_as_it_is() {
-    assert_eq!(get_controller_height(1.5), 1.5);
-    assert_eq!(get_controller_height(0.0), 0.0);
-}
-
-/// 0x0069EE2B taken for a height of 1.7 or more: 1.7 (0x00B0F30C).
-#[test]
-fn a_height_at_or_over_the_cap_gives_the_cap() {
-    assert_eq!(get_controller_height(1.7), 1.7);
-    assert_eq!(get_controller_height(3.0), 1.7);
-}
-
-/// An unordered compare sets C0 and C2: the parity is even and the JP at 0x0069EE2B is taken, so a NaN gives 1.7.
-#[test]
-fn a_nan_height_gives_the_cap() {
-    assert_eq!(get_controller_height(f32::NAN), 1.7);
+fn controller_height_caps_tall_and_unordered_heights() {
+    for (height, expected) in [
+        (0.0, 0.0),
+        (1.5, 1.5),
+        (1.7, 1.7),
+        (1.9, 1.7),
+        (3.0, 1.7),
+        (f32::NAN, 1.7),
+    ] {
+        assert_eq!(get_controller_height(height), expected, "height {height}");
+    }
 }
 
 /// A host whose apr_base rows give the Height and Height_F cells as set (None: no cell) and PerSpace 0.5.
@@ -42,11 +39,12 @@ fn heights(male: Option<f32>, female: Option<f32>) -> crate::test_support::Table
 /// The controller of a creature, not in the party, of the given gender under the given host.
 fn controller_under(data: &crate::test_support::TableRows, gender: Option<i32>) -> Controller {
     let mut w = World::default();
-    let area = w.module();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     if let Some(g) = gender {
         w.creature_data_mut(c).identity.gender = g;
     }
+    size_from_apr_base(&mut w, data, c);
     controller_of(&w, data, c)
 }
 
@@ -54,37 +52,21 @@ fn controller_under(data: &crate::test_support::TableRows, gender: Option<i32>) 
 /// a woman (gender 2, 0x00748A7C), a found 0 kept, and 1.8 with no cell, which the cap makes 1.7.
 #[test]
 fn the_height_capped_is_get_height_zero() {
-    let rows = heights(Some(1.2), Some(1.4));
-    assert_eq!(controller_under(&rows, None), Controller::new(1.2, 0.5));
-    assert_eq!(controller_under(&rows, Some(2)), Controller::new(1.4, 0.5));
-    let zero = heights(Some(0.0), None);
-    assert_eq!(controller_under(&zero, None), Controller::new(0.0, 0.5));
-    let none = heights(None, None);
-    assert_eq!(
-        controller_under(&none, None),
-        Controller::new(get_controller_height(crate::gui::floaty_stats::APPEARANCE_HEIGHT), 0.5)
-    );
-    assert_eq!(controller_under(&none, None), Controller::new(1.7, 0.5));
-}
-
-/// `CreatePhysicsController` (0x006B1ED0) floors an active party member's height and personal space (0x00B0F280,
-/// 0x00B0F284) where `IsActivePartyMember` (0x006A2CE0) is true; with the party gone it is false and no floor
-/// applies.
-#[test]
-fn an_active_party_members_controller_has_the_floors_and_none_without_a_party() {
-    const SMALL: crate::test_support::Tables = crate::test_support::Tables {
-        floats: &[
-            (crate::test_support::ANY, "Height", crate::test_support::ANY, 1.0),
-            (crate::test_support::ANY, "PerSpace", crate::test_support::ANY, 0.2),
-        ],
-        ..crate::test_support::Tables::NONE
-    };
-    let mut w = World::default();
-    let hero = w.hero();
-    assert_eq!(controller_of(&w, &SMALL, hero), Controller::new(1.426, 0.35));
-    let party = w.party();
-    w.destroy(party);
-    assert_eq!(controller_of(&w, &SMALL, hero), Controller::new(1.0, 0.2));
+    // Height, Height_F, gender, and the resulting cylinder and centre at radius 0.3
+    // (0x006B2059..0x006B20CB, rounded at each float store).
+    for (male, female, gender, cylinder, centre) in [
+        (Some(1.2), Some(1.4), None, 0.400_000_04, 0.6),
+        (Some(1.2), Some(1.4), Some(2), 0.599_999_96, 0.7),
+        (Some(0.0), None, None, 0.4, 0.6),
+        (None, None, None, 0.900_000_04, 0.85),
+    ] {
+        let c = controller_under(&heights(male, female), gender);
+        assert_eq!(
+            (c.radius, c.height, c.above),
+            (0.3, cylinder, centre),
+            "{male:?} {female:?} {gender:?}"
+        );
+    }
 }
 
 /// A host whose apr_base rows give one Height and one PerSpace.
@@ -95,44 +77,65 @@ fn apr(height: f32, space: f32) -> crate::test_support::TableRows {
         .float(ANY, "PerSpace", ANY, space)
 }
 
-/// Each floor of an active party member is its own compare (0x006B1FF2 for the height against 1.426, 0x006B200D for
-/// PerSpace against 0.35): a value under its floor takes it, one over is kept, whatever the other is; a creature
-/// outside the party (the JZ at 0x006B1FEC) takes both as they are.
+/// CreatePhysicsController (0x006B1ED0) applies the height and PerSpace floors independently
+/// (1.426 at 0x006B1FF2 and 0.35 at 0x006B200D) only for active party members (0x006A2CE0).
 #[test]
-fn each_party_floor_applies_alone_and_none_to_a_creature_outside_the_party() {
+fn only_active_party_members_get_both_independent_floors() {
     let mut w = World::default();
-    let hero = w.hero();
-    let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
-    let of = |who: u32, height: f32, space: f32| controller_of(&w, &apr(height, space), who);
-    assert_eq!(of(hero, 1.0, 0.5), Controller::new(1.426, 0.5));
-    assert_eq!(of(hero, 1.6, 0.2), Controller::new(1.6, 0.35));
-    assert_eq!(of(hero, 1.6, 0.5), Controller::new(1.6, 0.5));
-    assert_eq!(of(other, 1.0, 0.2), Controller::new(1.0, 0.2));
-    assert_ne!(Controller::new(1.0, 0.2), Controller::new(1.426, 0.35));
+    let (hero, other) = other_in_an_area(&mut w);
+    // Input height and personal space, then the resulting radius, cylinder and centre.
+    let small = (0.120_000_005, 0.56, 0.5);
+    for (who, height, space, expected) in [
+        (hero, 1.0, 0.2, (0.210_000_01, 0.806, 0.713)),
+        (hero, 1.0, 0.5, (0.3, 0.626, 0.713)),
+        (hero, 1.6, 0.2, (0.210_000_01, 0.98, 0.8)),
+        (hero, 1.6, 0.5, (0.3, 0.8, 0.8)),
+        (other, 1.0, 0.2, small),
+    ] {
+        let rows = apr(height, space);
+        size_from_apr_base(&mut w, &rows, who);
+        let c = controller_of(&w, &rows, who);
+        assert_eq!((c.radius, c.height, c.above), expected, "{who}: {height}, {space}");
+    }
+    let party = w.party();
+    w.destroy(party);
+    let rows = apr(1.0, 0.2);
+    size_from_apr_base(&mut w, &rows, hero);
+    let c = controller_of(&w, &rows, hero);
+    assert_eq!((c.radius, c.height, c.above), small, "no party");
 }
 
-/// The party's PerSpace floor is a compare an unordered value fails (the JP at 0x006B2018 skips the store): a party
-/// member's NaN PerSpace is not floored at 0.35, and its sizes are NaN.
+/// A NaN PerSpace fails the party floor (0x006B2018) and both capsule floors
+/// (0x006B2066, 0x006B2099). All three dimensions stay unordered.
 #[test]
-fn a_party_members_nan_personal_space_is_not_floored() {
-    let w = World::default();
-    let hero = w.hero();
-    let c = controller_of(&w, &apr(1.6, f32::NAN), hero);
-    assert!(c.radius.is_nan());
-    assert!(c.height.is_nan());
-    assert!(c.above.is_nan());
+fn nan_personal_space_survives_the_party_and_capsule_floors() {
+    let mut w = World::default();
+    let (hero, _) = hero_in_an_area(&mut w);
+    let rows = apr(1.6, f32::NAN);
+    size_from_apr_base(&mut w, &rows, hero);
+    for c in [controller_of(&w, &rows, hero), Controller::new(1.7, f32::NAN)] {
+        assert!(c.radius.is_nan());
+        assert!(c.height.is_nan());
+        assert!(c.above.is_nan());
+    }
 }
 
-/// 0x006B2059..0x006B207A: s = 0.6 PerSpace at or over 0.1 is the radius itself. A human, its height capped at 1.7,
-/// of PerSpace 0.5: radius 0.3, cylinder max(1.7 - 0.6 - 0.2, 0.4) = 0.9, centre 0.3 + 0.45 + 0.1.
+/// CreatePhysicsController (0x006B1ED0, 0x006B2059..0x006B20CB) floors the radius at 0.1.
+/// The cylinder and centre use the unfloored share of personal space (0.06 for a space of 0.1).
+/// A short creature gets a cylinder one tenth taller than the floored radius.
 #[test]
-fn the_capsule_is_sized_as_the_engine_sizes_it() {
-    let c = Controller::new(get_controller_height(1.9), 0.5);
-    assert!((c.radius - 0.3).abs() < 1e-6);
-    assert!((c.height - 0.9).abs() < 1e-6);
-    assert!((c.above - 0.85).abs() < 1e-6);
+fn capsule_dimensions_use_the_unfloored_share_of_personal_space() {
+    for (height, space, expected) in [
+        (1.7, 0.5, (0.3, 0.900_000_04, 0.85)),
+        (1.7, 0.1, (0.1, 1.38, 0.85)),
+        (0.3, 0.1, (0.1, 0.2, 0.26)),
+    ] {
+        let c = Controller::new(height, space);
+        assert_eq!((c.radius, c.height, c.above), expected, "{height}, {space}");
+    }
 }
 
+/// The capsule overlap fallback used by placement when the host supplies no physics query.
 #[test]
 fn two_controllers_overlap_within_their_radii_and_not_beyond() {
     let c = Controller::new(1.7, 0.5);
@@ -270,44 +273,9 @@ fn create_physics_controller_builds_none_for_a_ghost() {
     assert!(has_controller(&world, &NoTables, other));
 }
 
-/// The sizes take s = 0.6 PerSpace (0x006B2028): the radius is floored at [`LEAST_RADIUS`], the cylinder and the
-/// centre take s unfloored (the FLD ST4 at 0x006B2086, the FADDP ST3 at 0x006B20BD). PerSpace 0.1: s 0.06, radius
-/// 0.1, cylinder 1.7 - 0.12 - 0.2 = 1.38, centre 0.06 + 0.69 + 0.1 = 0.85.
-#[test]
-fn the_cylinder_and_centre_take_the_unfloored_share_of_personal_space() {
-    let c = Controller::new(get_controller_height(1.9), 0.1);
-    assert_eq!(c.radius, LEAST_RADIUS);
-    assert!((c.height - 1.38).abs() < 1e-6);
-    assert!((c.above - 0.85).abs() < 1e-6);
-    // The cylinder's floor is the floored radius + 0.1: a short creature of PerSpace 0.1 (h 0.3: 0.3 - 0.12 - 0.2 <
-    // 0.2).
-    let short = Controller::new(0.3, 0.1);
-    assert!((short.height - 0.2).abs() < 1e-6);
-    assert!((short.above - (0.06 + 0.1 + 0.1)).abs() < 1e-6);
-}
-
-/// Each floor is the exe's compare: a NaN PerSpace fails `s < 0.1` (the JNZ at 0x006B2066 takes s) and the
-/// cylinder's compare (the JP at 0x006B2099 keeps it), so all three sizes are NaN, not floored.
-#[test]
-fn a_nan_personal_space_survives_the_floors() {
-    let c = Controller::new(1.7, f32::NAN);
-    assert!(c.radius.is_nan());
-    assert!(c.height.is_nan());
-    assert!(c.above.is_nan());
-}
-
 /// A host whose apr_base gives a height of 1.5 and a personal space of 0.5 (a controller of radius 0.3 and cylinder
-/// 0.7), and whose collision overlaps a capsule of a radius above `blocked_over`.
-struct Walled {
-    blocked_over: std::sync::Mutex<f32>,
-}
-impl Walled {
-    fn new(blocked_over: f32) -> Self {
-        Self {
-            blocked_over: std::sync::Mutex::new(blocked_over),
-        }
-    }
-}
+/// 0.7), and whose wall blocks capsules over the given radius.
+struct Walled(f32);
 impl crate::world::game::Data for Walled {
     fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
         match column {
@@ -317,7 +285,7 @@ impl crate::world::game::Data for Walled {
         }
     }
     fn controller_extents_overlap(&self, _: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
-        Some(radius > *self.blocked_over.lock().unwrap())
+        Some(radius > self.0)
     }
 }
 
@@ -329,36 +297,25 @@ fn grown(world: &mut World, host: &Walled, hero: u32) -> Controller {
     controller_of(f.game.world, f.game.tables, hero)
 }
 
-/// Whenever a creature with a controller is updated where nothing overlaps its capsule, the creature's controller
-/// shall stand at the creature's own radius and height. [CCCreature::UpdateControllerExtents 0x006B11D0]
-#[test]
-fn a_controller_in_the_clear_grows_to_the_creatures_own_extents() {
-    let mut world = World::default();
-    let (hero, _) = hero_in_an_area(&mut world);
-    let host = Walled::new(f32::INFINITY);
-    let own = controller_wanted(&world, &host, hero);
-    assert_eq!(grown(&mut world, &host, hero), own);
-}
-
 /// While a size a tenth on toward a creature's own extents overlaps a shape, the creature's controller shall keep
 /// the last size that overlapped nothing, and when the shape overlaps no more, the next update shall grow it on.
 /// [CCCreature::UpdateControllerExtents 0x006B11D0: the tenth 0x006B12FD, the loop's end on an overlap, the own
 /// extent put aside only within 1e-6 of it 0x006B14CA]
 #[test]
-fn a_controller_against_a_shape_stays_small_until_it_is_clear() {
-    let mut world = World::default();
-    let (hero, _) = hero_in_an_area(&mut world);
-    let host = Walled::new(0.25);
-    let held = grown(&mut world, &host, hero);
-    assert!(
-        held.radius > 0.19 && held.radius < 0.21,
-        "two tenths fit, the third does not: {}",
-        held.radius
-    );
-    assert_eq!(grown(&mut world, &host, hero), held, "still held at the next update");
-    *host.blocked_over.lock().unwrap() = f32::INFINITY;
-    let free = grown(&mut world, &host, hero);
-    assert_eq!((free.radius, free.height), (0.3, 0.7));
+fn a_controller_grows_as_far_as_the_surrounding_space_allows() {
+    let full = (0.3, 0.7, 0.75);
+    // At 0.25 two steps of 0.1 from the initial 1e-6 fit. The next would cross the wall.
+    for (wall, expected) in [(f32::INFINITY, full), (0.25, (0.200_001, 0.200_001, 0.75))] {
+        let mut world = World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        let host = Walled(wall);
+        size_from_apr_base(&mut world, &host, hero);
+        let c = grown(&mut world, &host, hero);
+        assert_eq!((c.radius, c.height, c.above), expected, "wall {wall}");
+        assert_eq!(grown(&mut world, &host, hero), c, "same wall {wall}");
+        let free = grown(&mut world, &Walled(f32::INFINITY), hero);
+        assert_eq!((free.radius, free.height, free.above), full, "cleared wall {wall}");
+    }
 }
 
 /// When a creature that lost its controller has one again, the controller shall start as made, not at the size the
@@ -368,18 +325,13 @@ fn a_controller_against_a_shape_stays_small_until_it_is_clear() {
 fn a_controller_made_again_starts_as_made() {
     let mut world = World::default();
     let (hero, _) = hero_in_an_area(&mut world);
-    let host = Walled::new(0.25);
-    let old = grown(&mut world, &host, hero);
+    let host = Walled(0.25);
+    size_from_apr_base(&mut world, &host, hero);
+    assert_eq!(grown(&mut world, &host, hero).radius, 0.200_001);
     world.activity_mut(hero).unwrap().active = false;
     grown(&mut world, &host, hero);
     world.activity_mut(hero).unwrap().active = true;
     // Now even the first tenth overlaps: the new controller cannot grow at all.
-    *host.blocked_over.lock().unwrap() = 0.05;
-    let new = grown(&mut world, &host, hero);
-    assert!(
-        new.radius < 0.01 && new.radius < old.radius,
-        "as made, {} against {}",
-        new.radius,
-        old.radius
-    );
+    let new = grown(&mut world, &Walled(0.05), hero);
+    assert_eq!((new.radius, new.height), (1e-6, 1e-6));
 }

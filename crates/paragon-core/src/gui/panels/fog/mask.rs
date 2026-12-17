@@ -13,10 +13,10 @@ const MASK: usize = 256;
 const QUAD_HALF: f64 = 0.5;
 /// The double 2.0 at 0x00AE7108 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) doubles the brush scale by, twice
 /// (loaded at 0x007C9DA1).
-const BRUSH_DOUBLE: f64 = 2.0;
+const BRUSH_DOUBLE: f32 = 2.0;
 /// The double 1.25 at 0x00AFEBD0 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) widens the brush scale by
 /// (0x007C9DAB).
-const BRUSH_SPREAD: f64 = 1.25;
+const BRUSH_SPREAD: f32 = 1.25;
 
 impl Grid {
     /// The mask the movie is given (`GUIMap::Begin` 0x0072F110 to `End`, the stamps by 0x007C9C60): 256 by 256 RGBA
@@ -39,8 +39,9 @@ impl Grid {
         }
         let pictured = brush.len() >= brush_w * brush_h && brush_w != 0 && brush_h != 0;
         // The brush scale, a float (`GUIMap+0xC4`): the radius over the rectangle's width, doubled twice and widened
-        // (`BRUSH_DOUBLE`, `BRUSH_SPREAD`), 180 / width for the 36 m radius. A clip unit is half the mask's side.
-        let scale = (f64::from(RADIUS) / self.world_width() * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) as f32;
+        // (`BRUSH_DOUBLE`, `BRUSH_SPREAD`), each step a float's at the game thread's single precision (0x007C9D70), 180
+        // / width for the 36 m radius. A clip unit is half the mask's side.
+        let scale = RADIUS / self.world_width() * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD;
         let clip_unit = MASK as f64 / CLIP_SCALE;
         let inv_clip_unit = 1.0 / clip_unit;
         let side = f64::from(scale) * clip_unit;

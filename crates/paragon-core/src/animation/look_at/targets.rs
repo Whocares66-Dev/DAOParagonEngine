@@ -235,8 +235,8 @@ impl Glance {
             return;
         }
         if self.next >= 1 {
-            // The float dt times the double 1000 (0x006CAF47), truncated (`_ftol2_sse` 0x008E34F0).
-            self.next -= (f64::from(dt) * 1000.0) as i32;
+            // The float dt times the double 1000 (0x006CAF47), rounded to a float, truncated (`_ftol2_sse` 0x008E34F0).
+            self.next -= crate::ai::ai_slice::ms_of(dt) as i32;
             return;
         }
         let roll = rng.random_below(100) as i32;

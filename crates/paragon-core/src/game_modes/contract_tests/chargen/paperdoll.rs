@@ -1,13 +1,25 @@
-//! Character creation's requirements: the paperdoll's portrait (`HandleMessage_UpdatePortrait`, `SetPortraitBackground`), its figure (`CommandApplyMorph::Execute`), its voice at the listener, and the
+//! Character creation's requirements: the paperdoll's portrait (`HandleMessage_UpdatePortrait`, the portrait record and
+//! its save, `SetPortraitBackground`), its figure (`CommandApplyMorph::Execute`), its voice at the listener, and the
 //! head committed to the hero (`CommitHeadMorph` 0x00803000).
 
 use super::*;
 use crate::audio::voice_play::{play_voice_emitter, voice_follows_model};
 use crate::game_modes::chargen::gui_paperdoll::{
-    command_apply_morph_execute, commit_head_morph, handle_message_update_portrait_message,
+    PortraitRecord, command_apply_morph_execute, commit_head_morph, handle_message_update_portrait_message,
     paper_creature_voice_at_listener, set_portrait_background,
 };
 use crate::world::creature::set_sound_set::sound_set;
+
+/// A portrait with every field distinct, so a field written to the wrong place shows.
+const DISTINCT: PortraitRecord = PortraitRecord {
+    pitch: 1.5,
+    yaw: -2.25,
+    distance: 3.75,
+    move_h: -0.5,
+    move_v: 0.125,
+    background: 6.0,
+    expression: 7.0,
+};
 
 /// What a head's commit did to the hero: given its appearance again (LOD class 1) and changed (its stuck projectiles
 /// gone, its default sound set taken up again; the two go together).
@@ -201,6 +213,64 @@ fn a_committed_head_is_written_over_the_save_and_set_on_the_hero() {
             assert_eq!(sound_set(&w, hero), "ss_other", "{case}: the set kept");
         }
     }
+}
+
+/// When the portrait is saved to the hero, the paperdoll shall immediately write its seven values as held into the
+/// save's hero record, replacing the old; with no record or fields, nothing. [SavePortraitSettings ToPlayerChar
+/// 0x007FECF0: 0x007FED21, 0x007FED37, 0x007FED5A, 0x007FED92, 0x007FEDCA, 0x007FEE02, 0x007FEE3A, 0x007FEE6F,
+/// 0x007FEE81, 0x007FEEB9]
+#[test]
+fn the_portrait_saved_writes_its_seven_values_as_held() {
+    struct Case<'a> {
+        case: &'a str,
+        mine: PortraitRecord,
+        before: PortraitRecord,
+    }
+    fn row<'a>(case: &'a str, mine: PortraitRecord, before: PortraitRecord) -> Case<'a> {
+        Case { case, mine, before }
+    }
+
+    let wide = PortraitRecord {
+        pitch: -400.0,
+        yaw: 1000.0,
+        distance: -3.0,
+        move_h: 250.0,
+        move_v: -250.0,
+        background: -1.0,
+        expression: 99.5,
+    };
+
+    let cases = [
+        row("distinct values over zeros", DISTINCT, PortraitRecord::default()),
+        row("values out of range", wide, PortraitRecord::default()),
+        row("zeros over an old portrait", PortraitRecord::default(), DISTINCT),
+    ];
+    for Case { case, mine, before } in cases {
+        let mut saved = before;
+        assert!(mine.save_portrait_settings_to_player_char(Some(&mut saved)), "{case}");
+        assert_eq!(saved, mine, "{case}");
+        assert_eq!(saved.to_list(), mine.to_list(), "{case}");
+    }
+    let mut absent: Option<PortraitRecord> = None;
+    assert!(
+        !DISTINCT.save_portrait_settings_to_player_char(absent.as_mut()),
+        "no record"
+    );
+    assert_eq!(absent, None, "no fields added");
+    assert_eq!(
+        DISTINCT.to_list(),
+        [1.5, -2.25, 3.75, -0.5, 0.125, 6.0, 7.0],
+        "the seven in the file's order"
+    );
+    let alone = PortraitRecord {
+        background: 6.0,
+        ..PortraitRecord::default()
+    };
+    assert_eq!(
+        alone.to_list(),
+        [0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0],
+        "the background is its own field alone"
+    );
 }
 
 /// When the portrait's background is set, the paperdoll shall immediately write the value as given into the party's

@@ -172,7 +172,12 @@ fn the_client_pass_centres_a_shown_creatures_rings_where_it_stands() {
         let c = with_nodes(&mut world, HANDS, Vec3::ZERO, &[(LEFT, old_node)]);
         let _ = centres(&mut world, c);
         if !shown {
-            crate::world::objects::scene::set_visibility_immediate(&mut world, c, false);
+            // Hidden by `SetVisible(0)` (0x0069A950), its fade run out: off the client master's list.
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            crate::world::objects::scene::set_visible(&mut f.game, c, false, 0.0, 0.0);
+            for dt in [0.5, 0.0] {
+                crate::world::objects::scene::tick_scene(&mut world, dt, 0.0);
+            }
         }
         let o = world.place_mut(c).unwrap();
         o.position = new_at;

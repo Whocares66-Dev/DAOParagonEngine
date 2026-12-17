@@ -16,8 +16,8 @@ pub struct FullScreenStack {
     /// `CloseScene` 0x00606650), in the order called, until the host's scene hooks take them: a scene closed and shown
     /// again before they look (`ShowOnlyFullScreen` 0x00611740 of the scene up) is both.
     changes: Vec<(Screen, bool)>,
-    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked while a conversation or a cutscene
-    /// holds the mode's request (the controller keeps it until that mode is over): the last one asked, shown then.
+    /// The GUI mode's screen (`GameModeGUI` +0x98, `SetScreen` 0x007183C0) asked outside the GUI mode: the last one
+    /// asked, shown by the mode's enter (0x007187D0), after a conversation or a cutscene that holds the request.
     pub(super) waiting: Option<Screen>,
 }
 
@@ -133,7 +133,7 @@ impl FullScreenStack {
         std::mem::take(&mut self.changes)
     }
 
-    /// The screen asked for while a conversation or a cutscene held the GUI mode's request, taken to be shown now.
+    /// The screen asked for outside the GUI mode, taken to be shown by its enter.
     pub fn take_waiting(&mut self) -> Option<Screen> {
         self.waiting.take()
     }

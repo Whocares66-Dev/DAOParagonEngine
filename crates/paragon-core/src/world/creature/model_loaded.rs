@@ -64,9 +64,7 @@ pub fn on_created(game: &mut Game<'_>, creature: u32) {
 ///
 /// - [`MODEL_LOADED`]: the model's place, facing and head parts, the build of the appearance waiting (+0x7BC) and the
 ///   model's shown state (slot 0x140 with `IsActive`) are the host's. Each mode in the stats' list is told to the
-///   interface as on (`SetAbilityGuiAttribute(mode, 1)`, 0x006C060A), which
-///   [`CreatureData::ability_status`](crate::game::combat::CreatureData::ability_status) answers for a mode with no
-///   other record. Then the weapons drawn at once with no clip where the template says so (`RecheckWeaponsDrawn(1, 0)`
+///   interface as on (`SetAbilityGuiAttribute(mode, 1)`, 0x006C060A), whatever its Status held. Then the weapons drawn at once with no clip where the template says so (`RecheckWeaponsDrawn(1, 0)`
 ///   0x006A8580, 0x006C061C, [`recheck_instant`]) and the statue byte (+0xC94) given again to `SetIsStatue`
 ///   (0x0069F4A0, 0x006C062B, [`set_is_statue`]).
 /// - [`MODEL_LEVEL_SWAPPED`]: the head's morph on a near model (`GetModelLodLevel` below 2, 0x006C0647) is the host's;
@@ -85,6 +83,10 @@ pub fn on_model_loaded(game: &mut Game<'_>, creature: u32, mode: i32) {
             let tables = game.tables;
             melee_ring::create_melee_rings(game.world, tables, creature); // CALL 0x006AC2A0 at 0x006C058E
             let world = &mut *game.world;
+            // Each active mode's Status written 1, over whatever it held (0x006C05E0..0x006C0614).
+            for mode in world.creature(creature).map_or_default(|c| c.modal.clone()) {
+                crate::game::combat::modal::set_ability_gui_status(world, tables, creature, mode, 1); // CALL 0x00719A40
+            }
             let Some(c) = world.creature_mut(creature) else { return };
             recheck_instant(c, false); // CALL 0x006A8580 at 0x006C061C
             let statue = world.creature(creature).is_some_and(|c| c.statue.is_statue); // MOVZX EAX, byte [ESI + 0xC94]

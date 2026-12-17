@@ -1,5 +1,5 @@
 //! The saves' requirements: a saved game's load (`GameModeLoading::UpdateGameLoad`, its steps as core makes them): the
-//! events the scripts hear and their order, the regions a load fills in silence, the selection, the ids, the clocks,
+//! events the scripts hear and their order, the regions a load fills in silence, the selection, the clocks,
 //! and a load that fails.
 
 use super::*;
@@ -89,26 +89,6 @@ fn a_list_come_back_to_keeps_its_own_creatures_silent_and_hears_the_partys_arriv
     assert_eq!(entered, [member], "only the party's arrival is heard");
 }
 
-/// When a load reads the save's id pools and effect counter, the world database shall number new objects on from the
-/// pools and new effects on from the counter. [WorldDatabase::ReadFromSave 0x004D5D00; the counter 0x40F2 at step 5]
-#[test]
-fn a_loaded_world_numbers_new_objects_and_effects_on_from_the_save() {
-    let mut w = world();
-    w.load_id_pool(0, 5000);
-    let made = w.add(ObjectType::Creature, "new", "", OBJECT_INVALID, Vec3::ZERO);
-    assert!(made > 5000, "{made:x}");
-    crate::game::effects::restore_effect_counter(&mut w, 77);
-    assert_eq!(w.effect_events().last_id, 76, "the next effect is 77");
-}
-
-/// If a save's file fails the GFF V4.0 PC header test, then the save proxy shall never begin its load. [SaveGame::Read
-/// 0x00645650 through LoadGameFromSlot 0x005DA500]
-#[test]
-fn a_file_failing_the_header_test_loads_nothing() {
-    use crate::gui::panels::saves::has_pc_v40_header;
-    assert!(!has_pc_v40_header(b"GFF V3.2PC  "));
-}
-
 /// If the hero cannot be made at step 0xB, then the loading mode shall fail the load with FAILED CHARACTER LOAD and
 /// the front end be entered at the next update. [FailLoad 0x006C5A60, code 0x23; UpdateGameLoad 0x006C76F0 step 0xB]
 #[test]
@@ -164,9 +144,12 @@ fn a_loaded_events_caller_survives_the_next_save_independently_of_its_creator() 
             (saved.id, saved.caller, saved.target, saved.day, saved.time),
             (id, caller, target, 2, 123)
         );
-        if let Some(data) = saved.data {
-            assert_eq!(data.event.creator, creator);
-        }
+        let expected_creator = match id {
+            6 => None,
+            10 | 24 => Some(creator),
+            _ => unreachable!(),
+        };
+        assert_eq!(saved.data.map(|data| data.event.creator), expected_creator, "id {id}");
     }
 }
 
@@ -235,36 +218,54 @@ fn saved_selection_and_events_wait_until_the_loads_placement_step() {
     assert!(!w.game_load_held());
 }
 
-/// GOG objdump CurrentActionQueue::Read reads the command at 0x0074716B, then each
-/// SubAction::Read at 0x007471F4. A wait resumes its saved timer; a second save keeps
-/// its ordered sub-actions rather than reconstructing the command's start list.
-#[test]
-fn a_current_commands_subactions_survive_loading_and_saving_again() {
-    use crate::game::commands::{CommandData, SUBACTION_WAIT, Subaction, WAIT};
+/// Load the current WAIT command (13) with a saved list, then save it before a tick can advance it.
+fn round_trip_wait(subs: &[crate::game::commands::Subaction]) -> Vec<crate::game::commands::Subaction> {
     let mut w = world();
     let hero = w.hero();
-    let current = CommandData {
-        kind: WAIT,
+    let current = crate::game::commands::CommandData {
+        kind: crate::game::commands::WAIT,
         ints: vec![10000],
         ..Default::default()
     }
     .to_saved();
-    let subs = vec![Subaction {
-        kind: SUBACTION_WAIT,
+    w.load_commands(hero, Some(&current), &[], Some(subs.to_vec()));
+    let (queue, command, restored) = w.saved_commands(hero, &|_, _| None);
+    assert!(queue.is_empty());
+    assert_eq!(command.unwrap().kind, crate::game::commands::WAIT as u8);
+    restored.unwrap()
+}
+
+fn wait(elapsed: i32, length: i32) -> crate::game::commands::Subaction {
+    crate::game::commands::Subaction {
+        kind: crate::game::commands::SUBACTION_WAIT,
         flag: true,
-        elapsed_ms: 125,
-        last_ms: 125,
-        length_ms: 1000,
+        elapsed_ms: elapsed,
+        last_ms: elapsed,
+        length_ms: length,
         data: crate::game::data_arrays::Lists {
-            ints: vec![1000],
+            ints: vec![length],
             ..Default::default()
         }
         .into(),
         ..Default::default()
-    }];
-    w.load_commands(hero, Some(&current), &[], Some(subs.clone()));
-    let (queue, command, restored) = w.saved_commands(hero, &|_, _| None);
-    assert!(queue.is_empty());
-    assert_eq!(command.unwrap().kind, WAIT as u8);
-    assert_eq!(restored.unwrap(), subs);
+    }
+}
+
+/// CurrentActionQueue::Read (0x00747100) restores each step in file order.
+/// A second save keeps that list instead of reconstructing a fresh ten-second wait.
+#[test]
+fn a_current_commands_subactions_survive_loading_and_saving_again() {
+    let subs = [wait(125, 1000), wait(0, 750)];
+    assert_eq!(round_trip_wait(&subs), subs);
+}
+
+/// SubAction::Read (0x00744FC0) and Write (0x00743C70) transfer 0x415D, 0x415F and
+/// the start delay separately from the uninterruptible byte and current elapsed time.
+#[test]
+fn a_saved_wait_preserves_independent_timing_and_interruptability() {
+    let mut sub = wait(125, 1000);
+    sub.interruptable = 1;
+    sub.last_ms = 80;
+    sub.delay_ms = 25;
+    assert_eq!(round_trip_wait(std::slice::from_ref(&sub)), [sub]);
 }

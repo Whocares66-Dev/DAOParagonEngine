@@ -43,9 +43,11 @@ pub(crate) fn set_position(world: &mut World, tables: &dyn Data, object: u32, p:
     }
 }
 
-/// SetPosition for an undrawn walk. A short step leaves the capsule where it was, so the
-/// next step compares against the same feet until the accumulated displacement warrants a snap.
-/// A jump or other external placement invalidates the previous pair of (creature, capsule).
+/// SetPosition for an undrawn walk (`MoveUpdate` 0x007A9130 -> `SetPosition` 0x00695540). A short step leaves the
+/// capsule where it was, so the next step compares against the same feet until the accumulated displacement warrants
+/// a snap. A jump or other external placement invalidates the previous pair of (creature, capsule). A creature with no
+/// physics controller keeps the place as given: `CCCreature::OnPositionChanged` (0x006B5EF0) snaps only through its
+/// controller.
 pub(crate) fn set_undrawn_position(
     world: &mut World,
     tables: &dyn Data,
@@ -61,14 +63,11 @@ pub(crate) fn set_undrawn_position(
         .take()
         .filter(|(was, _)| *was == place.position)
         .map_or(place.position, |(_, feet)| feet);
-    let position = if place.placement.manual || world.game_mode_controller().mode() == GameMode::Loading {
+    let position = if place.placement.manual
+        || world.game_mode_controller().mode() == GameMode::Loading
+        || !has_controller(world, tables, object)
+    {
         to
-    } else if !has_controller(world, tables, object) {
-        // The path already supplies the horizontal step. Like walk_without_capsule on
-        // screen, ask for the floor at the destination from the previous height. The
-        // capsule snap below would leave these walkers at the old height indefinitely.
-        let at = Vec3::new(to.x, to.y, place.position.z);
-        Vec3::new(to.x, to.y, tables.ground_height(at).unwrap_or(to.z))
     } else if should_snap(place, feet, to, false) {
         snap_placement(world, tables, object, to)
     } else {

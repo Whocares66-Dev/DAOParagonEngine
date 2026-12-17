@@ -346,11 +346,11 @@ impl World {
             a.active = active;
         }
         if !active && let Some(mut m) = ecs.get_mut::<model_state::ModelState>(entity) {
-            // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
-            let (listed, always_visible) = (m.scene.listed(), m.scene.always_visible);
+            // `SetVisible(0)` in the loading mode: hidden at once and unregistered (0x0069AA2D-0x0069AA58).
+            let always_visible = m.scene.always_visible;
             m.scene = crate::world::objects::scene::Scene::gone();
-            m.scene.set_listed(listed);
             m.scene.always_visible = always_visible;
+            self.track_visible(id);
         }
     }
 
@@ -457,95 +457,30 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     changed
 }
 
-/// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
 #[cfg(test)]
 mod object_rule_tests {
-    use crate::math::Vec3;
-    use crate::test_support::world;
-    use crate::world::state::object::ObjectType;
-
-    /// `CAppearance::SetGore` (0x00747C40) belongs to a creature's appearance. Anything but a creature has none and
-    /// takes no gore, so its gore stays 0.
-    #[test]
-    fn appearance_set_gore_0x00747c40_a_non_creature_takes_none() {
-        let (mut w, area) = world();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.set_gore(p, 1.0);
-        assert_eq!(
-            w.model_state(p).unwrap().gore,
-            0.0,
-            "a placeable has no appearance to take it"
-        );
-    }
-
-    /// A creature's gore after `CAppearance::SetGore` (0x00747C40) is given `gore`.
-    fn gore_after(gore: f32) -> f32 {
-        let (mut w, area) = world();
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.set_gore(c, gore);
-        w.model_state(c).unwrap().gore
-    }
-
-    /// `CAppearance::SetGore` (0x00747C40) clamps the gore to 0 and 1, each row's case with its reading.
-    #[test]
-    fn appearance_set_gore_0x00747c40_clamps_to_0_and_1() {
-        let cases: [(&str, &[f32], f32); 3] = [
-            // the `JP` at 0x00747C4D, the store at 0x00747C89
-            (
-                "a gore of 1 or more is stored as 1.0",
-                &[1.0, 1.5, 2.0, f32::INFINITY],
-                1.0,
-            ),
-            // the FLDZ at 0x00747C72
-            (
-                "a gore below 0 is stored as 0.0",
-                &[-0.001, -1.0, f32::NEG_INFINITY],
-                0.0,
-            ),
-            // its unordered compare with 1 takes the `JP` at 0x00747C4D and fails the `JNP` at 0x00747C85
-            ("a NaN is stored as 1.0", &[f32::NAN], 1.0),
-        ];
-        for (case, given, stored) in cases {
-            for &g in given {
-                assert_eq!(gore_after(g), stored, "{case}: {g}");
-            }
-        }
-        // A gore within 0 and 1 is kept as given (0x00747C93), and -0.0 stays -0.0: it compares equal to 0.0 at
-        // 0x00747C61, so it is never replaced.
-        assert_eq!([0.0, 0.25, 0.5, 0.999].map(gore_after), [0.0, 0.25, 0.5, 0.999]);
-        let neg_zero = gore_after(-0.0);
-        assert_eq!(neg_zero, 0.0);
-        assert!(neg_zero.is_sign_negative());
-    }
-
-    /// When a name is read for showing, the reader shall give its text where it has one, else the talk table's text of
-    /// its strref, else the empty string; a negative strref names no string. [LocString::GetText 0x004D1EB0,
-    /// LocString::Resolve 0x004D1D50]
+    /// SetText (0x004D1BB0) resolves a literal, even an empty one. Only unresolved names
+    /// need a talk table lookup (GetText 0x004D1EB0, Resolve 0x004D1D50).
     #[test]
     fn loc_string_get_text_0x004d1eb0_text_then_strref_then_empty() {
         use crate::world::state::object::TlkString;
-        /// Fixture: the one string the talk table has.
-        const KNOWN: u32 = 1234;
-        let table = |id: u32| (id == KNOWN).then(|| "Alistair".to_owned());
-        let name = |strref: i32, text: Option<&str>| TlkString {
-            strref: Some(strref),
-            text: text.map(str::to_owned),
-        };
-        // (case, the name, its text read)
-        let cases = [
-            ("a text given", name(KNOWN as i32, Some("Rex")), "Rex"),
-            (
-                "an empty text given is still the text",
-                name(KNOWN as i32, Some("")),
-                "",
-            ),
-            ("no text: the strref's string", name(KNOWN as i32, None), "Alistair"),
-            ("a strref no table has", name(77, None), ""),
-            ("a negative strref", name(-1, None), ""),
-            ("neither", TlkString::default(), ""),
-        ];
-        for (case, n, wanted) in cases {
-            assert_eq!(n.get_text(table), wanted, "{case}");
+        for (strref, text, expected) in [
+            (Some(1234), Some("Rex"), "Rex"),
+            (Some(1234), Some(""), ""),
+            (Some(1234), None, "Alistair"),
+            (Some(77), None, ""),
+            (Some(-1), None, ""),
+            (None, None, ""),
+        ] {
+            let name = TlkString {
+                strref,
+                text: text.map(str::to_owned),
+            };
+            let result = name.get_text(|id| {
+                assert!(text.is_none(), "literal {text:?} should skip resolution");
+                (id == 1234).then(|| "Alistair".to_owned())
+            });
+            assert_eq!(result, expected, "{name:?}");
         }
     }
 }

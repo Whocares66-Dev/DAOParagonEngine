@@ -17,8 +17,7 @@ use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::maps::{MapDef, map_image_name, merge_loaded_maps};
 use crate::world::worldmap::saved::SavedWorldMap;
 use crate::world::worldmap::test_support::{
-    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, campaign, campaign_map, command, map, party_in, pin, trail,
-    travel_on,
+    CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, campaign, command, map, party_in, pin, trail, travel_on,
 };
 use crate::world::worldmap::{PinStatus, WorldMap};
 
@@ -38,88 +37,51 @@ fn child(tag: &str, parent: &str) -> MapDef {
 /// The merge of the add-ins' maps into their parents: one pass over the maps in the order listed (0x00701550).
 #[test]
 fn an_add_ins_map_merges_into_its_parent_in_one_pass() {
-    let cases: [(&str, Vec<MapDef>, &[&str]); 6] = [
+    let cases: [(&str, Vec<MapDef>, &[&str], &[&str]); 6] = [
         (
             "a child after its parent",
             vec![map("p", vec![]), child("c", "p")],
             &["p"],
+            &["c_pin"],
         ),
         (
             "a child before its parent",
             vec![child("c", "p"), map("p", vec![])],
             &["p"],
+            &["c_pin"],
         ),
         (
             "a parent named with another case",
             vec![map("p", vec![]), child("c", "P")],
             &["p"],
+            &["c_pin"],
         ),
         (
             "a parent not loaded keeps the child",
             vec![child("c", "absent"), map("p", vec![])],
             &["c", "p"],
+            &[],
         ),
         (
             "a child of a child listed first is dropped with its pins",
             vec![child("g", "c"), child("c", "p"), map("p", vec![])],
             &["p"],
+            &["c_pin"],
         ),
         (
             "a child of a child listed after its parent's merge stays a map",
             vec![child("c", "p"), child("g", "c"), map("p", vec![])],
             &["g", "p"],
+            &["c_pin"],
         ),
     ];
-    for (case, maps, left) in cases {
+    for (case, maps, left, expected) in cases {
         let merged = merge_loaded_maps(maps);
         assert_eq!(tags(&merged), left, "{case}");
         let p = merged.iter().find(|m| m.tag == "p").expect("the parent");
         let pins: Vec<_> = p.pins.iter().map(|p| p.tag.as_str()).collect();
-        let expected: &[&str] = if case.contains("not loaded") { &[] } else { &["c_pin"] };
         assert_eq!(pins, expected, "{case}");
     }
-}
-
-/// A merged child's trails join the parent's graph after its own (`CopyPinsFrom` 0x007C9440): a route runs along them.
-#[test]
-fn a_merged_childs_trails_carry_routes_on_the_parent() {
-    let mut extra = child("gwb", "wide_open_world");
-    extra.trails = vec![trail("gwb_pin", "wml_wow_redcliffe", &[(7, 7)])];
-    let mut w = World::default();
-    w.add_world_maps(vec![campaign_map(), extra]);
-    let wow = w.by_tag("wm_wow", 0).expect("map");
-    w.set_world_map_primary(wow);
-    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
-    let pin = w.by_tag("gwb_pin", 0).expect("pin");
-    w.world_map_mut().set_player_location(wow, pin);
-    assert!(w.world_map_travel("gwb", REDCLIFFE));
-    w.world_map_start_travelling("", "", None);
-    assert_eq!(w.world_map().primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
-}
-
-/// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in
-/// order, each the file's status; a map with no tag is kept with an empty one.
-#[test]
-fn a_maps_file_gives_its_kind_and_its_pins_in_order() {
-    let mut w = World::default();
-    w.add_world_maps(vec![campaign_map(), map("", vec![pin("untagged_pin", "x")])]);
-    let wow = w.by_tag("wm_wow", 0).expect("map");
-    let m = w.world_map().map(wow).expect("map");
-    assert_eq!((m.kind(), m.resource()), (7, "wide_open_world.map"));
-    let statuses: Vec<_> = w
-        .world_map()
-        .pins_of(wow)
-        .map(|(_, p)| (p.tag().to_owned(), p.status().0))
-        .collect();
-    assert_eq!(
-        statuses,
-        [
-            ("wml_wow_camp".to_owned(), 2),
-            ("wml_wow_lothering".to_owned(), 1),
-            ("wml_wow_redcliffe".to_owned(), 2)
-        ]
-    );
-    assert_eq!(w.world_map().maps().count(), 2, "the map with no tag is kept");
 }
 
 /// The lookups by name: a map by its tag, the first of two, exactly (`FindMapByName` 0x00700EB0); a pin by its tag on a
@@ -142,8 +104,8 @@ fn maps_and_pins_are_found_by_their_names() {
     assert_eq!(wm.map_tagged("twin"), first, "the first of two maps");
     assert_eq!(wm.map_tagged("TWIN"), None, "exactly");
     let twin = first.expect("map");
-    let last = wm.pins_of(twin).last().map(|(id, _)| id);
-    assert_eq!(wm.pin_tagged(twin, "p"), last, "the last of two pins");
+    let last = wm.pin_tagged(twin, "p").expect("second pin on the first map");
+    assert_eq!(wm.pin(last).unwrap().area(), "b", "the last of two pins");
     assert_eq!(wm.pin_tagged(twin, "P"), None, "exactly");
     assert_eq!(wm.fade_map().map(|(_, m)| m.tag()), Some("wm_fade"));
 }
@@ -258,8 +220,13 @@ fn the_player_pins_follow_the_current_area() {
 /// point before it (k from n/3 + 1 to n - n/3, 0x007C7AEF); a destination past the map's pins has no route.
 #[test]
 fn an_encounter_on_a_short_route_may_take_every_point() {
-    for n in 1..=4usize {
-        let reach = (n / 3 + 1)..=(n - n / 3);
+    // BuildTravelPath (0x007C7720) with the first eight MSVC rand draws from seed 1.
+    for (n, cuts) in [
+        (1usize, [1; 8]),
+        (2, [2, 2, 1, 1, 2, 1, 1, 1]),
+        (3, [2; 8]),
+        (4, [3, 3, 2, 2, 3, 2, 2, 2]),
+    ] {
         let mut w = World::default();
         let points: Vec<(i32, i32)> = (0..n as i32).map(|i| (i, i)).collect();
         w.add_world_maps(vec![MapDef {
@@ -267,12 +234,13 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
             ..map("m", vec![pin("a", "a"), pin("b", "b")])
         }]);
         travel_on(&mut w, "m", Some("a"));
-        for _ in 0..8 {
+        w.random_mut().crt_srand(1);
+        for (draw, cut) in cuts.into_iter().enumerate() {
             assert!(w.world_map_travel("a", 1));
             w.world_map_start_travelling("x", "y", None);
             let (_, map) = w.world_map().primary().expect("map");
             let k = map.route_before_encounter().len();
-            assert!(reach.contains(&k), "n {n}: k {k}");
+            assert_eq!(k, cut, "{n} points, draw {draw}");
             assert_eq!(k + map.route_after_encounter().len(), n);
         }
     }
@@ -366,20 +334,6 @@ fn the_journeys_steps() {
         );
         assert_eq!(got, case.after, "{}", case.name);
     }
-}
-
-/// The loading screen is the world map only for a kind that asks for it with a journey under way (0x006C6060,
-/// 0x006C6092).
-#[test]
-fn the_loading_screen_is_the_world_map_only_on_a_journey() {
-    let (mut w, _) = campaign();
-    w.set_load_kind(7);
-    assert!(!w.loading_screen_is_world_map(), "no journey");
-    assert!(w.world_map_travel("camp", REDCLIFFE));
-    w.world_map_start_travelling("", "", None);
-    assert!(w.loading_screen_is_world_map());
-    w.set_load_kind(2);
-    assert!(!w.loading_screen_is_world_map(), "a game's load");
 }
 
 /// A world whose area load has come to its step 7 (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, +0x74 at 7): the
@@ -495,7 +449,7 @@ fn a_journey_runs_without_the_movie() {
         "the encounter's leg"
     );
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-    assert!(w.world_map().transition_begun(), "sent once");
+    assert!(w.world_map().transition_begun());
     w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
     w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
@@ -504,10 +458,9 @@ fn a_journey_runs_without_the_movie() {
     w.world_map_complete_random_encounter();
     w.take_raised_now();
     travel(&mut t, &mut w, &mut poll, &mut Vec::new());
-    assert!(
-        w.take_raised_now().iter().any(|(_, e)| e.kind == 92),
-        "the destination's leg"
-    );
+    travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+    let raised: Vec<_> = w.take_raised_now().into_iter().map(|(_, e)| e.kind).collect();
+    assert_eq!(raised, [92], "the destination's pre-transition runs once");
 }
 
 /// The movie's messages, each taken whatever it changes; a click past the pins begins nothing.
@@ -569,7 +522,7 @@ fn a_pins_load_takes_what_the_save_has() {
     saved_pin.activated_once = None;
     saved_pin.recently_activated = false;
     saved_pin.last_state = PinStatus(6);
-    let (mut loaded, _) = campaign();
+    let (mut loaded, c) = campaign();
     loaded.world_map_mut().set_pin_name(c.pins[LOTHERING], 77);
     loaded.read_world_map_from_save(&save);
     let p = loaded.world_map().pin(c.pins[LOTHERING]).expect("pin");
@@ -627,7 +580,10 @@ fn a_pins_load_takes_what_the_save_has() {
     };
     w.read_world_map_from_save(&saved);
     let m = w.by_tag("m", 0).expect("map");
-    assert_eq!(w.world_map().map(m).unwrap().player(), w.by_tag("blank", 0));
+    assert_eq!(
+        w.world_map().map(m).unwrap().player(),
+        Some(w.by_tag("blank", 0).unwrap())
+    );
     assert!(
         w.world_map()
             .pins_of(m)
@@ -684,7 +640,8 @@ fn the_route_starts_from_the_first_pin_of_the_starts_tag() {
     }
 }
 
-/// The world map's script commands: what each pops, in order, where it needs the module, and that it pushes nothing.
+/// CVirtualMachineCommands (0x00664EB0 through 0x006651C0, 0x0066DC90) pop arguments in order and
+/// push nothing. Only commands using GetWorldMap (0x005D57E0) require the module.
 #[test]
 fn the_world_map_commands_pop_their_arguments() {
     struct Case {

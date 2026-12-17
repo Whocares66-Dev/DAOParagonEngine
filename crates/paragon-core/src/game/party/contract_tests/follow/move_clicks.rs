@@ -28,11 +28,11 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
     // "moved" declared at 0, as the hero's template declares its variables.
     crate::test_support::declare_ints(w, hero, &["moved"]);
     w.interface_mut().training_mode = 2;
-    w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+    w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: TRAINING_MOVE,
         event: 0,
-    });
+    };
     let mut scripts = Tutorial(Arc::new(Script::assemble(
         crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
         vec![

@@ -140,7 +140,8 @@ fn precision_one_averages_ahead_and_behind_and_a_miss_is_level() {
 }
 
 /// The height the probes are raised by is the creature's `GetHeight(0)` (slot 0x1B0, 0x006A7603 to 0x006A7617): its
-/// appearance's Height, Height_F for a female, 1.8 where the row has none (0x00AFEBA0); the space is
+/// appearance's Height, Height_F for a female, 1.8 where the row has none (0x00AFEBA0), as its template's read sized it
+/// (`CAppearance::SizeFromAprBase` 0x00748A40); the space is
 /// `PersonalSpace` (slot 0x9C, 0x006A76D4): the row's PerSpace, 0.6 where it has none (0x00AF7618).
 #[test]
 fn the_probes_take_the_creatures_own_height_and_personal_space() {
@@ -173,6 +174,7 @@ fn the_probes_take_the_creatures_own_height_and_personal_space() {
     };
     let man = w.add(ObjectType::Creature, "man", "man", area, Vec3::ZERO);
     w.model_state_mut(man).unwrap().appearance = 1;
+    crate::world::creature::appearance::size_from_apr_base(&mut w, data, man);
     assert_eq!(
         probes(&w, man),
         [Vec3::new(0.0, 0.25, 3.75), Vec3::new(0.0, -0.25, 3.75)]
@@ -180,12 +182,14 @@ fn the_probes_take_the_creatures_own_height_and_personal_space() {
     let woman = w.add(ObjectType::Creature, "woman", "woman", area, Vec3::ZERO);
     w.model_state_mut(woman).unwrap().appearance = 1;
     w.creature_data_mut(woman).identity.gender = 2;
+    crate::world::creature::appearance::size_from_apr_base(&mut w, data, woman);
     assert_eq!(
         probes(&w, woman),
         [Vec3::new(0.0, 0.25, 3.5), Vec3::new(0.0, -0.25, 3.5)]
     );
     let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
     w.model_state_mut(bare).unwrap().appearance = 99;
+    crate::world::creature::appearance::size_from_apr_base(&mut w, data, bare);
     assert_eq!(probes(&w, bare), [Vec3::new(0.0, 0.6, 3.8), Vec3::new(0.0, -0.6, 3.8)]);
 }
 

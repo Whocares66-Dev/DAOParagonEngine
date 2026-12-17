@@ -697,11 +697,11 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
             crate::test_support::declare_ints(&mut w, o, &["kind", "int0"]);
         }
         w.interface_mut().training_mode = 2;
-        w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_SELECT_CHARACTER,
             event: 0,
-        });
+        };
         let heard = |w: &World, o: u32| {
             let locals = &w.script_state(o).unwrap().locals.ints;
             (locals.get("kind").copied(), locals.get("int0").copied())

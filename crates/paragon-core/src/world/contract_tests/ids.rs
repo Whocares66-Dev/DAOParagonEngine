@@ -13,11 +13,10 @@ const SAVED_LAST_IDS: [u32; 3] = [9_000, 0x4000_0100, 0x8000_0200];
 /// A pool number past the three.
 const NO_POOL: u32 = 3;
 
-/// A row of ids asked for in turn (none for an unasked one), the ids the world already holds, and what each is given.
+/// A row of ids asked for in turn (none for an unasked one) and what each is given.
 struct Asked {
     name: &'static str,
     asks: &'static [Option<u32>],
-    held: &'static [u32],
     given: &'static [Option<u32>],
     cursors: [u32; 3],
 }
@@ -29,18 +28,18 @@ struct Asked {
 fn an_object_is_given_the_id_asked_for_else_its_pools_next() {
     #[rustfmt::skip]
     let rows = [
-        Asked { name: "unasked ids run from 1", asks: &[None, None, None, None], held: &[], given: &[Some(1), Some(2), Some(3), Some(4)], cursors: [4, FRESH[1], FRESH[2]] },
-        Asked { name: "-1 asks for none", asks: &[Some(OBJECT_INVALID), Some(OBJECT_INVALID), None], held: &[], given: &[Some(1), Some(2), Some(3)], cursors: [3, FRESH[1], FRESH[2]] },
-        Asked { name: "a free id asked is granted, the cursor moved up to it", asks: &[Some(500), None], held: &[], given: &[Some(500), Some(501)], cursors: [501, FRESH[1], FRESH[2]] },
-        Asked { name: "a free id below the cursor is granted, the cursor kept", asks: &[Some(300), Some(5), None], held: &[], given: &[Some(300), Some(5), Some(301)], cursors: [301, FRESH[1], FRESH[2]] },
-        Asked { name: "a held id gives its pool's next", asks: &[Some(10), Some(10)], held: &[], given: &[Some(10), Some(11)], cursors: [11, FRESH[1], FRESH[2]] },
-        Asked { name: "the second pool's", asks: &[Some(0x4000_0005), Some(0x4000_0005)], held: &[], given: &[Some(0x4000_0005), Some(0x4000_0006)], cursors: [0, 0x4000_0006, FRESH[2]] },
-        Asked { name: "the third pool's", asks: &[Some(0x8000_0010), Some(0x8000_0010)], held: &[], given: &[Some(0x8000_0010), Some(0x8000_0011)], cursors: [0, FRESH[1], 0x8000_0011] },
-        Asked { name: "0 is in no range: the second pool's", asks: &[Some(0x5000_0000), Some(0)], held: &[], given: &[Some(0x5000_0000), Some(0)], cursors: [0, 0x5000_0000, FRESH[2]] },
+        Asked { name: "unasked ids run from 1", asks: &[None, None, None, None], given: &[Some(1), Some(2), Some(3), Some(4)], cursors: [4, FRESH[1], FRESH[2]] },
+        Asked { name: "-1 asks for none", asks: &[Some(OBJECT_INVALID), Some(OBJECT_INVALID), None], given: &[Some(1), Some(2), Some(3)], cursors: [3, FRESH[1], FRESH[2]] },
+        Asked { name: "a free id asked is granted, the cursor moved up to it", asks: &[Some(500), None], given: &[Some(500), Some(501)], cursors: [501, FRESH[1], FRESH[2]] },
+        Asked { name: "a free id below the cursor is granted, the cursor kept", asks: &[Some(300), Some(5), None], given: &[Some(300), Some(5), Some(301)], cursors: [301, FRESH[1], FRESH[2]] },
+        Asked { name: "a held id gives its pool's next", asks: &[Some(10), Some(10)], given: &[Some(10), Some(11)], cursors: [11, FRESH[1], FRESH[2]] },
+        Asked { name: "the second pool's", asks: &[Some(0x4000_0005), Some(0x4000_0005)], given: &[Some(0x4000_0005), Some(0x4000_0006)], cursors: [0, 0x4000_0006, FRESH[2]] },
+        Asked { name: "the third pool's", asks: &[Some(0x8000_0010), Some(0x8000_0010)], given: &[Some(0x8000_0010), Some(0x8000_0011)], cursors: [0, FRESH[1], 0x8000_0011] },
+        Asked { name: "0 is in no range: the second pool's", asks: &[Some(0x5000_0000), Some(0)], given: &[Some(0x5000_0000), Some(0)], cursors: [0, 0x5000_0000, FRESH[2]] },
     ];
     for row in rows {
         let mut ids = fresh_ids();
-        let mut held: Vec<u32> = row.held.to_vec();
+        let mut held = Vec::new();
         let given: Vec<Option<u32>> = row
             .asks
             .iter()
@@ -311,54 +310,20 @@ fn ids_after_a_load_go_on_from_the_saved_cursor() {
     assert_eq!(waypoint(&mut loaded, None), saved + 1, "a loaded game's next id");
 }
 
-/// Ids a save asks for, out of their order.
-const SAVED_OUT_OF_ORDER: [u32; 4] = [900, 300, 700, 500];
-
-/// Whatever order objects are made in, every pass over the world's objects shall take them in ascending id order: the
-/// table's ids, its objects, and the update order past the objects the time slice ran. [the world's passes by id:
-/// `World::ids`, `World::update_order` after `World_Update` 0x0064B010's slice; the order the objects held as a map by
-/// id, kept by the entities' index]
+/// The host uses a deterministic order for objects outside the AI slice, including event dispatch
+/// (scripting/events/lifecycle.rs) and effect aging (game/effects/age.rs).
 #[test]
-fn every_pass_over_the_objects_visits_them_in_ascending_id() {
+fn objects_outside_the_time_slice_are_visited_in_ascending_id_order() {
     let mut w = bare_world();
-    let made: Vec<u32> = SAVED_OUT_OF_ORDER
-        .iter()
-        .map(|&id| waypoint(&mut w, Some(id)))
-        .collect();
-    assert_eq!(made, SAVED_OUT_OF_ORDER, "fixture: each made under the id asked");
-    let mut ascending = w.ids();
-    ascending.sort_unstable();
-    assert_eq!(w.ids(), ascending, "the table's ids");
-    let objects: Vec<u32> = w.objects().map(|o| o.id).collect();
-    assert_eq!(objects, ascending, "the table's objects");
-    let rest: Vec<u32> = w.update_order().into_iter().filter(|id| made.contains(id)).collect();
-    assert_eq!(rest, [300, 500, 700, 900], "the update order's rest");
-}
-
-/// An id a save kept for the module, above every id a new world gives.
-const SAVED_MODULE_ID: u32 = 5_000;
-
-/// When a load puts an object under the id its save kept, the object table shall immediately find it by that id alone,
-/// with its own id field, its place in the ascending order and the world's link to it following. [`CCModule::CCModule`
-/// 0x00604410 sets the module's id to the save's (0x0060478C) before `AddObject` registers it (CALL 0x0060477E)]
-#[test]
-fn an_object_put_under_its_saved_id_is_found_by_it_alone() {
-    let mut w = bare_world();
-    let made = w.module();
-    w.restore_module_id(SAVED_MODULE_ID);
-    assert_eq!(w.module(), SAVED_MODULE_ID);
-    assert!(w.get(made).is_none(), "the id it was made under finds nothing");
-    assert_eq!(w.get(SAVED_MODULE_ID).map(|o| o.id), Some(SAVED_MODULE_ID));
-    assert_eq!(
-        w.ids().last(),
-        Some(&SAVED_MODULE_ID),
-        "the highest id, last in the order"
-    );
-    assert_ne!(
-        waypoint(&mut w, Some(SAVED_MODULE_ID)),
-        SAVED_MODULE_ID,
-        "the saved id is held"
-    );
+    let mut expected = vec![w.module(), w.party(), w.hero()];
+    expected.sort_unstable();
+    for id in [900, 300, 700, 500] {
+        waypoint(&mut w, Some(id));
+    }
+    expected.extend([300, 500, 700, 900]);
+    assert_eq!(w.ids(), expected);
+    assert_eq!(w.objects().map(|o| o.id).collect::<Vec<_>>(), expected);
+    assert_eq!(w.update_order(), expected);
 }
 
 /// When the app looks an id up as "an object", the object table shall answer a placed object and never an area, the

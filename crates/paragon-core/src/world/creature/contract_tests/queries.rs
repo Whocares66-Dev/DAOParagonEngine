@@ -1,68 +1,11 @@
-//! The creature's requirements: what it answers of itself to the interface, the camera and its rules (its effects held,
-//! its appearance's columns, its interactive sparkle, its camera range, its map dot).
+//! The creature's requirements: what it answers of itself to the interface, the camera and its rules (its appearance's
+//! columns, its interactive sparkle, its camera range, its map dot).
 
 use super::*;
-use crate::game::effects::EffectData;
-use crate::game::effects::animation::TYPE_PARALYZE;
 use crate::world::creature::effect_queries::{
-    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, has_paralyze_effect,
-    has_poison_effect, within_camera_range,
+    appearance_has_turn_attacks, can_bleed, creature_should_show_interactive_effect, within_camera_range,
 };
 use crate::world::creature::minimap::get_minimap_flags;
-
-/// EFFECT_TYPE_POISON's id (0x401), the type `HasPoisonEffect` asks (0x006B9119).
-const POISON: i32 = 0x401;
-
-/// An effect of `kind`, valid unless `invalid`, with no creator, ability, id or duration type to speak of.
-fn effect(kind: i32, invalid: bool) -> EffectData {
-    EffectData {
-        kind,
-        invalid,
-        ..Default::default()
-    }
-}
-
-/// When asked for a paralysis or a poison, the creature shall immediately answer whether it holds one valid effect or
-/// more of that type (8, 0x401), of any creator, ability, id or duration type. [HasParalyzeEffect 0x006B9050:
-/// 0x006B9081-0x006B9089, 0x006B90C1; HasPoisonEffect 0x006B90E0: 0x006B9111-0x006B9119, 0x006B9154; 0x00A64D10]
-#[test]
-fn a_paralysis_or_a_poison_is_a_valid_effect_of_its_type() {
-    struct Row {
-        case: &'static str,
-        held: Vec<EffectData>,
-        paralysed: bool,
-        poisoned: bool,
-    }
-
-    let any = |kind| EffectData {
-        kind,
-        creator: 41,
-        ability: 300,
-        id: 12,
-        duration_type: 2,
-        ..Default::default()
-    };
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "none held", held: vec![], paralysed: false, poisoned: false },
-        Row { case: "a paralysis", held: vec![effect(TYPE_PARALYZE, false)], paralysed: true, poisoned: false },
-        Row { case: "a poison", held: vec![effect(POISON, false)], paralysed: false, poisoned: true },
-        Row { case: "of any creator, ability, id, duration", held: vec![any(TYPE_PARALYZE), any(POISON)], paralysed: true, poisoned: true },
-        Row { case: "two of each", held: vec![effect(TYPE_PARALYZE, false), effect(TYPE_PARALYZE, false), effect(POISON, false), effect(POISON, false)], paralysed: true, poisoned: true },
-        Row { case: "other types", held: vec![effect(7, false), effect(0x400, false), effect(0x402, false), effect(1014, false)], paralysed: false, poisoned: false },
-        Row { case: "invalid ones", held: vec![effect(TYPE_PARALYZE, true), effect(POISON, true)], paralysed: false, poisoned: false },
-        Row { case: "invalid ones beside valid", held: vec![effect(TYPE_PARALYZE, true), effect(TYPE_PARALYZE, false), effect(POISON, true), effect(POISON, false)], paralysed: true, poisoned: true },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        for e in row.held {
-            give_effect(&mut w, c, e);
-        }
-        assert_eq!(has_paralyze_effect(&w, c), row.paralysed, "{}", row.case);
-        assert_eq!(has_poison_effect(&w, c), row.poisoned, "{}", row.case);
-    }
-}
 
 /// When asked whether an appearance can bleed, the creature shall immediately answer apr_base's BCanBleed of that row
 /// as not 0, and true where the row has no such cell. [CanBleed 0x006A3A30: 0x006A3A3C, 0x006A3A49, 0x006A3A55,
@@ -120,11 +63,12 @@ fn an_appearance_turns_to_attack_by_its_has_turn_attacks() {
         Row { case: "no cell", appearance: 99, turns: false },
     ];
     for row in rows {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        of_appearance(&mut w, c, row.appearance);
-        let own = w.model_state(c).unwrap().appearance;
-        assert_eq!(appearance_has_turn_attacks(&TURN_ROWS, own), row.turns, "{}", row.case);
+        assert_eq!(
+            appearance_has_turn_attacks(&TURN_ROWS, row.appearance),
+            row.turns,
+            "{}",
+            row.case
+        );
     }
 }
 

@@ -1,5 +1,6 @@
 use super::{IngredientView, ItemDisplay, RecipeView};
 use crate::game::crafting::{RecipeRow, recipe_row};
+use crate::scripting::strings::string_left;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::pool::{RESREF_LEN, pool_key};
@@ -52,13 +53,10 @@ fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
         .collect()
 }
 
-/// A recipe's ProductResRef: ItemCreated less its last 4 characters (`ECString::Left(size - 4)` at 0x00727A09, the
-/// ".uti"); shorter than that, whole, as the substring's clamp leaves it.
-fn product_resref(mut item_created: String) -> String {
-    if let Some((end, _)) = item_created.char_indices().nth_back(3) {
-        item_created.truncate(end);
-    }
-    item_created
+/// A recipe's ProductResRef: ItemCreated less its last 4 UTF-16 units (`ECString::Left(size - 4)` 0x004C30F0 at
+/// 0x00727A09, the ".uti"); shorter than that, whole, as `Left`'s unsigned clamp leaves it.
+fn product_resref(item_created: String) -> String {
+    string_left(&item_created, item_created.encode_utf16().count() as i32 - 4)
 }
 
 /// `GUI::GUICrafting::OnShow` (0x007276E0): the screen's recipes. None without the party's `Inventory` (+0x20C,

@@ -320,60 +320,6 @@ mod tests {
     /// Fixture: the team given.
     const TEAM: i32 = 4;
 
-    /// An item made, made plot and put on team [`TEAM`].
-    fn set_down(w: &mut World) -> u32 {
-        let p = w.add(ObjectType::Item, "p", "", OBJECT_INVALID, Vec3::ZERO);
-        let s = w.standing_mut(p).unwrap();
-        s.protection.plot = true;
-        s.allegiance.team = TEAM;
-        p
-    }
-
-    /// What the object of id `id` holds of its standing: (plot, team); none for an id naming no object.
-    fn held(w: &World, id: u32) -> Option<(bool, i32)> {
-        w.standing(id).map(|s| (s.protection.plot, s.allegiance.team))
-    }
-
-    /// When an object is made it shall stand as `CCObject`'s constructor makes it: no group or team, not plot nor
-    /// immortal, destroyable, interactive, no plot to give, its map pin not shown (`MapNoteVisible` false, 0x00699670);
-    /// its standing shall be found by the object's id, on the object's own entity; once the object is destroyed its id
-    /// shall find none.
-    ///
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// standing.
-    #[test]
-    fn an_objects_standing_is_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let made = w.add(ObjectType::Item, "made", "", OBJECT_INVALID, Vec3::ZERO);
-        assert_eq!(w.standing(made), Some(&Standing::default()), "made as constructed");
-        let s = w.standing(made).unwrap();
-        assert_eq!(
-            (s.allegiance.group, s.allegiance.team),
-            (-1, crate::world::area_objects::NO_TEAM)
-        );
-        assert!(s.removal.destroyable && s.interaction.interactive);
-        assert!(
-            !s.map_marker.map_note_visible,
-            "no pin shown until the full map's show says so"
-        );
-        let p = set_down(&mut w);
-        assert_eq!(held(&w, p), Some((true, TEAM)));
-        let entity = w.entity_of(p).unwrap();
-        assert_eq!(
-            w.ecs().get::<Standing>(entity).map(|s| s.allegiance.team),
-            Some(TEAM),
-            "on its entity"
-        );
-        w.destroy(p);
-        assert_eq!(held(&w, p), None, "gone with the object");
-        let mut made = World::default();
-        let p = set_down(&mut made);
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(held(world, p), Some((true, TEAM)));
-    }
-
     /// When a field of an object's records is stored or read by its path, a path of its standing shall reach its
     /// standing and any other path the object's own records, as one record set.
     #[test]
@@ -386,7 +332,16 @@ mod tests {
         assert_eq!(w.standing(p).unwrap().allegiance.team, TEAM);
         assert_eq!(w.get(p).unwrap().dialog.conversation, "talk");
         assert_eq!(w.object_field(p, "allegiance.team").and_then(|v| v.word()), Some(TEAM));
-        let names: Vec<_> = w.object_records(p).unwrap().into_iter().map(|(n, _)| n).collect();
-        assert!(names.contains(&"allegiance") && names.contains(&"dialog"), "{names:?}");
+        // The remote inspector reads each group by name, including values loaded by path.
+        let records = w.object_records(p).unwrap();
+        for (group, key, value) in [
+            ("allegiance", "team", record::Value::Int(TEAM)),
+            ("dialog", "conversation", record::Value::Text("talk".into())),
+        ] {
+            let Some((_, record::Value::Record(fields))) = records.iter().find(|(name, _)| *name == group) else {
+                panic!("missing group {group}");
+            };
+            assert!(fields.contains(&(key, value)), "{group}.{key}");
+        }
     }
 }

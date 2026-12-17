@@ -31,42 +31,23 @@ impl World {
 mod tests {
     use super::*;
 
-    /// `CommandPool::New` (0x007468C0): a command gets the counter, and the counter goes up by one (0x007468D6 to
-    /// 0x007468E1).
+    /// CSCommandHandler (0x00746840) starts at 1. NewCommand (0x007468C0) increments a nonzero word,
+    /// but after wrapping to zero it returns 1 and leaves 1 for the next command too.
     #[test]
-    fn command_pool_new_0x007468c0_gives_the_counter_and_raises_it() {
-        let mut w = World::default();
-        w.command_sequence_mut().0 = 40;
-        assert_eq!([w.next_command_id(), w.next_command_id()], [40, 41]);
-        assert_eq!(w.command_sequence().0, 42);
-    }
-
-    /// `CSCommandHandler::CSCommandHandler` (0x00746840) starts the counter at 1 (0x0074689C), so a world's first
-    /// command is 1 and its second 2 (`CommandPool::New` 0x007468C0).
-    #[test]
-    fn command_pool_new_0x007468c0_numbers_a_new_worlds_commands_from_1() {
-        let mut w = World::default();
-        assert_eq!([w.next_command_id(), w.next_command_id()], [1, 2]);
-    }
-
-    /// `CommandPool::New` (0x007468C0): the counter is a word, so giving 65535 leaves it at 0 (the 16-bit store at
-    /// 0x007468DD).
-    #[test]
-    fn command_pool_new_0x007468c0_wraps_the_word_past_65535_to_0() {
-        let mut w = World::default();
-        w.command_sequence_mut().0 = u16::MAX;
-        assert_eq!(w.next_command_id(), u64::from(u16::MAX));
-        assert_eq!(w.command_sequence().0, 0);
-    }
-
-    /// `CommandPool::New` (0x007468C0): a counter of 0 (`JBE` at 0x007468D4) is set to 1 and 1 is given (0x007468EA).
-    /// The counter stays 1, so after a wrap 1 is given twice, and never 0.
-    #[test]
-    fn command_pool_new_0x007468c0_gives_1_twice_after_a_wrap() {
-        let mut w = World::default();
-        w.command_sequence_mut().0 = u16::MAX;
-        let given: Vec<u64> = (0..4).map(|_| w.next_command_id()).collect();
-        assert_eq!(given, [u64::from(u16::MAX), 1, 1, 2]);
-        assert!(!given.contains(&0));
+    fn command_ids_start_at_one_and_skip_zero_on_wrap() {
+        for (start, expected) in [
+            (None, &[(1, 2), (2, 3)][..]),
+            (Some(40), &[(40, 41), (41, 42)]),
+            (Some(u16::MAX), &[(65535, 0), (1, 1), (1, 2), (2, 3)]),
+        ] {
+            let mut w = World::default();
+            if let Some(start) = start {
+                w.command_sequence_mut().0 = start;
+            }
+            for &(id, next) in expected {
+                assert_eq!(w.next_command_id(), id, "start {start:?}");
+                assert_eq!(w.command_sequence().0, next, "after {id}");
+            }
+        }
     }
 }

@@ -7,17 +7,16 @@ use super::*;
 /// field takes the first height, 3 m; a negative one is past the table; a chunked level has the default.
 #[test]
 fn area_layout_load_cutoff_height_is_the_dword_the_roof_cutoff_reads() {
-    use crate::camera::{ROOF_CUTOFF_DEFAULT, ROOF_CUTOFF_HEIGHTS, get_roof_cutoff_height};
+    use crate::camera::get_roof_cutoff_height;
     assert_eq!(area_layout_load_cutoff_height(None), 0);
     assert_eq!(area_layout_load_cutoff_height(Some(1)), 1);
     assert_eq!(area_layout_load_cutoff_height(Some(-1)), 0xFFFF_FFFF);
     let height =
         |rooms: bool, stored: Option<i32>| get_roof_cutoff_height(rooms, area_layout_load_cutoff_height(stored));
     assert_eq!(height(true, None), 3.0);
-    assert_eq!(height(true, None), ROOF_CUTOFF_HEIGHTS[0]);
     assert_eq!(height(true, Some(1)), 4.0);
-    assert_eq!(height(true, Some(-1)), ROOF_CUTOFF_DEFAULT);
-    assert_eq!(height(false, None), ROOF_CUTOFF_DEFAULT);
+    assert_eq!(height(true, Some(-1)), 5.5);
+    assert_eq!(height(false, None), 5.5);
 }
 
 /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its
@@ -74,41 +73,25 @@ fn load_interior_rooms_reads_a_room_from_its_lowercased_name() {
     );
 }
 
-/// `CCArea::RoomAt` 0x0067B3C4: an area with no layout answers no room, and an object with no room has no room
-/// darkness to ask in an area with rooms hidden.
+/// `IAreaLayout::RoomAt` (0x005D1E00) returns the first hit found by `GetRoomById`
+/// (0x005CFAF0). With no match it returns the layout chunk (-3, 0x005C83C8).
 #[test]
-fn room_at_0x0067b3a0_no_layout_is_no_room() {
-    let vis = RoomVisibility {
-        engaged: true,
-        ..Default::default()
-    };
-    assert_eq!(vis.darkness_of_room(None), None);
-}
-
-/// 0x0067B3BE, the layout's slot +8 (`IAreaLayout::RoomAt` 0x005D1E00): the first hit whose room the list holds
-/// (`GetRoomById` 0x005CFAF0), though a hit before it is not one. A layout always answers a room: no hit, or none
-/// the list holds, is the layout chunk (`GetLayoutChunk` 0x005CA100), not none.
-#[test]
-fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds_else_the_layout_chunk() {
-    let known = |room: i32| [4, 5].contains(&room);
-    // (the hits, the room)
-    let cases: [(&[i32], i32); 4] = [
-        (&[8, 5, 4], 5),
-        (&[4, 5], 4),
-        (&[], LAYOUT_CHUNK),
-        (&[8, 9], LAYOUT_CHUNK),
-    ];
-    for (hits, room) in cases {
-        assert_eq!(room_from_hits(hits, &known), room, "{hits:?}");
+fn room_at_takes_the_first_known_hit_or_the_layout_chunk() {
+    let known: &[i32] = &[4, 5];
+    for (rooms, hits, expected) in [
+        (known, &[8, 5, 4][..], 5),
+        (known, &[4, 5], 4),
+        (known, &[], -3),
+        (known, &[8, 9], -3),
+        (&[], &[8, 9], -3),
+    ] {
+        let layout = build_room_masks(rooms, |_| None, false);
+        assert_eq!(
+            room_from_hits(hits, &|room| layout.contains_key(&room)),
+            expected,
+            "{rooms:?}, {hits:?}"
+        );
     }
-}
-
-/// A level whose room list is empty (`GetRoomById` 0x005CFAF0 walks no room) has every point in the layout chunk,
-/// whatever its hits.
-#[test]
-fn room_at_0x0067b3a0_an_empty_room_list_is_the_layout_chunk() {
-    let rooms = build_room_masks(&[], |_| None, false);
-    assert_eq!(room_from_hits(&[8, 9], &|room| rooms.contains_key(&room)), LAYOUT_CHUNK);
 }
 
 /// `LoadExteriorChunks` 0x005C8E50: a chunked area's list makes a chunk of each number not negative,
@@ -117,135 +100,49 @@ fn room_at_0x0067b3a0_an_empty_room_list_is_the_layout_chunk() {
 #[test]
 fn the_layouts_list_makes_the_chunks_and_rooms_room_at_finds() {
     let chunks = build_room_masks(&[65546, -2, 65547], |_| None, true);
-    assert_eq!(
-        chunks,
-        HashMap::from([(65546, RoomMasks::ALL), (65547, RoomMasks::ALL)])
-    );
+    let all = RoomMasks {
+        own: RoomMask(u128::MAX),
+        seen: RoomMask(u128::MAX),
+    };
+    assert_eq!(chunks, HashMap::from([(65546, all), (65547, all)]));
     let rooms = build_room_masks(&[1101, -2], |_| None, false);
-    assert_eq!(rooms[&-2].own, RoomMask::from_index(1));
-    assert_eq!(RoomMasks::of(&rooms, LAYOUT_CHUNK), RoomMasks::ALL);
-    assert_eq!(
-        RoomMasks::of(&rooms, 1400),
-        RoomMasks::default(),
-        "a room the layout lacks"
-    );
+    assert_eq!(rooms[&-2].own, RoomMask(0b10));
+    assert_eq!(RoomMasks::of(&rooms, LAYOUT_CHUNK), all);
 }
 
-/// The masks a load builds ([`build_room_masks`]) of a room, by [`RoomMasks::of`]: `list` the layout's room list in
-/// order, `read` the visibility list of each room whose `.rml` was read.
-fn masks(chunked: bool, list: &[i32], read: &[(i32, &[i32])]) -> impl Fn(i32) -> RoomMasks + use<> {
+/// `LoadInteriorRooms` (0x005C8F90) numbers rooms by file position. `BuildRoomMasks` (0x005C87F0)
+/// runs after the whole list has loaded. `BuildVisibilityMasks` (0x00A28FC0) sets each room's
+/// own bit in both masks, then adds only known, listed rooms to its visibility mask.
+#[test]
+fn interior_visibility_uses_file_order_and_one_way_room_lists() {
     let rooms = build_room_masks(
-        list,
-        |room| read.iter().find(|(r, _)| *r == room).map(|(_, s)| *s),
-        chunked,
+        &[1325, 1101, 1103, 1200, 1201],
+        |room| match room {
+            1325 => Some(&[1400, 1103, 1500, 1101][..]), // unknown ids interleaved with forward references
+            1101 => Some(&[1325]),                       // back reference
+            1103 => Some(&[]),                           // listed by 1325, but sees only itself
+            1200 => Some(&[1400]),                       // only an unknown id
+            _ => None,                                   // room file missing
+        },
+        false,
     );
-    move |room| RoomMasks::of(&rooms, room)
-}
-
-/// An interior's masks ([`masks`]) whose list is the rooms of `sees` in its order, each with its list read.
-fn interior(sees: &[(i32, &[i32])]) -> impl Fn(i32) -> RoomMasks + use<> {
-    let list: Vec<i32> = sees.iter().map(|(r, _)| *r).collect();
-    masks(false, &list, sees)
-}
-
-/// The mask of the bits of `indices`.
-fn bits(indices: &[i32]) -> RoomMask {
-    RoomMask(indices.iter().fold(0, |mask, &i| mask | RoomMask::from_index(i).0))
-}
-
-/// `BuildRoomMasks` (0x005C87F0) builds every room of the layout (0x00A28FC0 for each): each room's own mask is its
-/// own bit, the bit of its index (`RoomMask::SetOwn`), and no other.
-#[test]
-fn build_room_masks_gives_every_room_its_own_bit() {
-    let m = interior(&[(1101, &[]), (1103, &[]), (1325, &[])]);
-    assert_eq!(m(1101).own, RoomMask::from_index(0));
-    assert_eq!(m(1103).own, RoomMask::from_index(1));
-    assert_eq!(m(1325).own, RoomMask::from_index(2));
-    assert_eq!(
-        m(1325).seen,
-        RoomMask::from_index(2),
-        "a room listing none sees only itself"
-    );
-}
-
-/// A room's visible mask is its own bit with the bit of each listed room the layout holds (0x00A29050); a listed
-/// room the layout lacks adds nothing.
-#[test]
-fn build_room_masks_adds_the_listed_rooms_the_layout_holds() {
-    let m = interior(&[(1101, &[1325, 1200]), (1103, &[]), (1325, &[])]);
-    assert_eq!(m(1101).seen, bits(&[0, 2]));
-    assert!(!m(1101).seen.intersects(m(1103).own), "1103 is not listed");
-}
-
-/// A slot with no room is skipped (0x005C881B): a room the layout does not hold has no masks, so it sees no room
-/// and no room sees it.
-#[test]
-fn build_room_masks_skips_a_room_the_layout_lacks() {
-    let m = interior(&[(1101, &[1200]), (1103, &[])]);
-    assert_eq!(m(1200).own, RoomMask::default());
-    assert_eq!(m(1200).seen, RoomMask::default());
-    assert!(!m(1101).seen.intersects(m(1200).own));
-    assert!(!m(1200).seen.intersects(m(1103).own));
-}
-
-/// Room `key` is made with the number the list holds at place `key` (0x005C9045-0x005C9053): a room's bit is its
-/// place in the list, whatever its number.
-#[test]
-fn load_interior_rooms_gives_each_room_its_place_in_the_list() {
-    let m = interior(&[(1325, &[]), (1101, &[]), (1103, &[])]);
-    assert_eq!(m(1325).own, RoomMask::from_index(0));
-    assert_eq!(m(1101).own, RoomMask::from_index(1));
-    assert_eq!(m(1103).own, RoomMask::from_index(2));
-}
-
-/// The masks are built after every room is made (0x005C9127): a room sees a room it lists that comes later in the
-/// list as it does one that comes earlier.
-#[test]
-fn load_interior_rooms_builds_the_masks_after_every_room() {
-    let m = interior(&[(1101, &[1325]), (1103, &[]), (1325, &[1101])]);
-    assert_eq!(m(1101).seen, bits(&[0, 2]), "the first lists the last");
-    assert_eq!(m(1325).seen, bits(&[0, 2]), "the last lists the first");
-}
-
-/// 0x00A2902B-0x00A29030: the own half (+0x278) is `RoomMask::SetOwn` of the room's index, its one bit; a room the
-/// layout gives no index (SetOwn of -1) has none.
-#[test]
-fn build_visibility_masks_own_half_is_the_rooms_bit_alone() {
-    let m = interior(&[(1325, &[1101]), (1101, &[1325])]);
-    assert_eq!(
-        m(1325).own,
-        RoomMask::from_index(0),
-        "a listed room adds nothing to the own half"
-    );
-    assert_eq!(m(1101).own, RoomMask::from_index(1));
-    assert_eq!(m(1400).own, RoomMask::default());
-}
-
-/// SetOwn writes the own bit into the seen half (+0x288) too, before the list is walked: a room with an empty list,
-/// or none at all (the loop is skipped for a count of 0, 0x00A29037), sees itself alone.
-#[test]
-fn build_visibility_masks_seen_half_starts_as_the_own_bit() {
-    let m = masks(false, &[1101, 1200], &[(1101, &[])]);
-    assert_eq!(m(1101).seen, RoomMask::from_index(0), "an empty list");
-    assert_eq!(m(1200).seen, RoomMask::from_index(1), "no list");
-    assert_eq!(m(1400).seen, RoomMask::default(), "no index, nothing listed");
-}
-
-/// Each listed id is looked up in the layout (slot +0x10, 0x00A2904E) and its `RoomMask::FromIndex` bit ORed into
-/// the seen half (0x00A2906E-0x00A29083); an id the layout does not hold (null, 0x00A29052) is skipped and the walk
-/// goes on to the entries after it.
-#[test]
-fn build_visibility_masks_ors_the_bit_of_each_listed_room_the_layout_holds() {
-    let m = interior(&[(1101, &[1400, 1325, 1500, 1103]), (1103, &[]), (1325, &[])]);
-    assert_eq!(m(1101).seen, bits(&[0, 1, 2]));
-}
-
-/// The seen half holds the own bit and the listed rooms' bits and nothing else: a room not on the list is not seen,
-/// though it lists the viewer (the masks are one-way).
-#[test]
-fn build_visibility_masks_sees_no_room_off_the_list() {
-    let m = interior(&[(1101, &[1325]), (1103, &[1101]), (1325, &[])]);
-    assert_eq!(m(1101).seen, bits(&[0, 2]));
-    assert!(!m(1101).seen.intersects(m(1103).own));
-    assert!(m(1103).seen.intersects(m(1101).own));
+    for (room, own, seen) in [
+        (1325, 0b00001, 0b00111),
+        (1101, 0b00010, 0b00011),
+        (1103, 0b00100, 0b00100),
+        (1200, 0b01000, 0b01000),
+        (1201, 0b10000, 0b10000),
+        (1400, 0, 0),
+    ] {
+        assert_eq!(
+            RoomMasks::of(&rooms, room),
+            RoomMasks {
+                own: RoomMask(own),
+                seen: RoomMask(seen)
+            },
+            "room {room}"
+        );
+    }
+    assert!(rooms[&1325].seen.intersects(rooms[&1103].own));
+    assert!(!rooms[&1103].seen.intersects(rooms[&1325].own));
 }

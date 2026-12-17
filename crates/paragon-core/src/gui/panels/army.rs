@@ -2,7 +2,7 @@
 //! back. Moved from the app's ui/army.rs (#392).
 
 use crate::gui::tree::Tree;
-use crate::world::objects::plot_actions::{ARMY_INFO_DEFAULT_COUNT, PlotActions};
+use crate::world::objects::plot_actions::PlotActions;
 
 /// One button as the movie reads it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,22 +29,20 @@ pub struct ArmyView {
 impl ArmyView {
     /// The control as the movie reads it: its set, its new-set flag and `Enabled`, and for each slot of the shown list
     /// the slot's ArmyInfo: the action's state (0 where no script set one), its count (`Health`, ArmyInfo +0x7C,
-    /// [`ARMY_INFO_DEFAULT_COUNT`] where none set one), its Updated flag and what its cooldown has left (0 with none);
+    /// [`ARMY_INFO_DEFAULT_COUNT`](crate::world::objects::plot_actions::ARMY_INFO_DEFAULT_COUNT) where none set one), its Updated flag and what its cooldown has left (0 with none);
     /// an empty slot is the engine's [`empty`] one.
     pub fn of(actions: &PlotActions) -> Self {
-        let slots = actions
-            .shown
-            .iter()
-            .map(|&id| {
-                if id == 0 {
+        let slots = (0..actions.shown.len())
+            .map(|slot| {
+                let Some(a) = actions.shown_info(slot) else {
                     return empty();
-                }
-                let cooldown = actions.cooldowns.get(&id);
+                };
+                let cooldown = a.cooldown.as_ref();
                 ArmySlot {
-                    id,
-                    state: actions.states.get(&id).copied().unwrap_or(0),
-                    health: actions.counts.get(&id).copied().unwrap_or(ARMY_INFO_DEFAULT_COUNT),
-                    updated: actions.updated.contains(&id),
+                    id: a.id,
+                    state: a.state,
+                    health: a.count,
+                    updated: a.updated,
                     cooldown_time: cooldown.map_or(0.0, |c| c.remaining),
                     cooldown_percent: cooldown.map_or(0.0, |c| c.percent),
                 }
@@ -69,13 +67,15 @@ pub fn take_movie_writes(tree: &mut Tree, actions: &mut PlotActions) -> bool {
         actions.new_set = false;
         taken = true;
     }
-    for (n, id) in actions.shown.iter().enumerate() {
+    for n in 0..actions.shown.len() {
         if tree
             .written
             .remove(&format!("ArmyControl.Armies.{n}.Updated"))
             .is_some()
         {
-            actions.updated.remove(id);
+            if let Some(r) = actions.shown[n] {
+                actions.table[r].updated = false;
+            }
             taken = true;
         }
     }
@@ -127,11 +127,12 @@ mod tests {
         let mut actions = PlotActions {
             set: 2,
             new_set: true,
-            shown: vec![9, 0],
             ..Default::default()
         };
-        actions.states.insert(9, 1);
-        actions.updated.insert(9);
+        actions.load_table([(9, 2)]);
+        actions.shown = vec![Some(0), None];
+        actions.table[0].state = 1;
+        actions.table[0].updated = true;
         let view = ArmyView::of(&actions);
         assert_eq!((view.action_set, view.new_action_set, view.enabled), (2, true, true));
         let shown = ArmySlot {
@@ -154,10 +155,13 @@ mod tests {
     fn the_movies_writes_clear_the_new_set_and_a_rolled_over_actions_updated_flag() {
         let mut actions = PlotActions {
             new_set: true,
-            shown: vec![9, 10, 0],
             ..Default::default()
         };
-        actions.updated.extend([9, 10]);
+        actions.load_table([(9, 1), (10, 1)]);
+        actions.shown = vec![Some(0), Some(1), None];
+        for a in &mut actions.table {
+            a.updated = true;
+        }
         let mut tree = Tree::default();
         for path in [
             "ArmyControl.NewActionSet",
@@ -168,7 +172,7 @@ mod tests {
         }
         assert!(take_movie_writes(&mut tree, &mut actions));
         assert!(!actions.new_set);
-        assert!(actions.updated.contains(&9) && !actions.updated.contains(&10));
+        assert!(actions.table[0].updated && !actions.table[1].updated);
         assert_eq!(tree.written.len(), 1);
         assert!(tree.written.contains_key("ArmyControl.Armies.3.Updated"));
         assert!(!take_movie_writes(&mut tree, &mut actions), "nothing more written");

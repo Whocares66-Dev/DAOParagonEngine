@@ -86,7 +86,7 @@ impl Data for FourStates {
 /// The install of how a transition's loop is decided: a controller of three states for appearance 1 (each offering
 /// Action0 1); [0][1] row 20 whose tree node does not loop, [1][2] row 21 with no tree (the animation table's Type has
 /// bit 0), [2][0] row 22 whose tree has no node (named, Type bit 0), [2][1] row 23 whose node loops (no AnimName).
-/// placeable_types' RemoveWhenDead is set for row 5; apr_base's PerSpace is 0.5 at row 7.
+/// placeable_types' RemoveWhenDead is set for row 5.
 pub(crate) struct Looping;
 
 impl Data for Looping {
@@ -96,9 +96,6 @@ impl Data for Looping {
             (0, "Type") => Some(i32::from(matches!(row, 21..=23))),
             _ => None,
         }
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        (table == 2 && column == "PerSpace" && row == 7).then_some(0.5)
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
         (table == 0 && column == "AnimName" && row == 22).then(|| "named".to_owned())
@@ -205,15 +202,17 @@ impl Data for Interactions {
 }
 
 /// The install of the interactive marker's answer: appearance `a0 * 100 + a1` offers Action0 `a0 + state` and Action1
-/// `a1`, in four states.
+/// `a1`, in eleven states.
 pub(crate) struct Offers;
 
 impl Data for Offers {
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
-        Some([appearance / 100 + state, 0, 0, appearance % 100, 0, 0, 0])
+        (0..11)
+            .contains(&state)
+            .then_some([appearance / 100 + state, 0, 0, appearance % 100, 0, 0, 0])
     }
     fn placeable_state_count(&self, _: i32) -> Option<i32> {
-        Some(4)
+        Some(11)
     }
 }
 

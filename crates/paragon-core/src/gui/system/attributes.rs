@@ -23,33 +23,36 @@ pub(super) const DECODE_STRING_FIRST_UNSTORED: char = '\u{FFFE}';
 /// What `GUTF8Util::DecodeString` stores for a code point it does not keep (`MOV EAX, 0xfffd` at 0x0090ED27).
 pub(super) const DECODE_STRING_REPLACEMENT: char = '\u{FFFD}';
 
+/// `GUTF8Util::DecodeString` 0x0090ED00 (its length from `GUTF8Util::GetLength` 0x0090EDA0) of a whole UTF-8 text
+/// into 16-bit units: every code point from U+FFFE on, the basic plane's last two and all beyond it, becomes one U+FFFD.
+/// Left: the decoder's replacement of malformed UTF-8 and of surrogates (0x0090E7B0), which a `&str` cannot hold.
+fn decode_string(text: &str) -> String {
+    let decode = |c: char| {
+        if c >= DECODE_STRING_FIRST_UNSTORED {
+            DECODE_STRING_REPLACEMENT
+        } else {
+            c
+        }
+    };
+    text.chars().map(decode).collect()
+}
+
 /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0, a movie's "<attribute path> <value>" as UTF-8: the path whose attribute
 /// is set and the text it is set from. The argument is read to its first NUL (the length counted at 0x0051F740, copied
 /// at 0x0051F751) and, untrimmed, cut at its first space (0x0051F76E): the path is the text before it (`substr(0,
 /// pos)`, 0x0051F780) and the value all after it (`substr(pos + 1)`, 0x0051F79C); with no space the find answers npos
 /// and npos + 1 wraps to 0 (0x0051F787), so both are the whole argument. The value is decoded to 16-bit units
-/// (`GUTF8Util::GetLength` 0x0090EDA0 at 0x0051F7BF, `DecodeString` 0x0090ED00 at 0x0051F811), where every code point
-/// from U+FFFE on, the basic plane's last two and all beyond it, becomes one U+FFFD. The attribute (`TokenManager::Get`
-/// 0x0051F838 then `Find` 0x0051F83F) is set through its own slot +0x28 (0x0051F872) only where it is neither null nor
-/// the null attribute (0x0051F857, 0x0051F85B): a path the tree lacks takes nothing. Nothing is answered.
-///
-/// Left: the decoder's replacement of malformed UTF-8 and of surrogates (0x0090E7B0), which a `&str` cannot hold; and
-/// the path's widening byte by byte, not decoded (`std::wstring(const char*)` 0x004C4140 at 0x0051F829), which differs
-/// only for a non-ASCII path, and the tree's attribute paths are ASCII.
-pub fn gui_fs_command_set_value_unicode(args: &str) -> (&str, std::borrow::Cow<'_, str>) {
+/// ([`decode_string`], at 0x0051F7BF and 0x0051F811); the path is not decoded but widened a byte to a unit
+/// (`ECString(const char*)` 0x004C4140 at 0x0051F829, `assign` of the narrow string's bytes, each a signed `char`
+/// sign-extended: the build has no /J), so a byte from 0x80 up is the unit 0xFF80 up. The attribute
+/// (`TokenManager::Get` 0x0051F838 then `Find` 0x0051F83F) is set through its own slot +0x28 (0x0051F872) only where it
+/// is neither null nor the null attribute (0x0051F857, 0x0051F85B): a path the tree lacks takes nothing. Nothing is
+/// answered.
+pub fn gui_fs_command_set_value_unicode(args: &str) -> (String, String) {
     let args = args.split(SET_VALUE_UNICODE_END).next().unwrap_or_default();
     let (path, value) = gui_fs_command_set_value(args);
-    let unstored = |c: char| c >= DECODE_STRING_FIRST_UNSTORED;
-    let value = if value.contains(unstored) {
-        value
-            .chars()
-            .map(|c| if unstored(c) { DECODE_STRING_REPLACEMENT } else { c })
-            .collect::<String>()
-            .into()
-    } else {
-        value.into()
-    };
-    (path, value)
+    let widen = |b: u8| char::from_u32(u32::from(b as i8 as u16)).unwrap_or_default();
+    (path.bytes().map(widen).collect(), decode_string(value))
 }
 
 /// `GuiFSCommand::GetTlkString` 0x0051EAE0, a movie's "<string id> ...": the whole argument made a wide string
@@ -115,16 +118,17 @@ pub fn gui_external_get_current_module_name(world: &crate::world::World) -> Opti
 
 /// `GuiExternal::ReplaceDesignerTags` 0x0051F2F0: the first argument's string (its value, argument +8, read at
 /// 0x0051F325 and again at 0x0051F351; nothing else of the arguments is read), decoded whole from UTF-8
-/// (`GUTF8Util::GetLength` 0x0090EDA0 and `DecodeString` 0x0090ED00, both with length -1), goes through
+/// ([`decode_string`], `GetLength` and `DecodeString` both with length -1), goes through
 /// `ReplaceDesignerTags` 0x0051F110 (`replace`, called at 0x0051F375), and what that leaves is the answer: always a
 /// string (GFx type 5, 0x0051F3A2; set at 0x0051F3B9), empty or not, since no branch stands between the call and the
-/// answer.
+/// answer. `GuiFSCommand::ReplaceDesignerTags` 0x0051F410 is the same over its whole argument (decoded at 0x0051F44C
+/// and 0x0051F485, replaced at 0x0051F48F), answered as the fscommand's value.
 /// `first` is the first argument's string, `None` when there is no first argument or it is not a string. The exe
 /// tests neither the count nor the type and would read whatever lies at +8 as a string pointer; the game's movies
 /// always pass a string, so that read is not ported: `None` is taken as the empty text, which keeps the one outcome the
 /// function has, a string.
 pub fn gui_external_replace_designer_tags(first: Option<&str>, replace: impl FnOnce(&str) -> String) -> String {
-    replace(first.unwrap_or_default())
+    replace(&decode_string(first.unwrap_or_default()))
 }
 
 /// ActionScript's `escape` undone: `%XX` and `%uXXXX`.

@@ -72,15 +72,17 @@ pub fn copy_tint_block_to_tint_mask_colors(colours: &mut [[f32; 4]], block: [[f3
 /// 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
 
-/// The mesh node an appearance slot's tint block names (CAppearance::EquipmentPartName 0x00748120's table 0xC36D18: 0
-/// `<chest>`, 1 GlovesM1, 2 BootsM1, 5 HelmetM1, 6 CloakM1), resolved against the model: a block names one mesh and
-/// ApplyMaterialOverrides (0x00A5DEC0) tints that mesh alone, the chest's being the first of [`CHEST_NODES`] the model
-/// has. `None` where the slot names no mesh or the model has none of its candidates (the exe tints nothing then).
+/// `FindEquipmentPartNode` (0x006A1090): the model's node an appearance slot names (`CAppearance::EquipmentPartName`
+/// 0x00748120's table, made at 0x00AD1FF0: 0 `<chest>`, the first of [`CHEST_NODES`] the model has; the others, the
+/// hands' 3 `<main_weapon>` and 4 `<offhand_weapon>` among them, their node of that name). ApplyMaterialOverrides
+/// (0x00A5DEC0) tints that mesh alone. `None` past the table or where the model has no such node (nothing tinted).
 pub fn tinted_node(slot: usize, has_node: impl Fn(&str) -> bool) -> Option<&'static str> {
     match slot {
         0 => CHEST_NODES.into_iter().find(|n| has_node(n)),
         1 => Some("GlovesM1").filter(|n| has_node(n)),
         2 => Some("BootsM1").filter(|n| has_node(n)),
+        3 => Some("<main_weapon>").filter(|n| has_node(n)),
+        4 => Some("<offhand_weapon>").filter(|n| has_node(n)),
         5 => Some(HELMET_NODE).filter(|n| has_node(n)),
         6 => Some("CloakM1").filter(|n| has_node(n)),
         _ => None,

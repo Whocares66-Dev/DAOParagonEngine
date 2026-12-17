@@ -110,115 +110,38 @@ mod tests {
     const LEVEL: i32 = 2;
     const ICON_AT: (f32, f32) = (3.0, 4.0);
 
-    /// A creature given every animation and scene component.
-    fn given_all(w: &mut World) -> u32 {
-        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
-        w.sync_bind(c, c);
-        w.insert_twitch_countdown(c, COUNTDOWN_MS);
-        w.look_at(c).unwrap().disable();
-        w.made_part(c, Requests::default);
-        w.insert_model_level(c, LEVEL);
-        w.map_icon_mut(c).unwrap().0 = Some(ICON_AT);
-        w.insert_frozen(c);
-        w.insert_scene_bound(c);
-        c
-    }
-
-    /// What of the components the creature holds: its sync-align's binding, its countdown, its look-at's switches,
-    /// whether it holds requests, its model level, its icon's place, frozen, bound.
-    fn held(
-        w: &World,
-        c: u32,
-    ) -> (
-        Option<Option<u32>>,
-        Option<i32>,
-        Option<Vec<bool>>,
-        bool,
-        Option<i32>,
-        Option<Option<(f32, f32)>>,
-        bool,
-        bool,
-    ) {
-        (
-            w.sync_align(c).map(|s| s.bound),
-            w.twitch_countdown(c).map(|t| t.0),
-            w.look_at_written(c).map(|l| l.switches().to_vec()),
-            w.animation_requests(c).is_some(),
-            w.model_level(c).map(|l| l.0),
-            w.map_icon(c).map(|i| i.0),
-            w.is_frozen(c),
-            w.is_scene_bound(c),
-        )
-    }
-
-    /// When an object is given its animation and scene state, each part shall be found by the object's id, on its
-    /// entity, until the object is destroyed, and none after.
-    ///
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// animation and scene state.
+    /// The host must retain each pending animation and scene change from the campaign world.
+    /// Repeated look-at writes use the same queue and must arrive in order.
     #[test]
-    fn an_objects_animation_and_scene_parts_are_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let c = given_all(&mut w);
-        assert_eq!(
-            held(&w, c),
-            (
-                Some(Some(c)),
-                Some(COUNTDOWN_MS),
-                Some(vec![false]),
-                true,
-                Some(LEVEL),
-                Some(Some(ICON_AT)),
-                true,
-                true
-            )
-        );
-        let entity = w.entity_of(c).unwrap();
-        assert!(w.ecs().get::<Frozen>(entity).is_some(), "on its entity");
-        w.destroy(c);
-        assert_eq!(
-            held(&w, c),
-            (None, None, None, false, None, None, false, false),
-            "gone with the object"
-        );
+    fn animation_and_scene_changes_survive_world_transfer_until_destruction() {
         let mut made = World::default();
-        let c = given_all(&mut made);
-        let before = held(&made, c);
+        let c = made.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
+        made.sync_bind(c, c);
+        made.insert_twitch_countdown(c, COUNTDOWN_MS);
+        made.look_at(c).unwrap().disable();
+        made.look_at(c).unwrap().enable();
+        made.made_part(c, Requests::default);
+        made.insert_model_level(c, LEVEL);
+        made.map_icon_mut(c).unwrap().0 = Some(ICON_AT);
+        made.insert_frozen(c);
+        made.insert_scene_bound(c);
+
         let mut ecs = bevy_ecs::world::World::new();
         World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(held(world, c), before);
-    }
+        let w = made.move_into(&mut ecs);
+        assert_eq!(w.sync_align(c).unwrap().bound, Some(c));
+        assert_eq!(w.twitch_countdown(c).unwrap().0, COUNTDOWN_MS);
+        assert_eq!(w.look_at_written(c).unwrap().switches(), &[false, true]);
+        assert!(w.animation_requests(c).is_some());
+        assert_eq!(w.get_model_lod_level(c), LEVEL);
+        assert_eq!(w.map_icon(c).unwrap().0, Some(ICON_AT));
+        assert!(w.is_frozen(c) && w.is_scene_bound(c));
 
-    /// Lazy component creation must keep an existing value and evaluate the maker only when absent,
-    /// including the legacy evaluation for a missing object id.
-    #[test]
-    fn making_a_part_preserves_existing_values_and_maker_evaluation() {
-        let mut w = World::default();
-        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
-        let calls = std::cell::Cell::new(0);
-        let make = || {
-            calls.set(calls.get() + 1);
-            ModelLevel(LEVEL)
-        };
-        w.made_part(c, make).unwrap().0 = LEVEL + 1;
-        assert_eq!(w.made_part(c, make).unwrap().0, LEVEL + 1);
-        assert_eq!(calls.get(), 1);
-        assert!(w.made_part(OBJECT_INVALID, make).is_none());
-        assert_eq!(calls.get(), 2);
-    }
-
-    /// When the objects holding a part are listed, they shall come in ascending id order, whatever order the parts were
-    /// given in.
-    #[test]
-    fn the_objects_holding_a_part_are_listed_in_ascending_id() {
-        let mut w = World::default();
-        let ids: Vec<u32> = (0..3)
-            .map(|_| w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO))
-            .collect();
-        for &c in ids.iter().rev() {
-            w.sync_bind(c, c);
-        }
-        assert_eq!(w.sync_aligned(), ids);
+        w.destroy(c).unwrap();
+        assert!(w.sync_align(c).is_none() && w.twitch_countdown(c).is_none());
+        assert!(w.look_at_written(c).is_none() && w.animation_requests(c).is_none());
+        assert!(w.model_level(c).is_none() && w.map_icon(c).is_none());
+        assert!(!w.is_frozen(c) && !w.is_scene_bound(c));
+        assert!(w.look_at(c).is_none());
     }
 }

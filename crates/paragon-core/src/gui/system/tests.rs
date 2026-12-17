@@ -209,11 +209,11 @@ fn scene_world(training: Option<i32>) -> crate::world::World {
     crate::game::party::selection::set_selection(&mut w, hero, false);
     if let Some(kind) = training {
         w.interface_mut().training_mode = 2;
-        w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
             step: 1,
             kind,
             event: 0,
-        });
+        };
     }
     w
 }
@@ -334,7 +334,8 @@ fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
 }
 
 /// GameModeGUI::Leave (0x007188C0) pops the stack unless UseWorldMapAsScreen (0x006C6060)
-/// keeps the visible map through an area transition. Exercise the host's actual leave path.
+/// keeps the visible map through an area transition. Exercise the host's actual leave path: the leave's pop is told
+/// ([`crate::gui::PopAllFullScreens`]) and the host carries it out on the screens (`pop_full_screens_on_leave`).
 #[test]
 fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
     use crate::gui::GameMode;
@@ -353,6 +354,8 @@ fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
             ..Default::default()
         };
         t.full_screens.show_and_push(screen);
+        // The host's scene sync records the scene shown in the rules' world, which `UseWorldMapAsScreen` reads.
+        w.interface_mut().gui_shown.insert(screen.id());
         let mut follow = GuiModeFollow::default();
         t.follow_gui_mode(&mut w, &mut follow);
         w.tick(0.0);
@@ -374,6 +377,9 @@ fn a_travelling_world_map_survives_the_gui_modes_leave_for_an_area_change() {
         w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
         assert_eq!(w.game_mode_controller().mode(), GameMode::Loading);
         assert_eq!(w.interface().loading_kind, kind);
+        for _ in w.take_told::<crate::gui::PopAllFullScreens>() {
+            t.pop_full_screens();
+        }
         t.follow_gui_mode(&mut w, &mut follow);
         assert_eq!(t.up(screen), kept, "{screen:?} {travelling} {kind}");
     }
@@ -897,7 +903,7 @@ fn set_value_commands_split_at_the_first_space_without_trimming() {
         ("", "", ""),
     ] {
         assert_eq!(gui_fs_command_set_value(args), (path, value), "{args:?}");
-        assert_eq!(gui_fs_command_set_value_unicode(args), (path, value.into()), "{args:?}");
+        assert_eq!(gui_fs_command_set_value_unicode(args), (path.into(), value.into()), "{args:?}");
     }
 }
 
@@ -910,7 +916,7 @@ fn set_value_unicode_0x0051f6e0_reads_up_to_the_first_nul() {
         ("GUI.X\0 2", "GUI.X", "GUI.X"),
         ("\0GUI.X 2", "", ""),
     ] {
-        assert_eq!(gui_fs_command_set_value_unicode(args), (path, value.into()), "{args:?}");
+        assert_eq!(gui_fs_command_set_value_unicode(args), (path.into(), value.into()), "{args:?}");
     }
 }
 
@@ -926,7 +932,7 @@ fn set_value_unicode_decodes_values_to_wide_characters() {
     ] {
         assert_eq!(
             gui_fs_command_set_value_unicode(&format!("GUI.Name {value}")),
-            ("GUI.Name", expected.into())
+            ("GUI.Name".into(), expected.into())
         );
     }
 }

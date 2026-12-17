@@ -122,11 +122,13 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
     };
     let cases = [
         TemporaryCase(
-            "2,000 ms and the overwhelm's 3,566",
+            // The float 3.567 s is 3566.9999 ms, rounded to 3567 by the game thread's 24-bit x87 before
+            // `GetLengthMs` (0x00A38ED0) truncates it (device flags 0x00865610).
+            "2,000 ms and the overwhelm's 3,567",
             &overwhelm,
             OVERWHELMING,
             2.0,
-            5566,
+            5567,
             0,
         ),
         TemporaryCase("the cone's looping row adds nothing", &cone, CONE_CASTING, 1.5, 1500, 0),

@@ -24,22 +24,31 @@ fn trap_and_hero() -> (World, u32, u32) {
 /// the next drain, the user its creator, and no USE. [UseObject 0x007A78F0]
 #[test]
 fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use() {
-    let (mut w, p, user) = stage(CHEST, CLOSED);
-    words(&mut w, p).trap.flag = 1;
-    assert_eq!(crate::game::carry_out::use_object(&mut w, &DOORS, p, user, OPEN), 1);
-    let due: Vec<(i32, u32)> = w.take_due_for_test().iter().map(|(_, e)| (e.kind, e.creator)).collect();
-    assert_eq!(due, [(EVENT_TRAP_TRIGGERED, user)]);
-    let (mut w, p, hero) = trap_and_hero();
-    words(&mut w, p).trap.flag = 1;
-    assert!(trap_on_use(&mut w, p, hero), "the use ends");
-    assert_eq!(w.queue_len(), 1);
-    let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
-    assert_eq!((queued.event.creator, queued.event.target), (hero, p));
-    assert!(
-        queued.event.data.objects().is_empty()
-            && queued.event.data.ints().is_empty()
-            && queued.event.data.vectors().is_empty()
-    );
+    use crate::game::carry_out::use_object;
+
+    // IsEventEnabled (0x00698490) gates the event but cannot turn a trapped use into a normal one.
+    for (appearance, disabled) in [(CHEST, false), (DOOR, false), (CHEST, true)] {
+        let (mut w, p, user) = stage(appearance, CLOSED);
+        words(&mut w, p).trap.flag = 1;
+        if disabled {
+            w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
+        }
+        assert_eq!(use_object(&mut w, &DOORS, p, user, OPEN), 1);
+        assert_eq!(stored(&w, p), CLOSED);
+        assert_eq!(action_in_use(&mut w, p), Value::Int(OPEN));
+        let due = w.take_due_for_test();
+        if disabled {
+            assert!(due.is_empty());
+        } else {
+            assert_eq!(due.len(), 1);
+            let event = &due[0].1;
+            assert_eq!((event.kind, due[0].0, event.creator), (EVENT_TRAP_TRIGGERED, p, user));
+            assert!(event.data.objects().is_empty() && event.data.ints().is_empty() && event.data.vectors().is_empty());
+        }
+        words(&mut w, p).trap.flag = 0;
+        assert_eq!(use_object(&mut w, &DOORS, p, user, OPEN), 1);
+        assert_eq!(events(&mut w, EVENT_USE).len(), 1);
+    }
     #[rustfmt::skip]
     let cases = [("no flag", None, false), ("flag 0", Some(0), false), ("a user that is no creature", Some(1), true)];
     for (case, flag, other_user) in cases {
@@ -59,17 +68,6 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     }
 }
 
-/// If a trapped placeable used has TRAP_TRIGGERED switched off, then the use shall immediately queue nothing and still
-/// end. [UseObject 0x007A78F0; the gate 0x00698490]
-#[test]
-fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
-    let (mut w, p, hero) = trap_and_hero();
-    words(&mut w, p).trap.flag = 1;
-    w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
-    assert!(trap_on_use(&mut w, p, hero));
-    assert_eq!(w.queue_len(), 0);
-}
-
 /// When a placeable's trap is triggered, the trap shall immediately queue TRAP_TRIGGERED (16) to it for the next drain,
 /// created by it, ungated, object 0 and vector 0 those given. [RaiseTrapTriggered- Event 0x0074F900: 0x0074F962,
 /// 0x0074F96E, 0x0074F97A, 0x0074F988; AddEventDeltaTime 0x0064ACE0]
@@ -85,8 +83,8 @@ fn a_triggered_trap_queues_its_own_event_16_with_the_object_and_place() {
     assert_eq!(w.queue_len(), 1, "queued all the same");
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!(
-        (queued.event.kind, queued.event.creator, queued.event.target),
-        (TRAP_TRIGGERED, p, p)
+        (queued.event.kind, queued.event.creator, queued.at),
+        (EVENT_TRAP_TRIGGERED, p, w.world_ms())
     );
     assert_eq!(queued.event.data.objects(), [hero]);
     assert_eq!(queued.event.data.vectors(), [at]);
@@ -174,11 +172,49 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
         .take_last_queued(p, PLACEABLE_COLLISION)
         .expect("queued to the placeable");
     assert_eq!(
-        (queued.event.creator, queued.event.target, queued.at),
-        (p, p, w.world_ms())
+        (queued.event.kind, queued.event.creator, queued.at),
+        (77, p, w.world_ms())
     );
     assert_eq!(queued.event.data.objects(), [hero]);
     assert!(queued.event.data.ints().is_empty() && queued.event.data.vectors().is_empty() && queued.script.is_none());
+}
+
+/// RaisePlaceableCollisionEvent sets collisionEventRaised (0x0074DAA0). Only AIUpdate
+/// (0x0074D8C0) clears it. The host can deliver multiple physics substeps between updates.
+#[test]
+fn collision_reentry_waits_for_the_next_placeable_update() {
+    let (mut w, p, hero) = trap_and_hero();
+    w.party_state_mut().selection.put(&[hero]);
+    w.set_moving(hero, true);
+    let mut report = TriggerReport::default();
+    let inside = HashSet::from([(hero, p, PlaceableShape::Twin(0))]);
+    for pairs in [&inside, &HashSet::new(), &inside] {
+        on_trigger(&mut w, &DOORS, &report.step(pairs));
+    }
+    assert_eq!(events(&mut w, PLACEABLE_COLLISION).len(), 1);
+}
+
+/// UseObject (0x007A78F0), RaiseTrapTriggeredEvent (0x0074F900) and
+/// RaisePlaceableCollisionEvent (0x0074DAA0) set creator but leave the target
+/// from CScriptEvent's constructor (0x0069BAC0). AddEventDeltaTime (0x0064ACE0)
+/// addresses the outer queue entry separately.
+#[test]
+fn placeable_events_keep_the_script_target_invalid() {
+    let (mut w, p, user) = stage(CHEST, CLOSED);
+    for flag in [0, 1] {
+        words(&mut w, p).trap.flag = flag;
+        crate::game::carry_out::use_object(&mut w, &DOORS, p, user, OPEN);
+    }
+    raise_trap_triggered_event(&mut w, p, user, Vec3::ZERO);
+    w.party_state_mut().selection.put(&[user]);
+    w.set_moving(user, true);
+    raise_placeable_collision_event(&mut w, p, user);
+    let queued: Vec<_> = w
+        .take_due_for_test()
+        .into_iter()
+        .map(|(to, event)| (to, event.kind, event.target))
+        .collect();
+    assert_eq!(queued, [14, 16, 16, 77].map(|kind| (p, kind, OBJECT_INVALID)));
 }
 
 /// When a placeable's model enters the scene, the placeable shall immediately grow each box of its trigger twins by
@@ -222,7 +258,7 @@ fn set_trap_detected_gives_the_value_to_the_placeable_named() {
     for o in [creature, trigger, trigger + 1000] {
         assert_eq!(set(&mut w, o, 1), [], "object {o}: nothing set, the script runs on");
     }
-    assert_eq!((detected(&w, creature), detected(&w, trigger)), (0, 0));
+    assert!(w.placeable(creature).is_none() && w.placeable(trigger).is_none());
 }
 
 /// Whenever a placeable's trap detected value is set, the placeable shall glow as a trap. [ForScript_SetTrapDetected
@@ -248,25 +284,28 @@ fn a_controller_entering_a_placeables_shape_springs_its_trap_once_and_then_stays
     use PlaceableShape::Own;
     let set = |pairs: &[ShapePair]| pairs.iter().copied().collect::<HashSet<ShapePair>>();
     let mut edges = TriggerReport::default();
-    let first = edges.step(&set(&[(1, 7, Own(0))]));
-    assert_eq!(first.entered, [(1, 7, Own(0))], "the enter");
-    assert!(first.staying.is_empty());
-    let second = edges.step(&set(&[(1, 7, Own(0)), (2, 7, Own(0))]));
-    assert_eq!(second.entered, [(2, 7, Own(0))], "another creature enters");
-    assert_eq!(second.staying, [(1, 7, Own(0))], "the first stays");
-    let left = edges.step(&set(&[(2, 7, Own(0))]));
-    assert!(left.entered.is_empty(), "a leave reports nothing here");
-    assert_eq!(left.staying, [(2, 7, Own(0))]);
-    let again = edges.step(&set(&[(1, 7, Own(0)), (2, 7, Own(0))]));
-    assert_eq!(again.entered, [(1, 7, Own(0))], "entered again once left");
-
-    // The enter's event: a placeable with no trap flag, entered by any creature, not the controlled one.
     let (mut w, p, hero) = trap_and_hero();
-    let reports = TriggerReport::default().step(&set(&[(hero, p, Own(0))]));
-    on_trigger(&mut w, &DOORS, &reports);
-    let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
-    assert_eq!((queued.event.creator, queued.event.target), (p, p));
-    assert_eq!(queued.event.data.objects(), [hero]);
+    let other = w.add(ObjectType::Creature, "other", "other", 0, Vec3::ZERO);
+    w.party_state_mut().selection.put(&[hero]);
+
+    let a = (hero, p, Own(0));
+    let b = (other, p, Own(0));
+    let steps: &[(&[ShapePair], Option<u32>)] = &[
+        (&[a], Some(hero)),
+        (&[a, b], Some(other)),
+        (&[b], None),
+        (&[a, b], Some(hero)),
+    ];
+    for &(pairs, expected) in steps {
+        on_trigger(&mut w, &DOORS, &edges.step(&set(pairs)));
+        let due = w.take_due_for_test();
+        assert_eq!(due.len(), usize::from(expected.is_some()), "{pairs:?}");
+        if let Some(creature) = expected {
+            let (to, event) = &due[0];
+            assert_eq!((event.kind, event.creator, *to), (EVENT_TRAP_TRIGGERED, p, p));
+            assert_eq!(event.data.objects(), [creature]);
+        }
+    }
     assert!(
         !controller_entered(&mut w, hero, hero, Vec3::ZERO),
         "the other shape's owner is no placeable"

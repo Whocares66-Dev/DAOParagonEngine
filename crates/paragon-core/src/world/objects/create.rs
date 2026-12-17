@@ -9,6 +9,7 @@ use crate::game::commands::Location;
 use crate::game::items::inventory;
 use crate::game::party::selection;
 use crate::game::performing::PAUSE_ROW;
+use crate::scripting::strings::string_left;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::life;
 use crate::world::creature::restore_state;
@@ -394,8 +395,9 @@ pub fn create_pool_creatures(game: &mut Game<'_>, area: u32) {
             }
             game.world.fill_pool_slot(area, &name, index, id);
             game.world.ensure_pool_ref(id, &name);
-            // `ECString::Left(name, length - 4)`: the exe cuts the extension's four characters whatever the name is.
-            let stem = name.char_indices().rev().nth(3).map_or("", |(at, _)| &name[..at]);
+            // `ECString::Left(name, length - 4)` (0x004C30F0): the exe cuts the extension's four UTF-16 units whatever
+            // the name is, and keeps a shorter name whole.
+            let stem = string_left(&name, name.encode_utf16().count() as i32 - 4);
             game.world.retag(id, &format!("pool_{stem}{index}"));
             crate::world::objects::script_commands::set_active(game, id, false);
         }

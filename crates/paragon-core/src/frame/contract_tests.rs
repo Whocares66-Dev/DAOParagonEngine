@@ -140,12 +140,12 @@ fn the_modes_update_runs_after_the_objects_updates() {
     let mut at_step = None;
     walk(&mut w, &mut |w, part| {
         if matches!(part, HostPart::Step(turn) if turn.id == c) {
-            at_step = Some(w.plots().actions.cooldowns[&ACTION].remaining);
+            at_step = Some(w.plots().actions.cooldown_of(ACTION).remaining);
         }
     });
     assert_eq!(at_step, Some(ACTION_COOLDOWN), "not yet at the object's update");
     assert_eq!(
-        w.plots().actions.cooldowns[&ACTION].remaining,
+        w.plots().actions.cooldown_of(ACTION).remaining,
         ACTION_COOLDOWN - SECONDS,
         "counted down after it"
     );

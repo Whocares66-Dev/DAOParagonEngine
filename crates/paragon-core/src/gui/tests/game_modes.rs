@@ -33,6 +33,17 @@ fn a_game_mode_change_is_told_to_the_module() {
     assert_eq!(world.game_mode_controller().mode(), GameMode::Combat);
 }
 
+/// SetGameMode with a number script.ldf does not name is dropped: the exe's controller would index its mode table past
+/// its end (0x006414D8); GM_INVALID (-1) is a mode like the others here.
+#[test]
+fn set_game_mode_drops_a_number_with_no_mode() {
+    let mut world = World::default();
+    let (log, _) = run(&mut world, vec![int(13), action(SET_GAME_MODE, 1), Op::Retn]);
+    assert_eq!(log, ["SetGameMode: no game mode 13, dropped"]);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
+    assert!(world.next_given_to().is_none());
+}
+
 /// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on
 /// leave (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only
 /// if the mode took it (0x007189A4).

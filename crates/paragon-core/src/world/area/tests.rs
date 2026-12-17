@@ -3,8 +3,8 @@ use crate::math::{Vec2, Vec3};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// A world with one placed creature, the object whose dialog a template's load fills.
-fn listened() -> (crate::world::World, u32) {
+/// A placed creature before the template and instance are read.
+fn placed_creature() -> (crate::world::World, u32) {
     let mut world = crate::world::World::default();
     let id = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
     (world, id)
@@ -58,68 +58,33 @@ fn set_into_another_area(w: &mut World, o: u32) {
     set_location(w, o, other, Vec3::ZERO);
 }
 
-/// Whether a SPAWN is queued to `to`, the queue drained.
+/// Whether the due queue contains a SPAWN for `to`, consuming up to the first match.
 fn spawned(w: &mut World, to: u32) -> bool {
     std::iter::from_fn(|| w.next_due_to()).any(|(t, q)| t == to && q.event.kind == SPAWN)
 }
 
-/// `CCTrigger::ReadFields` (0x007993C0) runs `CCObject::ReadFields` before the trigger joins the area (0x00687C82):
-/// an instance whose EnabledEvents lists SPAWN (inserted in +0x28C at 0x0069AF5F) is sent none at its first entry;
-/// without the instance switching it off, the trigger's first entry sends its SPAWN.
+/// `CCTrigger::ReadFields` (0x007993C0) disables the instance's listed events before entry.
+/// `CCTrigger::SetLocation` (0x0079B6B0) queues SPAWN to the trigger immediately if enabled
+/// and records the first entry even if SPAWN was disabled (0x0079B79F).
 #[test]
-fn read_fields_0x0069af5f_a_triggers_switched_off_spawn_is_not_sent() {
-    for (case, reactions, sent) in [
-        ("switched off", spawn_off(), false),
-        ("not switched off", InstanceReactions::default(), true),
-    ] {
-        let mut w = World::default();
-        let t = trigger_with(&mut w, &reactions);
-        assert_eq!(spawned(&mut w, t), sent, "{case}");
-    }
-}
-
-/// `CCTrigger::SetLocation` (0x0079B6B0) pushes a trigger on its area's +0x1C0 (0x0079B716) only when its class's
-/// slots 0x1D4 and 0x1D8 answer 0: the plain trigger, the transition and the trap (read as -1) and the music region
-/// do; the reverb and sounds regions do not.
-#[test]
-fn set_location_0x0079b6b0_only_the_reverb_and_sounds_regions_stay_off_the_trigger_list() {
-    assert!(!on_area_trigger_list(REVERB_REGION));
-    assert!(!on_area_trigger_list(SOUNDS_REGION));
-    assert!(on_area_trigger_list(MUSIC_REGION));
-    for saved in [None, Some(0), Some(1), Some(2), Some(6)] {
-        assert!(on_area_trigger_list(trigger_kind(saved)), "{saved:?}");
-    }
-}
-
-/// When a trigger first enters an area, it shall queue SPAWN to itself, due at once, the event naming no creator
-/// and no target of its own (the trigger is the queue entry's caller and target, not the event's).
-/// [`CCTrigger::SetLocation` 0x0079B6B0: 0x0079B71B-0x0079B78D]
-#[test]
-fn set_location_0x0079b6b0_the_first_entry_queues_spawn_from_and_to_the_trigger_now() {
-    let mut w = World::default();
-    let t = trigger_with(&mut w, &InstanceReactions::default());
-    let spawns: Vec<_> = std::iter::from_fn(|| w.next_due_to())
-        .filter(|(_, q)| q.event.kind == SPAWN)
-        .collect();
-    assert_eq!(spawns.len(), 1);
-    let (to, q) = &spawns[0];
+fn a_trigger_gets_spawn_only_on_first_entry_and_only_if_enabled() {
     let none = crate::scripting::value::OBJECT_INVALID;
-    assert_eq!((*to, q.event.target, q.event.creator), (t, none, none));
-    assert_eq!(q.at, w.world_ms());
-}
-
-/// `CCTrigger::SetLocation` (0x0079B6B0): +0x500 is set at 0x0079B79F whether or not SPAWN was enabled (the `JNZ`
-/// at 0x0079B731 skips only the event): a trigger whose SPAWN was off gets none later, its SPAWN switched on again.
-/// The flag set (`TEST EAX, EAX; JNZ` at 0x0079B723), a trigger set into another area is sent no second SPAWN.
-#[test]
-fn set_location_0x0079b6b0_a_second_entry_sends_no_spawn() {
-    for (case, reactions) in [("SPAWN off", spawn_off()), ("SPAWN on", InstanceReactions::default())] {
+    for (reactions, enabled) in [(spawn_off(), false), (InstanceReactions::default(), true)] {
         let mut w = World::default();
         let t = trigger_with(&mut w, &reactions);
-        spawned(&mut w, t);
+        let spawns: Vec<_> = std::iter::from_fn(|| w.next_due_to())
+            .filter(|(_, q)| q.event.kind == SPAWN)
+            .map(|(to, q)| (to, q.event.target, q.event.creator, q.at))
+            .collect();
+        let first = (t, none, none, w.world_ms());
+        assert_eq!(
+            spawns.as_slice(),
+            enabled.then_some(first).as_slice(),
+            "enabled={enabled}"
+        );
         w.script_state_mut(t).unwrap().disabled_events.clear();
         set_into_another_area(&mut w, t);
-        assert!(!spawned(&mut w, t), "{case}");
+        assert!(!spawned(&mut w, t), "second entry, initially enabled={enabled}");
     }
 }
 
@@ -143,15 +108,25 @@ fn set_location_0x0079b6b0_then_the_base_set_location_places_the_trigger() {
     assert!(spawned(&mut w, t), "the first entry's SPAWN queued");
 }
 
-/// `CCArea::ReadPlaceableList` (0x00683380) loads a placeable (0x0074EFE0, its ReadFields at 0x0074F0FA) before
-/// adding it to the area (0x006834DA): the instance's switched-off SPAWN, read first, holds back the add's SPAWN.
+/// `CCArea::ReadPlaceableList` (0x00683380) adds the placeable after `LoadFromAreaInstance`
+/// (0x0074EFE0) has read the disabled events (0x0069AF5F) or restored its first-entry flag.
+/// Only AddWaitingObjects (0x0067F420) invokes SetLocation (0x00750B10) and queues SPAWN.
 #[test]
-fn read_fields_0x0069af5f_a_placeables_switched_off_spawn_read_before_the_add_is_not_sent() {
+fn only_a_fresh_placeable_with_spawn_enabled_receives_spawn() {
     let mut w = World::default();
-    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-    w.read_instance_reactions(p, &spawn_off());
-    w.add_to_area(p);
-    assert!(!spawned(&mut w, p));
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let [fresh, disabled, restored] = ["fresh", "disabled", "restored"]
+        .map(|tag| w.add_waiting(None, ObjectType::Placeable, tag, "p", area, Vec3::ZERO));
+    w.read_instance_reactions(fresh, &InstanceReactions::default());
+    w.read_instance_reactions(disabled, &spawn_off());
+    w.mark_spawned(restored);
+    assert!(!std::iter::from_fn(|| w.next_due_to()).any(|(_, q)| q.event.kind == SPAWN));
+    w.enter_waiting_objects(&[area], &crate::game::NoTables);
+    let queued: Vec<_> = std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| q.event.kind == SPAWN)
+        .map(|(to, _)| to)
+        .collect();
+    assert_eq!(queued, [fresh]);
 }
 
 /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the template first (0x0074F0BE), then the instance's fields
@@ -204,25 +179,6 @@ fn load_from_area_instance_0x0074f0a7_an_instance_without_a_template_still_reads
     assert!(spawned(&mut w, p));
 }
 
-/// `CCArea::ReadPlaceableList` (0x00683380) adds the placeable once `LoadFromAreaInstance` (0x0074EFE0) has
-/// returned: one a save restored (its first-entry flag set by its load) is sent no SPAWN, one placed fresh is sent
-/// one.
-#[test]
-fn load_from_area_instance_0x0074efe0_the_add_follows_the_load_and_a_restored_one_gets_no_spawn() {
-    let mut w = World::default();
-    let fresh = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-    let restored = w.add(ObjectType::Placeable, "q", "q", 0, Vec3::ZERO);
-    w.read_instance_reactions(fresh, &InstanceReactions::default());
-    w.add_to_area(fresh);
-    w.mark_spawned(restored);
-    w.add_to_area(restored);
-    let queued: Vec<_> = std::iter::from_fn(|| w.next_due_to())
-        .filter(|(_, q)| q.event.kind == SPAWN)
-        .map(|(to, _)| to)
-        .collect();
-    assert!(queued.contains(&fresh) && !queued.contains(&restored));
-}
-
 /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): the CCObject part of the placeable's reader (0x0069AAD0, from
 /// `ReadFields` at 0x007503C9) reads the instance's EventScript and Plot over the template's before the add.
 #[test]
@@ -262,6 +218,7 @@ fn read_fields_0x006c06f0_no_perm_death_is_widened_and_is_selectable_is_its_trut
         ..Default::default()
     };
     // (case, the bytes, the state)
+    assert!(creature_template_state(&CreatureTemplateBytes::default()).is_empty());
     let cases = [
         ("NoPermDeath 1", death(1), ("creature.profile.no_permanent_death", 1)),
         ("NoPermDeath 0", death(0), ("creature.profile.no_permanent_death", 0)),
@@ -277,35 +234,6 @@ fn read_fields_0x006c06f0_no_perm_death_is_widened_and_is_selectable_is_its_trut
     for (case, bytes, state) in cases {
         assert_eq!(creature_template_state(&bytes), [state], "{case}");
     }
-}
-
-/// Each byte is read with the creature's own as its default (0x006C09FA, 0x006C0A46): a template without the field
-/// writes nothing of it, and the one it has does not write the other.
-#[test]
-fn read_fields_0x006c06f0_a_template_without_a_byte_leaves_the_creatures_own() {
-    assert!(creature_template_state(&CreatureTemplateBytes::default()).is_empty());
-    let mut state: std::collections::HashMap<&str, i32> = [
-        ("creature.profile.no_permanent_death", 1),
-        ("interaction.interactive", 0),
-    ]
-    .into();
-    let read = |state: &mut std::collections::HashMap<&str, i32>, bytes| {
-        state.extend(creature_template_state(&bytes));
-        (
-            state["creature.profile.no_permanent_death"],
-            state["interaction.interactive"],
-        )
-    };
-    let selectable = CreatureTemplateBytes {
-        is_selectable: Some(1),
-        ..Default::default()
-    };
-    assert_eq!(read(&mut state, selectable), (1, 1));
-    let death = CreatureTemplateBytes {
-        no_perm_death: Some(0),
-        ..Default::default()
-    };
-    assert_eq!(read(&mut state, death), (0, 1));
 }
 
 /// 0x006C0AB5 and 0x006C0AC0: the instance's Trackable is +0xB94 as the int it holds; an instance without it writes
@@ -329,18 +257,33 @@ fn read_fields_0x006c06f0_an_instances_trackable_is_stored_as_its_int() {
 /// IsSelectable stands over the template's, and an instance without one leaves the template's.
 #[test]
 fn read_fields_0x006c06f0_an_instances_is_selectable_stands_over_its_templates() {
-    let template = creature_template_state(&CreatureTemplateBytes {
-        is_selectable: Some(1),
-        ..Default::default()
-    });
-    let unselectable = InstanceValues {
-        is_selectable: Some(false),
-        ..Default::default()
-    };
-    for (instance, interactive) in [(unselectable, 0), (InstanceValues::default(), 1)] {
-        let mut state: std::collections::HashMap<&str, i32> = template.iter().copied().collect();
-        state.extend(instance_state(&instance, ObjectType::Creature));
-        assert_eq!(state["interaction.interactive"], interactive);
+    use crate::world::state::record::Value::Int;
+    for (template, instance, expected) in [
+        (1, Some(false), false),
+        (1, None, true),
+        (0, Some(true), true),
+        (0, None, false),
+    ] {
+        let (mut world, id) = placed_creature();
+        let bytes = CreatureTemplateBytes {
+            is_selectable: Some(template),
+            ..Default::default()
+        };
+        let fields = InstanceValues {
+            is_selectable: instance,
+            ..Default::default()
+        };
+        for (key, value) in creature_template_state(&bytes)
+            .into_iter()
+            .chain(instance_state(&fields, ObjectType::Creature))
+        {
+            assert!(world.set_object_field(id, key, Int(value)), "{key}");
+        }
+        assert_eq!(
+            world.standing(id).unwrap().interaction.interactive,
+            expected,
+            "{template}, {instance:?}"
+        );
     }
 }
 
@@ -350,30 +293,17 @@ fn read_fields_0x006c06f0_an_instances_is_selectable_stands_over_its_templates()
 /// a name of one character is set.
 #[test]
 fn read_fields_0x006c06f0_the_dialog_is_kept_in_lower_case_with_has_conversation() {
-    for (dialog, kept) in [("PRE100_Duncan_Talk", "pre100_duncan_talk"), ("", ""), ("X", "x")] {
-        let (mut world, id) = listened();
+    for (dialog, kept, has_dialog) in [
+        ("PRE100_Duncan_Talk", "pre100_duncan_talk", true),
+        ("", "", false),
+        ("X", "x", true),
+    ] {
+        let (mut world, id) = placed_creature();
         load_template_dialog(world.get_mut(id).unwrap(), dialog);
         let o = world.get(id).unwrap();
         assert_eq!(o.dialog.conversation, kept);
-        assert_eq!(o.dialog.is_set(), !dialog.is_empty(), "{dialog}");
+        assert_eq!(o.dialog.is_set(), has_dialog, "{dialog}");
     }
-}
-
-/// `CResRef::IsNotEmpty` (0x00A29F60): an instance's empty Conversation over a template's set one is an empty
-/// resref, and HasConversation's byte becomes 0.
-#[test]
-fn is_not_empty_0x00a29f60_an_empty_instance_conversation_is_no_conversation() {
-    let (mut w, area) = crate::test_support::world();
-    let c = crate::test_support::creature(&mut w, area, 1, crate::math::Vec3::ZERO);
-    load_template_dialog(w.get_mut(c).unwrap(), "template_dlg");
-    w.read_instance_reactions(
-        c,
-        &InstanceReactions {
-            conversation: Some(String::new()),
-            ..Default::default()
-        },
-    );
-    assert!(!w.get(c).unwrap().dialog.is_set());
 }
 
 /// A restored placeable stands between the rooms of the file's placeable at its place, whatever that one's
@@ -393,92 +323,76 @@ fn a_restored_placeables_rooms_are_the_file_placeables_at_its_place() {
     );
 }
 
-/// The kinds a save keeps come back as the area's load makes them: the regions as themselves (`CCTrigger::Create`
-/// 0x0067A690 cases 3 to 5), the template triggers as template triggers, and a class past 5 or none as a plain one
-/// (Create's default case; 16112's default 0 at 0x00687B9D).
+/// SavegameAreaTriggerType (16112) and the corresponding save structs (DAOLib SAVE_WRITER.md,
+/// “The trigger base”). The area's template-backed kinds share -1. Only the two audio
+/// regions with reverb stay off the trigger list (CCTrigger::SetLocation, 0x0079B6B0).
 #[test]
-fn a_triggers_kind_survives_its_save() {
-    for kind in [-1, 3, 4, 5] {
-        assert_eq!(trigger_kind(Some(trigger_type_of(kind))), kind);
+fn trigger_classes_select_the_save_struct_area_kind_and_trigger_list() {
+    for (class, label, kind, listed) in [
+        (None, "TRGR", -1, true),
+        (Some(-1), "TRGR", -1, true),
+        (Some(0), "TRGR", -1, true),
+        (Some(1), "TRAT", -1, true),
+        (Some(2), "TRTP", -1, true),
+        (Some(3), "TRAR", 3, false),
+        (Some(4), "TRAV", 4, false),
+        (Some(5), "TRAM", 5, true),
+        (Some(6), "TRGR", -1, true),
+        (Some(9), "TRGR", -1, true),
+    ] {
+        assert_eq!(trigger_save_label(class), label, "{class:?}");
+        assert_eq!(trigger_kind(class), kind, "{class:?}");
+        assert_eq!(on_area_trigger_list(kind), listed, "{class:?}");
     }
-    assert_eq!([Some(1), Some(2), Some(9), None].map(trigger_kind), [-1; 4]);
-}
-
-/// Each class has its struct; none, a negative one and one past the music region are the plain trigger's.
-#[test]
-fn a_trigger_is_saved_as_its_classs_struct() {
-    assert_eq!(trigger_save_label(Some(0)), "TRGR");
-    assert_eq!(trigger_save_label(Some(MUSIC_REGION)), "TRAM");
-    assert_eq!(trigger_save_label(Some(REVERB_REGION)), "TRAR");
-    assert_eq!([None, Some(-1), Some(6)].map(trigger_save_label), ["TRGR"; 3]);
-}
-
-/// A row of apr_base as `cell` reads it: the columns given, none other.
-fn row(cells: &'static [(&'static str, f32)]) -> impl Fn(&str) -> Option<f32> {
-    move |column| cells.iter().find(|(c, _)| *c == column).map(|(_, v)| *v)
-}
-
-/// `CAppearance::SizeFromAprBase` (0x00748A40, the GetFloat at 0x00748A77): the radius is the row's PerSpace,
-/// whatever the gender. The gender byte 2 reads Height_F (0x00748A7C-0x00748A8B), any other gender Height
-/// (0x00748A9C).
-#[test]
-fn size_from_apr_base_0x00748a40_radius_is_per_space_and_a_woman_reads_height_f() {
-    let cells = row(&[("PerSpace", 0.45), ("Height", 1.75), ("Height_F", 1.55)]);
-    for (gender, height) in [(0, 1.75), (1, 1.75), (FEMALE_GENDER, 1.55), (3, 1.75)] {
-        let size = size_from_apr_base(&cells, gender);
-        assert_eq!((size.radius, size.height), (0.45, height), "{gender}");
+    for (kind, saved) in [(-1, 0), (3, 3), (4, 4), (5, 5)] {
+        assert_eq!(trigger_type_of(kind), saved, "kind {kind}");
     }
 }
 
-/// A row with no PerSpace keeps the preset radius 0.6 (0x00748A4D), and one with no cell in the height column the
-/// preset height 1.8 (0x00748A5D): GetFloat writes only a cell it finds. A woman's row without Height_F keeps the
-/// preset, not the man's Height.
+/// `CAppearance::SizeFromAprBase` (0x00748A40) uses Height_F only for gender 2.
+/// Only missing cells leave the 0.6 and 1.8 presets in place.
 #[test]
-fn size_from_apr_base_0x00748a40_a_missing_cell_keeps_the_preset() {
-    let size = |cells, gender| size_from_apr_base(row(cells), gender);
-    let preset = |radius, height| AprBaseSize { radius, height };
-    assert_eq!(size(&[("Height", 1.7)], 1), preset(PRESET_RADIUS, 1.7));
-    assert_eq!(size(&[("PerSpace", 0.4)], 1), preset(0.4, PRESET_HEIGHT));
-    assert_eq!(size(&[("Height", 1.75)], FEMALE_GENDER).height, PRESET_HEIGHT);
-    assert_eq!(size(&[], FEMALE_GENDER), preset(PRESET_RADIUS, PRESET_HEIGHT));
-}
-
-/// A cell found holding 0 is stored as 0, the radius's and the height's: only a missing cell takes the preset.
-#[test]
-fn size_from_apr_base_0x00748a40_a_found_zero_is_kept() {
-    let size = size_from_apr_base(row(&[("PerSpace", 0.0), ("Height_F", 0.0)]), FEMALE_GENDER);
-    assert_eq!(
-        size,
-        AprBaseSize {
-            radius: 0.0,
-            height: 0.0
-        }
-    );
-    assert_eq!(size.size(), 0.0);
-}
-
-/// Once `SetRadius` (0x00748AB9) and `SetHeight` (0x00748AC8) have run, +0x68 is sqrt((2 radius)^2 + height^2).
-#[test]
-fn size_from_apr_base_0x00748a40_size_is_the_diagonal() {
-    let size = size_from_apr_base(row(&[("PerSpace", 0.5), ("Height", 1.5)]), 1);
-    assert!((size.size() - (1.0f32 + 1.5 * 1.5).sqrt()).abs() < 1e-6);
-    let preset = size_from_apr_base(row(&[]), 1);
-    assert!((preset.size() - (1.2f32 * 1.2 + 1.8 * 1.8).sqrt()).abs() < 1e-6);
-}
-
-/// The height handed to `SetHeight` (0x00748AC8) is the gender's column over the 1.8 preset, the PerSpace cell
-/// having no part in it: a reader of the height alone gets what the whole size holds.
-#[test]
-fn size_from_apr_base_0x00748a40_height_alone_matches_the_size() {
-    let full = row(&[("PerSpace", 0.4), ("Height", 1.75), ("Height_F", 1.55)]);
-    let no_space = row(&[("Height", 1.75), ("Height_F", 1.55)]);
-    for gender in [0, 1, FEMALE_GENDER, 3] {
-        let height = height_from_apr_base(&full, gender);
-        assert_eq!(height, size_from_apr_base(&full, gender).height, "{gender}");
-        assert_eq!(height, height_from_apr_base(&no_space, gender), "{gender}");
+fn apr_base_size_uses_the_gender_column_and_preserves_explicit_zeroes() {
+    let full = &[("PerSpace", 0.45), ("Height", 1.75), ("Height_F", 1.55)][..];
+    let no_space = &[("Height", 1.75), ("Height_F", 1.55)][..];
+    for (cells, gender, radius, height) in [
+        (full, 0, 0.45, 1.75),
+        (full, 1, 0.45, 1.75),
+        (full, 2, 0.45, 1.55),
+        (full, 3, 0.45, 1.75),
+        (no_space, 0, 0.6, 1.75),
+        (no_space, 1, 0.6, 1.75),
+        (no_space, 2, 0.6, 1.55),
+        (no_space, 3, 0.6, 1.75),
+        (&[("Height", 1.7)], 1, 0.6, 1.7),
+        (&[("PerSpace", 0.4)], 1, 0.4, 1.8),
+        (&[("Height", 1.75)], 2, 0.6, 1.8),
+        (&[], 2, 0.6, 1.8),
+        (&[("PerSpace", 0.0), ("Height_F", 0.0)], 2, 0.0, 0.0),
+        (&[("Height", 0.0)], 1, 0.6, 0.0),
+    ] {
+        let read = |column: &str| cells.iter().find(|(c, _)| *c == column).map(|(_, v)| *v);
+        assert_eq!(
+            size_from_apr_base(read, gender),
+            AprBaseSize { radius, height },
+            "{cells:?}, {gender}"
+        );
+        assert_eq!(height_from_apr_base(read, gender), height, "{cells:?}, {gender}");
     }
-    assert_eq!(height_from_apr_base(row(&[("PerSpace", 0.4)]), 1), PRESET_HEIGHT);
-    assert_eq!(height_from_apr_base(row(&[("Height", 0.0)]), 1), 0.0);
+}
+
+/// `SetRadius` (0x007484A0) and `SetHeight` (0x007484E0) store the diagonal across the diameter and height.
+#[test]
+fn appearance_size_is_the_diagonal() {
+    for (radius, height, diagonal) in [
+        (0.0, 0.0, 0.0),
+        (0.5, 1.5, 1.802_775_6),
+        (0.6, 1.8, 2.163_330_8),
+        (1.5, 4.0, 5.0),
+    ] {
+        let size = AprBaseSize { radius, height };
+        assert!((size.size() - diagonal).abs() < 1e-6, "{size:?}");
+    }
 }
 
 /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's:

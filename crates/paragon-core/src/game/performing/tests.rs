@@ -2245,11 +2245,14 @@ fn play_animation_0x007a4390_float_3_is_the_set_ups_speed() {
     }
 }
 
-/// AnimClip::GetLengthMs 0x00A38ED0 multiplies by double 1000 before truncation, including
-/// GetNodeLengthById 0x00A5F7A0 calls from AnimationStepLength 0x006957A0.
+/// AnimClip::GetLengthMs 0x00A38ED0 multiplies by the double 1000 and truncates (0x00A38F0B), including the
+/// GetNodeLengthById 0x00A5F7A0 calls from AnimationStepLength 0x006957A0. On the game thread the x87 runs at 24 bits
+/// (the device made without D3DCREATE_FPU_PRESERVE, `ChooseBehaviorFlags` 0x00865610), so the product is rounded to a
+/// float before the truncation: 0.7 s is 700 ms, not 699.
 #[test]
-fn geometry_proof_play_row_chain_truncates_before_float_rounding() {
+fn play_row_chain_rounds_the_product_to_a_float_before_truncating() {
     let seconds = 0.7_f32;
     let lengths = death_chain_lengths(&crate::game::NoTables, 250, |_| Some(seconds));
-    assert_eq!(lengths[&250], (f64::from(seconds) * 1000.0) as i32);
+    assert_eq!(lengths[&250], (seconds * 1000.0) as i32);
+    assert_eq!(lengths[&250], 700);
 }

@@ -2,12 +2,8 @@
 //! asked at the world map's boundary (the script commands, the movie's messages, the area load, the save) and named for
 //! what it holds. Every property's results are exact: indexes, ids, statuses, events, and points read from the files'
 //! integers.
-//!
-//! Properties 9 to 11 are the explored map's, whose record is the app's map screen's today: the cell rules are core's
-//! (`gui::panels::fog::Grid`) and asked here; what needs the record on the area is marked ignored with what must
-//! change.
 
-use crate::gui::panels::fog::{Grid, SEEN};
+use crate::gui::panels::fog::Grid;
 use crate::scripting::commands::names::{
     OPEN_FADE_MAP, SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY,
     SET_WORLD_MAP_SECONDARY, WORLD_MAP_START_TRAVELLING,
@@ -16,11 +12,17 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use crate::world::worldmap::PinStatus;
-use crate::world::worldmap::journey::{BEGIN_TRAVEL, POST_TRANSITION, PRE_TRANSITION, TravelState, WORLD_MAP_CLOSED};
+use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::test_support::{
     CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, add_area, campaign, campaign_map, command, map,
     module_records_events, module_starts_travelling, party_in, pin, trail, travel_on,
 };
+
+// Event numbers scripts receive (script.ldf).
+const WORLD_MAP_CLOSED: i32 = 75;
+const BEGIN_TRAVEL: i32 = 91;
+const PRE_TRANSITION: i32 = 92;
+const POST_TRANSITION: i32 = 103;
 
 /// The kind of load an area transition is (`SetLoadKind` 7), which asks for the world map as its screen.
 const AREA_TRANSITION_LOAD: i32 = 7;
@@ -43,16 +45,27 @@ fn player(w: &World, map: u32) -> Option<u32> {
 /// its pins a pin object found by its tag (0x00701990, 0x007C63C0, 0x007F6A80).
 #[test]
 fn every_map_and_pin_is_an_object_found_by_its_tag() {
-    let (w, c) = campaign();
-    assert_eq!(w.by_tag("wm_wow", 0), Some(c.map));
-    assert_eq!(w.get(c.map).map(|o| o.kind), Some(ObjectType::Map));
-    for (tag, id) in ["wml_wow_camp", "wml_wow_lothering", "wml_wow_redcliffe"]
-        .into_iter()
-        .zip(c.pins)
-    {
-        assert_eq!(w.by_tag(tag, 0), Some(id), "{tag}");
-        assert_eq!(w.get(id).map(|o| o.kind), Some(ObjectType::MapPatch), "{tag}");
-    }
+    let mut w = World::default();
+    w.add_world_maps(vec![campaign_map(), map("", vec![pin("untagged_pin", "x")])]);
+    let wow = w.by_tag("wm_wow", 0).expect("the map");
+    assert_eq!(w.get(wow).map(|o| o.kind), Some(ObjectType::Map));
+    // MapObject::LoadFromResource (0x007C8E40) keeps the file order, states and even an untagged map.
+    let wm = w.world_map();
+    assert_eq!(wm.maps().count(), 2);
+    let m = wm.map(wow).expect("map");
+    assert_eq!((m.kind(), m.resource()), (7, "wide_open_world.map"));
+    let pins: Vec<_> = wm
+        .pins_of(wow)
+        .map(|(id, p)| {
+            assert_eq!(w.by_tag(p.tag(), 0), Some(id));
+            assert_eq!(w.get(id).map(|o| o.kind), Some(ObjectType::MapPatch));
+            (p.tag(), p.status().0)
+        })
+        .collect();
+    assert_eq!(
+        pins,
+        [("wml_wow_camp", 2), ("wml_wow_lothering", 1), ("wml_wow_redcliffe", 2)]
+    );
 }
 
 /// Property 1: given a map whose parent is a loaded map with no parent of its own, that map is no object and its pins
@@ -109,7 +122,7 @@ fn setting_a_shown_map_puts_its_player_pin_at_the_current_area() {
     party_in(&mut w, "here");
     let twins = w.by_tag("wm_twins", 0).expect("map");
     w.set_world_map_primary(twins);
-    assert_eq!(player(&w, twins), w.by_tag("first", 0));
+    assert_eq!(player(&w, twins), Some(w.by_tag("first", 0).unwrap()));
 }
 
 /// Property 2: given an area load, each shown map's player pin is found again for the area entered (step 1 of the
@@ -311,9 +324,11 @@ fn a_click_on_nothing_raises_nothing() {
 fn starting_a_journey_routes_to_the_last_clicked_pin_and_cuts_it_at_the_encounter() {
     let (mut w, _) = campaign();
     assert!(w.world_map_travel("camp", REDCLIFFE));
-    let mut stream = *w.random();
-    let n = CAMP_TO_REDCLIFFE.len();
-    let k = (stream.crt_rand() as usize) % (n - 2 * (n / 3)) + n / 3 + 1;
+    // MSVC rand (0x008E6A8E) seeded with 1 draws 41. On five points
+    // BuildTravelPath (0x007C7720) puts the encounter at the fourth point.
+    w.random_mut().crt_srand(1);
+    let mut expected = *w.random();
+    expected.crt_srand(2_745_024); // CRT state after the first draw
     command(
         &mut w,
         WORLD_MAP_START_TRAVELLING,
@@ -322,10 +337,10 @@ fn starting_a_journey_routes_to_the_last_clicked_pin_and_cuts_it_at_the_encounte
     )
     .expect("ran");
     assert_eq!(w.world_map().travel_state(), TravelState::ToEncounter);
-    assert_eq!(*w.random(), stream, "one draw of the C runtime's rand()");
+    assert_eq!(*w.random(), expected, "only the CRT stream advances, by one draw");
     let (before, after) = route(&w);
-    assert_eq!(before, CAMP_TO_REDCLIFFE[..k]);
-    assert_eq!(after, CAMP_TO_REDCLIFFE[k..]);
+    assert_eq!(before, CAMP_TO_REDCLIFFE[..4]);
+    assert_eq!(after, CAMP_TO_REDCLIFFE[4..]);
     for (area, waypoint) in [("ran270ar", ""), ("", "start")] {
         let (mut w, _) = campaign();
         assert!(w.world_map_travel("camp", REDCLIFFE));
@@ -478,6 +493,9 @@ fn a_refused_encounter_goes_on_to_the_destination() {
 /// (0x006C8FBA, 0x007008D0); with no begun transition, or another screen, none.
 #[test]
 fn each_load_under_a_begun_journey_runs_the_modules_posttransition_first() {
+    let (mut idle, _) = campaign();
+    idle.set_load_kind(AREA_TRANSITION_LOAD);
+    assert!(!idle.loading_screen_is_world_map(), "no journey");
     for (case, begun, map_screen, raised) in [
         ("a journey's load", true, true, true),
         ("no transition begun", false, true, false),
@@ -490,6 +508,7 @@ fn each_load_under_a_begun_journey_runs_the_modules_posttransition_first() {
             assert!(w.world_map_pre_transition());
         }
         w.set_load_kind(if map_screen { AREA_TRANSITION_LOAD } else { 2 });
+        assert_eq!(w.loading_screen_is_world_map(), map_screen, "{case}");
         module_records_events(&mut w);
         w.take_due_for_test();
         add_area(&mut w, "arl100ar_redcliffe_village");
@@ -538,6 +557,22 @@ fn closing_the_map_ends_the_journey_and_runs_the_modules_closed_event() {
     }
 }
 
+/// WorldMap::HandleMessage (0x00700610) sets only creator and type before DeliverNow.
+/// The module receives the event with its constructor target (0x0069BAC0).
+#[test]
+fn closing_the_map_leaves_the_event_target_invalid() {
+    let (mut w, _) = campaign();
+    w.world_map_closed(1);
+    let raised = w.take_raised_now();
+    let [(to, event)] = raised.as_slice() else {
+        panic!("expected one map close event")
+    };
+    assert_eq!(
+        (*to, event.kind, event.target),
+        (w.module(), WORLD_MAP_CLOSED, OBJECT_INVALID)
+    );
+}
+
 /// Property 8: a save holds the shown maps' tags, the GUI status, the last pin clicked, and per map its tag, its player
 /// pin's area, both route lists and its pins' tags, statuses, last statuses, flashes, once bytes and names; not the
 /// journey (0x00700FE0, 0x007C61B0, 0x007F6B60). Its load gives the same record back.
@@ -552,8 +587,11 @@ fn a_save_keeps_the_world_map_but_the_journey() {
         .set_pin_status(c.pins[LOTHERING], PinStatus::ACTIVE, false);
     w.world_map_mut().set_pin_name(c.pins[REDCLIFFE], 4242);
     assert!(w.world_map_travel("camp", REDCLIFFE));
+    w.random_mut().crt_srand(1);
     w.world_map_start_travelling("ran270ar", "start", None);
     let saved = w.world_map_for_save();
+    assert_eq!(saved.maps[0].before, CAMP_TO_REDCLIFFE[..4]);
+    assert_eq!(saved.maps[0].after, CAMP_TO_REDCLIFFE[4..]);
     assert_eq!(
         (saved.primary.as_str(), saved.secondary.as_str()),
         ("wm_wow", "wm_denerim")
@@ -590,7 +628,7 @@ fn a_save_keeps_the_world_map_but_the_journey() {
 /// (0x00701250, 0x007C7DD0, 0x007F7090).
 #[test]
 fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
-    let (mut w, c) = campaign();
+    let (mut w, _) = campaign();
     assert!(w.world_map_travel("camp", REDCLIFFE));
     w.world_map_start_travelling("", "", None);
     let mut save = w.world_map_for_save();
@@ -599,13 +637,15 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     wow.player_area = "lot100ar_lothering".into();
     wow.pins.retain(|p| p.tag != "wml_wow_lothering");
     wow.pins[0].status = PinStatus(5);
+    wow.pins[1].status = PinStatus(6);
+    wow.pins.reverse();
     save.maps.push(crate::world::worldmap::saved::SavedMap {
         tag: "wm_not_in_the_files".into(),
         ..Default::default()
     });
-    let (mut loaded, _) = campaign();
+    let (mut loaded, c) = campaign();
     assert!(loaded.world_map_travel("camp", REDCLIFFE));
-    loaded.world_map_start_travelling("", "", None);
+    loaded.world_map_start_travelling("ran270ar", "start", None);
     loaded.read_world_map_from_save(&save);
     assert_eq!(
         route(&loaded),
@@ -614,6 +654,7 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     );
     let pin = |id| loaded.world_map().pin(id).expect("pin").status().0;
     assert_eq!(pin(c.pins[CAMP]), 5, "matched by tag");
+    assert_eq!(pin(c.pins[REDCLIFFE]), 6, "matched by tag after reordering");
     assert_eq!(pin(c.pins[LOTHERING]), 1, "not in the save: the file's");
     // The current area is the hero's (none of the pins'), so the setters' refresh keeps the saved area's pin.
     assert_eq!(player(&loaded, c.map), Some(c.pins[LOTHERING]));
@@ -626,107 +667,40 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     );
 }
 
-/// A grid over a 60 m square from the origin: ten cells a side.
-fn grid() -> Grid {
-    Grid::new(0.0, 0.0, 60.0, 60.0)
-}
-
-/// Property 9: a position marks the cell of the nearest 6 m grid corner of the area's map rectangle (W = trunc(width /
-/// 6), H = trunc(height / 6)); an index of W or H marks nothing; a cell once marked is cleared by nothing (0x007C9D20,
-/// 0x007C9740, 0x007C9690).
+/// NoExploredCellNear (0x007C9A50) uses a strict 34.2 m radius. UpdateMapNoteVisibility
+/// (0x007C9E30) bypasses that test for plot destinations only above PlotAssist 1.
 #[test]
-fn a_position_marks_the_cell_of_its_nearest_corner() {
-    let cases = [
-        ("just past a corner", (6.5, 6.5), Some((1, 1))),
-        ("past half a cell rounds up", (9.5, 3.2), Some((2, 1))),
-        ("the far edge is outside the grid", (59.0, 10.0), None),
-        ("below the rectangle is the first cell", (-20.0, 0.0), Some((0, 0))),
-    ];
-    for (case, (x, y), cell) in cases {
-        let mut g = grid();
-        g.mark_position(x, y);
-        assert_eq!(g.count(), u32::from(cell.is_some()), "{case}");
-        if let Some(cell) = cell {
-            assert!(g.is_set(cell), "{case}");
-        }
-    }
-    let mut g = grid();
-    g.mark_position(6.5, 6.5);
-    g.mark_position(30.0, 30.0);
-    g.mark_position(6.5, 6.5);
-    assert!(g.is_set((1, 1)) && g.is_set((5, 5)), "nothing clears a marked cell");
-}
-
-/// Property 9: the controlled creature's position change marks its own area's record, at each change; another creature
-/// marks nothing (0x006B5EF0).
-#[test]
-#[ignore = "the explored map moved onto the area in core, marked from the controlled creature's position change: today the app's map screen marks the hero's area by sampling"]
-fn only_the_controlled_creatures_move_marks_its_areas_cells() {}
-
-/// Property 10: an area's saved bits are taken, and a linked area's OR-ed in, only when their count is the grid's,
-/// (W * H) / 8 + 1 bytes (0x007C9620, 0x007C9640).
-#[test]
-fn saved_cells_are_taken_only_at_the_grids_size() {
-    let g = grid();
-    let size = g.bytes().len();
-    assert_eq!(size, 10 * 10 / 8 + 1);
-    for (case, bytes, taken) in [
-        ("the grid's size", vec![0b1; size], true),
-        ("one byte short", vec![0b1; size - 1], false),
-        ("one byte over", vec![0b1; size + 1], false),
-    ] {
-        let mut loaded = grid();
-        assert_eq!(loaded.load(&bytes), taken, "{case}");
-        let mut merged = grid();
-        merged.mark_position(30.0, 30.0);
-        assert_eq!(merged.merge(&bytes), taken, "{case}");
-        assert_eq!(loaded.is_set((0, 0)), taken, "{case}");
-        assert_eq!(merged.is_set((0, 0)), taken, "{case}");
-        assert!(merged.is_set((5, 5)), "{case}: an OR keeps what was set");
-    }
-}
-
-/// Property 10: the areas a script linked with `LinkAreaMiniMaps` share their saved cells at the area's load, and
-/// `RevealCurrentMap` has every cell of the controlled creature's area explored when the command returns (0x0068B1B0,
-/// 0x00665030, 0x007C9E00).
-#[test]
-#[ignore = "the explored map's load and RevealCurrentMap in core: today the app's map screen merges the linked areas and fills a revealed area's cells when it next draws"]
-fn linked_areas_share_their_cells_and_a_reveal_is_whole_at_once() {}
-
-/// Property 11: an object shows on the full map exactly when some explored cell's lower-left corner is at a planar
-/// distance strictly below 34.2 m from it (0x007C9A50).
-#[test]
-fn a_map_note_shows_within_the_explored_reach() {
-    assert_eq!(SEEN, 36.0 * 0.95);
-    let mut g = grid();
-    g.mark_position(0.0, 0.0);
-    let cases = [
-        ("at the corner", (0.0, 0.0), true),
-        ("inside the reach on a diagonal", (24.0, 24.0), true),
-        ("past the reach on a diagonal", (25.0, 25.0), false),
-        ("just past the reach along x", (34.3, 0.0), false),
-    ];
-    for (case, (x, y), shown) in cases {
-        assert_eq!(!g.no_explored_cell_near(x, y), shown, "{case}");
-    }
-    assert!(grid().no_explored_cell_near(0.0, 0.0), "nothing explored, nothing near");
-}
-
-/// Property 11: a plot destination shows regardless with the plot-assist option at 2 or more (0x007C9E30).
-#[test]
-fn plot_assist_shows_every_destination() {
+fn map_notes_and_plot_destinations_obey_the_explored_radius_and_assist_threshold() {
+    use crate::math::Vec3;
     let mut w = World::default();
-    let module = w.module();
-    let far = w.add(
-        ObjectType::Placeable,
-        "far",
-        "far",
-        module,
-        crate::math::Vec3::new(50.0, 50.0, 0.0),
-    );
-    let g = grid();
-    for (assist, shown) in [(1, false), (2, true)] {
-        let visible = g.update_map_note_visibility(&w, &[], &[], &[far], assist);
-        assert_eq!(visible.get(&far), Some(&shown), "plot assist {assist}");
+    let area = w.add(ObjectType::Area, "camp", "", w.module(), Vec3::ZERO);
+    let note = w.add(ObjectType::Waypoint, "note", "", area, Vec3::ZERO);
+    let destination = w.add(ObjectType::Placeable, "goal", "", area, Vec3::ZERO);
+    for (explored, x, y, near) in [
+        (false, 0.0, 0.0, false),
+        (false, 50.0, 50.0, false),
+        (true, 0.0, 0.0, true),
+        (true, 24.0, 24.0, true),
+        (true, 25.0, 25.0, false),
+        (true, 34.2_f32.next_down(), 0.0, true),
+        (true, 34.2, 0.0, false),
+        (true, 34.3, 0.0, false),
+    ] {
+        let mut grid = Grid::new(0.0, 0.0, 60.0, 60.0);
+        if explored {
+            grid.mark_position(0.0, 0.0);
+        }
+        for id in [note, destination] {
+            w.place_mut(id).unwrap().position = Vec3::new(x, y, 0.0);
+        }
+        for (assist, goal_shown) in [(1, near), (2, true)] {
+            let visible = grid.update_map_note_visibility(&w, &[note], &[], &[destination], assist);
+            assert_eq!(visible.get(&note), Some(&near), "note at {x}, {y}, assist {assist}");
+            assert_eq!(
+                visible.get(&destination),
+                Some(&goal_shown),
+                "goal at {x}, {y}, assist {assist}"
+            );
+        }
     }
 }

@@ -77,43 +77,39 @@ mod tests {
     use super::*;
     use crate::scripting::value::OBJECT_INVALID;
 
-    /// The single player campaign's object variables (singleplayer.cif's ScriptVarTable: kind 4, no value).
-    const OBJECTS: [&str; 9] = [
-        "PARTY_BANTER_ARRAY_SLOT_1",
-        "PARTY_BANTER_ARRAY_SLOT_2",
-        "PARTY_BANTER_ARRAY_SLOT_3",
-        "PARTY_STORE_SLOT_1",
-        "PARTY_STORE_SLOT_2",
-        "PARTY_STORE_SLOT_3",
-        "PARTY_LEADER_STORE",
-        "WORLD_MAP_CURRENT_MAP",
-        "WORLD_MAP_CURRENT_LOCATION",
-    ];
-
     fn table(vars: &[(&str, CampaignVar)]) -> Vec<(String, CampaignVar)> {
         vars.iter().map(|(n, v)| ((*n).to_owned(), v.clone())).collect()
     }
 
-    /// When the module loads, each of the campaign's object variables shall be declared on the module as
-    /// OBJECT_INVALID, its changed byte clear, and be what the module was made with. [`ReadFromListField17000`
-    /// 0x00704F60: `case 4: ForScript_SetLocalObject(&key, ty == 4 ? ReadDword() : -1, create, flag)`, create 1, flag
-    /// 0]
+    /// Campaign object variables (singleplayer.cif, kind 4) arrive already decoded. ReadFromListField17000
+    /// (0x00704F60) declares them with the changed flag clear. WriteToSave (0x00705A70) omits them until a script writes.
     #[test]
-    fn read_from_list_field_17000_0x00704f60_declares_the_campaigns_objects_invalid() {
+    fn campaign_object_defaults_are_declared_and_only_script_changes_are_saved() {
+        use crate::world::state::script_variables::SavedVar;
+
         let mut w = World::default();
-        let objects: Vec<(String, CampaignVar)> = OBJECTS
-            .iter()
-            .map(|n| ((*n).to_owned(), CampaignVar::Object(OBJECT_INVALID)))
-            .collect();
-        declare_module_variables(&mut w, &[], &objects);
         let module = w.module();
-        let locals = &w.script_state(module).expect("the module").locals;
-        for name in OBJECTS {
+        let hero = w.hero();
+        let campaign = table(&[
+            ("WORLD_MAP_CURRENT_MAP", CampaignVar::Object(OBJECT_INVALID)),
+            ("PARTY_LEADER_STORE", CampaignVar::Object(OBJECT_INVALID)),
+        ]);
+        declare_module_variables(&mut w, &[], &campaign);
+        let locals = &mut w.script_state_mut(module).expect("the module").locals;
+        for (name, _) in &campaign {
             assert_eq!(locals.objects.get(name), Some(&OBJECT_INVALID), "{name}");
-            assert!(!locals.objects.is_changed(name), "{name}: declared, not set");
+            assert!(!locals.objects.is_changed(name), "{name}");
         }
+        assert!(locals.write_to_save().is_empty());
+        locals.objects.insert("PARTY_LEADER_STORE".into(), hero);
+        assert_eq!(
+            locals.write_to_save(),
+            [("PARTY_LEADER_STORE".to_owned(), SavedVar::Object(hero))]
+        );
         let declared = w.declared_vars(module).expect("made with them");
-        assert!(OBJECTS.iter().all(|n| declared.objects.contains_key(*n)));
+        for (name, _) in &campaign {
+            assert_eq!(declared.objects.get(name), Some(&OBJECT_INVALID), "{name}");
+        }
     }
 
     /// When the module loads, the add-ins' files shall be read from the last to the first and the campaign's own last,

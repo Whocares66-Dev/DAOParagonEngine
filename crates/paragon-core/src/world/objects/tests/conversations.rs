@@ -14,55 +14,41 @@ use crate::world::World;
 use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
-/// HasConversation (0x0065DB60): an object whose dialog resref is set answers 1
-/// (`ForScript_HasConversation` 0x00A29F60 non-zero, pushed as 1 at 0x0065DBB8).
+/// HasConversation (0x0065DB60) needs both a CCObject (0x005D5BE0) and a non-empty dialog resref.
 #[test]
-fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::world::area::load_template_dialog(world.get_mut(c).unwrap(), "Some_Talk");
-    crate::world::area::load_template_dialog(world.get_mut(p).unwrap(), "statue_talk");
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c)]), [I(1)]);
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(1)]);
-}
+fn has_conversation_checks_object_kind_and_dialog() {
+    use crate::world::area::load_template_dialog;
 
-/// HasConversation (0x0065DB60): an object with no dialog, or an empty one, answers 0.
-#[test]
-fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::world::area::load_template_dialog(world.get_mut(p).unwrap(), "");
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c)]), [I(0)]);
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(0)]);
-}
-
-/// HasConversation (0x0065DB60): an id `GetObjectById` (0x005D5BE0) does not find answers 0 (the `JZ` at 0x0065DB9C).
-#[test]
-fn has_conversation_0x0065db60_no_object_answers_0() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(OBJECT_INVALID)]), [I(0)]);
-    assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(c + 1000)]), [I(0)]);
-}
-
-/// HasConversation (0x0065DB60): an area, the module and the party are no `CCObject` to `GetObjectById` and answer 0,
-/// whatever flag they carry.
-#[test]
-fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let add = |world: &mut World, kind| world.add(kind, "obj", "", area, Vec3::ZERO);
+    let caller = add(&mut world, ObjectType::Creature);
+    let empty = add(&mut world, ObjectType::Placeable);
+    let creature = add(&mut world, ObjectType::Creature);
+    let statue = add(&mut world, ObjectType::Placeable);
     let (module, party) = (world.module(), world.party());
-    for o in [area, module, party] {
-        if let Some(x) = world.get_mut(o) {
-            x.dialog.conversation = "own".into();
-        }
-        assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(o)]), [I(0)]);
+    load_template_dialog(world.get_mut(empty).unwrap(), "");
+    load_template_dialog(world.get_mut(creature).unwrap(), "Some_Talk");
+    load_template_dialog(world.get_mut(statue).unwrap(), "statue_talk");
+    for id in [area, module, party] {
+        world.get_mut(id).unwrap().dialog.conversation = "own".into();
+    }
+    for (id, answer) in [
+        (creature, 1),
+        (statue, 1),
+        (caller, 0),
+        (empty, 0),
+        (OBJECT_INVALID, 0),
+        (caller + 1000, 0),
+        (area, 0),
+        (module, 0),
+        (party, 0),
+    ] {
+        assert_eq!(
+            call(&mut world, caller, HAS_CONVERSATION, &[O(id)]),
+            [I(answer)],
+            "id {id}"
+        );
     }
 }
 
@@ -95,170 +81,74 @@ fn run_over(world: &mut World, caller: u32, command: u16, under: i32) -> Vec<Val
     run(world, caller, vec![int(under), Op::Action { command, args: 0 }])
 }
 
-/// GetPCSpeaker (0x00661870): in a script run on a valid object, the controlled creature (GetControlledCreatureId
-/// 0x005D5CA0 at 0x0066187F), a conversation or none.
+/// GetPCSpeaker (0x00661870) pushes the controlled creature over the existing stack, or -1
+/// when OBJECT_SELF is invalid. A change of control is visible without a conversation.
 #[test]
-fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
-    let mut world = World::default();
-    let hero = world.hero();
-    crate::game::party::selection::set_selection(&mut world, hero, false);
-    assert_eq!(
-        run_over(&mut world, hero, GET_PC_SPEAKER, 4),
-        [Value::Int(4), Value::Object(hero)]
-    );
-}
-
-/// No conversation state is read: a follower the player controls is answered rather than the hero, whoever runs the
-/// script (a placeable, the module).
-#[test]
-fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
+fn get_pc_speaker_depends_on_control_and_a_valid_caller() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::game::party::selection::set_selection(&mut world, follower, false);
-    let module = world.module();
-    for caller in [hero, follower, p, module] {
+    for (controlled, caller, answer) in [
+        (hero, hero, hero),
+        (hero, OBJECT_INVALID, OBJECT_INVALID),
+        (follower, hero, follower),
+        (follower, follower, follower),
+        (follower, p, follower),
+        (follower, world.module(), follower),
+    ] {
+        crate::game::party::selection::set_selection(&mut world, controlled, false);
+        let got = run(
+            &mut world,
+            caller,
+            vec![
+                int(7),
+                float(1.5),
+                Op::Action {
+                    command: GET_PC_SPEAKER,
+                    args: 0,
+                },
+            ],
+        );
         assert_eq!(
-            run_over(&mut world, caller, GET_PC_SPEAKER, 4),
-            [Value::Int(4), Value::Object(follower)],
-            "caller {caller}"
+            got,
+            [I(7), Value::Float(1.5), O(answer)],
+            "caller {caller}, controlled {controlled}"
         );
     }
 }
 
-/// A script run with no valid object (RunScript's flag clear, as Deprecated_ExecuteScript of a target not found runs it
-/// at 0x00653E99, OBJECT_SELF invalid): OBJECT_INVALID (the -1 at 0x00661870, the `JNZ` at 0x00661877 skipping the
-/// call), though a creature is controlled.
+/// DialogIsAmbient (0x0065DC00) and GetConversationEntryParameter (0x0065DBD0) read the last
+/// conversation's globals without popping an argument. Leaving dialogue keeps both values.
 #[test]
-fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
-    let mut world = World::default();
-    let hero = world.hero();
-    crate::game::party::selection::set_selection(&mut world, hero, false);
-    assert_eq!(
-        run_over(&mut world, OBJECT_INVALID, GET_PC_SPEAKER, 4),
-        [Value::Int(4), Value::Object(OBJECT_INVALID)]
-    );
-}
-
-/// StackPushObject (0x00A2D980, called at 0x0066188B) and no pop: the values beneath stay, in their order, the object
-/// above.
-#[test]
-fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
-    let mut world = World::default();
-    let hero = world.hero();
-    crate::game::party::selection::set_selection(&mut world, hero, false);
-    let got = run(
-        &mut world,
-        hero,
-        vec![
-            int(7),
-            float(1.5),
-            Op::Action {
-                command: GET_PC_SPEAKER,
-                args: 0,
-            },
-        ],
-    );
-    assert_eq!(got, [Value::Int(7), Value::Float(1.5), Value::Object(hero)]);
-}
-
-/// `DIALOGISAMBIENT` (0x0065DC00) pushes 1 for the client app's +0x214 byte set and 0 for it clear (`SETNZ` at
-/// 0x0065DC0F): clear before any conversation action or condition has run.
-#[test]
-fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
+fn conversation_globals_follow_the_last_entry_even_after_leaving_dialogue() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(0)]);
-    for (ambient, pushed) in [(true, 1), (false, 0)] {
-        world.conversation_state_mut().globals.ambient = ambient;
-        assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(pushed)]);
-    }
-}
-
-/// `DIALOGISAMBIENT` (0x0065DC00) only reads the byte: asked again, and with the conversation over, it answers the
-/// same, the flag neither cleared nor restored.
-#[test]
-fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.ask_and_take(GameMode::Dialog, true);
-    world.conversation_state_mut().globals.ambient = true;
-    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
-    world.leave_dialogue();
-    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
-    assert!(world.conversation_state().globals.ambient);
-}
-
-/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pushes the client app's +0x210 as it holds it (0x0065DBD5): 0 before
-/// any conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
-#[test]
-fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    assert_eq!(
-        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
-        [Value::Int(0)]
-    );
-    for parameter in [3, -2] {
-        world.conversation_state_mut().globals.parameter = parameter;
-        assert_eq!(
-            call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
-            [Value::Int(parameter)]
-        );
-    }
-}
-
-/// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) only reads the global: asked again, and with the conversation over, it
-/// answers the same, the value neither cleared nor restored.
-#[test]
-fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.ask_and_take(GameMode::Dialog, true);
-    world.conversation_state_mut().globals.parameter = 5;
-    assert_eq!(
-        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
-        [Value::Int(5)]
-    );
-    world.leave_dialogue();
-    assert_eq!(
-        call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
-        [Value::Int(5)]
-    );
-    assert_eq!(world.conversation_state().globals.parameter, 5);
-}
-
-/// `DIALOGISAMBIENT` (0x0065DC00) and `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0; no StackPop in it) pop nothing: what
-/// lay on the stack stays under the one int pushed, and the caller, an object or none, does not change the answer.
-#[test]
-fn the_conversation_globals_pop_nothing_whatever_the_caller() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.conversation_state_mut().globals = crate::conversation::globals::ConversationGlobals {
-        parameter: 9,
-        ambient: true,
-    };
-    // (case, the command, the stack under it, the int pushed)
-    let cases = [
-        ("DialogIsAmbient", DIALOG_IS_AMBIENT, 4, 1),
-        ("GetConversationEntryParameter", GET_CONVERSATION_ENTRY_PARAMETER, 1, 9),
-    ];
-    for (case, command, under, pushed) in cases {
-        for caller in [c, OBJECT_INVALID] {
-            assert_eq!(
-                run_over(&mut world, caller, command, under),
-                [I(under), I(pushed)],
-                "{case} by {caller}"
-            );
+    let check = |world: &mut World, ambient, parameter| {
+        for (command, under, answer) in [
+            (DIALOG_IS_AMBIENT, 4, ambient),
+            (GET_CONVERSATION_ENTRY_PARAMETER, 1, parameter),
+        ] {
+            for caller in [c, OBJECT_INVALID] {
+                assert_eq!(
+                    run_over(world, caller, command, under),
+                    [I(under), I(answer)],
+                    "{command} by {caller}"
+                );
+            }
         }
+    };
+    check(&mut world, 0, 0);
+    world.ask_and_take(GameMode::Dialog, true);
+    for (ambient, parameter, expected) in [(true, 3, 1), (false, -2, 0), (true, 9, 1), (true, 5, 1)] {
+        world.conversation_state_mut().globals =
+            crate::conversation::globals::ConversationGlobals { ambient, parameter };
+        check(&mut world, expected, parameter);
     }
+    world.leave_dialogue();
+    check(&mut world, 1, 5);
 }
 
 /// A conversation begun in dialogue mode deactivates the creatures that were hostile when they were grouped, and the
@@ -298,6 +188,8 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     crate::world::objects::script_commands::deactivate_hostiles(
         &mut crate::scripting::delivery::functions(&mut world).game,
     );
+    // BeginConversation sets this after deactivation. Leave (0x006910D0) checks it before reactivating.
+    world.mode_states_mut().dialog.began = true;
     assert!(!world.activity(hostile).unwrap().active);
     assert!(!world.activity(dying).unwrap().active);
     assert!(world.activity(dead).unwrap().active, "a dead one is left alone");
@@ -340,17 +232,7 @@ fn begin_conversation_answers_whether_the_file_opens() {
     let talker = world.add(ObjectType::Creature, "talker", "talker", area, Vec3::ZERO);
     world.set_dead_for_test(talker, false);
     let hero = world.hero();
-    let data = Conversations(&["talker_own"]);
-    let ask = |world: &mut World, named: &str| {
-        #[rustfmt::skip]
-        let ops = vec![
-            Op::Const(Value::Resource(Arc::from(named))), // StackPopResource, 0x0065DA3E
-            object(talker),
-            object(hero),
-            Op::Action { command: BEGIN_CONVERSATION, args: 3 },
-        ];
-        run_with(world, Some(&data), OBJECT_INVALID, ops)
-    };
+    let ask = |world: &mut World, named: &str| begin_conversation(world, &["talker_own"], hero, talker, named);
     assert_eq!(ask(&mut world, ""), [Value::Int(0)], "no conversation of its own");
     world.get_mut(talker).unwrap().dialog.conversation = "talker_own".into();
     assert_eq!(ask(&mut world, ""), [Value::Int(1)]);
@@ -392,85 +274,51 @@ fn talker_and_initiator(world: &mut World) -> (u32, u32) {
     (talker, initiator)
 }
 
-/// `CCObject::BeginConversation` 0x006976B0: an inactive target (+0x2C5 clear, `jz` at 0x006976ED) asks for nothing and
-/// answers 0 (0x00697790), though its conversation opens.
+/// BeginConversation (0x0065D9A0) checks IsActive (0x00699FA0), including pending deactivation,
+/// and ForScript_IsDead (0x00695300) before CCObject::BeginConversation (0x006976B0).
 #[test]
-fn begin_conversation_0x006976b0_of_an_inactive_target_asks_nothing() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    world.activity_mut(talker).unwrap().active = false;
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, ""),
-        [Value::Int(0)]
-    );
-    assert!(asked_conversation(&world).is_empty());
+fn begin_conversation_rejects_inactive_deactivating_or_dead_targets() {
+    for (active, deactivating, dead) in [(false, false, false), (true, true, false), (true, false, true)] {
+        let mut world = World::default();
+        let (talker, initiator) = talker_and_initiator(&mut world);
+        let activity = world.activity_mut(talker).unwrap();
+        activity.active = active;
+        activity.deactivating = deactivating;
+        world.set_dead_for_test(talker, dead);
+        assert_eq!(
+            begin_conversation(&mut world, &["own"], initiator, talker, ""),
+            [I(0)],
+            "active {active}, deactivating {deactivating}, dead {dead}"
+        );
+        assert!(asked_conversation(&world).is_empty());
+    }
 }
 
-/// `CCObject::BeginConversation` 0x006976B0: a dead target (`ForScript_IsDead` 0x00695300, health at or below 0: `jnz`
-/// at 0x006976FA) asks for nothing and answers 0, though its conversation opens.
+/// The command cuts at the first dot (0x0065D9A0). CCObject::BeginConversation (0x006976B0)
+/// uses the owner's conversation only for an empty name. GameModeDialogData::Create (0x0068CEE0)
+/// receives the initiator, owner and force = 0, so no slideshow is requested.
 #[test]
-fn begin_conversation_0x006976b0_of_a_dead_target_asks_nothing() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    world.set_dead_for_test(talker, true);
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, ""),
-        [Value::Int(0)]
-    );
-    assert!(asked_conversation(&world).is_empty());
-}
-
-/// `CCObject::BeginConversation` 0x006976B0: a name given is the one opened (0x00697709 `jnz` to `operator=` at
-/// 0x0069772E), not the target's own, even where its own would open and the one named does not.
-#[test]
-fn begin_conversation_0x006976b0_opens_the_name_given() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_eq!(
-        begin_conversation(&mut world, &["own", "other"], initiator, talker, "other"),
-        [Value::Int(1)]
-    );
-    assert_eq!(asked_conversation(&world), [(initiator, talker, "other".to_string())]);
-    world.drop_conversations();
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, "other"),
-        [Value::Int(0)],
-        "the own conversation is not fallen back on"
-    );
-    assert!(asked_conversation(&world).is_empty());
-}
-
-/// `CCObject::BeginConversation` 0x006976B0: a conversation that opens is asked for (`SetGameMode(4, 1, data)` at
-/// 0x00697765), the target its owner and the initiator given its other party (`GameModeDialogData::Create` 0x0068CEE0
-/// with the target's id from 0x00697736 and the initiator), and answers 1 (0x0069777B).
-#[test]
-fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_ne!(
-        initiator,
-        crate::game::party::selection::controlled(world.party_state())
-    );
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, ""),
-        [Value::Int(1)]
-    );
-    assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
-}
-
-/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A).
-/// `CCObject::BeginConversation` passes 0 (`PUSH 0x0` at 0x0069773F), so its conversation is filed unforced
-/// (`world.conversations`), never as the forced slideshow request.
-#[test]
-fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, ""),
-        [Value::Int(1)]
-    );
-    assert_eq!(asked_conversation(&world), [(initiator, talker, "own".to_string())]);
-    assert_eq!(world.interface().slideshow, None);
+fn begin_conversation_requests_the_chosen_file_with_its_owner_and_initiator() {
+    let cases: &[(&str, &'static [&'static str], Option<&str>)] = &[
+        ("", &["own"], Some("own")),
+        ("other", &["own", "other"], Some("other")),
+        ("other", &["own"], None),
+        ("other.dlg", &["other"], Some("other")),
+        ("other.en.dlg", &["other"], Some("other")),
+    ];
+    for &(name, opens, expected) in cases {
+        let mut world = World::default();
+        let (talker, initiator) = talker_and_initiator(&mut world);
+        let answer = begin_conversation(&mut world, opens, initiator, talker, name);
+        assert_eq!(answer, [I(i32::from(expected.is_some()))], "{name}");
+        let requested = asked_conversation(&world);
+        if let Some(file) = expected {
+            assert_eq!(requested, [(initiator, talker, file.to_string())]);
+        } else {
+            assert!(requested.is_empty());
+        }
+        assert_eq!(world.interface().slideshow, None);
+    }
 }
 
 /// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled
@@ -478,9 +326,8 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
 #[test]
 fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
     let mut world = World::default();
-    let (talker, _) = talker_and_initiator(&mut world);
-    let controlled = crate::game::party::selection::controlled(world.party_state());
-    assert_ne!(controlled, talker);
+    let (talker, controlled) = talker_and_initiator(&mut world);
+    crate::game::party::selection::set_selection(&mut world, controlled, false);
     assert_eq!(
         begin_conversation(&mut world, &["own"], talker, talker, ""),
         [Value::Int(1)]
@@ -502,19 +349,6 @@ fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
         [Value::Int(0)]
     );
     assert!(asked_conversation(&world).is_empty());
-}
-
-/// BeginConversation (0x0065D9A0): the name given is cut at its first '.' before it is opened (0x0065DA73): "other.dlg"
-/// opens "other".
-#[test]
-fn begin_conversation_0x0065d9a0_opens_the_name_cut_at_its_dot() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_eq!(
-        begin_conversation(&mut world, &["other"], initiator, talker, "other.dlg"),
-        [Value::Int(1)]
-    );
-    assert_eq!(asked_conversation(&world), [(initiator, talker, "other".to_string())]);
 }
 
 /// BeginConversation (0x0065D9A0): the name is popped as a resource (`StackPopResource` at 0x0065DA3E); a string in its
@@ -541,22 +375,6 @@ fn begin_conversation_0x0065d9a0_a_name_that_is_no_resource_fails_the_script() {
     };
     assert!(ran.is_err());
     assert!(!machine.stack().contains(&Value::Int(0)) && !machine.stack().contains(&Value::Int(1)));
-    assert!(asked_conversation(&world).is_empty());
-}
-
-/// BeginConversation (0x0065D9A0): a target whose deactivation is pending is not active (`CCObject::IsActive`
-/// 0x00699FA0, slot 0x6C of +0x70, called at 0x0065DACD: +0x421 set) and answers 0, asking nothing, though its active
-/// byte is set.
-#[test]
-fn begin_conversation_0x0065d9a0_of_a_target_being_deactivated_answers_0() {
-    let mut world = World::default();
-    let (talker, initiator) = talker_and_initiator(&mut world);
-    world.activity_mut(talker).unwrap().deactivating = true;
-    assert!(world.activity(talker).unwrap().active);
-    assert_eq!(
-        begin_conversation(&mut world, &["own"], initiator, talker, ""),
-        [Value::Int(0)]
-    );
     assert!(asked_conversation(&world).is_empty());
 }
 

@@ -20,12 +20,10 @@
 //! 5. the GUI mode (game mode 3) and the screens ([`Tree::follow_gui_mode`]): its enter selects the screens' default
 //!    character, its leave pops every screen unless the world map is the load's screen.
 //!
-//! Where Paragon departs: in the exe the screen follows the mode (`SetFullScreenGUIMessage` asks for mode 3 and stores
-//! the screen in `GameModeGUI`, whose enter shows it, 0x007183C0, 0x007187D0); here a message shows its screen at once
-//! and the mode follows the screens ([`Tree::follow_gui_mode`] asks for it when one is up and finishes it when none
-//! is). Every screen a script opens, the loot panel among them (the inventory set full screen), is one message
-//! (panels/openers.rs), so the screen could follow the mode as the exe's does; the keys' and the movies' messages and
-//! the death screen's push still show a screen at once. The screen is up one frame sooner than the exe's.
+//! The screen follows the mode as the exe's does: `SetFullScreenGUIMessage` asks for mode 3 and keeps the screen as the
+//! GUI mode's, which its enter shows (0x0060B260, 0x007183C0, 0x007187D0; [`Tree::follow_gui_mode`]). Where Paragon
+//! departs: a screen on the stack also asks for the mode and the last one gone finishes it, where the exe's pushes ask
+//! nothing.
 
 mod messages;
 mod mode;

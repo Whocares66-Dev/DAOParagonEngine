@@ -36,109 +36,58 @@ fn write_health(w: &mut World, c: u32, by: By, value: f32) {
     }
 }
 
-/// When a notified write takes health, truncated to an int, from above 0 to 0 or below, the creature shall immediately
-/// answer IsDead 1. [OnHealthChanged 0x006BC4B0; IsDead 0x006A3660]
+/// OnHealthChanged (0x006BC4B0) checks integer health (0x006AB4B0). Death clears the
+/// perceived set without DISAPPEAR (0x006B8D20). Only a flagged write (0x00669890)
+/// to a mortal creature (0x006A3750) applies a death effect.
 #[test]
-fn a_write_of_health_to_0_or_below_kills_at_once() {
-    struct Case {
-        name: &'static str,
-        written: f32,
-        dead: bool,
+fn crossing_zero_clears_perception_but_only_a_flagged_mortal_death_adds_an_effect() {
+    for (case, writer, value, dead, effects) in [
+        ("fraction truncates to zero", By::Script, 0.5, true, 1),
+        ("zero", By::Script, 0.0, true, 1),
+        ("negative", By::Script, -50.0, true, 1),
+        ("still alive", By::Script, 1.0, false, 0),
+        ("unflagged engine write", By::Engine, -50.0, true, 0),
+        ("deathblow in progress", By::Deathblow, -50.0, true, 0),
+    ] {
+        let (mut w, me, other, third) = three_perceiving(0);
+        write_health(&mut w, me, writer, value);
+        assert_eq!(is_dead(&mut w, me), dead, "{case}");
+        assert_eq!(death_effects(&w, me), effects, "{case}");
+        for seen in [other, third] {
+            assert_eq!(perceives(&mut w, me, seen), !dead, "{case}");
+        }
+        assert!(told(&mut w, me).iter().all(|e| e.0 != DISAPPEAR), "{case}");
     }
-    let case = |name, written, dead| Case { name, written, dead };
-    let cases = [
-        case("0.5 is 0 as an int", 0.5, true),
-        case("0", 0.0, true),
-        case("below 0", -50.0, true),
-        case("1 is alive", 1.0, false),
-    ];
-    for c in cases {
+}
+
+/// OnHealthChanged (0x006BC4B0) clears non-static commands (0x0073C930), resets the decay timer and
+/// clears CREATURE_SPAWN_DEAD if it was 1. Only a flagged write also removes the death effects.
+#[test]
+fn revival_resets_corpse_state_and_removes_death_effects_only_for_a_flagged_write() {
+    use crate::game::commands::{CommandData, SHEATHING, WAIT};
+    for (writer, effects) in [(By::Script, 0), (By::Engine, 1)] {
         let (mut w, area) = world();
-        let it = creature(&mut w, area, 0, Vec3::ZERO);
-        set(&mut w, it, HEALTH, CURRENT, c.written);
-        assert_eq!(is_dead(&mut w, it), c.dead, "{}", c.name);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set(&mut w, c, HEALTH, CURRENT, 0.0);
+        let queue = &mut w.orders_mut(c).unwrap().commands;
+        for (kind, is_static) in [(WAIT, false), (SHEATHING, true)] {
+            queue.push_back(CommandData {
+                kind,
+                is_static,
+                ..Default::default()
+            });
+        }
+        w.creature_data_mut(c).decay.dead_ms = 4000.0;
+        local_int(&mut w, c, SPAWN_DEAD, 1);
+        write_health(&mut w, c, writer, 20.0);
+        assert!(!is_dead(&mut w, c));
+        let queue = &w.orders(c).unwrap().commands;
+        assert!(queue.iter().all(|command| command.is_static));
+        assert!(queue.iter().any(|command| command.kind == SHEATHING));
+        assert_eq!(death_effects(&w, c), effects);
+        assert_eq!(w.creature_data(c).decay.dead_ms, 0.0);
+        assert_eq!(w.script_state(c).unwrap().locals.ints.get(SPAWN_DEAD), Some(&0));
     }
-}
-
-/// When a notified write kills a creature, the creature shall immediately empty its perceived set, queueing no
-/// PERCEPTION_DISAPPEAR. [OnHealthChanged 0x006BC4B0; ForScript_ClearPerceptionList 0x006B8D20]
-#[test]
-fn a_death_empties_the_perceived_set_with_no_disappear() {
-    let (mut w, me, other, third) = three_perceiving(0);
-    set(&mut w, me, HEALTH, CURRENT, 0.0);
-    assert!(!perceives(&mut w, me, other) && !perceives(&mut w, me, third));
-    assert!(told(&mut w, me).iter().all(|e| e.0 != DISAPPEAR));
-}
-
-/// When a notified write kills a creature, the creature shall immediately hold one death effect where the writer passed
-/// its flag and the creature is not immortal, else none. [OnHealthChanged 0x006BC4F7, 0x006BC503; IsImmortal
-/// 0x006A3750; SetCreatureProperty 0x00669890 passes the flag]
-#[test]
-fn a_death_effect_needs_the_writers_flag_and_a_mortal_creature() {
-    struct Case {
-        name: &'static str,
-        by: By,
-        effects: usize,
-    }
-    let case = |name, by, effects| Case { name, by, effects };
-    let cases = [
-        case("a script's write", By::Script, 1),
-        case("the engine's write with no flag", By::Engine, 0),
-        case("a deathblow under way: immortal", By::Deathblow, 0),
-    ];
-    for c in cases {
-        let (mut w, area) = world();
-        let it = creature(&mut w, area, 0, Vec3::ZERO);
-        write_health(&mut w, it, c.by, -50.0);
-        assert!(is_dead(&mut w, it), "{}", c.name);
-        assert_eq!(death_effects(&w, it), c.effects, "{}", c.name);
-    }
-}
-
-/// A creature killed by a script's write, with a command queued, its corpse 4000 ms into its decay and its spawn-dead
-/// local 1; then revived by a script's write of 20.
-fn revived() -> (World, u32) {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set(&mut w, c, HEALTH, CURRENT, 0.0);
-    queue_command(&mut w, c, crate::game::commands::WAIT);
-    w.creature_data_mut(c).decay.dead_ms = 4000.0;
-    local_int(&mut w, c, SPAWN_DEAD, 1);
-    set(&mut w, c, HEALTH, CURRENT, 20.0);
-    (w, c)
-}
-
-/// When a notified write takes health from 0 or below to above 0, the creature shall immediately answer IsDead 0 and
-/// clear its commands hard, keeping only static ones. [OnHealthChanged 0x006BC586; ClearAllCommands 0x0073C930]
-#[test]
-fn a_revival_clears_the_commands_hard() {
-    let (mut w, c) = revived();
-    assert!(!is_dead(&mut w, c));
-    assert!(w.orders(c).unwrap().commands.iter().all(|c| c.is_static));
-}
-
-/// When a notified write takes health from 0 or below to above 0, the creature shall immediately hold no death effect.
-/// [OnHealthChanged 0x006BC4B0: the effects holder's slot 21]
-#[test]
-fn a_revival_removes_the_death_effects() {
-    let (w, c) = revived();
-    assert_eq!(death_effects(&w, c), 0);
-}
-
-/// When a notified write takes health from 0 or below to above 0, the creature shall immediately put its decay time,
-/// which a save writes, back to 0. [OnHealthChanged 0x006BC4B0: +0xC88; WriteToSave 0x006B2470]
-#[test]
-fn a_revival_puts_the_decay_time_back_to_0() {
-    let (w, c) = revived();
-    assert_eq!(w.creature_data(c).decay.dead_ms, 0.0);
-}
-
-/// When a notified write takes health from 0 or below to above 0, the creature shall immediately set its local int
-/// CREATURE_SPAWN_DEAD to 0. [OnHealthChanged 0x006BC4B0]
-#[test]
-fn a_revival_puts_the_spawn_dead_local_back_to_0() {
-    let (w, c) = revived();
-    assert_eq!(w.script_state(c).unwrap().locals.ints.get(SPAWN_DEAD), Some(&0));
 }
 
 /// When a notified write takes health across 0, the creature shall immediately tell the host of the death or the
@@ -203,31 +152,28 @@ fn set_max_health_to_0_runs_no_death() {
     assert!(perceives(&mut w, me, other));
 }
 
-/// When a save's load ends on a creature with a death on top and health above 0, the creature shall immediately die
-/// through the notified write, its perception emptied and the host told (an immortal one held at 1). [LoadFromStruct
-/// 0x006BE980: HasTopDeathEffect(false) 0x0079F4A0, SetCurrentHealth(0, 1) 0x006A7DD0, 0x006BEBA9-0x006BEBCF]
+/// LoadFromStruct (0x006BE980) calls SetCurrentHealth(0, 1) for a top death effect and positive health.
+/// The saved immortal byte (0x00698ED0) leaves the minimum alone. Only Engine_SetImmortal (0x006AD130)
+/// installs the minimum of 1.
 #[test]
 fn a_creature_saved_dead_is_dead_after_the_load() {
-    struct Case {
-        name: &'static str,
-        immortal: bool,
-        dead: bool,
-        health: f32,
+    enum Protection {
+        Mortal,
+        Saved,
+        Script,
     }
-    let case = |name, immortal, dead, health| Case {
-        name,
-        immortal,
-        dead,
-        health,
-    };
-    let cases = [
-        case("a mortal creature", false, true, 0.0),
-        case("an immortal one", true, false, 1.0),
-    ];
-    for c in cases {
+    for (case, protection, dead, health) in [
+        ("mortal", Protection::Mortal, true, 0.0),
+        ("saved immortal", Protection::Saved, true, 0.0),
+        ("script set the minimum", Protection::Script, false, 1.0),
+    ] {
         let (mut w, me, other, _) = three_perceiving(0);
-        if c.immortal {
-            call(&mut w, me, ENGINE_SET_IMMORTAL, &[O(me), I(1)]);
+        match protection {
+            Protection::Mortal => {}
+            Protection::Saved => crate::world::creature::immortal::restore_immortal(&mut w, me, 1),
+            Protection::Script => {
+                call(&mut w, me, ENGINE_SET_IMMORTAL, &[O(me), I(1)]);
+            }
         }
         let death = crate::game::effects::EffectData {
             duration_type: crate::game::effects::DURATION_DEATH,
@@ -235,19 +181,13 @@ fn a_creature_saved_dead_is_dead_after_the_load() {
         };
         give_effect(&mut w, me, death);
         crate::world::creature::life::die_if_saved_dead(&mut crate::scripting::delivery::functions(&mut w).game, me);
-        assert_eq!(is_dead(&mut w, me), c.dead, "{}", c.name);
-        assert_eq!(get(&mut w, me, HEALTH, CURRENT), c.health, "{}", c.name);
-        assert_eq!(
-            !perceives(&mut w, me, other),
-            c.dead,
-            "{}: its perception forgotten",
-            c.name
-        );
+        assert_eq!(is_dead(&mut w, me), dead, "{case}");
+        assert_eq!(get(&mut w, me, HEALTH, CURRENT), health, "{case}");
+        assert_eq!(!perceives(&mut w, me, other), dead, "{case}: its perception forgotten");
         assert_eq!(
             w.told_on::<crate::game::effects::death::DeathNotice>().contains(&me),
-            c.dead,
-            "{}: the host told",
-            c.name
+            dead,
+            "{case}: the host told"
         );
     }
 }

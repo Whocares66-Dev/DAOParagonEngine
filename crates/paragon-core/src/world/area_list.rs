@@ -171,6 +171,7 @@ impl World {
 mod tests {
     use super::*;
 
+    /// ForScript_DoAreaTransition (0x00600A40) needs to resolve campaign tags before the area is built.
     #[test]
     fn area_list_lookups_match_case_insensitively_for_short_and_long_names() {
         let mut w = World::default();

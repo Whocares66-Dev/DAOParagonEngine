@@ -2,10 +2,11 @@
 //! (`CCCreature::OnItemAdded` 0x006A2EE0 and `OnItemRemoved` 0x006A2FA0, the holder's overrides of `ItemPossessor`'s).
 
 use super::*;
-use crate::game::items::{EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED};
+use crate::game::items::inventory::{add_item, take_item};
+use crate::scripting::delivery::functions;
 
 /// The holder a case's item is added to or taken from.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Holder {
     /// The hero: the controlled creature, a member of the active party.
     Member,
@@ -39,95 +40,62 @@ fn holder(w: &mut World, area: u32, who: Holder) -> u32 {
     }
 }
 
-/// One case of an add or a removal: the holder, whether the world has a party, and whether the holder itself is told
-/// (`to_controlled`: the controlled creature is told in its place).
-struct Case {
-    name: &'static str,
-    who: Holder,
-    party: bool,
-    told: bool,
-    to_controlled: bool,
-}
-
-fn case(name: &'static str, who: Holder, party: bool, told: bool, to_controlled: bool) -> Case {
-    Case {
-        name,
-        who,
-        party,
-        told,
-        to_controlled,
-    }
-}
-
-/// When an item leaves a creature, the creature shall immediately queue INVENTORY_REMOVED to itself only with no party
-/// or as a member of the active party, the flags put back after. [CCCreature::OnItemRemoved 0x006A2FA0: GetParty
-/// 0x006A2CC0, the JZ at 0x006A2FD4, IsInParty 0x00631830, the JNZ at 0x006A2FF2, the flag 0x2 at 0x006A2FFB, put back
-/// at 0x006A301B; RaiseInventoryRemovedEvent 0x00763240 at 0x00763263; CCPlaceable::OnItemRemoved 0x0074FC60]
+/// OnItemAdded and OnItemRemoved use different gates without a party (0x006A2EE0, 0x006A2FA0).
+/// Shared inventory tells the controlled creature (0x006313A0, 0x00631470), even at camp.
+/// Placeables receive both events (0x0074BE00, 0x0074FC60). Script event numbers are 6 and 7.
 #[test]
-fn a_removal_is_told_to_a_member_or_with_no_party() {
-    let cases = [
-        case("the active party's member", Holder::Member, true, true, false),
-        case("a stranger, with a party", Holder::Stranger, true, false, false),
-        case("a stranger, with no party", Holder::Stranger, false, true, false),
-        case("a placeable, with a party", Holder::Placeable, true, true, false),
-        case("a placeable, with no party", Holder::Placeable, false, true, false),
-    ];
-    for c in cases {
+fn backpack_transfers_notify_the_correct_recipient_and_restore_inventory_flags() {
+    use Holder::{AtCamp, Member, Placeable, Stranger};
+    enum Recipient {
+        Owner,
+        Controlled,
+        Silent,
+    }
+    use Recipient::{Controlled, Owner, Silent};
+
+    for (who, party, added, removed) in [
+        (Member, true, Controlled, Controlled),
+        (Stranger, true, Silent, Silent),
+        (Stranger, false, Silent, Owner),
+        (AtCamp, true, Controlled, Controlled),
+        (Placeable, true, Owner, Owner),
+        (Placeable, false, Owner, Owner),
+    ] {
         let (mut w, area) = world();
-        if !c.party {
+        if !party {
             no_party(&mut w);
         }
-        let h = holder(&mut w, area, c.who);
-        let item = carried(&mut w, h, false);
-        let flags = w.inventory_flags().0;
-        crate::game::items::inventory::take_item(&mut crate::scripting::delivery::functions(&mut w).game, item);
-        assert_eq!(
-            !told_of(&w, EVENT_INVENTORY_REMOVED, item).is_empty(),
-            c.told,
-            "{}",
-            c.name
-        );
-        assert_eq!(w.inventory_flags().0, flags, "{}: the flags put back", c.name);
-    }
-}
-
-/// When an item is added to a creature, the creature shall immediately place it and queue INVENTORY_ADDED to itself
-/// only as a member of the active party (to the controlled creature for a member at camp). [CCCreature::OnItemAdded
-/// 0x006A2EE0: GetParty 0x006A2CC0, the JZ at 0x006A2F14, IsInParty 0x00631830, the JZ at 0x006A2F32, the flag 0x2 at
-/// 0x006A2F5B put back at 0x006A2F7B; RaiseInventoryAddedEvent 0x00763100 at 0x00763123; CCParty::OnItemAdded
-/// 0x006313A0 telling the controlled creature at 0x00631415]
-#[test]
-fn an_add_is_told_to_an_active_member_alone() {
-    let cases = [
-        case("the active party's member", Holder::Member, true, true, false),
-        case("a stranger, with a party", Holder::Stranger, true, false, false),
-        case("a stranger, with no party", Holder::Stranger, false, false, false),
-        case(
-            "a pool member at camp: the controlled creature",
-            Holder::AtCamp,
-            true,
-            true,
-            true,
-        ),
-    ];
-    for c in cases {
-        let (mut w, area) = world();
-        if !c.party {
-            no_party(&mut w);
-        }
-        let h = holder(&mut w, area, c.who);
+        let h = holder(&mut w, area, who);
         let controlled = crate::game::party::selection::controlled(w.party_state());
+        let recipients = |to| match to {
+            Silent => vec![],
+            Owner => vec![h],
+            Controlled => vec![controlled],
+        };
         let item = loose_item(&mut w);
         let flags = w.inventory_flags().0;
-        crate::game::items::inventory::add_item(&mut crate::scripting::delivery::functions(&mut w).game, item, h);
-        let told = told_of(&w, EVENT_INVENTORY_ADDED, item);
-        let expected: Vec<u32> = match (c.told, c.to_controlled) {
-            (false, _) => Vec::new(),
-            (true, false) => vec![h],
-            (true, true) => vec![controlled],
-        };
-        assert_eq!(told, expected, "{}", c.name);
-        assert!(w.backpack(h).contains(&item), "{}: placed all the same", c.name);
-        assert_eq!(w.inventory_flags().0, flags, "{}: the flags put back", c.name);
+        add_item(&mut functions(&mut w).game, item, h);
+        assert_eq!(told_of(&w, 6, item), recipients(added), "{who:?}, party {party}");
+        assert!(w.backpack(h).contains(&item), "{who:?}, party {party}");
+        assert_eq!(w.inventory_flags().0, flags);
+        take_item(&mut functions(&mut w).game, item);
+        assert_eq!(told_of(&w, 7, item), recipients(removed), "{who:?}, party {party}");
+        assert!(!w.backpack(h).contains(&item), "{who:?}, party {party}");
+        assert_eq!(w.inventory_flags().0, flags);
     }
+}
+
+/// Equipment belongs to the creature. Its own OnItemRemoved (0x006A2FA0) raises
+/// INVENTORY_REMOVED (0x00763240) when it is in the active party.
+#[test]
+fn a_removal_is_told_to_the_active_member_who_wore_the_item() {
+    let (mut w, _) = world();
+    let hero = w.hero();
+    let item = droppable(&mut w, hero, true);
+    let flags = w.inventory_flags().0;
+    take_item(&mut functions(&mut w).game, item);
+    assert_eq!(told_of(&w, 7, item), [hero]);
+    assert!(!w.holdings(hero).unwrap().equipped.values().any(|&id| id == item));
+    assert_eq!(w.item(item).unwrap().owner, OBJECT_INVALID);
+    assert_eq!(w.inventory_flags().0, flags);
 }

@@ -46,11 +46,7 @@ pub(crate) fn deliver_training_event(game: &mut Game<'_>, posted: crate::scripti
 pub fn user_set_paused(game: &mut Game<'_>, paused: bool) -> bool {
     let world = &*game.world;
     let waits_for_unpause = world.interface().training_session().is_some()
-        && world
-            .interface()
-            .tutorials
-            .waiting
-            .is_some_and(|w| w.kind == crate::world::TRAINING_UNPAUSE);
+        && world.interface().tutorials.waiting.kind == crate::world::TRAINING_UNPAUSE;
     if !paused && world.paused() && waits_for_unpause {
         send_training_event(game, crate::world::TRAINING_UNPAUSE, 0);
         game.world.apply_paused(paused, true);
@@ -85,10 +81,10 @@ impl TutorialControl {
     /// Part of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
     /// or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the
     /// control's +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer
-    /// is the mode, the event's int; none where nothing is to be sent. The delivery is
-    /// [`send_training_event`].
+    /// is the mode, the event's int; none where nothing is to be sent. The type is compared as it stands, the 0 that
+    /// `SetTrainingMode` (0x00692E90) leaves before any step too. The delivery is [`send_training_event`].
     pub fn send_event(&self, mode: i32, kind: i32, event: i32) -> Option<i32> {
-        let w = self.waiting.filter(|w| mode != 0 && w.kind == kind)?;
-        (event == 0 || event == w.event).then_some(mode)
+        let w = self.waiting;
+        ((event == 0 || event == w.event) && mode != 0 && w.kind == kind).then_some(mode)
     }
 }

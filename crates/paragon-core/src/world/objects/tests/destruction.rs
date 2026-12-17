@@ -5,18 +5,20 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// A creature destroyed takes its body bag with it while the bag is still a body bag (+0x600, the test at 0x006BB17F in
-/// the creature's destructor 0x006BAFE0).
+/// ~CCCreature (0x006BAFE0) deletes its bag only while it is flagged as a body bag
+/// (0x006BB17F). The bag left by decay survives its former owner.
 #[test]
-fn a_creature_destroyed_takes_its_body_bag() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.creature_data_mut(c).corpse.body_bag = Some(bag);
-    crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 1);
-    world.destroy(c);
-    assert!(world.get(bag).is_none());
+fn destroying_a_creature_deletes_only_a_still_attached_body_bag() {
+    for (flag, survives) in [(1, false), (0, true)] {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+        world.creature_data_mut(c).corpse.body_bag = Some(bag);
+        crate::world::objects::placeables::set_is_body_bag(&mut world, bag, flag);
+        world.destroy(c);
+        assert_eq!(world.get(bag).is_some(), survives, "body bag flag {flag}");
+    }
 }
 
 /// `~CCCreature` (0x006BAFE0) runs `RemoveFromArea` (0x006B6E60, CALL 0x006BB143) only where `CCObject::GetArea`
@@ -80,18 +82,4 @@ fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
             gracefully: false,
         }]
     );
-}
-
-/// The body bag (+0x790) is left where it is no longer a body bag (+0x600 zero: `JZ` at 0x006BB185 skips its delete),
-/// as the decay's step leaves it.
-#[test]
-fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    world.creature_data_mut(c).corpse.body_bag = Some(bag);
-    crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 0);
-    world.destroy(c);
-    assert!(world.get(bag).is_some());
 }

@@ -20,7 +20,7 @@ pub(super) use navigation::script_screen_asks;
 
 use chains::abilities_chains;
 use levelup::run_event;
-use navigation::full_screen_shown;
+pub(in crate::ui::gui) use navigation::full_screen_shown;
 
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the
 /// inventory's equip, unequip, drop, tabs, sort and character arrows do. True where it was one.

@@ -87,8 +87,7 @@ pub fn worn_in_cut(creature: Option<&paragon_core::game::combat::CreatureData>, 
 }
 
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
-/// and gender, its head (the one character creation's sliders made, else a loaded save's, else its
-/// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
+/// and gender, its head (the one character creation's sliders made, else core's `hero_head_morph`;
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
 pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
@@ -112,16 +111,14 @@ pub fn hero_look_from_parts(
         Look {
             appearance,
             gender: paragon_core::world::creature::appearance::gender(Some(creature)),
-            // The hero's head morph: CharGen sliders' in-memory head first, else core's `hero_head_morph` (the save's
-            // embedded morph in its own appearance, the creature's own named morph, e.g. `default_player.utc`'s
-            // `hf_lel000_leliana` in Leliana's Song, the race/gender first preset; in a shape the named morph alone).
+            // The hero's head morph: CharGen sliders' in-memory head first, else core's `hero_head_morph` (the
+            // creature's own named morph, e.g. `default_player.utc`'s `hf_lel000_leliana` in Leliana's Song, else the
+            // save's embedded morph in its own appearance; none leaves the head to the model).
             head_morph: morphs.and_then(HeroMorphs::made_head).unwrap_or_else(|| {
                 paragon_core::animation::character::hero_head_morph(
                     build_appearance_model_takes_player_morph(appearance, creature.original_appearance),
                     morphs.and_then(HeroMorphs::embedded_morph),
                     saved_morph_name(&creature.morph_name).map(str::to_owned),
-                    Some(creature.identity.race),
-                    Some(creature.identity.gender),
                 )
             }),
             hair_color: 0,

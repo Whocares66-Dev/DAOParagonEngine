@@ -111,13 +111,13 @@ pub struct AbilityGuiAttribute {
 
 impl crate::game::combat::CreatureData {
     /// An ability's Status as its AbilityInstance holds it: what `SetAbilityGuiAttribute` last put there
-    /// (`Engine_SetModalAbilityGUI` 0x0071DA90), else 1 for a mode in the stats' list, which the creature's model load
-    /// puts there for each of them (`CCCreature::OnModelLoaded` 0x006C0560, a loaded save's modes), else 0.
+    /// (`Engine_SetModalAbilityGUI` 0x0071DA90, and `CCCreature::OnModelLoaded` 0x006C04C0 for each mode in the stats'
+    /// list, a loaded save's modes), else 0.
     pub fn ability_status(&self, ability: i32) -> i32 {
         self.ability_gui
             .iter()
             .find(|g| g.ability == ability)
-            .map_or_else(|| i32::from(self.modal.contains(&ability)), |g| g.value)
+            .map_or(0, |g| g.value)
     }
 
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities`

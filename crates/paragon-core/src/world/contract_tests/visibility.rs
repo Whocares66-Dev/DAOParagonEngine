@@ -1,4 +1,4 @@
-//! An object shown and hidden: its fade toward its target, the client master's shown list, the scene-controlled list,
+//! An object shown and hidden: its fade toward its target, the client master's shown list,
 //! the band pass's distances, and what a show asks of the object's effects.
 
 use super::*;
@@ -54,18 +54,7 @@ struct Step {
     shown_again: bool,
     /// The render seconds of the stepped frame.
     frame: f32,
-    /// The alpha after it, from the alpha before (`from`) and the frame's whole milliseconds.
-    after: fn(f32) -> f32,
-}
-
-/// The alpha `from` less `ms` over the fade's 500, in double precision, rounded to a float once, and held to 0..1.
-fn down(from: f32, ms: u32) -> f32 {
-    ((f64::from(from) - f64::from(ms) / FADE_MS) as f32).max(0.0)
-}
-
-/// The alpha `from` and `ms` over the fade's 500, rounded once, held to 1.
-fn up(from: f32, ms: u32) -> f32 {
-    ((f64::from(from) + f64::from(ms) / FADE_MS) as f32).min(1.0)
+    after: f32,
 }
 
 /// At each client update while an object's alpha is off its target, the object shall move it toward it by the frame's
@@ -76,14 +65,14 @@ fn up(from: f32, ms: u32) -> f32 {
 fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
     #[rustfmt::skip]
     let rows = [
-        Step { name: "a hide's first frame of 100 ms", hidden_for: Some(0), shown_again: false, frame: frame_of(100), after: |a| down(a, 100) },
-        Step { name: "a frame of 16.9 ms moves by 16", hidden_for: Some(0), shown_again: false, frame: 0.0169, after: |a| down(a, 16) },
-        Step { name: "a hide steps from where the fade stands", hidden_for: Some(100), shown_again: false, frame: frame_of(100), after: |a| down(a, 100) },
-        Step { name: "a show partway steps up from where it stands", hidden_for: Some(200), shown_again: true, frame: frame_of(100), after: |a| up(a, 100) },
-        Step { name: "a show past 1 is held to 1", hidden_for: Some(100), shown_again: true, frame: frame_of(300), after: |_| 1.0 },
-        Step { name: "a hide past 0 is held to 0", hidden_for: Some(450), shown_again: false, frame: frame_of(200), after: |_| 0.0 },
-        Step { name: "a frame of no millisecond moves nothing", hidden_for: Some(200), shown_again: true, frame: 0.0, after: |a| a },
-        Step { name: "an object shown and whole stays at 1", hidden_for: None, shown_again: false, frame: frame_of(100), after: |_| 1.0 },
+        Step { name: "a hide's first frame of 100 ms", hidden_for: Some(0), shown_again: false, frame: frame_of(100), after: 0.8 },
+        Step { name: "a frame of 16.9 ms moves by 16", hidden_for: Some(0), shown_again: false, frame: 0.0169, after: 0.968 },
+        Step { name: "a hide steps from where the fade stands", hidden_for: Some(100), shown_again: false, frame: frame_of(100), after: 0.6 },
+        Step { name: "a show partway steps up from where it stands", hidden_for: Some(200), shown_again: true, frame: frame_of(100), after: 0.8 },
+        Step { name: "a show past 1 is held to 1", hidden_for: Some(100), shown_again: true, frame: frame_of(300), after: 1.0 },
+        Step { name: "a hide past 0 is held to 0", hidden_for: Some(450), shown_again: false, frame: frame_of(200), after: 0.0 },
+        Step { name: "a frame of no millisecond moves nothing", hidden_for: Some(200), shown_again: true, frame: 0.0, after: 0.6 },
+        Step { name: "an object shown and whole stays at 1", hidden_for: None, shown_again: false, frame: frame_of(100), after: 1.0 },
     ];
     for row in rows {
         let (mut w, p) = fading_world();
@@ -94,18 +83,19 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
         if row.shown_again {
             show(&mut w, p, true);
         }
-        let from = alpha(&w, p);
         fade_frame_of(&mut w, row.frame, row.frame);
-        assert_eq!(alpha(&w, p), (row.after)(from), "{}", row.name);
+        assert_eq!(alpha(&w, p), row.after, "{}", row.name);
     }
     // Every millisecond count rounds the double difference once, not a sum of floats.
     for ms in 1..=300 {
         let (mut w, p) = fading_world();
         show(&mut w, p, false);
         fade_frame(&mut w, 100);
-        let from = alpha(&w, p);
         fade_frame(&mut w, ms);
-        assert_eq!(alpha(&w, p), down(from, ms), "{ms} ms");
+        // The first step stored 0.8 as a float. Measure the remaining time in ms before
+        // converting back to alpha, so a premature float rounding of ms/500 is detectable.
+        let remaining = f64::from(0.8_f32) * FADE_MS - f64::from(ms);
+        assert_eq!(alpha(&w, p), (remaining / FADE_MS) as f32, "{ms} ms");
     }
     // The milliseconds are the seconds times the double 1000 truncated, not the float product: the largest float under
     // a whole millisecond's seconds moves by the millisecond before.
@@ -117,7 +107,7 @@ fn a_fade_moves_by_the_frames_whole_milliseconds_over_500() {
         let (mut w, p) = fading_world();
         show(&mut w, p, false);
         fade_frame_of(&mut w, x, x);
-        assert_eq!(alpha(&w, p), down(1.0, ms - 1), "{x:e}");
+        assert_eq!(alpha(&w, p), (501 - ms) as f32 / 500.0, "{x:e}");
     }
 }
 
@@ -178,12 +168,23 @@ fn a_made_object_is_listed_at_its_first_show() {
     assert_eq!(alpha(&w, made), 1.0);
 }
 
-/// Named for open item 8 (Paragon's side): when a hidden object's fade has brought its alpha to 0, the client master
-/// shall take it off its shown list at the next update, the fade's end, after that client update's walk, the others
-/// kept in order. [`ClientAIMaster::Update` 0x0064A2D0: +0x5C set at 0x0064A41F, `FlushDeferredRemovals` 0x00649C80
-/// at 0x0064A47D; `UpdateFade` 0x00695A90: `UnregisterObject` only in its end branch, the alpha at its target]
+/// `CCObject::UpdateFade` (0x00695A90) checks for the end of a hide before it subtracts
+/// this frame's step. The next update enters the unregister branch, even for a zero delta.
 #[test]
-fn open_8_a_faded_out_object_leaves_the_shown_list_after_the_walk() {
+fn a_fade_unregisters_on_the_update_after_reaching_zero() {
+    let (mut w, p) = fading_world();
+    show(&mut w, p, false);
+    fade_frame(&mut w, 600);
+    assert_eq!(alpha(&w, p), 0.0);
+    assert!(client_listed(&w, p) && in_scene(&w, p));
+    fade_frame(&mut w, 0);
+    assert!(!client_listed(&w, p) && !in_scene(&w, p));
+}
+
+/// `ClientAIMaster::Update` (0x0064A2D0) flushes deferred removals after its walk
+/// (0x00649C80), keeping the relative order of all survivors.
+#[test]
+fn removing_multiple_faded_objects_preserves_the_other_entries() {
     let (mut w, ids) = shown_placeables(4);
     for &p in &[ids[0], ids[2]] {
         show(&mut w, p, false);
@@ -229,6 +230,7 @@ struct TargetSet {
     /// The milliseconds of a hide's frames before the target is set, none for an object shown and whole.
     hidden_for: Option<u32>,
     to_shown: bool,
+    after: f32,
 }
 
 /// When the engine sets an object's visibility target, the object shall move no alpha in the call and fade toward the
@@ -239,9 +241,8 @@ struct TargetSet {
 fn a_visibility_target_moves_nothing_in_the_call_and_the_fade_follows_it() {
     #[rustfmt::skip]
     let rows = [
-        TargetSet { name: "hidden, on an object shown and whole", hidden_for: None, to_shown: false },
-        TargetSet { name: "shown, partway through a hide", hidden_for: Some(100), to_shown: true },
-        TargetSet { name: "shown, on an object faded out", hidden_for: Some(1200), to_shown: true },
+        TargetSet { name: "hidden, on an object shown and whole", hidden_for: None, to_shown: false, after: 0.9 },
+        TargetSet { name: "shown, partway through a hide", hidden_for: Some(100), to_shown: true, after: 0.900_000_04 },
     ];
     for row in rows {
         let (mut w, p) = fading_world();
@@ -253,8 +254,7 @@ fn a_visibility_target_moves_nothing_in_the_call_and_the_fade_follows_it() {
         fade_toward(&mut w, p, row.to_shown);
         assert_eq!(alpha(&w, p), from, "{}: in the call", row.name);
         fade_frame(&mut w, 50);
-        let next = if row.to_shown { up(from, 50) } else { down(from, 50) };
-        assert_eq!(alpha(&w, p), next, "{}", row.name);
+        assert_eq!(alpha(&w, p), row.after, "{}", row.name);
     }
     // The target already held changes nothing: a settled fade stays as it was.
     let (mut w, p) = fading_world();
@@ -263,6 +263,36 @@ fn a_visibility_target_moves_nothing_in_the_call_and_the_fade_follows_it() {
     fade_frame(&mut w, 0);
     fade_toward(&mut w, p, false);
     assert!(!client_listed(&w, p) && !in_scene(&w, p));
+}
+
+/// `SetVisibilityTarget` (0x00695C00) only writes the target. An object already off
+/// the list is skipped by `ClientAIMaster::Update` (0x0064A2D0) until `SetVisible` adds it.
+#[test]
+fn changing_the_fade_target_does_not_relist_an_object() {
+    let (mut w, p) = fading_world();
+    show(&mut w, p, false);
+    fade_frame(&mut w, 1200);
+    fade_frame(&mut w, 0);
+    fade_toward(&mut w, p, true);
+    assert_eq!(fade_target(&w, p), 1.0);
+    assert_eq!(alpha(&w, p), 0.0);
+    assert!(!client_listed(&w, p));
+    fade_frame(&mut w, 50);
+    assert_eq!(alpha(&w, p), 0.0);
+}
+
+/// `SetVisibilityImmediate` (0x00695C20) changes the fade only. Removal and scene
+/// teardown belong to the calling `SetVisible` (0x0069A950), which was not called here.
+#[test]
+fn an_immediate_fade_to_zero_leaves_the_object_in_the_scene() {
+    for kind in [ObjectType::Placeable, ObjectType::Creature] {
+        let (mut w, _) = fading_world();
+        let here = area_of(&w, w.hero());
+        let o = object(&mut w, here, kind, "o", Vec3::ZERO);
+        shown_at_once(&mut w, o, false);
+        assert_eq!(alpha(&w, o), 0.0);
+        assert!(in_scene(&w, o) && client_listed(&w, o), "{kind:?}");
+    }
 }
 
 #[derive(Debug)]
@@ -303,7 +333,9 @@ fn a_show_or_hide_at_once_puts_the_alpha_at_the_target() {
         shown_at_once(&mut w, o, row.shown);
         assert_eq!(alpha(&w, o), row.alpha, "{}", row.name);
         assert_eq!(fade_target(&w, o), row.alpha, "{}: the target written too", row.name);
-        assert_eq!(in_scene(&w, o), row.alpha > 0.0, "{}", row.name);
+        if row.alpha > 0.0 {
+            assert!(in_scene(&w, o), "{}", row.name);
+        }
         for _ in 0..3 {
             fade_frame(&mut w, 100);
             assert_eq!(alpha(&w, o), row.alpha, "{}: held", row.name);
@@ -350,64 +382,16 @@ fn a_show_at_once_stores_the_whole_alpha_as_the_objects_fade() {
 #[test]
 fn the_applied_fade_is_the_alpha_as_it_stands() {
     let (mut w, p) = fading_world();
-    assert_eq!(alpha(&w, p), 1.0);
     alpha_effects_scale(&mut w, p, 0.5);
     assert_eq!(alpha(&w, p), 1.0, "the alpha effects' scale is not in it");
     show(&mut w, p, false);
     fade_frame(&mut w, 100);
     let partway = alpha(&w, p);
-    assert_eq!(partway, down(1.0, 100));
+    assert_eq!(partway, 0.8);
     let (target, listed) = (fade_target(&w, p), client_listed(&w, p));
     assert_eq!(alpha(&w, p), partway, "asked twice");
     assert_eq!((fade_target(&w, p), client_listed(&w, p)), (target, listed));
     assert_eq!(alpha(&w, crate::scripting::value::OBJECT_INVALID), 1.0);
-}
-
-#[derive(Debug)]
-struct Controlled {
-    name: &'static str,
-    kind: ObjectType,
-    model_loaded: bool,
-    active: bool,
-    listed: bool,
-}
-
-/// Whenever a creature, or a placeable whose model has loaded, is active, the object shall hold it on the
-/// scene-controlled list once; inactive, destroyed or of any other kind, off it. [`CCObject::SetSceneControlled`
-/// 0x00698E50: the flag from 0x006C149C and 0x00752679, 0x00698E6A, 0x00698E86, 0x00698E9A, 0x00698EB9; `~CCObject` at
-/// 0x0069A488]
-#[test]
-fn an_active_creature_or_loaded_placeable_is_scene_controlled() {
-    #[rustfmt::skip]
-    let rows = [
-        Controlled { name: "an active creature", kind: ObjectType::Creature, model_loaded: true, active: true, listed: true },
-        Controlled { name: "an active placeable, its model loaded", kind: ObjectType::Placeable, model_loaded: true, active: true, listed: true },
-        Controlled { name: "an active placeable, no model yet", kind: ObjectType::Placeable, model_loaded: false, active: true, listed: false },
-        Controlled { name: "an inactive creature", kind: ObjectType::Creature, model_loaded: true, active: false, listed: false },
-        Controlled { name: "an inactive placeable", kind: ObjectType::Placeable, model_loaded: true, active: false, listed: false },
-        Controlled { name: "an active item", kind: ObjectType::Item, model_loaded: true, active: true, listed: false },
-        Controlled { name: "an active trigger", kind: ObjectType::Trigger, model_loaded: true, active: true, listed: false },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let o = object(&mut w, area, row.kind, "o", Vec3::ZERO);
-        active_byte(&mut w, o, row.active);
-        let loaded: &[u32] = if row.model_loaded { &[o] } else { &[] };
-        let listed = scene_controlled(&w, loaded);
-        assert_eq!(
-            listed.iter().filter(|&&x| x == o).count(),
-            usize::from(row.listed),
-            "{}",
-            row.name
-        );
-    }
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, "c", Vec3::ZERO);
-    let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
-    active_byte(&mut w, p, true);
-    assert_eq!(scene_controlled(&w, &[p]), [c, p], "the inactive hero off it");
-    destroyed(&mut w, c);
-    assert_eq!(scene_controlled(&w, &[p]), [p]);
 }
 
 #[derive(Debug)]
@@ -472,14 +456,15 @@ struct Away {
     away: f64,
 }
 
-/// When a hidden object's fade has ended, the object shall be out of the scene and count the game time it stays out,
-/// none while the game is paused, its fade running on the render clock in a pause too. [`ClientAIMaster::Update`
+/// When a hidden object's fade has ended (the update after its alpha reached 0), the object shall be out of the scene
+/// and count the game time it stays out from then, none while the game is paused, its fade running on the render clock in a pause too. [`ClientAIMaster::Update`
 /// 0x0064A2D0 and `UpdateObjectsPaused` 0x0064A100 both run `UpdateFade` 0x00695A90 on the render timer]
+/// The time away is Paragon's animation clock correction for `wait_for_scene` in casts and swings.
 #[test]
 fn a_faded_out_object_counts_the_game_time_away_and_a_pause_counts_none() {
     #[rustfmt::skip]
     let rows = [
-        Away { name: "running", paused: false, game_seconds: 0.3, away: 0.1 + 0.3 * 2.0 },
+        Away { name: "running", paused: false, game_seconds: 0.3, away: 0.6 },
         Away { name: "paused", paused: true, game_seconds: 0.0, away: 0.0 },
     ];
     for row in rows {
@@ -491,6 +476,8 @@ fn a_faded_out_object_counts_the_game_time_away_and_a_pause_counts_none() {
         fade_frame_of(&mut w, 0.3, row.game_seconds);
         assert!(in_scene(&w, c), "{}: still fading", row.name);
         fade_frame_of(&mut w, 0.3, row.game_seconds);
+        assert_eq!(alpha(&w, c), 0.0, "{}", row.name);
+        fade_frame_of(&mut w, 0.0, 0.0);
         assert!(!in_scene(&w, c), "{}: the fade ended", row.name);
         for _ in 0..2 {
             fade_frame_of(&mut w, 0.3, row.game_seconds);

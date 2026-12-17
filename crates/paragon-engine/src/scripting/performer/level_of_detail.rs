@@ -324,7 +324,7 @@ pub(in crate::scripting) fn scene_fades(
     existing: Query<(), With<Object>>,
     mut models: Query<(&ObjectId, Option<&Object>, &mut ModelState)>,
     visible: Option<ResMut<VisibleOrder>>,
-    mut changes: Local<Vec<(u32, bool)>>,
+    mut unlisted: Local<Vec<u32>>,
 ) {
     let (Some(party), Some(objects), Some(time), Some(real), Some(mut visible)) = (party, objects, time, real, visible)
     else {
@@ -337,10 +337,10 @@ pub(in crate::scripting) fn scene_fades(
         nobody_controlled,
         real.delta_secs(),
         time.delta_secs(),
-        &mut changes,
+        &mut unlisted,
     );
-    if !changes.is_empty() {
-        paragon_core::world::objects::scene::apply_visible_changes(&mut visible, &mut changes);
+    if !unlisted.is_empty() {
+        paragon_core::world::objects::scene::apply_visible_changes(&mut visible, &mut unlisted);
     }
 }
 

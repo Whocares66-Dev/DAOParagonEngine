@@ -251,29 +251,28 @@ mod tests {
         )
     }
 
-    /// A creature's movement records shall be found by its id while it lives, each let go alone, and go with it.
+    /// The walker reads the campaign's movement after installation. Clearing one creature's
+    /// movement leaves the other's intact until destruction.
     #[test]
-    fn a_creatures_movement_records_are_found_by_its_id_until_it_is_gone() {
-        let mut w = World::default();
-        let (c, p) = set_all(&mut w);
-        assert_eq!(records(&w, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
-        let entity = w.entity_of(c).unwrap();
-        assert!(w.ecs().get::<Moving>(entity).is_some(), "on its entity");
+    fn creature_movement_survives_installation_and_clears_per_creature() {
+        let mut made = World::default();
+        let (c, p) = set_all(&mut made);
+        let (d, other) = set_all(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let w = made.move_into(&mut ecs);
+        assert_eq!(records(w, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
         w.set_moving(c, false);
         w.set_movement_enabled(c, true);
         w.remove_move_direction(c);
         w.remove_path_target(c);
         w.remove_path_blocker(c);
-        assert_eq!(records(&w, c), (false, true, None, None, None), "each let go alone");
-        let (d, _) = set_all(&mut w);
+        assert_eq!(records(w, c), (false, true, None, None, None));
+        assert_eq!(records(w, d), (true, false, Some(DIRECTION), Some(other), Some(other)));
         let entity = w.entity_of(d).unwrap();
-        w.destroy(d);
-        assert_eq!(
-            records(&w, d),
-            (false, true, None, None, None),
-            "gone with the creature"
-        );
-        assert!(w.ecs().get_entity(entity).is_err(), "its entity despawned");
+        w.destroy(d).unwrap();
+        assert_eq!(records(w, d), (false, true, None, None, None));
+        assert!(w.ecs().get_entity(entity).is_err());
     }
 
     /// When an area's objects are let go, a creature that stays shall keep no path blocker that names one of them, and
@@ -286,17 +285,5 @@ mod tests {
         w.unload(&[p, d]);
         assert_eq!(w.path_blocker(c), None, "its blocker gone");
         assert_eq!(w.path_target(c), Some(p), "its walk target kept");
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each creature shall bring its
-    /// movement records.
-    #[test]
-    fn a_world_moved_in_brings_each_creatures_movement_records() {
-        let mut made = World::default();
-        let (c, p) = set_all(&mut made);
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(records(world, c), (true, false, Some(DIRECTION), Some(p), Some(p)));
     }
 }

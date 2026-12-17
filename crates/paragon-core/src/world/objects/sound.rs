@@ -194,13 +194,17 @@ mod tests {
         assert!(w.sound_mut(wp).is_none());
         assert!(w.sound(OBJECT_INVALID).is_none());
 
-        let s_mut = w.sound_mut(s).unwrap();
-        assert!(set(s_mut, "active", Value::Flag(false)));
-        assert!(set(s_mut, "playing", Value::Flag(true)));
-        assert!(set(s_mut, "in_world", Value::Flag(true)));
-        assert_eq!(get(s_mut, "active"), Some(Value::Flag(false)));
-        assert_eq!(get(s_mut, "playing"), Some(Value::Flag(true)));
-        assert_eq!(get(s_mut, "in_world"), Some(Value::Flag(true)));
+        // The remote inspector reads these paths and writes the flags the audio host uses.
+        let sound = w.sound_mut(s).unwrap();
+        assert_eq!(get(sound, "active"), Some(Value::Flag(true)));
+        assert_eq!(get(sound, "playing"), Some(Value::Flag(false)));
+        assert_eq!(get(sound, "in_world"), Some(Value::Flag(false)));
+        assert!(set(sound, "active", Value::Flag(false)));
+        assert!(!sound.active);
+        assert!(set(sound, "playing", Value::Flag(true)));
+        assert!(sound.playing && !sound.in_world);
+        assert!(set(sound, "in_world", Value::Flag(true)));
+        assert!(sound.in_world);
     }
 
     /// When `AIUpdate` ticks a sound object, it shall start playing iff `active && !playing && in_world` outside
@@ -234,6 +238,35 @@ mod tests {
         assert!(!state.active && !state.playing && state.in_world && state.has_instance);
     }
 
+    /// Play (0x007C20F0) and Stop (0x007C1FF0) write playingAsked only if eventInstance exists.
+    /// SetActive(bool) (0x007C2190) still changes Active, but delegates playback to those same methods.
+    #[test]
+    fn sound_commands_leave_playing_unchanged_without_an_instance() {
+        use crate::scripting::commands::names::{ACTIVATE_SOUND_BY_TAG, PLAY_SOUND_OBJECT, STOP_SOUND_OBJECT};
+        use crate::scripting::value::Value::{Int, Object, String};
+        use crate::test_support::call;
+
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let sound = w.add(ObjectType::Sound, "torch", "", area, Vec3::ZERO);
+        // Before SetActive(unsigned char) (0x007C2090) puts it in the world, there is no instance.
+        call(&mut w, hero, PLAY_SOUND_OBJECT, &[Object(sound)]);
+        let after_play = w.sound(sound).unwrap().playing;
+        w.sound_mut(sound).unwrap().playing = true;
+        call(&mut w, hero, STOP_SOUND_OBJECT, &[Object(sound)]);
+        let after_stop = w.sound(sound).unwrap().playing;
+
+        w.sound_mut(sound).unwrap().playing = true;
+        call(&mut w, hero, ACTIVATE_SOUND_BY_TAG, &[String("torch".into()), Int(0)]);
+        let flags = |w: &World| w.sound(sound).map(|s| (s.active, s.playing));
+        let inactive = flags(&w);
+        w.sound_mut(sound).unwrap().playing = false;
+        call(&mut w, hero, ACTIVATE_SOUND_BY_TAG, &[String("torch".into()), Int(5)]);
+        assert_eq!((after_play, after_stop), (false, true));
+        assert_eq!(inactive, Some((false, true)));
+        assert_eq!(flags(&w), Some((true, false)));
+    }
+
     /// When scripts activate, play, or stop sound objects, `ActivateSoundByTag` shall toggle `active` and `playing` and
     /// emit playback requests only for matching sound objects in the controlled creature's area on state change,
     /// `PlaySoundObject` and `StopSoundObject` shall write `playing` without touching `active`, and
@@ -252,45 +285,30 @@ mod tests {
         let (mut w, area) = crate::test_support::world();
         let other = w.add(ObjectType::Area, "other", "other", w.module(), Vec3::ZERO);
         let hero = w.hero();
-        let here = add_sound(
-            &mut w,
-            area,
-            SoundObject {
-                id: None,
-                tag: "torch",
-                at: Vec3::ZERO,
-                turn: crate::math::Quat::IDENTITY,
-                active: true,
-            },
-        );
-        let away = add_sound(
-            &mut w,
-            other,
-            SoundObject {
-                id: None,
-                tag: "torch",
-                at: Vec3::ZERO,
-                turn: crate::math::Quat::IDENTITY,
-                active: true,
-            },
-        );
-        let unplaced = add_sound(
-            &mut w,
-            OBJECT_INVALID,
-            SoundObject {
-                id: None,
-                tag: "torch",
-                at: Vec3::ZERO,
-                turn: crate::math::Quat::IDENTITY,
-                active: true,
-            },
-        );
+        let torch = |w: &mut World, area| {
+            add_sound(
+                w,
+                area,
+                SoundObject {
+                    id: None,
+                    tag: "torch",
+                    at: Vec3::ZERO,
+                    turn: crate::math::Quat::IDENTITY,
+                    active: true,
+                },
+            )
+        };
+        let here = torch(&mut w, area);
+        let away = torch(&mut w, other);
+        let unplaced = torch(&mut w, OBJECT_INVALID);
+        let non_area = torch(&mut w, hero);
         w.add(ObjectType::Placeable, "torch", "", area, Vec3::ZERO);
 
         // set_area_sounds_in_world ignores OBJECT_INVALID or non-area IDs.
         w.set_area_sounds_in_world(OBJECT_INVALID, true);
         w.set_area_sounds_in_world(hero, true);
         assert!(!w.sound(unplaced).unwrap().in_world);
+        assert!(!w.sound(non_area).unwrap().in_world);
 
         w.set_area_sounds_in_world(area, true);
         w.sound_mut(here).unwrap().has_instance = true;

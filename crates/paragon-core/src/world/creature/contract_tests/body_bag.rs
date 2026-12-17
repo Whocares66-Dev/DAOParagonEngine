@@ -82,7 +82,7 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
     crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
     let b = w.get(bag).expect("a bag");
-    let b_place = w.place(bag).expect("abag");
+    let b_place = w.place(bag).expect("bag location");
     assert_eq!((b.kind, b_place.position), (ObjectType::Placeable, at));
     assert_eq!(
         w.placeable(bag).map(|h| h.container.is_body_bag),
@@ -95,15 +95,11 @@ fn a_new_body_bag_is_a_hidden_plot_interactive_empty_placeable() {
     assert!(has_marker(&w, c), "the creature's marker");
 }
 
-/// When a corpse with its bag unlooted has been dead `decay::TOTAL_MS` (60000 ms), the corpse shall within 61 decay
-/// updates of 1 s, not by the 58th, be destroyed, its loot in the bag, the bag shown where it lay. [UpdateCorpseDecay
-/// 0x006BC670; DecayCorpse 0x006B98E0; MoveLootToBag 0x006B9620; InitBodyBagFromCreature 0x007526F0]
+/// UpdateCorpseDecay (0x006BC670) steps at 1500 ms or less remaining. In whole seconds this first
+/// happens at 59 s. DecayCorpse (0x006B98E0) transfers the loot immediately (0x006B9620, 0x007526F0)
+/// and schedules destruction 1500 ms later, first delivered at 61 s.
 #[test]
 fn an_unlooted_corpse_decays_into_its_shown_bag() {
-    /// The decay updates of 1 s the corpse is given, and the last by which it is still there (the step runs 1500 ms
-    /// before the end).
-    const UPDATES: usize = 61;
-    const STILL_THERE: usize = 58;
     let (mut w, area) = world();
     let at = Vec3::new(3.0, 4.0, 0.0);
     let c = creature(&mut w, area, 0, at);
@@ -112,23 +108,25 @@ fn an_unlooted_corpse_decays_into_its_shown_bag() {
     let loot = droppable(&mut w, c, false);
     crate::test_support::call_bag(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
     let bag = bag_of(&mut w, c);
-    let mut gone_at = None;
     let mut f = crate::scripting::delivery::functions(&mut w);
-    for update in 1..=UPDATES {
+    for second in 1..=61 {
         f.game.world.clock_mut().now += 1.0;
         decay_corpses(&mut f, 1.0);
         f.game.world.destroy_due();
-        if gone_at.is_none() && f.game.world.get(c).is_none() {
-            gone_at = Some(update);
+        let world = &*f.game.world;
+        assert_eq!(world.get(c).is_some(), second < 61, "corpse at {second}s");
+        if second == 58 || second == 59 {
+            assert_eq!(world.backpack(bag).contains(&loot), second == 59, "loot at {second}s");
+            assert_eq!(
+                world.placeable(bag).unwrap().container.is_body_bag,
+                i32::from(second == 58),
+                "bag at {second}s"
+            );
         }
     }
-    assert!(
-        gone_at.is_some_and(|at| at > STILL_THERE),
-        "destroyed at update {gone_at:?}"
-    );
     assert!(w.backpack(bag).contains(&loot), "the loot in the bag");
     let b_place = w.place(bag).unwrap();
-    assert_eq!(w.placeable(bag).map_or(0, |h| h.container.is_body_bag), 0, "shown");
+    assert_eq!(w.placeable(bag).unwrap().container.is_body_bag, 0, "shown");
     assert_eq!((b_place.position.x, b_place.position.y), (at.x, at.y));
 }
 

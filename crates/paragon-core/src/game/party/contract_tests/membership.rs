@@ -151,7 +151,7 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         w.standing_mut(c).unwrap().allegiance.group = OTHER_GROUP;
         w.abilities_mut(c)
             .unwrap()
-            .give(crate::game::abilities::held::AbilityType::Talent, SURVIVAL_RANK_2);
+            .give(crate::game::abilities::held::AbilityType::Skill, SURVIVAL_RANK_2);
         crate::test_support::set_health(&mut w, c, 5.0);
         crate::world::state::object::set_object_active(&mut w, c, false);
         assert_eq!(lod(&w, c), LOD_CLASS_CONSTRUCTED);

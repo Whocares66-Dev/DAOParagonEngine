@@ -16,8 +16,8 @@ const ROW_Y: f32 = 100.0;
 
 /// The objects of the answer's array.
 fn found(answer: Vec<Value>) -> Vec<Value> {
-    match answer.into_iter().next() {
-        Some(Value::Array(_, items)) => items.to_vec(),
+    match answer.as_slice() {
+        [Value::Array(crate::scripting::value::OBJECTS, items)] => items.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -166,7 +166,22 @@ fn get_nearest_object_orders_ties_by_the_walk() {
         finds,
     };
     let cases = [
-        case("one each side: the lower first", &[-1.0, 0.0, 1.0], 1, 5, &[0, 2]),
+        // GetNearestObjects visits offsets +1, -1, -2, +2. With the source at x=0, the inactive hero
+        // occupies +1 so the lower match wins. Away from the hero the upper match is at +1.
+        case(
+            "one each side, no intervening object",
+            &[-6.0, -5.0, -4.0],
+            1,
+            5,
+            &[2, 0],
+        ),
+        case(
+            "the inactive hero between source and upper",
+            &[-1.0, 0.0, 1.0],
+            1,
+            5,
+            &[0, 2],
+        ),
         case("the first count kept", &[-1.0, 0.0, 1.0], 1, 1, &[0]),
         case(
             "-2 before +2, whatever the ids",
@@ -201,9 +216,8 @@ fn get_nearest_object_orders_ties_by_the_walk() {
 fn ut_get_nearest_object_by_tag_breaks_a_tie_by_the_walk() {
     let (mut w, area) = world();
     let hero = w.hero();
-    let lower = object(&mut w, area, ObjectType::Placeable, "t", Vec3::new(-3.0, 0.0, 0.0));
+    object(&mut w, area, ObjectType::Placeable, "t", Vec3::new(-3.0, 0.0, 0.0));
     let upper = object(&mut w, area, ObjectType::Placeable, "t", Vec3::new(3.0, 0.0, 0.0));
-    assert!(lower < upper, "fixture: the lower id at the lower x");
     let args = [O(hero), Value::String("t".into()), I(0)];
     assert_eq!(call(&mut w, hero, UT_GET_NEAREST_OBJECT_BY_TAG, &args), [O(upper)]);
 }

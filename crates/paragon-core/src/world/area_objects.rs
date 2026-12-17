@@ -565,7 +565,8 @@ impl World {
 mod tests {
     use super::*;
     use crate::math::Vec3;
-    use crate::scripting::events::SPAWN;
+    // script.ldf EVENT_TYPE_SPAWN
+    const SPAWN: i32 = 3;
 
     /// The SPAWN events queued, each as (the object it is queued to, the event's creator, the event's target).
     fn spawns(w: &mut World) -> Vec<(u32, u32, u32)> {
@@ -601,10 +602,7 @@ mod tests {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             let restored = w.add(kind, "r", "r", area, Vec3::ZERO);
             while w.next_given().is_some() {}
-            let flag = |w: &World, id: u32| {
-                w.get(id).unwrap();
-                w.lifecycle(id).map(|l| l.spawned)
-            };
+            let flag = |w: &World, id: u32| w.lifecycle(id).map(|l| l.spawned);
             assert_eq!(flag(&w, o), flagged.then_some(false), "{kind:?} as made");
             w.add_to_area(o);
             assert_eq!(

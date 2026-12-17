@@ -82,7 +82,7 @@ pub(in crate::ui::gui) fn script_screen_asks(
 /// `Tree::shown_alone_lets_container_go`: the inventory a script's OpenInventory asked for under a conversation, shown
 /// now that it is over, keeps its container); the skills' and the spells' list is made before the movie's first read
 /// of it; the journal's show fills its groups (0x00708280) before the movie reads them.
-pub(super) fn full_screen_shown(
+pub(in crate::ui::gui) fn full_screen_shown(
     tree: &SharedTree,
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,

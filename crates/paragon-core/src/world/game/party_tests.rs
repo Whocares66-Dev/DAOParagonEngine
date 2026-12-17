@@ -31,86 +31,39 @@ fn world_with_pool() -> (World, [u32; 4]) {
     (w, [hero, a, b, s])
 }
 
-fn party_pool_list(w: &mut World, below: &[Value]) -> Vec<Value> {
-    let hero = w.hero();
-    crate::test_support::call_counted(w, hero, GET_PARTY_POOL_LIST, below, 0)
-}
-
-/// `ScriptCommand::GETPARTYPOOLLIST` (0x00672AC0): nothing is popped, and one object array is pushed (0x00672B3F);
-/// a value beneath is left under it.
+/// GetPartyPoolList 0x00672AC0 pops nothing and copies all pooled states, hero first.
+/// GetPartyList 0x00672BA0 discards its one object and copies only active members.
+/// Both push an empty object array when the party is absent.
 #[test]
-fn get_party_pool_list_0x00672ac0_pops_nothing_and_pushes_one_object_array() {
-    let (mut w, [hero, ..]) = world_with_pool();
-    let stack = party_pool_list(&mut w, &[Value::Int(7)]);
-    assert_eq!(stack.len(), 2);
-    assert_eq!(stack[0], Value::Int(7));
-    assert!(matches!(&stack[1], Value::Array(OBJECTS, list) if list.to_vec().first() == Some(&Value::Object(hero))));
-}
-
-/// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower
-/// in the pool whatever its pooled state; a creature with no follower state is not in it.
-#[test]
-fn get_party_pool_list_0x00672ac0_answers_the_pool_with_every_pooled_state() {
-    let (mut w, pool) = world_with_pool();
-    let objects = pool.iter().map(|&o| Value::Object(o)).collect();
-    assert_eq!(party_pool_list(&mut w, &[]), [Value::array(OBJECTS, objects)]);
-}
-
-/// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is
-/// pushed, pooled followers or not.
-#[test]
-fn get_party_pool_list_0x00672ac0_answers_an_empty_array_with_no_party() {
-    let (mut w, _) = world_with_pool();
-    let party = w.party();
-    w.destroy(party);
-    assert_eq!(crate::game::party::membership::get_party(&w), None);
-    assert_eq!(party_pool_list(&mut w, &[]), [Value::array(OBJECTS, Vec::new())]);
-}
-
-fn party_list(w: &mut World, cells: &[Value]) -> Vec<Value> {
-    let hero = w.hero();
-    crate::test_support::call_counted(w, hero, GET_PARTY_LIST, cells, 1)
-}
-
-/// `ScriptCommand::GETPARTYLIST` (0x00672BA0): one object popped (0x00672BCF) and one object array pushed
-/// (0x00672C5E); a value beneath the argument is left under the answer. With a party, the array is its member
-/// vector (+0x234, copied at 0x00672C24): the active members, the hero first; the pooled followers UNAVAILABLE and
-/// SUSPENDED are not in it.
-#[test]
-fn get_party_list_0x00672ba0_pops_one_object_and_pushes_the_active_members() {
-    let (mut w, [hero, a, ..]) = world_with_pool();
-    let stack = party_list(&mut w, &[Value::Object(hero), Value::Int(7)]);
-    let members = vec![Value::Object(hero), Value::Object(a)];
-    assert_eq!(stack, [Value::Int(7), Value::array(OBJECTS, members)]);
-}
-
-/// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the
-/// same.
-#[test]
-fn get_party_list_0x00672ba0_ignores_the_object_it_pops() {
-    let (mut w, [hero, a, b, _]) = world_with_pool();
-    let members = vec![Value::Object(hero), Value::Object(a)];
-    for o in [hero, b, OBJECT_INVALID] {
-        assert_eq!(
-            party_list(&mut w, &[Value::Object(o)]),
-            [Value::array(OBJECTS, members.clone())],
-            "{o}"
-        );
+fn party_lists_distinguish_active_followers_from_the_full_pool() {
+    use crate::test_support::call_counted;
+    let (mut w, pool @ [hero, active, unavailable, _]) = world_with_pool();
+    let members = vec![Value::Object(hero), Value::Object(active)];
+    for (present, pooled, members) in [
+        (true, pool.map(Value::Object).to_vec(), members),
+        (false, vec![], vec![]),
+    ] {
+        if !present {
+            w.destroy(w.party());
+        }
+        for below in [vec![], vec![Value::Int(7)]] {
+            let result = call_counted(&mut w, hero, GET_PARTY_POOL_LIST, &below, 0);
+            let mut expected = below;
+            expected.push(Value::array(OBJECTS, pooled.clone()));
+            assert_eq!(result, expected, "pool, party present={present}");
+        }
+        for target in [hero, unavailable, OBJECT_INVALID] {
+            let result = call_counted(&mut w, hero, GET_PARTY_LIST, &[Value::Object(target)], 1);
+            assert_eq!(
+                result,
+                [Value::array(OBJECTS, members.clone())],
+                "target={target}, party present={present}"
+            );
+        }
+        let cells = [Value::Object(hero), Value::Int(7)];
+        let result = call_counted(&mut w, hero, GET_PARTY_LIST, &cells, 1);
+        assert_eq!(result, [Value::Int(7), Value::array(OBJECTS, members)]);
     }
-}
-
-/// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is
-/// pushed.
-#[test]
-fn get_party_list_0x00672ba0_answers_an_empty_array_with_no_party() {
-    let (mut w, [hero, ..]) = world_with_pool();
-    let party = w.party();
-    w.destroy(party);
-    assert_eq!(crate::game::party::membership::get_party(&w), None);
-    assert_eq!(
-        party_list(&mut w, &[Value::Object(hero)]),
-        [Value::array(OBJECTS, Vec::new())]
-    );
 }
 
 /// GetParty 0x00651610 pops its object (0x0065161B) and pushes OBJECT_INVALID (PUSH -0x1 at 0x00651633) whatever it
@@ -137,7 +90,7 @@ fn get_party_0x00651610_fails_and_pushes_nothing_where_the_pop_fails() {
     assert!(stack.is_empty(), "{stack:?}");
     let (answer, stack) = run_with(&mut world, None, GET_PARTY, &[Value::Int(7), Value::Int(3)], 0);
     assert!(answer.is_err());
-    assert!(!stack.contains(&Value::Object(OBJECT_INVALID)), "{stack:?}");
+    assert_eq!(stack, [Value::Int(7), Value::Int(3)]);
 }
 
 /// `command`, which takes no argument, run over the int 7 in `world`: the stack it leaves.
@@ -147,19 +100,12 @@ fn no_argument(world: &mut World, command: u16) -> Vec<Value> {
     stack
 }
 
-/// GetHero 0x00660AA0: 0x00660AC3: no argument is popped; one object is pushed over the cell beneath.
+/// GetHero 0x00660AA0 reads CCParty::GetHero (0x0062F390). GetPartyLeader 0x0066AC20
+/// reads the current leader, which SetSelection 0x006368F0 leaves alone. Each pushes one
+/// object and preserves the cell below.
 #[test]
-fn get_hero_0x00660aa0_pops_nothing_and_pushes_one_object() {
-    let mut world = World::default();
-    let hero = world.hero();
-    assert_ne!(hero, OBJECT_INVALID);
-    assert_eq!(no_argument(&mut world, GET_HERO), [Value::Int(7), Value::Object(hero)]);
-}
-
-/// `CCParty::GetHero` 0x0062F390 reads the hero slot (+0x1F8), not the leader (+0x1E8): with a follower made the
-/// leader, the hero is still the creature CreateHero made, the one IsHero answers TRUE for.
-#[test]
-fn get_hero_0x00660aa0_answers_the_hero_not_the_leader() {
+fn party_commands_distinguish_hero_leader_and_controlled_creature() {
+    use crate::game::party::{membership, selection};
     let mut world = World::default();
     let hero = world.hero();
     let follower = world.add(
@@ -169,38 +115,24 @@ fn get_hero_0x00660aa0_answers_the_hero_not_the_leader() {
         world.module(),
         Vec3::ZERO,
     );
-    crate::game::party::membership::set_leader(&mut world, follower);
-    assert_eq!(crate::game::party::membership::leader(world.party_state()), follower);
-    assert_eq!(no_argument(&mut world, GET_HERO)[1], Value::Object(hero));
+    let check = |world: &mut World, leader| {
+        for (command, expected) in [(GET_HERO, hero), (GET_PARTY_LEADER, leader)] {
+            assert_eq!(
+                no_argument(world, command),
+                [Value::Int(7), Value::Object(expected)],
+                "{command}"
+            );
+        }
+    };
+    check(&mut world, hero);
+    assert!(selection::set_selection(&mut world, follower, false));
+    assert_eq!(selection::controlled(world.party_state()), follower);
+    check(&mut world, hero);
+    assert!(selection::set_selection(&mut world, hero, false));
+    membership::set_leader(&mut world, follower);
+    check(&mut world, follower);
     assert!(world.is_hero(hero));
     assert!(!world.is_hero(follower));
-}
-
-/// GetPartyLeader 0x0066AC20: 0x0066AC47: nothing is popped; one object is pushed over the cell beneath.
-/// 0x0066AC33: with a party, its leader (+0x1E8): the hero, the first member to join, until SetPartyLeader makes
-/// another creature the leader.
-#[test]
-fn get_party_leader_0x0066ac20_answers_the_partys_leader() {
-    let mut world = World::default();
-    let hero = world.hero();
-    assert_eq!(
-        no_argument(&mut world, GET_PARTY_LEADER),
-        [Value::Int(7), Value::Object(hero)]
-    );
-    let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-    crate::game::party::membership::set_leader(&mut world, follower);
-    assert_eq!(no_argument(&mut world, GET_PARTY_LEADER)[1], Value::Object(follower));
-}
-
-/// +0x1E8 is the leader, not the controlled creature: a switch of control (0x006368F0 only compares it) leaves the
-/// answer as it was.
-#[test]
-fn get_party_leader_0x0066ac20_answers_the_leader_not_the_controlled_creature() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-    crate::game::party::selection::set_selection(&mut world, follower, false);
-    assert_eq!(no_argument(&mut world, GET_PARTY_LEADER)[1], Value::Object(hero));
 }
 
 /// 0x0066AC27 then the JZ at 0x0066AC31: with no party (`CClientExoApp::GetParty` 0x005D57C0 answering 0), the
@@ -208,12 +140,20 @@ fn get_party_leader_0x0066ac20_answers_the_leader_not_the_controlled_creature() 
 #[test]
 fn get_party_leader_0x0066ac20_answers_object_invalid_without_a_party() {
     let mut world = World::default();
-    let party = world.party();
-    world.destroy(party);
-    assert!(crate::game::party::membership::get_party(&world).is_none());
-    assert_ne!(world.hero(), OBJECT_INVALID);
+    world.destroy(world.party());
     assert_eq!(
         no_argument(&mut world, GET_PARTY_LEADER),
+        [Value::Int(7), Value::Object(OBJECT_INVALID)]
+    );
+}
+
+/// GetHero (0x00660AA0) leaves the answer at -1 if GetParty (0x005D57C0) finds no party.
+#[test]
+fn get_hero_returns_object_invalid_without_a_party() {
+    let mut world = World::default();
+    world.destroy(world.party());
+    assert_eq!(
+        no_argument(&mut world, GET_HERO),
         [Value::Int(7), Value::Object(OBJECT_INVALID)]
     );
 }

@@ -105,6 +105,21 @@ pub struct PaperdollView {
 }
 
 impl ItemView {
+    /// One of the item's lists emptied (`ArrayFromText`, `Tree::clear_item_list`), here
+    /// if the item is `id`'s and in each rune of it that is.
+    pub fn clear_list(&mut self, id: u32, list: &str) {
+        if self.id == id {
+            match list {
+                "Properties" => self.properties.clear(),
+                "PropertyPowers" => self.powers.clear(),
+                _ => self.runes.clear(),
+            }
+        }
+        for rune in self.runes.iter_mut().flatten() {
+            rune.clear_list(id, list);
+        }
+    }
+
     /// A path below the item's token: the members `CCItem::RegisterDataTree` (0x007546F0) names on the item's data
     /// tree, each the item's attribute as it holds it (the `AddMember` and `SetMemberName` pairs, 0x00754845 to
     /// 0x0075523C), and the object's own (ID, Tag, Name, ObjectID).

@@ -118,31 +118,23 @@ mod party_tests {
 mod clock_tests {
     use super::*;
 
-    /// `ResetPlayTime` (0x0069D2B0) clears the total played (+0x88, 0x0069D2B3) and samples the clock (+0x84,
-    /// 0x0069D2D4): whatever was played before, the play time reads 0 straight after.
+    /// ResetPlayTime (0x0069D2B0) clears the total and truncates the sample to whole seconds.
+    /// GetPlayTime (0x0069D340) counts each crossed second, including one just after a reset.
     #[test]
-    fn reset_play_time_0x0069d2b0_reads_zero_whatever_was_played() {
-        let mut w = World::default();
-        w.tick(30.0);
-        assert_eq!(w.play_time() as i32, 30);
-        w.reset_play_time();
-        assert_eq!(w.play_time() as i32, 0);
-    }
-
-    /// The sample is the clock truncated to whole seconds (`_ftol2_sse` at 0x0069D2CF), so the play time after counts
-    /// the clock's whole seconds crossed, not the seconds elapsed: reset at 10.7, 10.9 is still 0, 11.1 is 1, 12.2 is
-    /// 2.
-    #[test]
-    fn reset_play_time_0x0069d2b0_counts_whole_seconds_crossed_from_the_sample() {
-        let mut w = World::default();
-        w.tick(10.7);
-        w.reset_play_time();
-        w.tick(10.9);
-        assert_eq!(w.play_time() as i32, 0);
-        w.tick(11.1);
-        assert_eq!(w.play_time() as i32, 1, "0.4 s elapsed, but a whole second crossed");
-        w.tick(12.2);
-        assert_eq!(w.play_time() as i32, 2);
+    fn resetting_play_time_discards_previous_seconds_and_counts_crossings() {
+        for (reset, previous, samples) in [
+            (30.0, 30, &[(30.0, 0)][..]),
+            (10.7, 10, &[(10.7, 0), (10.9, 0), (11.1, 1), (12.2, 2)]),
+        ] {
+            let mut w = World::default();
+            w.tick(reset);
+            assert_eq!(w.play_time() as i32, previous);
+            w.reset_play_time();
+            for &(now, seconds) in samples {
+                w.tick(now);
+                assert_eq!(w.play_time() as i32, seconds, "reset at {reset}, read at {now}");
+            }
+        }
     }
 
     /// The clock sampled is the frame's (`g_eclipseGame`+0xB4, slot +0x14 at 0x0069D2CD), not the world timer: held
@@ -214,17 +206,12 @@ mod clock_tests {
             w.tick(10.7);
             w.reset_play_time();
         }
-        for t in [10.9, 11.05, 11.8, 12.3, 12.6] {
+        for (t, expected) in [(10.9, 0), (11.05, 1), (11.8, 1), (12.3, 2), (12.6, 2)] {
             often.tick(t);
-            let _ = often.play_time() as i32;
-            assert_eq!(
-                often.play_time() as i32,
-                often.play_time() as i32,
-                "two reads at one clock agree"
-            );
+            assert_eq!(often.play_time() as i32, expected, "first read at {t}");
+            assert_eq!(often.play_time() as i32, expected, "second read at {t}");
         }
         once.tick(12.6);
-        assert_eq!(often.play_time() as i32, 2);
         assert_eq!(once.play_time() as i32, 2);
     }
 }
@@ -265,9 +252,8 @@ mod tests {
             p.leader, OBJECT_INVALID,
             "0x0063A902-0x0063A90A: its leader (+0x1E8) is -1"
         );
-        assert_eq!(
-            p.names,
-            crate::game::party::names::PartyNames::default(),
+        assert!(
+            p.names.first.is_empty() && p.names.last.is_empty() && p.names.dog.is_empty(),
             "0x0063A87E-0x0063A89E: its first, last and dog names are empty"
         );
         assert!(
@@ -289,7 +275,6 @@ mod tests {
             &mut crate::scripting::delivery::functions(&mut w).game,
             dog,
         );
-        assert!(!w.party_state().membership.active().is_empty());
         w.create_party();
         let p = w.party_state();
         assert!(p.selection.ids().is_empty());
@@ -301,7 +286,6 @@ mod tests {
     /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
-        assert_eq!(crate::game::party::membership::PARTY_GROUP, 0);
         let mut w = World::default();
         w.create_party();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);

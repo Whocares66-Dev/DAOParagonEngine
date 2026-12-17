@@ -71,7 +71,7 @@ fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
         (Mark::AreaStepped, w.module_lists().area_cursor != CURSOR_OFF_START),
         (
             Mark::ModuleCounted,
-            w.plots().actions.cooldowns[&ACTION].remaining < ACTION_COOLDOWN,
+            w.plots().actions.cooldown_of(ACTION).remaining < ACTION_COOLDOWN,
         ),
     ];
     for (mark, now) in holds {

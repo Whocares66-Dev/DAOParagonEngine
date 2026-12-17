@@ -1,7 +1,6 @@
 //! Gob track sampling and rotation scaling.
 
 use super::super::ms_seconds;
-use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::math::{Quat, Vec3};
 use std::sync::Arc;
 
@@ -41,10 +40,10 @@ impl GobClip for Clip {
 }
 
 /// `AnimClip::GetLengthMs` (0x00A38ED0): the clip's length in whole milliseconds, times the double 1000.0 at 0x00AEBC00
-/// ([`MS_PER_SECOND`]) then `ftol`. The product is the double's (`FMUL double` at 0x00A38F0B), exact before the
-/// truncation, so no length a float step under a millisecond rounds up to it.
+/// then `ftol`: [`crate::ai::ai_slice::ms_of`], the product (`FMUL double` at 0x00A38F0B) rounded to a float by the
+/// game thread's 24-bit x87 before the truncation.
 pub fn length_ms(clip: &impl GobClip) -> i32 {
-    (f64::from(clip.length()) * f64::from(MS_PER_SECOND)) as i32
+    crate::ai::ai_slice::ms_of(clip.length()) as i32
 }
 
 /// The gob translation at `ms` (`GetGobTranslation` 0x00A390F0 with the clip's whole milliseconds), zero without a

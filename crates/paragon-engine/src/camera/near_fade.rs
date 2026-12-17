@@ -24,7 +24,6 @@ use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::camera::MANAGER_STEP;
-use paragon_core::world::resources::VisibleOrder;
 use paragon_core::world::state::object::{Object, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
@@ -117,8 +116,8 @@ pub fn overlap_sphere<'a, O>(
 /// Left: a corpse's fade is still its own alpha (core's `CorpseDecay::fade`, drawn by scripting/death.rs's
 /// `fade_corpses`, which takes the materials): while it runs the object's fade written here is not drawn.
 ///
-/// New body parts are deferred until the end of the pass, so they are read on the next frame. Fade writes use
-/// the core scene API so its fade and visibility order are updated together.
+/// New body parts are deferred until the end of the pass, so they are read on the next frame. A fade write is
+/// `SetFade` (0x00695060) alone: it leaves the client master's list as it is.
 pub(super) fn fade_near(
     mut shapes: NearShapes,
     pass: NearPass,
@@ -126,13 +125,10 @@ pub(super) fn fade_near(
     mode: Res<State<paragon_core::gui::GameMode>>,
     near: Option<ResMut<NearFade>>,
     mut object_fades: Query<(&Object, &mut ModelState)>,
-    visible: Option<ResMut<VisibleOrder>>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
     mut fades: Local<Vec<(u32, f32)>>,
 ) {
-    let (Some(table), Some(install), Some(mut state), Some(mut visible)) =
-        (object_table, &shapes.install, near, visible)
-    else {
+    let (Some(table), Some(install), Some(mut state)) = (object_table, &shapes.install, near) else {
         return;
     };
     // A figure with no parts is given none, so it is not looked at again.
@@ -193,9 +189,8 @@ pub(super) fn fade_near(
             && object.kind.is_object()
             && model.scene.in_scene()
             && model.scene.alpha() != alpha
-            && let Some(listed) = model.scene.set_alpha(alpha)
         {
-            visible.set_listed(id, listed);
+            model.scene.set_alpha(alpha);
         }
     }
 }

@@ -5,22 +5,17 @@ use crate::gui::tree::Tree;
 
 use crate::gui::full_screen::Screen;
 
-/// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>`: the three attributes written, the scene
-/// pushed over the one up (0x00720010).
+/// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>` (0x00720010): the three attributes
+/// written, a missing argument as the message's default (0x0071FD60: empty, false), and the scene always shown and
+/// pushed over the one up (`ShowAndPushScene` 0x00610CE0), again if it is up.
 pub fn show(tree: &mut Tree, args: &str) {
     let mut parts = args.split_whitespace();
-    let (Some(token), right, check) = (parts.next(), parts.next(), parts.next()) else {
-        return;
-    };
-    let flag = |v: Option<&str>| if v.is_some_and(|v| v != "0") { "1" } else { "0" };
-    tree.written.insert("GUIItemExamine.ItemToken".into(), token.to_owned());
-    tree.written
-        .insert("GUIItemExamine.RightSide".into(), flag(right).into());
-    tree.written
-        .insert("GUIItemExamine.CheckRequirements".into(), flag(check).into());
-    if !tree.up(Screen::ItemExamine) {
-        tree.full_screens.show_and_push(Screen::ItemExamine);
-    }
+    let token = parts.next().unwrap_or_default().to_owned();
+    let mut flag = || u8::from(parts.next().is_some_and(|v| v != "0")).to_string();
+    tree.written.insert("GUIItemExamine.ItemToken".into(), token);
+    tree.written.insert("GUIItemExamine.RightSide".into(), flag());
+    tree.written.insert("GUIItemExamine.CheckRequirements".into(), flag());
+    tree.full_screens.show_and_push(Screen::ItemExamine);
 }
 
 #[cfg(test)]

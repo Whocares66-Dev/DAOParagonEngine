@@ -223,14 +223,17 @@ pub(crate) fn add_to_scene_walk_patch(game: &mut Game<'_>, o: u32) {
 
 /// `CCPlaceable::SetCurrentHealth` (0x0074E8E0), its walk grid's part: a health below 1 for a type removed when
 /// dead lifts the current state's patch (0x0074E91D), before the health is stored, so a placeable already dead has
-/// none to lift and one alive loses it.
-pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32) {
+/// none to lift and one alive loses it. Whether it was such a death (`IsRemovedWhenDead`'s branch, which opens the
+/// collision next).
+pub(crate) fn lift_walk_patch_at_death(game: &mut Game<'_>, o: u32, health: i32) -> bool {
     let Some(appearance) = placeable_appearance(game.world, o) else {
-        return;
+        return false;
     };
-    if health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance) {
+    let removed = health < 1 && crate::world::objects::placeable::removed_when_dead(game.tables, appearance);
+    if removed {
         game.world.apply_current_walk_patch(o, PatchWrite::Lift);
     }
+    removed
 }
 
 #[cfg(test)]

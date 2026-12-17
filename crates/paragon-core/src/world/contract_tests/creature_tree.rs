@@ -10,11 +10,12 @@ use crate::world::rooms::RoomMask;
 #[test]
 fn a_sphere_query_measures_each_creature_where_it_stands_now_and_never_meets_one_that_left() {
     let (mut w, hero, a, b) = two_areas();
-    let walker = object(&mut w, a, ObjectType::Creature, "c", Vec3::ZERO);
+    let walker = alive_in(&mut w, a, Vec3::ZERO);
     // Apart on both axes: `RemoveCreature` descends on the split, and a creature on a split's own coordinate goes left.
-    let leaver = object(&mut w, a, ObjectType::Creature, "c", Vec3::new(1.0, 1.0, 0.0));
+    let leaver = alive_in(&mut w, a, Vec3::new(1.0, 1.0, 0.0));
     stand_at(&mut w, hero, Vec3::new(100.0, 0.0, 0.0));
     trees_built_with(&mut w, &|_| RoomMask::ALL, &[]);
+    assert_eq!(met_by(&w, a, RoomMask::ALL, Vec3::ZERO, 5.0), [walker, leaver]);
     stand_at(&mut w, walker, Vec3::new(50.0, 0.0, 0.0));
     script_moves(&mut w, leaver, b, Vec3::ZERO);
     let met = met_by(&w, a, RoomMask::ALL, Vec3::ZERO, 5.0);
@@ -133,9 +134,10 @@ fn a_creature_is_met_only_if_alive_and_active_at_the_last_build() {
         set(&mut w, row.built);
         trees_built_with(&mut w, &|_| RoomMask::ALL, &[]);
         set(&mut w, row.asked);
+        let expected = row.met.then_some(c).into_iter().collect::<Vec<_>>();
         assert_eq!(
-            met_by(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0) == [c],
-            row.met,
+            met_by(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0),
+            expected,
             "{}",
             row.name
         );
@@ -166,7 +168,8 @@ fn a_sphere_meets_a_creature_at_or_within_its_radius() {
         ("1.5 away", Vec3::new(2.5, 0.0, 0.0), 1.5, true),
         ("a second query far off", Vec3::new(50.0, 0.0, 0.0), 5.0, false),
     ] {
-        assert_eq!(met_by(&w, here, RoomMask::ALL, centre, radius) == [c], met, "{name}");
+        let expected = met.then_some(c).into_iter().collect::<Vec<_>>();
+        assert_eq!(met_by(&w, here, RoomMask::ALL, centre, radius), expected, "{name}");
     }
 }
 
@@ -217,8 +220,11 @@ fn a_query_hands_the_creatures_back_in_the_trees_walk_order() {
     }
 }
 
+/// With all x coordinates tied, SplitAtMiddle (0x0067B6F0) takes one x leaf and
+/// PartitionAt (0x0067B580) takes the first y leaf. BuildCreatureTreeNode (0x00685D20)
+/// uses the next axis for each child, so the same creature can occur twice.
 #[test]
-fn rebuilding_a_tree_reuses_storage_without_changing_split_ties() {
+fn rebuilding_a_tree_preserves_repeated_hits_from_split_ties() {
     let (mut w, _, area) = tree_area();
     let ids = [3.0, 0.0, 2.0, 1.0].map(|y| alive_in(&mut w, area, Vec3::new(0.0, y, 0.0)));
     for _ in 0..3 {
@@ -241,11 +247,13 @@ struct Rooms {
     met: &'static [usize],
 }
 
-/// When a sphere query asks with a set of rooms, the area shall meet only creatures whose rooms, as they stood at the
-/// build, share a room with it. [`SpatialQueryNode` 0x00685B50: 0x0067A400 at 0x00685C10; `KDCreatureBranch::Set`
+/// The tree prunes branches by their combined room masks. These are the candidates for
+/// perception's scan.rs, where senses.view performs the separate check against each
+/// creature's current room (SpatialQueryNode 0x00685B50, Intersects 0x0067A3C0).
+/// [`IntersectsRoomMask` 0x0067A400 at 0x00685C10; `KDCreatureBranch::Set`
 /// 0x0067F960: 0x0067F99D..0x0067F9D2; `GetNodeMasks` 0x0067E420: 0x0067E445, 0x0067E499, 0x0067E4AA]
 #[test]
-fn a_query_meets_only_creatures_in_the_rooms_it_asks() {
+fn a_query_filters_branches_by_their_rooms_at_build_time() {
     #[rustfmt::skip]
     let rows = [
         Rooms { name: "the near pair in the hall", rooms: [Some(0), Some(0), Some(1), Some(1)], query: &[0], met: &[0, 1] },
@@ -280,26 +288,14 @@ fn a_query_meets_only_creatures_in_the_rooms_it_asks() {
     let pairs = [(0.0, 0.0), (1.0, 1.0), (10.0, 0.0), (11.0, 1.0)];
     let ids = pairs.map(|(x, y)| alive_in(&mut w, here, Vec3::new(x, y, 0.0)));
     trees_built_with(&mut w, &|id| room_bit(if ids[..2].contains(&id) { 0 } else { 1 }), &[]);
-    let hall = met_by(&w, here, room_bit(0), Vec3::new(5.0, 0.0, 0.0), 100.0);
-    assert_eq!(
-        hall.len(),
-        2,
-        "the far pair walked into the hall since: the tree has it in the cellar"
-    );
+    let mut hall = met_by(&w, here, room_bit(0), Vec3::new(5.0, 0.0, 0.0), 100.0);
+    hall.sort_unstable();
+    assert_eq!(hall, ids[..2]);
     trees_built_with(&mut w, &|_| room_bit(0), &[]);
-    assert_eq!(
-        met_by(&w, here, room_bit(0), Vec3::new(5.0, 0.0, 0.0), 100.0).len(),
-        4,
-        "rebuilt"
-    );
+    let mut rebuilt = met_by(&w, here, room_bit(0), Vec3::new(5.0, 0.0, 0.0), 100.0);
+    rebuilt.sort_unstable();
+    assert_eq!(rebuilt, ids);
     assert!(met_by(&w, here, room_bit(1), Vec3::new(5.0, 0.0, 0.0), 100.0).is_empty());
-}
-
-/// A row of a room's mask: the room's number, and the bit it sets (none for an empty mask).
-struct Bit {
-    name: &'static str,
-    room: i32,
-    bit: Option<u32>,
 }
 
 /// When a room's mask is made, the area shall immediately set exactly the room's bit of 128 for a room 0 to 127, the
@@ -308,30 +304,23 @@ struct Bit {
 /// 0x0067B890: 0x0067B8BF, 0x0067B8C4..0x0067B8EE]
 #[test]
 fn a_rooms_mask_is_its_one_bit_of_128() {
-    #[rustfmt::skip]
-    let rows = [
-        Bit { name: "room 0", room: 0, bit: Some(0) },
-        Bit { name: "room 31", room: 31, bit: Some(31) },
-        Bit { name: "room 63, the low half's last", room: 63, bit: Some(63) },
-        Bit { name: "room 64, the high half's first", room: 64, bit: Some(64) },
-        Bit { name: "room 127", room: 127, bit: Some(127) },
-        Bit { name: "no room, -1", room: -1, bit: None },
-        Bit { name: "the layout chunk, -3", room: crate::world::rooms::LAYOUT_CHUNK, bit: None },
-        Bit { name: "-2", room: -2, bit: None },
-        Bit { name: "i32::MIN", room: i32::MIN, bit: None },
-        Bit { name: "128", room: 128, bit: None },
-        Bit { name: "200", room: 200, bit: None },
-        Bit { name: "i32::MAX", room: i32::MAX, bit: None },
-    ];
-    for row in rows {
-        let want = RoomMask(row.bit.map_or(0, |b| 1u128 << b));
-        assert_eq!(room_bit(row.room), want, "{}", row.name);
-        assert_eq!(
-            RoomMask::set_own(row.room),
-            (want, want),
-            "{}: own and counted as in",
-            row.name
-        );
+    for (room, bits) in [
+        (0, 1),
+        (31, 0x8000_0000),
+        (63, 0x8000_0000_0000_0000),
+        (64, 0x0001_0000_0000_0000_0000),
+        (127, 0x8000_0000_0000_0000_0000_0000_0000_0000),
+        (-1, 0),
+        (-2, 0),
+        (-3, 0),
+        (i32::MIN, 0),
+        (128, 0),
+        (200, 0),
+        (i32::MAX, 0),
+    ] {
+        let expected = RoomMask(bits);
+        assert_eq!(room_bit(room), expected, "room {room}");
+        assert_eq!(RoomMask::set_own(room), (expected, expected), "room {room}");
     }
 }
 

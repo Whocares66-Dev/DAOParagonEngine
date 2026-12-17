@@ -1,3 +1,4 @@
+use super::selection::TARGETED;
 use super::*;
 use crate::math::Vec3;
 use crate::world::World;
@@ -577,4 +578,282 @@ fn proof_camera_cycle_excludes_creatures_missing_from_the_area_list() {
     w.place_mut(id).unwrap().area = area;
     assert!(!w.objects_by_x(area).contains(&id));
     assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).contains(&id));
+}
+
+/// `x` as the handler of `step` sees it: the previous handlers' layouts are the next handlers' mirrored.
+fn at_x(step: i32, x: i32) -> i32 {
+    if step > 0 { x } else { 400 - x }
+}
+
+/// The six `SelectNext/Previous...Message` handlers.
+#[derive(Clone, Copy, Debug)]
+enum Cycle {
+    NextCreature,
+    PreviousCreature,
+    NextHostile,
+    PreviousHostile,
+    NextUsable,
+    PreviousUsable,
+}
+
+impl Cycle {
+    const ALL: [Self; 6] = [
+        Self::NextCreature,
+        Self::PreviousCreature,
+        Self::NextHostile,
+        Self::PreviousHostile,
+        Self::NextUsable,
+        Self::PreviousUsable,
+    ];
+
+    fn rule(self) -> TargetRule {
+        match self {
+            Self::NextCreature | Self::PreviousCreature => TargetRule::Creature,
+            Self::NextHostile | Self::PreviousHostile => TargetRule::Hostile,
+            Self::NextUsable | Self::PreviousUsable => TargetRule::Usable,
+        }
+    }
+
+    fn step(self) -> i32 {
+        match self {
+            Self::NextCreature | Self::NextHostile | Self::NextUsable => 1,
+            Self::PreviousCreature | Self::PreviousHostile | Self::PreviousUsable => -1,
+        }
+    }
+
+    /// The handler's address and, in it, the candidate rule's use, the step into `SelectTarget`, and the
+    /// `MOV AL, 1` that always takes the message.
+    fn at(self) -> &'static str {
+        match self {
+            Self::NextCreature => {
+                "0x0070EE10: rule 0x0070EE3B, step 0x0070EE58 .. 0x0070EE60 (none: 0x007C5352 .. 0x007C5402), taken 0x0070EE76"
+            }
+            Self::PreviousCreature => {
+                "0x0070EE90: rule 0x0070EEBB, step 0x0070EECA .. 0x0070EEE0 (none: 0x0070EEDD), taken 0x0070EEF6"
+            }
+            Self::NextHostile => {
+                "0x0070F400: rule 0x0070F42B, step 0x0070F43A .. 0x0070F450 (none: 0x0070F44D), taken 0x0070F466"
+            }
+            Self::PreviousHostile => {
+                "0x0070F480: rule 0x0070F4AB, step 0x0070F4BA .. 0x0070F4D0 (none: 0x0070F4CD), taken 0x0070F4E6"
+            }
+            Self::NextUsable => {
+                "0x0070F500: rule 0x0070F52B, step 0x0070F53A .. 0x0070F550 (none: 0x0070F54D), taken 0x0070F566"
+            }
+            Self::PreviousUsable => {
+                "0x0070F580: rule 0x0070F5AB, step 0x0070F5BA .. 0x0070F5D0 (none: 0x0070F5CD), taken 0x0070F5E6"
+            }
+        }
+    }
+
+    fn run(
+        self,
+        w: &World,
+        candidates: &[Candidate],
+        selected: &mut Option<u32>,
+        name: impl FnOnce(&Object) -> String,
+    ) -> Option<Option<String>> {
+        match self {
+            Self::NextCreature => handle_message_select_next_creature_target_message(w, candidates, selected, name),
+            Self::PreviousCreature => {
+                handle_message_select_previous_creature_target_message(w, candidates, selected, name)
+            }
+            Self::NextHostile => handle_message_select_next_hostile_target_message(w, candidates, selected, name),
+            Self::PreviousHostile => {
+                handle_message_select_previous_hostile_target_message(w, candidates, selected, name)
+            }
+            Self::NextUsable => handle_message_select_next_usable_object_message(w, candidates, selected, name),
+            Self::PreviousUsable => handle_message_select_previous_usable_object_message(w, candidates, selected, name),
+        }
+    }
+}
+
+/// Calls the linear (0x0070D650) or the analog (0x0070D680) activate handler, the pending target glowing or not.
+fn activate(
+    analog: bool,
+    w: &World,
+    pending: Option<u32>,
+    selected: &mut Option<u32>,
+    glows: bool,
+) -> Option<Option<String>> {
+    let can_glow = move |_: u32, _: &Object| glows;
+    if analog {
+        handle_message_activate_analog_target_mode_message(w, pending, selected, can_glow, tag)
+    } else {
+        handle_message_activate_linear_target_mode_message(w, pending, selected, can_glow, tag)
+    }
+}
+
+/// 0x0070D66E and 0x0070D690 (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected,
+/// the selected target afterwards being the start the state gives, and both handlers answer alike.
+#[test]
+fn the_activate_target_mode_messages_always_take_the_message() {
+    let (w, hero, pending) = targeting_world();
+    for glows in [true, false] {
+        for (pending_id, before) in [
+            (None, None),
+            (Some(GONE), Some(GONE)),
+            (Some(pending), None),
+            (None, Some(hero)),
+            (Some(pending), Some(hero)),
+        ] {
+            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| glows);
+            let (mut analog, mut linear) = (before, before);
+            let a = activate(true, &w, pending_id, &mut analog, glows);
+            let l = activate(false, &w, pending_id, &mut linear, glows);
+            assert_eq!(analog, start, "{pending_id:?} {before:?} {glows}");
+            assert_eq!((a, analog), (l, linear), "{pending_id:?} {before:?} {glows}");
+        }
+    }
+}
+
+/// Each of the six handlers steps from the selected target to the next (or previous) on screen, clamped at the end
+/// and not wrapped, and the message is always taken (`MOV AL, 1`). 0x007C5392 .. 0x007C53A6 into 0x0070D09B: at the
+/// end the same id is selected, which changes nothing and sends no line. 0x007C535B .. 0x007C5383: no selected
+/// target (-1), or one not among the candidates, is index -1, so the leftmost is selected. Whatever the selection
+/// the handler ends on `step_sorted_target`'s answer, a creature offered by none of the usable rule's candidates
+/// included.
+#[test]
+fn the_select_target_messages_step_clamp_and_are_always_taken() {
+    for h in Cycle::ALL {
+        let (w, _, _) = targeting_world();
+        let rule = h.rule();
+        let cs = [passing(rule, 1, 300), passing(rule, 2, 100), passing(rule, 3, 200)];
+        // The screen order is 2, 3, 1.
+        let cases: [(Option<u32>, u32); 5] = if h.step() > 0 {
+            [(None, 2), (Some(1), 1), (Some(2), 3), (Some(3), 1), (Some(99), 2)]
+        } else {
+            [(None, 2), (Some(1), 3), (Some(2), 2), (Some(3), 2), (Some(99), 2)]
+        };
+        for (before, after) in cases {
+            let mut selected = before;
+            let mut named = false;
+            let answer = h.run(&w, &cs, &mut selected, |o| {
+                named = true;
+                o.tag.clone()
+            });
+            assert_eq!(selected, Some(after), "{h:?} from {before:?}: {}", h.at());
+            assert_eq!(
+                answer.is_none(),
+                before == Some(after),
+                "{h:?} from {before:?}: {}",
+                h.at()
+            );
+            assert!(
+                answer.is_some() || !named,
+                "{h:?} from {before:?}: no line for no change"
+            );
+        }
+        let with_creature = [
+            passing(rule, 1, 300),
+            passing(rule, 2, 100),
+            passing(rule, 3, 200),
+            creature(4, 250),
+        ];
+        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
+            let mut selected = before;
+            let expected = step_sorted_target(&with_creature, rule, before, h.step());
+            h.run(&w, &with_creature, &mut selected, tag);
+            assert_eq!(selected, expected, "{h:?} from {before:?}: {}", h.at());
+        }
+        // The next usable object's handler (0x0070F566): one to the right every time, the leftmost from none, a
+        // creature or a gone id, the rightmost from itself.
+        if rule == TargetRule::Usable && h.step() > 0 {
+            for (before, after) in [
+                (None, 2),
+                (Some(1), 1),
+                (Some(2), 3),
+                (Some(3), 1),
+                (Some(4), 2),
+                (Some(99), 2),
+            ] {
+                let mut selected = before;
+                h.run(&w, &with_creature, &mut selected, tag);
+                assert_eq!(selected, Some(after), "{h:?} from {before:?}: {}", h.at());
+            }
+        }
+    }
+}
+
+/// Each handler's rule (0x0070BFA0 `IsCreatureTargetCandidate`, 0x0070EF20 `IsHostileTargetCandidate`, 0x0070EFA0
+/// `IsUsableObjectCandidate`) is the candidate test: an object failing the rule's own head, hidden (+0x23C),
+/// unselectable, far or off screen between the current target and the next is passed over, and at the radius is
+/// within it. The hostile rule offers a non-creature with an action whatever its type; the usable rule passes over
+/// a creature with one (0x0070EFC2).
+#[test]
+fn the_select_target_messages_offer_only_the_rules_candidates() {
+    for h in Cycle::ALL {
+        let (w, _, _) = targeting_world();
+        let (rule, step) = (h.rule(), h.step());
+        let c = |id: u32, x: i32| passing(rule, id, at_x(step, x));
+        let mut head = c(10, 110);
+        match rule {
+            TargetRule::Creature => head.is_creature = false,
+            TargetRule::Hostile | TargetRule::Usable => head.has_primary_action = false,
+        }
+        let mut hidden = c(11, 120);
+        hidden.flag_23c = false;
+        let mut unselectable = c(12, 130);
+        unselectable.selectable = false;
+        let mut far = c(13, 140);
+        far.distance_to_camera = TARGET_RADIUS + 1.0;
+        let mut off = c(14, 150);
+        off.on_screen = false;
+        let mut edge = c(15, 400);
+        edge.distance_to_camera = TARGET_RADIUS;
+        let offered = match rule {
+            TargetRule::Hostile => Candidate {
+                is_creature: false,
+                ..c(3, 200)
+            },
+            TargetRule::Creature | TargetRule::Usable => c(3, 200),
+        };
+        let mut cs = vec![c(2, 100), head, hidden, unselectable, far, off, offered, edge];
+        if rule == TargetRule::Usable {
+            cs.push(creature(9, at_x(step, 105)));
+        }
+        let mut selected = Some(2);
+        h.run(&w, &cs, &mut selected, tag);
+        assert_eq!(selected, Some(3), "{h:?}: {}", h.at());
+        h.run(&w, &cs, &mut selected, tag);
+        assert_eq!(selected, Some(15), "{h:?}: at the radius is within it: {}", h.at());
+    }
+}
+
+/// With no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the selection, a change with no
+/// line; none to none changes nothing.
+#[test]
+fn the_select_target_messages_with_no_candidates_select_none() {
+    for h in Cycle::ALL {
+        let (w, _, pending) = targeting_world();
+        let mut rejected = passing(h.rule(), pending, 100);
+        match h.rule() {
+            TargetRule::Creature => rejected.distance_to_camera = TARGET_RADIUS + 1.0,
+            TargetRule::Hostile => rejected.has_primary_action = false,
+            TargetRule::Usable => rejected.is_creature = true,
+        }
+        let mut selected = Some(pending);
+        let answer = h.run(&w, &[rejected], &mut selected, tag);
+        assert_eq!(answer, Some(None), "{h:?}: {}", h.at());
+        assert_eq!(selected, None, "{h:?}: {}", h.at());
+        let answer = h.run(&w, &[], &mut selected, tag);
+        assert_eq!(answer, None, "{h:?}: none to none changes nothing");
+    }
+}
+
+/// 0x0070D0D6 .. 0x0070D10C: a new target that is there sends the console its name and [`TARGETED`].
+#[test]
+fn the_select_target_messages_send_the_new_targets_line() {
+    for h in Cycle::ALL {
+        let (w, hero, pending) = targeting_world();
+        let (rule, step) = (h.rule(), h.step());
+        let cs = [
+            passing(rule, hero, at_x(step, 100)),
+            passing(rule, pending, at_x(step, 200)),
+        ];
+        let mut selected = Some(hero);
+        let answer = h.run(&w, &cs, &mut selected, tag);
+        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))), "{h:?}: {}", h.at());
+        assert_eq!(selected, Some(pending), "{h:?}: {}", h.at());
+    }
 }

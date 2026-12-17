@@ -20,7 +20,7 @@ impl Tree {
     /// nothing is answered.
     pub fn set_value_unicode(&mut self, args: &str) -> Option<String> {
         let (path, value) = system::gui_fs_command_set_value_unicode(args);
-        self.set_attribute(path, &value)
+        self.set_attribute(&path, &value)
     }
 
     /// The attribute the path names set from the value (the slot +0x28 that `SetValue` 0x0051BD40 calls at 0x0051BDED
@@ -29,6 +29,7 @@ impl Tree {
     /// yet made writes) is 0, and a string as it is. What a player's or party's attribute needs of the world is the
     /// message returned.
     pub fn set_attribute(&mut self, path: &str, value: &str) -> Option<String> {
+        let path = &*crate::gui::tree::token_path(path);
         // `DragonAgeGUISystem`'s int attributes (its constructor 0x00613B40: `SelectedBookPage` +0x138, `QuickbarXMax`
         // +0x258, which Quickbar.as writes from its layout).
         let int;
@@ -59,7 +60,7 @@ impl Tree {
                     self.journal_scene.set(name, value);
                     return None;
                 }
-                if panels::approval::set(&mut self.alerts, path, value) {
+                if panels::approval::set(&mut self.alerts, path, value) || self.clear_item_list(path) {
                     return None;
                 }
                 // The Background slider's setter also writes the party hero (0x007FF450), in the world by the message.

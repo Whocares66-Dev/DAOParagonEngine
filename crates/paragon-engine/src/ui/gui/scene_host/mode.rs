@@ -2,9 +2,10 @@
 
 use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
+use crate::ui::gui::{dispatch::with_cx, screen_messages::full_screen_shown};
 use bevy::prelude::*;
 use paragon_core::gui::Interface;
-use paragon_core::gui::full_screen::GuiModeFollow;
+use paragon_core::gui::full_screen::{GuiModeFollow, Screen};
 
 /// The HUD for the movies (`Tree::hud`), as core's mode switch left it
 /// ([`paragon_core::gui::Interface::on_game_mode_changed`], `OnGameModeChanged` 0x0060BC60), with what that switch asks
@@ -33,7 +34,8 @@ pub(crate) fn main_menu_on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 
 /// The GUI mode follows the full-screen stack once a frame: core's rule
 /// ([`paragon_core::gui::tree::Tree::follow_gui_mode`]) over the shared tree and the rules' world. This system only
-/// finds the two and keeps the rule's memory between frames.
+/// finds the two, keeps the rule's memory between frames, and runs the show hooks of the screen the mode's enter shows
+/// (`GameModeGUI::Enter` 0x007187D0), as a message's show runs them.
 pub(in crate::ui::gui) fn screen_pause(world: &mut World, mut follow: Local<GuiModeFollow>) {
     if !rules::has_rules(world) {
         return;
@@ -41,7 +43,15 @@ pub(in crate::ui::gui) fn screen_pause(world: &mut World, mut follow: Local<GuiM
     let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
         return;
     };
-    tree.lock().follow_gui_mode(rules::rules_mut(world), &mut follow);
+    let mut t = tree.lock();
+    let was_up = t.up(Screen::Inventory);
+    let shown = t.follow_gui_mode(rules::rules_mut(world), &mut follow);
+    drop(t);
+    if let Some(screen) = shown {
+        with_cx(world, &tree, |cx| {
+            full_screen_shown(cx.tree, cx.world, cx.install, cx.cache, cx.talks, screen, was_up);
+        });
+    }
 }
 
 /// Part of `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default

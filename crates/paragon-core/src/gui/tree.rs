@@ -43,23 +43,32 @@ fn version_string() -> String {
     "v13263".to_owned()
 }
 
-/// Walk ordinary token paths on the stack, retaining every segment of deeper paths.
+/// How many segments a token path keeps (`SmartData::TokenPath`'s nine, `CMP n, 9` in `SplitText` 0x005C8070).
+const TOKEN_PATH_SEGMENTS: usize = 9;
+
+/// `SmartData::TokenPath::SplitText` (0x005C8070, the segments of the path `TokenManager::Find` 0x005C6E80 walks): the
+/// path cut at each '.', the empty segments passed over (`pos < found`), the first nine kept and any after them
+/// dropped.
 pub(super) fn with_parts<R>(path: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    let mut buf = [""; 16];
+    let mut buf = [""; TOKEN_PATH_SEGMENTS];
     let mut len = 0;
-    let mut iter = path.split('.');
-    for part in iter.by_ref() {
-        if len == buf.len() {
-            let mut rest = Vec::with_capacity(len + 1 + iter.clone().count());
-            rest.extend_from_slice(&buf);
-            rest.push(part);
-            rest.extend(iter);
-            return f(&rest);
-        }
+    for part in path.split('.').filter(|p| !p.is_empty()).take(TOKEN_PATH_SEGMENTS) {
         buf[len] = part;
         len += 1;
     }
     f(&buf[..len])
+}
+
+/// The path a token path walks ([`with_parts`]) written out again: the path itself where it has no empty segment and
+/// no more than nine.
+pub(super) fn token_path(path: &str) -> std::borrow::Cow<'_, str> {
+    with_parts(path, |parts| {
+        if parts.iter().map(|p| p.len() + 1).sum::<usize>() == path.len() + 1 {
+            path.into()
+        } else {
+            parts.join(".").into()
+        }
+    })
 }
 
 /// The front end's value in the game (`Tree::front_end`: 0 the start menu, 1 character creation, 2 the game).

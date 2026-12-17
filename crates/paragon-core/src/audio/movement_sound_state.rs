@@ -281,8 +281,13 @@ mod tests {
             ..Grid::default()
         });
         w.set_walk_grid(area, grid, Arc::new(NoTypes));
+        // Each sized as its template's read sizes it (`SizeFromAprBase` 0x00748A40): no row, 1.8 m.
         let creatures = (0..count)
-            .map(|_| w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO))
+            .map(|_| {
+                let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+                crate::world::creature::appearance::size_from_apr_base(&mut w, &Tables, c);
+                c
+            })
             .collect();
         (w, area, creatures)
     }

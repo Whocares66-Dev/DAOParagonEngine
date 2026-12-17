@@ -66,7 +66,7 @@ fn an_instances_fields_go_over_the_templates() {
         assert_eq!(script_of(&w, c), row.script, "{}", row.name);
         assert_eq!(state_of(&w, c, "protection.plot"), Some(row.plot), "{}", row.name);
         assert_eq!(state_of(&w, c, "allegiance.group"), Some(row.group), "{}", row.name);
-        assert_eq!(Some(dialog_of(&w, c)).as_deref(), Some(row.dialog), "{}", row.name);
+        assert_eq!(dialog_of(&w, c), row.dialog, "{}", row.name);
         if block.is_destroyable.is_some() {
             assert!(!destroyable(&w, c), "{}", row.name);
             assert_eq!(state_of(&w, c, "protection.immortal"), Some(1), "{}", row.name);
@@ -182,45 +182,45 @@ fn the_reaction_override_pair_reads_each_word_apart() {
     }
 }
 
-/// A row of EventListeners records: (EventType, ids) in the file's order, an id 0 standing for an element without
-/// ObjectId.
-struct Records {
-    name: &'static str,
-    before: &'static [(i32, u32)],
-    records: &'static [(i32, &'static [u32])],
-    /// (type, the ids listening under it).
-    then: &'static [(i32, &'static [u32])],
+/// CCObject::ReadFields (0x0069AAD0) reads a separate record for each event.
+/// EventListener::ReadFromGff3 (0x00706290) preserves the order of its ObjectIds, including zeroes.
+#[test]
+fn an_instances_listeners_keep_their_order_within_each_event_type() {
+    let (mut w, area) = world();
+    let c = object(&mut w, area, ObjectType::Creature, "c", Vec3::ZERO);
+    let block = InstanceReactions {
+        listeners: vec![
+            (0, vec![5]),
+            (1003, vec![6]),
+            (3, vec![]),
+            (4, vec![8]),
+            (5, vec![12, 11, 13]),
+            (6, vec![4, 0, 6]),
+        ],
+        ..instance()
+    };
+    read_instance(&mut w, c, &block);
+    for (kind, ids) in block.listeners {
+        assert_eq!(listeners(&w, c, kind), ids, "event {kind}");
+    }
 }
 
-/// When an object is read from its area instance, the object shall immediately append each EventListeners record's ids,
-/// in order, under its EventType (0 if none), after those already listening. [`EventListener::ReadFromGff3` 0x00706290:
-/// 0x007062A9, 0x007062D6, 0x007062E8, the loop 0x007062F0-0x0070633B, 0x00706302, `push_back` 0x00706325;
-/// `CCObject::ReadFields` 0x0069B0B1]
+/// CCObject::ReadFields (0x0069AAD0) appends a new EventListener even for an existing type.
+/// DeliverEventScript (0x006985F0) dispatches to the first match returned by FindEventListener (0x00697350).
 #[test]
-fn an_instances_listeners_are_appended_under_their_event_type() {
-    #[rustfmt::skip]
-    let rows = [
-        Records { name: "by type", before: &[], records: &[(0, &[5]), (1003, &[6])], then: &[(0, &[5]), (1003, &[6])] },
-        Records { name: "no list, then one", before: &[], records: &[(3, &[]), (4, &[8])], then: &[(3, &[]), (4, &[8])] },
-        Records { name: "the list's order", before: &[], records: &[(3, &[12, 11, 13])], then: &[(3, &[12, 11, 13])] },
-        Records { name: "an element without an id is 0 in its place", before: &[], records: &[(3, &[4, 0, 6])], then: &[(3, &[4, 0, 6])] },
-        Records { name: "after those already listening", before: &[(3, 9)], records: &[(3, &[10])], then: &[(3, &[9, 10])] },
-    ];
-    for row in rows {
-        let (mut w, area) = world();
-        let c = object(&mut w, area, ObjectType::Creature, "c", Vec3::ZERO);
-        for &(kind, id) in row.before {
-            w.listen(c, id, kind);
-        }
-        let block = InstanceReactions {
-            listeners: row.records.iter().map(|&(k, ids)| (k, ids.to_vec())).collect(),
+fn a_repeated_listener_type_dispatches_only_the_first_record() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, "c", Vec3::ZERO);
+    w.listen(c, 9, 3);
+    read_instance(
+        &mut w,
+        c,
+        &InstanceReactions {
+            listeners: vec![(3, vec![10])],
             ..instance()
-        };
-        read_instance(&mut w, c, &block);
-        for &(kind, ids) in row.then {
-            assert_eq!(listeners(&w, c, kind), ids, "{}", row.name);
-        }
-    }
+        },
+    );
+    assert_eq!(listeners(&w, c, 3), [9]);
 }
 
 /// When a creature's instance values are read, the creature shall immediately be given only the fields the instance
@@ -237,13 +237,15 @@ fn an_instance_gives_only_the_fields_it_has() {
         team: Some(4),
         ..InstanceValues::default()
     };
+    let mut fields = instance_values(&values, ObjectType::Creature);
+    fields.sort_unstable();
     assert_eq!(
-        instance_values(&values, ObjectType::Creature),
+        fields,
         [
-            ("interaction.interactive", 0),
-            ("allegiance.team", 4),
             ("allegiance.original_team", 4),
-            ("creature.profile.rank", 3)
+            ("allegiance.team", 4),
+            ("creature.profile.rank", 3),
+            ("interaction.interactive", 0),
         ]
     );
     assert!(instance_values(&values, ObjectType::Placeable).is_empty());

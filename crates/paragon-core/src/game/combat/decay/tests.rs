@@ -389,7 +389,8 @@ fn a_creatures_destructor_takes_its_bag_only_while_it_is_a_body_bag() {
     assert!(w.get(pairs[1]).is_some());
 }
 
-/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without.
+/// `CCPlaceable::SetIsBodyBag` (0x0074BD70): the visibility target and state at once, 0 for a flag and 1 without. The
+/// bag stays in the scene, drawn at nothing (`SetVisibilityImmediate` 0x00695C20 neither unregisters nor removes it).
 #[test]
 fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
     let mut w = World::default();
@@ -403,10 +404,16 @@ fn set_is_body_bag_hides_the_bag_and_clearing_it_shows_it_again() {
         Vec3::new(1.0, 0.0, 0.0),
     );
     w.activity_mut(bag).unwrap().active = true;
+    let look = |w: &World| {
+        (
+            crate::world::objects::scene::drawn(w, bag),
+            crate::world::objects::scene::scene_alpha(w, bag),
+        )
+    };
     crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
-    assert!(!crate::world::objects::scene::drawn(&w, bag));
+    assert_eq!(look(&w), (true, 0.0));
     crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
-    assert!(crate::world::objects::scene::drawn(&w, bag));
+    assert_eq!(look(&w), (true, 1.0));
 }
 
 /// Fixture: the corpse's money, what the loot's move takes.
@@ -882,8 +889,9 @@ fn init_body_bag_from_creature_shows_the_bag_and_its_creature_leaves_it() {
     let c = corpse(&mut w, 0);
     let bag = bagged(&mut w, c);
     w.activity_mut(bag).unwrap().active = true;
-    assert!(
-        !crate::world::objects::scene::drawn(&w, bag),
+    assert_eq!(
+        crate::world::objects::scene::scene_alpha(&w, bag),
+        0.0,
         "fixture: a body bag is hidden"
     );
     init_bag(&mut w, bag, c);
@@ -1006,13 +1014,11 @@ fn a_shown_corpse_decays_through_a_conversation_and_a_hidden_one_does_not() {
     assert!(dead_ms(&w, hidden) > 0.0);
 }
 
+/// `CCModule::WriteToSave` (0x005FEC00) writes the decay total whatever it is, the default included.
 #[test]
-fn the_decay_total_is_kept_when_set() {
+fn the_decay_total_is_always_saved() {
     let mut decay = Decays::default();
-    assert_eq!(decay.saved_total(false), None);
+    assert_eq!(decay.saved_total(), 60_000);
     decay.total_ms = 90_000.0;
-    assert_eq!(decay.saved_total(false), Some(90_000));
-    decay.total_ms = 60_000.0;
-    assert_eq!(decay.saved_total(false), None);
-    assert_eq!(decay.saved_total(true), Some(60_000));
+    assert_eq!(decay.saved_total(), 90_000);
 }

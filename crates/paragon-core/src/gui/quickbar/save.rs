@@ -1,4 +1,4 @@
-use super::{QUICKBARS, QuickSlot, Quickbar};
+use super::{QUICKBARS, QuickSlot};
 use crate::world::World;
 
 /// A slot as a save's quick bar lists hold it: its ability, its item's tag and template (empty for an ability not an
@@ -13,11 +13,11 @@ pub struct SavedQuickslot {
     pub bar: i32,
 }
 
-/// A party member's quick bars as the stats' load puts them (`CreatureAbilities::LoadQuickbars` 0x0062C3D0, read for
-/// #196): each of the five lists is its bar, each slot keyed by its SavegameQuickslotNumber (the writer 0x0062B1E0
-/// always writes it; the load takes the list index where it is absent) and kept the first where two share a key (the
-/// map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item keeps its
-/// tag and template and nothing more (the entry's +0x4 and +0x20): its item is found by them when asked
+/// A party member's quick bars as the stats' load puts them into its own party data (`CreatureAbilities::LoadQuickbars`
+/// 0x0062C3D0, #196; what it does not read stays): each of the five lists is its bar, each slot keyed by its
+/// SavegameQuickslotNumber (the list index where absent) and kept the first where two share a key (the map's insert);
+/// the bar shown (SavegameCurentQbar) where below 5, else the creature's kept, and the lock. A slot used from an item
+/// keeps its tag and template and nothing more (the entry's +0x4 and +0x20): its item is found by them when asked
 /// ([`QuickSlot::item`]), so the load needs no inventory yet, as the creature's stats read it before its inventory
 /// (`CCCreature::LoadFromStruct` 0x006BE980). The party data's auto level-up (16329) is read by the same load.
 pub fn load_quickbars(
@@ -28,7 +28,7 @@ pub fn load_quickbars(
     locked: bool,
     auto_level_up: i32,
 ) {
-    let mut bar = Quickbar::default();
+    let mut bar = world.interface_mut().quickbars.remove(&id).unwrap_or_default();
     // A slot without a number is keyed by its index in its bar's list (0x0062C3D0; DAOLib #248, dev/GUI.md:1714).
     let mut index = [0; QUICKBARS as usize];
     for q in slots {
@@ -53,6 +53,7 @@ pub fn load_quickbars(
         slot.tag = q.item_tag.clone();
         slot.template = q.template.to_ascii_lowercase();
         bar.slots.insert(key, slot);
+        bar.dirty = true; // quickslotsDirty, 0x0062C554
     }
     // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
     if current < QUICKBARS {

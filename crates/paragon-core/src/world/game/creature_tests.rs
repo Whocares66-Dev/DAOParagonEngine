@@ -1,3 +1,4 @@
+use super::script_test_support::assert_pop_failure;
 use super::script_test_support::script_run;
 use super::script_test_support::text;
 use crate::math::Vec3;
@@ -15,96 +16,34 @@ use crate::world::properties::set::PARTY_FIRST;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::ObjectType;
 
-/// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a
-/// party-wide simple one, with a creature and a placeable in it.
-fn world_with_property_rows() -> (World, u32, u32) {
-    use crate::world::properties::definitions::{Row, Rows};
-    use crate::world::properties::property::Kind;
-    let (mut w, area) = world();
-    let row = |kind| Row {
-        kind,
-        min: 0.0,
-        max: 100.0,
-        link: 0,
-        regen: 0,
-        regen_combat: 0,
-    };
-    let rows: Rows = [
-        (1, row(Kind::Attribute)),
-        (2, row(Kind::Simple)),
-        (crate::game::combat::HEALTH, row(Kind::Depletable)),
-        (9, row(Kind::Derived)),
-        (PARTY_FIRST, row(Kind::Simple)),
-    ]
-    .into_iter()
-    .collect();
-    w.set_property_rows(rows);
-    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-    let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
-    (w, c, placeable)
-}
-
-fn get_property_type(w: &mut World, o: u32, property: i32) -> Vec<Value> {
-    let hero = w.hero();
-    call(
-        w,
-        hero,
-        GET_CREATURE_PROPERTY_TYPE,
-        &[Value::Object(o), Value::Int(property)],
-    )
-}
-
-/// `ScriptCommand::GETCREATUREPROPERTYTYPE` (0x0066D120): the object is popped first (0x0066D12D), then the
-/// property (0x0066D14C), and one integer is pushed (0x0066D19E). A creature's property answers its class from
-/// `ForScript_GetCreaturePropertyType` (0x0066C770, called at 0x0066D18F): attribute 1, simple 2, depletable 3,
-/// derived 4.
+/// GETCREATUREPROPERTYTYPE 0x0066D120 rejects non-creatures before the property lookup.
+/// 0x0066C770 routes id 2000 to the party set for either creature. Its simple class returns 2
+/// (0x004CCAE0). The other class numbers are covered by creature's a_propertys_type_is_its_class.
 #[test]
-fn get_creature_property_type_0x0066d120_answers_the_class_of_a_creatures_property() {
-    use crate::world::properties::property::Kind;
-    let (mut w, c, _) = world_with_property_rows();
-    for (property, kind) in [
-        (1, Kind::Attribute),
-        (2, Kind::Simple),
-        (crate::game::combat::HEALTH, Kind::Depletable),
-        (9, Kind::Derived),
+fn get_creature_property_type_checks_the_creature_even_for_party_properties() {
+    let (mut w, c, placeable) = set_creature_property_world();
+    let hero = w.hero();
+    for (object, id, expected) in [
+        (placeable, ATTRIBUTE, 0),
+        (OBJECT_INVALID, ATTRIBUTE, 0),
+        (placeable, 2000, 0),
+        (OBJECT_INVALID, 2000, 0),
+        (c, -1, 0),
+        (c, 3, 0),
+        (c, 1500, 0),
+        (c, 2000, 2),
+        (hero, 2000, 2),
+        (c, 2001, 0),
     ] {
         assert_eq!(
-            get_property_type(&mut w, c, property),
-            [Value::Int(kind.script_number())],
-            "{property}"
-        );
-    }
-}
-
-/// 0x0066D120: anything `GetCreatureById` (0x005D58C0) finds no creature for pushes 0 (`XOR EDI,EDI` at 0x0066D165,
-/// the `JZ` at 0x0066D169), a property the rows hold too.
-#[test]
-fn get_creature_property_type_0x0066d120_answers_0_for_anything_not_a_creature() {
-    let (mut w, _, placeable) = world_with_property_rows();
-    assert_eq!(get_property_type(&mut w, placeable, 1), [Value::Int(0)]);
-    assert_eq!(get_property_type(&mut w, OBJECT_INVALID, 1), [Value::Int(0)]);
-}
-
-/// 0x0066D120: an id the sets hold no property for answers 0x0066C770's 0, a negative one too.
-#[test]
-fn get_creature_property_type_0x0066d120_answers_0_for_a_property_the_creature_has_not() {
-    let (mut w, c, _) = world_with_property_rows();
-    for property in [3, 1500, PARTY_FIRST + 1, -1] {
-        assert_eq!(get_property_type(&mut w, c, property), [Value::Int(0)], "{property}");
-    }
-}
-
-/// 0x0066D120 over 0x0066C808: a party id (2000 and up) answers the party-wide property's class whichever creature
-/// asks.
-#[test]
-fn get_creature_property_type_0x0066d120_answers_a_party_propertys_class_for_any_creature() {
-    use crate::world::properties::property::Kind;
-    let (mut w, c, _) = world_with_property_rows();
-    let hero = w.hero();
-    for o in [c, hero] {
-        assert_eq!(
-            get_property_type(&mut w, o, PARTY_FIRST),
-            [Value::Int(Kind::Simple.script_number())]
+            call(
+                &mut w,
+                hero,
+                GET_CREATURE_PROPERTY_TYPE,
+                &[Value::Object(object), Value::Int(id)]
+            ),
+            [Value::Int(expected)],
+            "object {object}, property {id}"
         );
     }
 }
@@ -134,48 +73,29 @@ fn get_property(w: &mut World, o: u32, property: i32, kind: impl crate::test_sup
     stack
 }
 
-/// GetCreatureProperty 0x0066D0E0 over `ScriptBackend::GetCreatureProperty` (0x0066CF60): the object is popped
-/// first (0x0066CF6E), then the property (0x0066CF8C), then the value kind (0x0066CFA8), and one float is pushed
-/// (0x0066D105) over the cell beneath; the kind picks the getter by the jump table at 0x0066CFEF.
+/// GetCreatureProperty 0x0066D0E0 over 0x0066CF60. The jump table at 0x0066CFEF takes
+/// script integers 1 to 4 for total, base, current and modifier. The float push leaves the cell below.
 #[test]
-fn get_creature_property_0x0066cf60_answers_by_the_kind() {
+fn get_creature_property_dispatches_by_script_number() {
     use crate::game::combat::HEALTH;
     let (mut w, _, c) = creature_with_properties();
-    let rows = [
-        // Kind 1 answers `CreatureProperties::GetTotal` (0x006435C0, the case at 0x0066CFF6): base and modifier.
-        (1, TOTAL, 13.0),
-        // Kind 2 answers `CreatureProperties::GetBase` (0x006436B0, the case at 0x0066D01C): property 1's base, not
-        // property 2's total.
-        (1, BASE, 10.0),
-        // Kind 3 answers `CreatureProperties::GetCurrent` (0x006437A0, the case at 0x0066D042).
-        (HEALTH, CURRENT, 25.0),
-        // Kind 4 answers `CreatureProperties::GetModifier` (0x00643890, the case at 0x0066D068).
-        (1, MODIFIER, 3.0),
-    ];
-    for (property, kind, value) in rows {
+    for (property, kind, expected) in [(1, 1, 13.0), (1, 2, 10.0), (HEALTH, 3, 25.0), (1, 4, 3.0)] {
         assert_eq!(
             get_property(&mut w, c, property, kind),
-            [Value::Int(7), Value::Float(value)],
-            "{kind:?}"
+            [Value::Int(7), Value::Float(expected)],
+            "kind {kind}"
         );
     }
-}
-
-/// The helper's jump table (0x0066CFEF) over a depletable with a modifier: 1 the total (0x006435C0) is the base and
-/// the modifier, 2 the base (0x006436B0), 3 the current (0x006437A0), 4 the modifier (0x00643890).
-#[test]
-fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type() {
-    use crate::game::combat::HEALTH;
+    // Distinguish all four readings of the same depletable.
     let (mut w, c, _) = set_creature_property_world();
     let props = w.properties_mut(c).unwrap();
     props.store(HEALTH, MODIFIER, 6.0);
     props.store(HEALTH, CURRENT, 20.0);
-    let rows = [(TOTAL, 56.0), (BASE, 50.0), (CURRENT, 20.0), (MODIFIER, 6.0)];
-    for (kind, value) in rows {
+    for (kind, expected) in [(1, 56.0), (2, 50.0), (3, 20.0), (4, 6.0)] {
         assert_eq!(
             get_property(&mut w, c, HEALTH, kind),
-            [Value::Int(7), Value::Float(value)],
-            "{kind:?}"
+            [Value::Int(7), Value::Float(expected)],
+            "health kind {kind}"
         );
     }
 }
@@ -186,10 +106,13 @@ fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type(
 fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
     let (mut w, _, c) = creature_with_properties();
     w.store_property(c, PARTY_FIRST, BASE, 5.0);
-    assert_eq!(
-        get_property(&mut w, c, PARTY_FIRST, TOTAL),
-        [Value::Int(7), Value::Float(5.0)]
-    );
+    for reader in [c, w.hero()] {
+        assert_eq!(
+            get_property(&mut w, reader, 2000, TOTAL),
+            [Value::Int(7), Value::Float(5.0)],
+            "reader {reader}"
+        );
+    }
 }
 
 /// The value is pushed as the property's float (FLD/FSTP at 0x0066D0F8-0x0066D102, no `_ftol2_sse`): 12.75 stays
@@ -258,23 +181,23 @@ fn appearance_type(kind: ObjectType, appearance: i32) -> Value {
     answer.clone()
 }
 
-/// GetAppearanceType 0x0065D6D0 pops one object (0x0065D6E0) and pushes one int (0x0065D74B): the cell beneath
-/// stays. 0x0065D740: a creature's appearance row, read as 16 bits zero-extended (MOVZX of +0x58).
+/// GetAppearanceType 0x0065D6D0 zero-extends the 16-bit appearance row of a creature
+/// (0x0065D740) or placeable (0x0065D722), preserving the cell below the object.
 #[test]
-fn get_appearance_type_0x0065d6d0_answers_a_creatures_row_in_sixteen_bits() {
-    assert_eq!(appearance_type(ObjectType::Creature, 0), Value::Int(0));
-    assert_eq!(appearance_type(ObjectType::Creature, 12), Value::Int(12));
-    assert_eq!(appearance_type(ObjectType::Creature, 0x8000), Value::Int(0x8000));
-    assert_eq!(appearance_type(ObjectType::Creature, 0xFFFF), Value::Int(0xFFFF));
-    assert_eq!(appearance_type(ObjectType::Creature, 0x1_0005), Value::Int(5));
-}
-
-/// 0x0065D722: a placeable's placeable_types row, read as 16 bits zero-extended (MOVZX of +0x4F0).
-#[test]
-fn get_appearance_type_0x0065d6d0_answers_a_placeables_row_in_sixteen_bits() {
-    assert_eq!(appearance_type(ObjectType::Placeable, 40), Value::Int(40));
-    assert_eq!(appearance_type(ObjectType::Placeable, 0xFFFF), Value::Int(0xFFFF));
-    assert_eq!(appearance_type(ObjectType::Placeable, 0x2_0007), Value::Int(7));
+fn get_appearance_type_zero_extends_creature_and_placeable_rows() {
+    use ObjectType::{Creature, Placeable};
+    for (kind, row, expected) in [
+        (Creature, 0, 0),
+        (Creature, 12, 12),
+        (Creature, 0x8000, 0x8000),
+        (Creature, 0xFFFF, 0xFFFF),
+        (Creature, 0x1_0005, 5),
+        (Placeable, 40, 40),
+        (Placeable, 0xFFFF, 0xFFFF),
+        (Placeable, 0x2_0007, 7),
+    ] {
+        assert_eq!(appearance_type(kind, row), Value::Int(expected), "{kind:?} {row:#x}");
+    }
 }
 
 /// 0x0065D715: only a creature or a placeable writes the answer, which starts at -1 (0x0065D6DD): any other kind
@@ -302,13 +225,11 @@ fn get_appearance_type_0x0065d6d0_answers_minus_one_for_any_other_kind_or_no_obj
 fn get_appearance_type_0x0065d6d0_fails_without_a_push_where_the_cell_is_no_object() {
     let mut world = World::default();
     for cell in [Value::Int(3), text("c")] {
-        let (run, stack) = appearance_type_of(&mut world, cell.clone());
-        assert!(!run, "{cell:?}");
-        assert!(!stack.contains(&Value::Int(-1)), "{cell:?}: {stack:?}");
+        assert_pop_failure(&mut world, None, GET_APPEARANCE_TYPE, &[cell], 1);
     }
 }
 
-/// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then
+/// A world holding a creature and a placeable with gore levels 0.125 and 0.25, and a script that pushes the int 7, then
 /// the cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls
 /// SetCreatureGoreLevel: whether the run ended without an error, the stack it leaves, and the creature's and the
 /// placeable's gore after.
@@ -317,7 +238,7 @@ fn set_creature_gore_level(args: impl Fn(u32, u32) -> [Value; 2]) -> (bool, Vec<
     let area = world.module();
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    world.model_state_mut(c).unwrap().gore = 0.25;
+    world.model_state_mut(c).unwrap().gore = 0.125;
     world.model_state_mut(p).unwrap().gore = 0.25;
     let [below, top] = args(c, p);
     let (run, stack) = script_run(
@@ -331,44 +252,35 @@ fn set_creature_gore_level(args: impl Fn(u32, u32) -> [Value; 2]) -> (bool, Vec<
     (run, stack, gore(c), gore(p))
 }
 
-/// The creature's gore after SetCreatureGoreLevel(creature, gore), as a script calls it: the gore pushed first.
-fn creature_gore_after(gore: f32) -> f32 {
-    let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Float(gore), Value::Object(c)]);
-    assert!(run, "gore {gore}");
-    c
-}
-
-/// SetCreatureGoreLevel 0x0065D650 pops the object (0x0065D65D), then the float (0x0065D67C), and pushes nothing:
-/// the cell beneath is all that is left.
-#[test]
-fn set_creature_gore_level_0x0065d650_pops_the_object_then_the_float_and_pushes_nothing() {
-    let (run, stack, c, _) = set_creature_gore_level(|c, _| [Value::Float(0.5), Value::Object(c)]);
-    assert!(run);
-    assert_eq!(stack, [Value::Int(7)]);
-    assert_eq!(c, 0.5);
-    // The object is the top cell: with the float on top the object pop fails.
-    let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Object(c), Value::Float(0.5)]);
-    assert!(!run);
-    assert_eq!(c, 0.25);
-}
-
+/// SetCreatureGoreLevel 0x0065D650 pops an object and float and leaves the cell beneath.
 /// 0x0065D6AD, `CAppearance::SetGore` 0x00747C40: the level is kept within 0 and 1; a value between is kept as
 /// given. 0x00747C4D: SetGore's compare with 1.0 is unordered for a NaN, and the jump it takes stores the 1.0
-/// (0x00747C57).
+/// (0x00747C57). Negative zero compares equal to zero and keeps its sign.
 #[test]
 fn set_creature_gore_level_0x0065d650_keeps_a_creatures_gore_within_zero_and_one() {
     for (given, kept) in [
-        (0.0, 0.0),
+        (0.0, 0.0_f32),
+        (-0.0, -0.0),
+        (0.25, 0.25),
         (0.5, 0.5),
         (0.75, 0.75),
+        (0.999, 0.999),
         (1.0, 1.0),
+        (1.5, 1.0),
+        (2.0, 1.0),
         (2.5, 1.0),
         (f32::INFINITY, 1.0),
+        (-0.001, 0.0),
         (-0.5, 0.0),
+        (-1.0, 0.0),
         (f32::NEG_INFINITY, 0.0),
         (f32::NAN, 1.0),
     ] {
-        assert_eq!(creature_gore_after(given), kept, "{given}");
+        let (run, stack, c, p) = set_creature_gore_level(|c, _| [Value::Float(given), Value::Object(c)]);
+        assert!(run, "{given}");
+        assert_eq!(stack, [Value::Int(7)], "{given}");
+        assert_eq!(c.to_bits(), kept.to_bits(), "{given}");
+        assert_eq!(p, 0.25, "{given}");
     }
 }
 
@@ -381,7 +293,7 @@ fn set_creature_gore_level_0x0065d650_leaves_anything_but_a_creature_untouched()
             set_creature_gore_level(|_, p| [Value::Float(1.0), Value::Object(target.unwrap_or(p))]);
         assert!(run);
         assert_eq!(stack, [Value::Int(7)]);
-        assert_eq!((c, p), (0.25, 0.25));
+        assert_eq!((c, p), (0.125, 0.25));
     }
 }
 
@@ -389,20 +301,22 @@ fn set_creature_gore_level_0x0065d650_leaves_anything_but_a_creature_untouched()
 /// (0xFFFFFD81) and no gore is set.
 #[test]
 fn set_creature_gore_level_0x0065d650_sets_nothing_where_a_pop_fails() {
+    let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Object(c), Value::Float(0.5)]);
+    assert!(!run);
+    assert_eq!(c, 0.125);
     let (run, _, c, _) = set_creature_gore_level(|_, _| [Value::Float(1.0), Value::Int(1)]);
     assert!(!run);
-    assert_eq!(c, 0.25);
+    assert_eq!(c, 0.125);
     let (run, _, c, _) = set_creature_gore_level(|c, _| [Value::Int(1), Value::Object(c)]);
     assert!(!run);
-    assert_eq!(c, 0.25);
+    assert_eq!(c, 0.125);
 }
 
 /// Fixture: an attribute property, neither health nor mana or stamina.
 const ATTRIBUTE: i32 = 1;
 
 /// A world whose property rows hold `ATTRIBUTE` as an attribute and health as a depletable, each 0 to 999; a
-/// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base
-/// 10.
+/// party-wide simple row at 2000, a creature and a placeable both at 50 health, and a creature attribute at base 10.
 fn set_creature_property_world() -> (World, u32, u32) {
     use crate::world::properties::definitions::{Row, Rows};
     use crate::world::properties::property::Kind;
@@ -416,6 +330,7 @@ fn set_creature_property_world() -> (World, u32, u32) {
     };
     let mut rows = Rows::new();
     rows.insert(ATTRIBUTE, row(Kind::Attribute));
+    rows.insert(2000, row(Kind::Simple));
     rows.insert(crate::game::combat::HEALTH, row(Kind::Depletable));
     let mut world = World::default();
     world.set_property_rows(rows);
@@ -472,34 +387,29 @@ fn death_effects(world: &World, o: u32) -> usize {
         .count()
 }
 
-/// 0x0066992B's jump table, cases 1 and 2 (0x00669932): TOTAL and BASE each set the base by `SetBase` 0x0071B230.
+/// SetCreatureProperty 0x00669890 dispatches script numbers 1 and 2 to SetBase,
+/// 3 to SetCurrent and 4 to SetModifier (0x0066992B). A current cannot exceed the total.
 #[test]
-fn set_creature_property_0x00669890_sets_the_base_for_total_and_base() {
-    let (mut w, c, _) = set_creature_property_world();
-    set_creature_property(&mut w, c, ATTRIBUTE, 12.0, TOTAL);
-    assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
-    set_creature_property(&mut w, c, ATTRIBUTE, 15.0, BASE);
-    assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(15.0));
-}
-
-/// Case 3 (0x00669958, `SetCurrent` 0x0071B320): a depletable's current is set, within its total.
-#[test]
-fn set_creature_property_0x00669890_sets_a_depletables_current_within_its_total() {
+fn set_creature_property_dispatches_by_script_number() {
     use crate::game::combat::HEALTH;
     let (mut w, c, _) = set_creature_property_world();
-    set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
-    assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(20.0));
-    set_creature_property(&mut w, c, HEALTH, 80.0, CURRENT);
-    assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
-}
-
-/// Case 4 (0x0066997E, `SetModifier` 0x0071B280): the modifier is set, the base kept.
-#[test]
-fn set_creature_property_0x00669890_sets_the_modifier() {
-    let (mut w, c, _) = set_creature_property_world();
-    set_creature_property(&mut w, c, ATTRIBUTE, 5.0, MODIFIER);
-    assert_eq!(property_of(&mut w, c, ATTRIBUTE, MODIFIER), Some(5.0));
-    assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(10.0));
+    for (id, kind, given, field, expected) in [
+        (ATTRIBUTE, 4, 5.0, MODIFIER, 5.0),
+        (ATTRIBUTE, 1, 12.0, BASE, 12.0),
+        (ATTRIBUTE, 2, 15.0, BASE, 15.0),
+        (HEALTH, 3, 20.0, CURRENT, 20.0),
+        (HEALTH, 3, 80.0, CURRENT, 50.0),
+    ] {
+        set_creature_property(&mut w, c, id, given, kind);
+        assert_eq!(
+            property_of(&mut w, c, id, field),
+            Some(expected),
+            "kind {kind}, value {given}"
+        );
+        if field == MODIFIER {
+            assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(10.0));
+        }
+    }
 }
 
 /// The setters' flag 1 (`PUSH 0x1` at 0x00669960) reaches `NotifyPropertyChanged`: a creature's health set to 0
@@ -558,21 +468,35 @@ fn set_creature_property_0x00669890_pops_object_property_value_kind_and_pushes_n
     let (mut w, c, _) = set_creature_property_world();
     set_creature_property(&mut w, c, ATTRIBUTE, 12.0, BASE);
     assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
-    let kind = Value::Int(BASE.number());
-    for cells in [
-        // The value and the property swapped: the int pop meets a float.
-        [kind, Value::Int(ATTRIBUTE), Value::Float(20.0), Value::Object(c)],
-        // The kind no int.
-        [
-            Value::Float(2.0),
-            Value::Float(20.0),
-            Value::Int(ATTRIBUTE),
-            Value::Object(c),
-        ],
+    let kind = Value::Int(2);
+    for (cells, left) in [
+        (
+            [kind.clone(), Value::Float(20.0), Value::Int(ATTRIBUTE), Value::Int(7)],
+            4,
+        ),
+        (
+            [
+                kind.clone(),
+                Value::Int(ATTRIBUTE),
+                Value::Float(20.0),
+                Value::Object(c),
+            ],
+            3,
+        ),
+        ([kind, Value::Int(20), Value::Int(ATTRIBUTE), Value::Object(c)], 2),
+        (
+            [
+                Value::Float(2.0),
+                Value::Float(20.0),
+                Value::Int(ATTRIBUTE),
+                Value::Object(c),
+            ],
+            1,
+        ),
     ] {
-        assert!(!run_set_creature_property(&mut w, cells).0);
+        assert_pop_failure(&mut w, None, SET_CREATURE_PROPERTY, &cells, left);
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
     }
-    assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
 }
 
 /// SetCreaturesGlobalMaxTimeBeforeDecay(arg) over the int 7: whether the run ended without an error, and the stack
@@ -587,32 +511,26 @@ fn set_time_before_decay(world: &mut World, arg: Value) -> (bool, Vec<Value>) {
     )
 }
 
-/// 0x00665662: the popped int is stored as the global time before decay ([0x00C021C4]), in milliseconds as given;
-/// the handler returns 0 (0x00665668) and pushes nothing, the cell beneath left where it was.
+/// 0x00665630 stores the integer unchanged in the global at 0x00C021C4 and pushes
+/// nothing. CCModule::WriteToSave (0x005FEC00) writes the same int to field 16499.
 #[test]
-fn set_creatures_time_before_decay_0x00665630_stores_the_int_and_pushes_nothing() {
+fn set_creatures_time_before_decay_replaces_the_default_with_any_int() {
     let mut world = World::default();
-    let answer = set_time_before_decay(&mut world, Value::Int(90_000));
-    assert_eq!(answer, (true, vec![Value::Int(7)]));
-    assert_eq!(world.deaths().decay.total_ms, 90_000.0);
+    assert_eq!(world.deaths().decay.total_ms, 60_000.0);
+    for ms in [90_000, 5000, 0, -1, i32::MAX] {
+        let answer = set_time_before_decay(&mut world, Value::Int(ms));
+        assert_eq!(answer, (true, vec![Value::Int(7)]), "{ms}");
+        assert_eq!(world.deaths().decay.total_ms, f64::from(ms));
+        assert_eq!(world.deaths().decay.saved_total(), ms);
+    }
 }
 
-/// The store replaces the 60000 ms default ([`crate::game::combat::decay::TOTAL_MS`]) that the decay reads, and any
-/// int is stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call
-/// replaces it.
+/// DefineModuleStruct (0x00602EF0) includes SavegameCreatureTimeBeforeDecay as a signed
+/// integer. WriteToSave (0x005FEC00) writes it unconditionally, even on the first save.
 #[test]
-fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
-    let mut world = World::default();
-    assert_eq!(world.deaths().decay.total_ms, crate::game::combat::decay::TOTAL_MS);
-    assert_eq!(world.deaths().decay.saved_total(false), None);
-    set_time_before_decay(&mut world, Value::Int(5000));
-    assert_eq!(world.deaths().decay.total_ms, 5000.0);
-    // The save keeps the time once a script changed the default (SavegameCreatureTimeBeforeDecay).
-    assert_eq!(world.deaths().decay.saved_total(false), Some(5000));
-    for ms in [0, -1, i32::MAX] {
-        set_time_before_decay(&mut world, Value::Int(ms));
-        assert_eq!(world.deaths().decay.total_ms, f64::from(ms));
-    }
+fn a_new_campaign_saves_the_default_decay_time() {
+    let world = World::default();
+    assert_eq!(world.deaths().decay.saved_total(), 60_000);
 }
 
 /// 0x0066564A: when StackPopInteger (0x00A2F3C0) fails, the command fails (0xFFFFFD81, 0x0066564C) and the global

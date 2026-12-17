@@ -13,19 +13,17 @@ pub const TRIGGERER: Object = Object::at(0);
 /// The trigger position (`SetVector(0, ..)`, 0x0074F988).
 pub const AT: Vector = Vector::at(0);
 
-/// `CSSubActionHandler::UseObject` (0x007A78F0): target the trapped placeable, creator the user creature, no slots.
-pub fn on_use(user: u32, target: u32) -> EventData {
+/// `CSSubActionHandler::UseObject` (0x007A78F0): creator the user creature, no slots. The target, here and in
+/// [`triggered`], is left invalid (`CScriptEvent::CScriptEvent` 0x0069BAC0): the placeable is the queue's recipient.
+pub fn on_use(user: u32) -> EventData {
     let mut e = EventData::new(KIND);
-    e.target = target;
     e.creator = user;
     e
 }
 
-/// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): target and creator the placeable, object 0 `object`, vector 0
-/// `position`.
+/// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): creator the placeable, object 0 `object`, vector 0 `position`.
 pub fn triggered(placeable: u32, object: u32, position: Vec3) -> EventData {
     let mut e = EventData::new(KIND);
-    e.target = placeable;
     e.creator = placeable;
     e.data.set(TRIGGERER, object);
     e.data.set(AT, position);

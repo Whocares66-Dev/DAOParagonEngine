@@ -7,20 +7,6 @@ use crate::scripting::commands::names::SET_REACTION_OVERRIDE;
 
 const FRAME: [f32; 1] = [16.0];
 
-/// Whether a creature is told another again.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Heard {
-    Again,
-    Not,
-}
-
-/// An override of 1 given to the perceiver before the change, or none.
-#[derive(Clone, Copy, PartialEq)]
-enum Override {
-    None,
-    OfOne,
-}
-
 /// The APPEARs told again (int 2 = 1) since the last look, taken for every creature at once: (to, of), in the order
 /// told.
 struct ToldAgain(Vec<(u32, u32)>);
@@ -66,25 +52,27 @@ fn a_change_of_hostility_is_announced_again_before_the_lost() {
 /// 0x0064B9A0 alone]
 #[test]
 fn a_new_group_is_announced_again_where_the_matrix_changes() {
-    use Heard::*;
-    // (case, the other's new group, an override on `me`, told again: me of the other, the other of me, the third of it)
-    const CASES: [(&str, i32, Override, [Heard; 3]); 3] = [
-        ("the group it has", 0, Override::None, [Not, Not, Not]),
-        ("a group hostile to group 0", 1, Override::None, [Again, Again, Not]),
-        ("group 5, an override of 1 aside", 5, Override::OfOne, [Not, Not, Not]),
+    // Both walks append once per change (0x006B8326, 0x006B841A), even for two changes in one frame.
+    // (case, new groups in order, override on me, announcements in each direction)
+    let cases: [(&str, &[i32], bool, usize); 4] = [
+        ("the group it has", &[0], false, 0),
+        ("a group hostile to group 0", &[1], false, 1),
+        ("group 5, an override of 1 aside", &[5], true, 0),
+        ("changed twice before the update", &[1, 0], false, 2),
     ];
-    for (name, group, over, [mine, its, thirds]) in CASES {
+    for (name, groups, override_me, count) in cases {
         let (mut w, me, other, third) = three_perceiving(0);
-        if over == Override::OfOne {
+        if override_me {
             call(&mut w, me, SET_REACTION_OVERRIDE, &[O(me), I(1)]);
         }
-        call(&mut w, other, SET_GROUP_ID, &[O(other), I(group)]);
+        for &group in groups {
+            call(&mut w, other, SET_GROUP_ID, &[O(other), I(group)]);
+        }
         frames(&mut w, &Sight::default(), &FRAME);
         let again = ToldAgain::take(&mut w);
-        let heard = |yes: bool| if yes { Again } else { Not };
-        assert_eq!(heard(again.to(me).contains(&other)), mine, "{name}");
-        assert_eq!(heard(again.to(other).contains(&me)), its, "{name}");
-        assert_eq!(heard(again.to(third).contains(&other)), thirds, "{name}");
+        assert_eq!(again.to(me), vec![other; count], "{name}");
+        assert_eq!(again.to(other), vec![me; count], "{name}");
+        assert!(again.to(third).is_empty(), "{name}");
     }
 }
 
@@ -98,11 +86,15 @@ fn a_creature_announces_its_own_again_in_ascending_id() {
     let low = creature(&mut w, area, 0, Vec3::new(50.0, 0.0, 0.0));
     let high = creature(&mut w, area, 2, Vec3::new(5.0, 0.0, 0.0));
     perception_range(&mut w, other, 10.0);
-    assert!(low < high, "fixture: the ids");
     frames(&mut w, &Sight::default(), &FRAME);
     w.place_mut(low).unwrap().position = Vec3::new(0.0, 5.0, 0.0);
     frames(&mut w, &Sight::default(), &FRAME);
-    told(&mut w, other);
+    let seen: Vec<_> = told(&mut w, other)
+        .into_iter()
+        .filter(|e| e.0 == APPEAR)
+        .map(|e| e.1)
+        .collect();
+    assert_eq!(seen, [high, low]);
     // Groups 0 and 2 are each hostile to 1 and not to 0.
     call(&mut w, other, SET_GROUP_ID, &[O(other), I(1)]);
     frames(&mut w, &Sight::default(), &FRAME);
@@ -131,62 +123,38 @@ fn a_creature_in_no_area_still_queues_its_own_on_a_new_group() {
     );
 }
 
-/// When a creature's group changes twice before an update, perception shall tell each creature concerned the other
-/// again twice at the next update. [the pending list's push_back with no contains check, 0x006B8326, 0x006B841A]
-#[test]
-fn a_change_made_twice_is_announced_again_twice() {
-    let (mut w, me, other, _) = three_perceiving(0);
-    call(&mut w, other, SET_GROUP_ID, &[O(other), I(1)]);
-    call(&mut w, other, SET_GROUP_ID, &[O(other), I(0)]);
-    frames(&mut w, &Sight::default(), &FRAME);
-    let again = ToldAgain::take(&mut w);
-    assert_eq!(again.to(me), [other, other]);
-    assert_eq!(again.to(other), [me, me]);
-}
-
 /// When a script changes groups A and B's hostility, perception shall tell each creature of A in the controlled
 /// creature's area again at its next update those it perceives of B, and B's of A. [SetGroupHostility 0x0064C060:
 /// nothing for a group with itself or the value held, the raw int compared; RefreshPerceptionForGroupChange 0x0064B750:
 /// 0x0064B7DC, 0x0064B7E3, 0x0064B7E5; QueuePerceivedOfGroup 0x006B8470]
 #[test]
 fn a_group_hostility_change_is_announced_again_between_the_two_groups() {
-    // (case, the other's group, SetGroupHostility's groups and value, how often each is told again: me of the other,
-    // the other of me, the third of either)
-    const CASES: [(&str, i32, [i32; 3], usize, usize, usize); 5] = [
-        ("between groups 0 and 2", 2, [0, 2, 1], 1, 1, 0),
-        ("the groups the other way round", 2, [2, 0, 1], 1, 1, 0),
-        ("a group with itself", 0, [0, 0, 1], 0, 0, 0),
-        ("a value of 2, which is not hostile", 2, [0, 2, 2], 1, 1, 0),
-        ("groups no creature here has", 2, [7, 8, 1], 0, 0, 0),
+    // RefreshPerceptionForGroupChange requires a controlled creature (0x0064B75D).
+    // QueuePerceivedOfGroup appends for each change (0x006B84CF).
+    // (case, other's group, pair, writes, controlled, announcements in each direction)
+    let cases: [(&str, i32, [i32; 2], &[i32], bool, usize); 7] = [
+        ("between groups 0 and 2", 2, [0, 2], &[1], true, 1),
+        ("the groups the other way round", 2, [2, 0], &[1], true, 1),
+        ("a group with itself", 0, [0, 0], &[1], true, 0),
+        ("a value of 2, which is not hostile", 2, [0, 2], &[2], true, 1),
+        ("groups no creature here has", 2, [7, 8], &[1], true, 0),
+        ("two changes before the update", 2, [0, 2], &[1, 0], true, 2),
+        ("nobody controlled", 2, [0, 2], &[1], false, 0),
     ];
-    for (name, group, [a, b, value], mine, its, thirds) in CASES {
+    for (name, group, [a, b], values, controlled, count) in cases {
         let (mut w, me, other, third) = three_perceiving(group);
-        call(&mut w, me, SET_GROUP_HOSTILITY, &[I(a), I(b), I(value)]);
+        if !controlled {
+            nobody_controlled(&mut w);
+        }
+        for &value in values {
+            call(&mut w, me, SET_GROUP_HOSTILITY, &[I(a), I(b), I(value)]);
+        }
         frames(&mut w, &Sight::default(), &FRAME);
         let again = ToldAgain::take(&mut w);
-        assert_eq!(again.to(me).iter().filter(|&&o| o == other).count(), mine, "{name}");
-        assert_eq!(again.to(other).iter().filter(|&&o| o == me).count(), its, "{name}");
-        assert_eq!(again.to(third).len(), thirds, "{name}");
+        assert_eq!(again.to(me), vec![other; count], "{name}");
+        assert_eq!(again.to(other), vec![me; count], "{name}");
+        assert!(again.to(third).is_empty(), "{name}");
     }
-}
-
-/// When a script changes a group hostility twice before an update, perception shall tell each one concerned again twice
-/// at the next update; with nobody controlled, none. [RefreshPerceptionForGroupChange 0x0064B750: the controlled
-/// creature 0x0064B75D; QueuePerceivedOfGroup's push_back 0x006B84CF]
-#[test]
-fn each_group_hostility_change_is_announced_again() {
-    let (mut w, me, other, _) = three_perceiving(2);
-    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
-    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(0)]);
-    frames(&mut w, &Sight::default(), &FRAME);
-    let again = ToldAgain::take(&mut w);
-    assert_eq!(again.to(me), [other, other]);
-    let (mut w, me, _, _) = three_perceiving(2);
-    nobody_controlled(&mut w);
-    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
-    frames(&mut w, &Sight::default(), &FRAME);
-    let again = ToldAgain::take(&mut w);
-    assert!(again.to(me).is_empty(), "nobody controlled");
 }
 
 /// When a script sets a reaction override, perception shall never tell anyone again for it. [SetReactionOverride
@@ -292,8 +260,7 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     frame(&mut w, None);
     assert!(perceives(&mut w, b, a) && perceives(&mut w, a, b));
     call(&mut w, b, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
-    told(&mut w, a);
-    told(&mut w, b);
+    events(&mut w);
     // A's WAIT finished at an earlier step; its handler: SetGroupId(A, 2).
     queue_command(&mut w, a, crate::game::commands::WAIT);
     w.start_next(a, &crate::game::NoTables);
@@ -311,4 +278,8 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     let again = ToldAgain::take(&mut w);
     assert_eq!(again.to(b), [a], "B's later turn");
     assert!(again.to(a).is_empty(), "A's turn came first");
+    frame(&mut w, None);
+    let again = ToldAgain::take(&mut w);
+    assert_eq!(again.to(a), [b], "A's next turn");
+    assert!(again.to(b).is_empty(), "B has already announced A");
 }

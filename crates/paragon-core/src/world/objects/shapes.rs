@@ -4,7 +4,7 @@
 use crate::game::combat;
 use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::Value;
 use crate::tables::{abi_base, persistent};
 use crate::world::World;
 use crate::world::area::creature_tree;
@@ -264,7 +264,7 @@ pub(crate) fn filter_or_get_objects_in_shape(
 /// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
 /// refused when `Random(100) < allies * ally_fail` (wrapping). The location is the sum of the best cluster's members
 /// in the slots whose index is no ally member's candidate index, over its enemies' count (0/0 where it has none),
-/// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
+/// the orientation the zero vector of the location as made, in the creator's area; the default (area none) where there is none, or when the best was seeded by
 /// the first candidate (`cmp [best],0; jle` 0x00672043).
 pub(crate) fn cluster_center(
     world: &mut World,
@@ -274,10 +274,9 @@ pub(crate) fn cluster_center(
     size: i32,
     ally_fail: i32,
 ) -> Location {
-    let none = Location {
-        area: OBJECT_INVALID,
-        ..Location::default()
-    };
+    // The result is a `CScriptLocation` as made (0x007ABD00): area none, both vectors zero; a found cluster writes its
+    // area and position alone.
+    let none = Location::empty();
     let (Some(_), Some(me_place)) = (world.get(creator), world.place(creator)) else {
         return none;
     };
@@ -378,8 +377,7 @@ pub(crate) fn cluster_center(
             Location {
                 area,
                 position: Vec3::new(sum.x / n, sum.y / n, sum.z / n),
-                facing: 0.0,
-                orientation: None,
+                ..none
             }
         }
         _ => none,

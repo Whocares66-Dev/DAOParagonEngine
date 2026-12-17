@@ -9,10 +9,12 @@ pub const MS_PER_SECOND: f32 = 1000.0;
 pub const SECONDS_PER_MS: f64 = 0.001_f32 as f64;
 
 /// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's:
-/// the double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3 (the product a double's, not rounded to a float), then
-/// `ftol` at 0x006BB8B9 (truncated toward zero).
+/// the double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3, then `ftol` at 0x006BB8B9 (truncated toward zero). The
+/// product is a float's: the device is created without D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags`
+/// 0x00865610, `CreateDevice` at 0x00865D67), so the game thread's x87 rounds every result to 24 bits; the float 0.033
+/// is 33 ms. `LookAt::Update` (0x006CAF44) and `AnimClip::GetLengthMs` (0x00A38ED0) make theirs so too.
 pub fn ms_of(secs: f32) -> f32 {
-    (f64::from(secs) * f64::from(MS_PER_SECOND)).trunc() as f32
+    (secs * MS_PER_SECOND).trunc()
 }
 
 /// The seconds of an update's milliseconds as `CCCreature::Update` (0x006BE4B0) makes them at 0x006BE5A1-0x006BE5BE
@@ -31,7 +33,7 @@ pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: 
         return 0;
     }
     match own_seconds {
-        Some(seconds) => (f64::from(seconds) * f64::from(MS_PER_SECOND)) as i32,
+        Some(seconds) => ms_of(seconds) as i32,
         None if has_anim_name => MISSING_NODE_MS,
         None => 0,
     }

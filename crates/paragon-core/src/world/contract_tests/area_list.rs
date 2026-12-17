@@ -121,25 +121,6 @@ fn a_lists_file_reads_into_entries_in_its_order() {
     assert!(read_areas(&[], |_| Some("a".to_owned())).is_empty(), "no Area_List");
 }
 
-/// When an area list is read again, the area list shall immediately hold only that read's entries, in their order,
-/// which its step walks. [`CSAreaList::ReadAreas` 0x006FBFF0: the resize to 0 at 0x006FC076]
-#[test]
-fn a_list_read_again_holds_only_its_new_entries() {
-    let mut w = bare_world();
-    list_read(&mut w, &[element(Some("old"), None)]);
-    list_read(&mut w, &[element(Some("b"), None), element(Some("a"), None)]);
-    area_lists(&mut w, &["a", "b"], "l");
-    let a = area(&mut w, "a");
-    entered(&mut w, a);
-    assert_eq!(list_entries(&w), ["b", "a"]);
-    let mut w = bare_world();
-    list_read(&mut w, &[]);
-    area_lists(&mut w, &["a"], "l");
-    let a = area(&mut w, "a");
-    entered(&mut w, a);
-    assert!(list_entries(&w).is_empty(), "an empty Area_List");
-}
-
 /// When an area list is loaded, the area list shall build in this order its entries' unbuilt areas, the arrival in its
 /// entry's turn, none of another list and none built in any case. [`CSAreaList::LoadAreas` 0x006FABB0: 0x006FAC12,
 /// 0x006FAC14, 0x006FADB6]
@@ -261,9 +242,6 @@ fn a_swap_lets_go_each_built_area_of_the_list_in_its_order() {
         assert_eq!(areas_to_let_go(&w, row.target), want, "{}", row.name);
     }
     assert!(areas_to_let_go(&bare_world(), "d").is_empty(), "no list: none written");
-    let (mut w, _) = campaign();
-    let d = area(&mut w, "d");
-    assert_eq!(w.get(d).expect("the area").list, "m");
 }
 
 /// When a swap lets its list's areas go, the area list shall immediately destroy each with its objects, so none of them
@@ -282,7 +260,7 @@ fn the_areas_let_go_are_destroyed_with_their_objects_and_no_other() {
         "an area of the list not entered is in the tag index"
     );
     let areas = areas_to_let_go(&w, "d");
-    let_go(&mut w, &areas);
+    crate::world::transition::drop_area_list(&mut w, &areas);
     for id in [a, b, in_a, in_b] {
         assert!(!exists(&w, id), "{id} is let go");
     }

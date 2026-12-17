@@ -46,7 +46,7 @@ pub(super) fn campaign_of(
     let mut campaign = SavedCampaign {
         id: world.module(),
         resource,
-        creature_time_before_decay: decay_total(world, base),
+        creature_time_before_decay: Some(decay_total(world)),
         vars: module
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
             .map_or_default(|m| script_variable_table_write_to_save(&m.locals)),

@@ -7,11 +7,11 @@ use crate::world::World;
 fn training(mode: i32, kind: i32) -> World {
     let mut w = World::default();
     w.interface_mut().training_mode = mode;
-    w.interface_mut().tutorials.waiting = Some(Waiting {
+    w.interface_mut().tutorials.waiting = Waiting {
         step: 4,
         kind,
         event: 0,
-    });
+    };
     w.set_paused(true, false);
     w
 }
@@ -181,11 +181,11 @@ fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
 fn a_training_step_hears_only_its_event() {
     let mut c = TutorialControl::default();
     assert_eq!(c.send_event(2, 5, 0), None);
-    c.waiting = Some(Waiting {
+    c.waiting = Waiting {
         step: 3,
         kind: 5,
         event: 7,
-    });
+    };
     // The event goes with the mode as its int, whatever the step.
     assert_eq!(c.send_event(2, 5, 0), Some(2));
     assert_eq!(c.send_event(2, 5, 7), Some(2));
@@ -193,10 +193,10 @@ fn a_training_step_hears_only_its_event() {
     assert_eq!(c.send_event(2, 6, 0), None);
     // No mode set: nothing is sent.
     assert_eq!(c.send_event(0, 5, 0), None);
-    c.waiting = Some(Waiting {
+    c.waiting = Waiting {
         step: 0,
         kind: 5,
         event: 0,
-    });
+    };
     assert_eq!(c.send_event(1, 5, 0), Some(1));
 }

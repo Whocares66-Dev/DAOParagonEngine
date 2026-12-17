@@ -33,7 +33,8 @@ fn state_of(world: &World, id: u32, key: &str) -> Option<i32> {
 }
 
 /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)`
-/// (0x0074FF15), so the bag is flagged and hidden at once.
+/// (0x0074FF15), so the bag is flagged and hidden at once: drawn at nothing, still in the scene (`SetVisibilityImmediate`
+/// 0x00695C20 neither unregisters nor removes it).
 #[test]
 fn load_from_struct_0x0074fe30_a_saved_body_bag_is_flagged_and_hidden() {
     let (world, id) = placeable_loaded(SavedPlaceable {
@@ -41,7 +42,7 @@ fn load_from_struct_0x0074fe30_a_saved_body_bag_is_flagged_and_hidden() {
         ..Default::default()
     });
     assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
-    assert!(!scene::drawn(&world, id));
+    assert!(scene::drawn(&world, id));
     assert_eq!(scene::scene_alpha(&world, id), 0.0);
 }
 

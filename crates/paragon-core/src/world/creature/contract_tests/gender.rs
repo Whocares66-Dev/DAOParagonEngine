@@ -173,7 +173,7 @@ fn the_leaders_gender_orders_the_talk_tables() {
 }
 
 /// When a script changes the gender of a creature whose appearance has been sized, the creature shall keep the height
-/// the sizing stored, the old gender's column; a creature never sized reads its row at its gender now.
+/// the sizing stored from the old gender's column.
 /// [SetCreatureGender 0x0065A470: `CopyFrom` 0x0074A610 ends with `SetHeight` of the source's, `SetGender` 0x00747B50
 /// sizes nothing; `CAppearance::SizeFromAprBase` 0x00748A40 reads the gender at its call, 0x00748A7C;
 /// `CCCreature::GetHeight` 0x006A1A30]
@@ -197,10 +197,17 @@ fn a_new_gender_keeps_the_height_the_appearance_was_sized_with() {
         MAN,
         "the man's height kept"
     );
-    let never_sized = creature(&mut w, area, 0, Vec3::ZERO);
-    of_appearance(&mut w, never_sized, ROW);
-    set_gender(&mut w, never_sized, GENDER_FEMALE);
-    assert_eq!(crate::world::objects::get_height(&w, &rows, never_sized, true), WOMAN);
+}
+
+/// InitMembers (0x006B4070) creates a CAppearance with height 0 (0x0074A440). CopyFrom (0x0074A610)
+/// restores the source height even after SizeFromAprBase. GetHeight(false) reads the stored height (0x006A1A30).
+#[test]
+fn a_new_gender_keeps_an_unsized_appearances_zero_height() {
+    let rows = crate::test_support::TableRows::default().float(crate::tables::apr_base::ID, "Height_F", 0, 1.55);
+    let (mut w, area) = world();
+    let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+    set_gender(&mut w, c, GENDER_FEMALE);
+    assert_eq!(crate::world::objects::get_height(&w, &rows, c, false), 0.0);
 }
 
 /// If SetCreatureGender names an object that is no creature, or no object, then the creature shall never store a
@@ -211,9 +218,10 @@ fn a_gender_of_no_creature_changes_nothing() {
     let (mut w, area) = world();
     let p = placeable(&mut w, area, Vec3::ZERO);
     for o in [p, OBJECT_INVALID] {
-        set_gender(&mut w, o, GENDER_FEMALE);
+        assert!(set_gender(&mut w, o, GENDER_FEMALE).is_empty());
+        let hero = w.hero();
+        assert_eq!(int(&mut w, hero, GET_CREATURE_GENDER, &[O(o)]), -1);
     }
-    assert!(w.creature(p).is_none_or(|c| c.identity.gender == 0));
     assert!(crate::game::items::equipment::stuck_removals_told(&w).is_empty());
     assert_eq!(w.party_state().talk_female, None);
 }

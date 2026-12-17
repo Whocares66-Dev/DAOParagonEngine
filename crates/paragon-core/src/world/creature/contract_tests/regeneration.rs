@@ -64,11 +64,10 @@ fn regeneration_steps_once_for_each_period_strictly_past() {
     }
 }
 
-/// What a step's case gives the creature besides [`rates`]: nothing, SetPlot, or mana's rate ids from a load.
+/// What a step's case gives the creature besides [`rates`], if anything.
 #[derive(Clone, Copy)]
 enum Given {
     Rates,
-    Plot,
     ManaRateIds(i32, i32),
 }
 
@@ -100,12 +99,11 @@ fn a_step_adds_each_rate_propertys_total() {
     // An attribute whose row names rate properties is no depletable: a step leaves it.
     const RATED_ATTRIBUTE: i32 = 51;
 
-    use Given::{ManaRateIds, Plot, Rates};
+    use Given::{ManaRateIds, Rates};
     #[rustfmt::skip]
     let cases = [
         stepped("out of combat: the out-of-combat rates", 0, 50.0, Rates, (53.0, 24.0)),
         stepped("in combat: the combat rates", 1, 50.0, Rates, (55.0, 26.0)),
-        stepped("SetPlot holds health's, not mana's", 0, 50.0, Plot, (50.0, 24.0)),
         stepped("rate ids of 0 and below add nothing", 0, 50.0, ManaRateIds(0, -1), (53.0, 20.0)),
         stepped("a rate id with no property adds 0", 0, 50.0, ManaRateIds(NO_ROW, NO_ROW), (53.0, 20.0)),
         stepped("held at the total", 0, 99.0, Rates, (100.0, 24.0)),
@@ -120,7 +118,6 @@ fn a_step_adds_each_rate_propertys_total() {
         }
         match case.given {
             Rates => {}
-            Plot => _ = call(&mut w, c, SET_PLOT, &[O(c), I(1)]),
             ManaRateIds(regen, combat_regen) => load_rate_ids(&mut w, c, MANA, regen, combat_regen),
         }
         let ms = if case.combat_state == 1 { 2001.0 } else { 3001.0 };
@@ -140,54 +137,37 @@ fn a_step_adds_each_rate_propertys_total() {
     assert_eq!(get(&mut w, c, RATED_ATTRIBUTE, BASE), 10.0);
 }
 
-/// Whether a plot case's health element is loaded after its SetPlot calls.
-#[derive(Clone, Copy, PartialEq)]
-enum Load {
-    None,
-    Health,
-}
-
-/// A case of SetPlot: the ints given in order, a load after them, health after one step (50 at the start).
-struct Plotted {
-    name: &'static str,
-    plots: &'static [i32],
-    load: Load,
-    health: f32,
-}
-
-fn plotted(name: &'static str, plots: &'static [i32], load: Load, health: f32) -> Plotted {
-    Plotted {
-        name,
-        plots,
-        load,
-        health,
-    }
-}
-
-/// When SetPlot is given a creature, the properties shall immediately hold its health's regeneration for any int but 0
-/// and let it go for 0, a load of its health leaving the hold as it was. [`ForScript_SetPlot` 0x006AD1A0 into
-/// `SetRegenerationParameter` 0x0079C4D0 (kind 2), `ReadFromSave` 0x0079D230]
+/// ForScript_SetPlot (0x006AD1A0) holds only health regeneration for any nonzero flag.
+/// SetRegenerationParameter (0x0079C4D0, kind 2) clears the hold for zero, and ReadFromSave
+/// (0x0079D230) leaves it alone. Mana continues to regenerate (0x0079CAD0).
 #[test]
 fn set_plot_holds_health_regeneration() {
-    #[rustfmt::skip]
-    let cases = [
-        plotted("1 holds it", &[1], Load::None, 50.0),
-        plotted("any int but 0 holds it", &[3], Load::None, 50.0),
-        plotted("0 lets it go", &[1, 0], Load::None, 53.0),
-        plotted("never set: it regenerates", &[], Load::None, 53.0),
-        plotted("a load leaves the hold", &[1], Load::Health, 50.0),
-    ];
-    for case in cases {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        rates(&mut w, c);
-        for &plot in case.plots {
-            call(&mut w, c, SET_PLOT, &[O(c), I(plot)]);
+    // (script flags in order, reload health, expected health at rates 3 and 4)
+    for (flags, reload, [at_three, at_four]) in [
+        (&[][..], false, [53.0, 54.0]),
+        (&[1], false, [50.0, 50.0]),
+        (&[3], false, [50.0, 50.0]),
+        (&[-2], false, [50.0, 50.0]),
+        (&[1, 0], false, [53.0, 54.0]),
+        (&[1], true, [50.0, 50.0]),
+    ] {
+        for (hp, mana, expected) in [(3.0, 4.0, (at_three, 24.0)), (4.0, 2.0, (at_four, 22.0))] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            set(&mut w, c, HEALTH_REGEN, BASE, hp);
+            set(&mut w, c, MANA_REGEN, BASE, mana);
+            for &plot in flags {
+                call(&mut w, c, SET_PLOT, &[O(c), I(plot)]);
+            }
+            if reload {
+                load_current(&mut w, c, HEALTH, 50.0);
+            }
+            assert_eq!(
+                after(&mut w, c, &[3001.0]),
+                expected,
+                "flags {flags:?}, reload {reload}, rates {hp}/{mana}"
+            );
         }
-        if case.load == Load::Health {
-            load_current(&mut w, c, HEALTH, 50.0);
-        }
-        assert_eq!(after(&mut w, c, &[3001.0]).0, case.health, "{}", case.name);
     }
 }
 

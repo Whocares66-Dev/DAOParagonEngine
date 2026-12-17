@@ -4,15 +4,13 @@
 
 use super::*;
 use crate::game::combat::attack::line_of_sight::{
-    SIGHT_BLOCKING_BASE_TYPE, SIGHT_BLOCKING_DOOR, attack_sight_ray, line_of_sight_passes, placeable_blocks_sight,
-    placeable_strike_point,
+    attack_sight_ray, line_of_sight_passes, placeable_blocks_sight, placeable_strike_point,
 };
 use crate::world::objects::placeables::{
-    ModelNode, USE_POINT_NODE, jump_point_of_placeable, model_top_height, nearest_use_point, node_point,
-    use_points_of_model,
+    ModelNode, jump_point_of_placeable, model_top_height, nearest_use_point, node_point, use_points_of_model,
 };
 
-/// When a creature is jumped to a placeable, the placeable shall immediately give the use point nearest the creature,
+/// When a creature is jumped to a placeable, the placeable shall immediately give the use point nearest its own position,
 /// facing the placeable, and with none its own place facing +x. [CSSubActionHandler::JumpToObject 0x007A3DC0,
 /// Vector3::Normalized 0x00451A30 at 0x007A3DE2; GetNearestPointInList 0x0074F650]
 #[test]
@@ -127,12 +125,11 @@ fn a_use_points_place_is_divided_by_its_w() {
     assert!(unordered.x.is_nan() && unordered.y.is_nan() && unordered.z.is_nan());
 }
 
-/// When a model's use points are read, the placeable shall immediately take the nodes labelled 0x70727375, each under
-/// its parents' translation, rotation and scale, and no other node. [ReadUsePointBlueprint 0x00590CF0: 0x00590E53]
+/// The install passes use-point nodes (0x00590CF0) to use_points_of_model. Only those nodes contribute
+/// points, transformed by their parents' translation, rotation and scale.
 #[test]
 fn a_models_use_points_are_its_usrp_nodes_under_their_parents() {
     use crate::math::Quat;
-    assert_eq!(USE_POINT_NODE.as_bytes(), 0x7072_7375_u32.to_le_bytes());
     let node = |parent, use_point, translation| ModelNode {
         parent,
         use_point,
@@ -220,7 +217,7 @@ fn a_placeables_strike_point_is_its_first_crust_hook_1_node() {
 /// door, or 8. [BlocksSight 0x0067A670: 0x0067A676, 0x0067A67A, 0x0067A67E]
 #[test]
 fn only_a_door_or_base_type_8_blocks_sight() {
-    for t in [SIGHT_BLOCKING_DOOR, SIGHT_BLOCKING_BASE_TYPE] {
+    for t in [1, 8] {
         assert!(placeable_blocks_sight(Some(t)), "{t}");
         assert!(
             !line_of_sight_passes(true, 7, Some(placeable_blocks_sight(Some(t))), OBJECT_INVALID),

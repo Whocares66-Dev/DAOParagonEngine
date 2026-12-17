@@ -797,8 +797,8 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 }
 
 /// When a creature uses a placeable whose TrapFlag is 1, the use shall queue TRAP_TRIGGERED to it, creator the user,
-/// where enabled, queue no USE, and be done; a user that is no creature uses it. [CSSubActionHandler::UseObject
-/// 0x007A78F0 (0x007A7A4C, +0x628), `trap_on_use`]
+/// the event's target left invalid, where enabled, queue no USE, and be done; a user that is no creature uses it.
+/// [CSSubActionHandler::UseObject 0x007A78F0 (0x007A7A4C, +0x628), `trap_on_use`; CScriptEvent 0x0069BAC0]
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
@@ -807,12 +807,12 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     }
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
     let due = w.take_due_for_test();
-    let sprung: Vec<(u32, u32)> = due
+    let sprung: Vec<(u32, u32, u32)> = due
         .iter()
         .filter(|(_, e)| e.kind == TRAP_TRIGGERED)
-        .map(|(_, e)| (e.target, e.creator))
+        .map(|(to, e)| (*to, e.creator, e.target))
         .collect();
-    assert_eq!(sprung, [(door, user)]);
+    assert_eq!(sprung, [(door, user, OBJECT_INVALID)]);
     assert!(!due.iter().any(|(_, e)| e.kind == USE), "no USE");
     w.script_state_mut(door).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
@@ -825,8 +825,8 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     assert_eq!(queued(&mut w, USE).len(), 1, "a user that is no creature uses it");
 }
 
-/// When the use sub-action uses a placeable with USE enabled, it shall queue USE (14) to it, creator the user, int 0 1
-/// when the user is on its front side in 3-D (the dot not below 0) and 0 when not; with USE off, none. [UseObject
+/// When the use sub-action uses a placeable with USE enabled, it shall queue USE (14) to it, creator the user, the
+/// event's target left invalid (CScriptEvent 0x0069BAC0), int 0 1 when the user is on its front side in 3-D (the dot not below 0) and 0 when not; with USE off, none. [UseObject
 /// 0x007A78F0 (0x007A7AFC, Vector3::Dot3 0x008D8B60 with Normalized 0x00451A30, AddEventDeltaTime 0x007A7BC5)]
 #[test]
 fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
@@ -844,11 +844,13 @@ fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
         w.place_mut(door).unwrap().orientation = orientation;
         w.place_mut(user).unwrap().position = at;
         assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL, "{case}");
-        let used: Vec<(u32, u32, Vec<i32>)> = queued(&mut w, USE)
+        let used: Vec<(u32, u32, u32, Vec<i32>)> = w
+            .take_due_for_test()
             .into_iter()
-            .map(|e| (e.target, e.creator, e.data.ints().to_vec()))
+            .filter(|(_, e)| e.kind == USE)
+            .map(|(to, e)| (to, e.creator, e.target, e.data.ints().to_vec()))
             .collect();
-        assert_eq!(used, [(door, user, vec![front])], "{case}");
+        assert_eq!(used, [(door, user, OBJECT_INVALID, vec![front])], "{case}");
     }
     let (mut w, door, user) = door_and_user();
     w.script_state_mut(door).unwrap().disabled_events.insert(USE);

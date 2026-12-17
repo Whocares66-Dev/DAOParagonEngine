@@ -73,6 +73,10 @@ pub struct Placeable {
     /// (`AddToScene` 0x0074F7A0); none is the constructor's -1, which keeps a placeable that is not a door off the walk
     /// grid.
     collision_mask: Option<u32>,
+    /// Its collision written open by its death: `SetCurrentHealth` (0x0074E8E0) calls `SetCollisionBlocking(0)`
+    /// (0x0074E92A) for a type removed when dead, door or not, and a door keeps that mask until `UpdateDoorCollision`
+    /// (0x0074E850) writes its state's again. Off as made.
+    pub(crate) collision_opened_by_death: bool,
     /// The angle it is turning to (+0x6DC, a float, the engine's degrees; `SetFacingAngle` 0x0074BB10): 0.0 as made
     /// (`InitFields` 0x0074EA90, FLDZ stored at 0x0074EF8C).
     pub(crate) turn_target: f32,

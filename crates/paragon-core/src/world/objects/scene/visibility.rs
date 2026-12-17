@@ -54,12 +54,18 @@ pub fn set_visible(game: &mut Game<'_>, o: u32, shown: bool, dt: f32, game_dt: f
     }
     let Some(m) = world.model_state_mut(o) else { return };
     let scene = &mut m.scene;
+    if shown {
+        // `AddObject` (0x00649BE0, CALL at 0x0069A9A6) where it is not registered.
+        scene.listed = true;
+    }
     if fades {
         step_fade(scene, &FadeFrame::new(dt, game_dt), target);
     } else {
-        // `SetVisibilityImmediate` (0x00695C20): the alpha `GetFadeTargetAlpha`'s (CALL 0x00695C53).
+        // `SetVisibilityImmediate` (0x00695C20): the alpha `GetFadeTargetAlpha`'s (CALL 0x00695C53); a hide then
+        // unregisters the object at once (0x0069AA2D-0x0069AA58).
         scene.alpha = target;
         scene.settled = !shown;
+        scene.listed = shown;
     }
     world.track_visible(o);
     if is_creature(world, o) {
@@ -107,7 +113,8 @@ pub fn controller_drawn(world: &World, o: u32) -> bool {
 /// `CCObject::CCObject_copy` (the source's, 0x007518D6), so it is never 1 and not modelled. An object shown again is
 /// taken back into the scene as `set_visible` does. The exe's only write is the byte (0x00695C11): a target the same as
 /// the one already held changes nothing, so neither a settled fade is stirred nor a stored fade cleared (no
-/// `UpdateFade` step runs where the state already equals the target, 0x00695AA2).
+/// `UpdateFade` step runs where the state already equals the target, 0x00695AA2). The client master's list is left as
+/// it is: an object off it is not stepped toward the new target, nor put back on it ([`Scene::listed`](super::Scene)).
 pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     let Some(m) = world.model_state_mut(o) else { return };
     if !m.scene.set_target(shown) {
@@ -117,7 +124,6 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
     if shown && let Some(cd) = world.creature_mut(o) {
         cd.decay.fade = None;
     }
-    world.track_visible(o);
 }
 
 /// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade, the alpha
@@ -133,10 +139,10 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
 /// - A hide's `SetFade(0)` also overwrites the stored fade the corpse's decay shares; here the corpse's fade is kept
 ///   apart from the visibility's alpha ([`scene_alpha`](super::scene_alpha)) and a hide does not write it.
 /// - The fade flag (+0x1A4, 0x00695C5C) is read and handed back to `SetFade` unchanged; no such flag is modelled.
-/// - The exe's function neither unregisters the object nor takes its model out of the scene: `SetVisible` 0x0069A950
-///   does both after its own immediate hide (0x0069AA2D-0x0069AA58), `CCPlaceable::SetIsBodyBag` 0x0074BD70 does
-///   neither, so a body bag hidden stays on `ClientAIMaster`'s list, drawn at nothing. Here the list is derived from
-///   the scene's state ([`Scene::relist`](super::Scene::relist)), so the bag is off it.
+///
+/// The function neither unregisters the object nor takes its model out of the scene: `SetVisible` 0x0069A950 does both
+/// after its own immediate hide (0x0069AA2D-0x0069AA58), `CCPlaceable::SetIsBodyBag` 0x0074BD70 does neither, so a
+/// body bag hidden stays on `ClientAIMaster`'s list, drawn at nothing.
 pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     let alpha = fade_target_of(world, o, shown); // CALL 0x00695C53
     let Some(m) = world.model_state_mut(o) else { return };
@@ -149,7 +155,6 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     {
         cd.decay.fade = None;
     }
-    world.track_visible(o);
 }
 
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a

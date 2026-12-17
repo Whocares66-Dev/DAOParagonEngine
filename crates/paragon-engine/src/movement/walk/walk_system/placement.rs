@@ -276,7 +276,7 @@ mod physics_tests {
             capsule: placement::controller_of(script, tables, id),
             mover_feet: place.map_or(CoreVec3::ZERO, |p| p.position),
             radius: paragon_core::game::combat::attack::reach::per_space_of(tables, appearance),
-            lift: paragon_core::world::creature::appearance::creature_height(tables, script.creature(id), model),
+            lift: paragon_core::world::creature::appearance::creature_height(script.creature(id)),
             clearance: area.map_or(0.0, |a| script.grid_clearance(a)),
             move_direction: script.moving(id).then(|| script.move_direction(id).unwrap_or_default()),
         };

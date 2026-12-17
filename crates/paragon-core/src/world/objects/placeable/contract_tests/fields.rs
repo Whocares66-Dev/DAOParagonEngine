@@ -32,7 +32,9 @@ fn read_into(w: &mut World, p: u32, fields: &[(&'static str, i64)]) {
 
 /// A field of the placeable by its path, as its word (`World::object_field`, then `Value::word`).
 fn word(w: &World, p: u32, key: &str) -> i32 {
-    w.object_field(p, key).and_then(|v| v.word()).unwrap_or(0)
+    w.object_field(p, key)
+        .and_then(|v| v.word())
+        .unwrap_or_else(|| panic!("missing numeric field {key}"))
 }
 
 /// When a placeable is made, the placeable shall immediately hold its constructor's fields: AutoRemoveKey 1, a lock of
@@ -42,7 +44,6 @@ fn word(w: &World, p: u32, key: &str) -> i32 {
 fn a_placeable_as_made_holds_the_constructors_fields() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
     let (w, p) = made();
-    let field = |k: &str| w.object_field(p, k).and_then(|v| v.word()).unwrap_or(0);
     let fields = [
         "placeable.lock.key.auto_remove",
         "placeable.lock.pick_lock",
@@ -50,13 +51,9 @@ fn a_placeable_as_made_holds_the_constructors_fields() {
         CANNOT_ADD,
         DESTROY_WHEN_EMPTY,
     ]
-    .map(field);
+    .map(|key| word(&w, p, key));
     assert_eq!(fields, [1, 10, 0, 1, 0]);
-    assert!(
-        !w.placeable(p)
-            .and_then(|h| h.container.lootable_object.map(|o| o as i32))
-            .is_some()
-    );
+    assert!(w.placeable(p).unwrap().container.lootable_object.is_none());
     assert_eq!(
         (w.health_of(p), stored(&w, p), transition_playing(&w, p)),
         (0, 0, false)
@@ -74,9 +71,9 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
         field: &'static str,
         value: i64,
         key: &'static str,
-        kept: Option<i32>,
+        kept: i32,
     }
-    const fn row(name: &'static str, field: &'static str, value: i64, key: &'static str, kept: Option<i32>) -> Case {
+    const fn row(name: &'static str, field: &'static str, value: i64, key: &'static str, kept: i32) -> Case {
         Case {
             name,
             field,
@@ -87,31 +84,40 @@ fn a_templates_fields_are_kept_as_read_and_a_missing_one_left() {
     }
     #[rustfmt::skip]
     let cases = [
-        row("AutoRemoveKey's low byte", "AutoRemoveKey", 0, "placeable.lock.key.auto_remove", Some(0)),
-        row("KeyRequired's low byte", "KeyRequired", 0x101, "placeable.lock.key_required", Some(1)),
-        row("TrapFlag's low byte", "TrapFlag", 1, crate::game::traps::TRAP_FLAG, Some(1)),
-        row("PickLock whole", "PickLock", 10000, "placeable.lock.pick_lock", Some(10000)),
-        row("TrapDisarm whole", "TrapDisarm", -3, "placeable.trap.checks.disarm", Some(-3)),
-        row("TrapDetection whole", "TrapDetection", 70000, "placeable.trap.checks.detection", Some(70000)),
-        row("Rank at +0x6BC", "Rank", 3, "placeable.container.treasure_rank", Some(3)),
-        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable.container.treasure_category", Some(13)),
-        row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "placeable.lock.pick_lock", Some(-1)),
-        row("a 0 held is read, not taken for absent", "PickLock", 0, "placeable.lock.pick_lock", Some(0)),
-        row("Health a signed word", "Health", 0x1_0064, "placeable.durability.health", Some(100)),
-        row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "placeable.durability.max_health", Some(-1)),
-        row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, Some(1)),
-        row("IsBodyBag clear", "IsBodyBag", 0, IS_BODY_BAG, Some(0)),
-        row("Static 1 makes it plot", "Static", 1, "protection.plot", Some(1)),
-        row("Static 0 leaves plot", "Static", 0, "protection.plot", None),
-        row("Static 2 leaves plot", "Static", 2, "protection.plot", None),
-        row("a field the template lacks", "NotAField", 9, "placeable.lock.pick_lock", None),
+        row("AutoRemoveKey's low byte", "AutoRemoveKey", 0, "placeable.lock.key.auto_remove", 0),
+        row("KeyRequired's low byte", "KeyRequired", 0x101, "placeable.lock.key_required", 1),
+        row("TrapFlag's low byte", "TrapFlag", 1, crate::game::traps::TRAP_FLAG, 1),
+        row("PickLock whole", "PickLock", 10000, "placeable.lock.pick_lock", 10000),
+        row("TrapDisarm whole", "TrapDisarm", -3, "placeable.trap.checks.disarm", -3),
+        row("TrapDetection whole", "TrapDetection", 70000, "placeable.trap.checks.detection", 70000),
+        row("Rank at +0x6BC", "Rank", 3, "placeable.container.treasure_rank", 3),
+        row("TreasureCategory at +0x6C0", "TreasureCategory", 13, "placeable.container.treasure_category", 13),
+        row("an INT's 32 bits signed", "PickLock", 0xFFFF_FFFF, "placeable.lock.pick_lock", -1),
+        row("a 0 held is read, not taken for absent", "PickLock", 0, "placeable.lock.pick_lock", 0),
+        row("Health a signed word", "Health", 0x1_0064, "placeable.durability.health", 100),
+        row("MaxHealth a signed word", "MaxHealth", 0xFFFF, "placeable.durability.max_health", -1),
+        row("IsBodyBag set", "IsBodyBag", 1, IS_BODY_BAG, 1),
+        row("IsBodyBag clear", "IsBodyBag", 0, IS_BODY_BAG, 0),
+        row("Static 1 makes it plot", "Static", 1, "protection.plot", 1),
+        row("Static 0 leaves plot", "Static", 0, "protection.plot", 0),
+        row("Static 2 leaves plot", "Static", 2, "protection.plot", 0),
+        row("a field the template lacks", "NotAField", 9, "placeable.lock.pick_lock", 10),
     ];
     for case in cases {
-        let (as_made, p) = made();
-        let (w, _) = read(&[("Health", 1), (case.field, case.value)]);
-        let kept = case.kept.unwrap_or_else(|| word(&as_made, p, case.key));
-        assert_eq!(word(&w, p, case.key), kept, "{}", case.name);
+        let (w, p) = read(&[("Health", 1), (case.field, case.value)]);
+        assert_eq!(word(&w, p, case.key), case.kept, "{}", case.name);
     }
+    let (mut w, p) = read(&[("PickLock", 25), ("Static", 1)]);
+    read_into(&mut w, p, &[("Static", 0)]);
+    assert_eq!(
+        word(&w, p, "placeable.lock.pick_lock"),
+        25,
+        "missing PickLock retains its value"
+    );
+    assert!(
+        seen_standing(&w, p).protection.plot,
+        "Static zero leaves an existing plot flag"
+    );
     let (w, p) = read(&[]);
     assert!(
         !seen_standing(&w, p).interaction.interactive,
@@ -150,7 +156,7 @@ fn die_when_empty_is_kept_and_a_set_one_stops_adding() {
 /// clears the interactive byte, then Useable's byte over it, then Static's plot. [CCPlaceable::ReadFields 0x00750370:
 /// 0x00750491, 0x007506F8, 0x007506FF, 0x00750705, 0x00750748]
 #[test]
-fn a_templates_fields_are_written_in_the_functions_order() {
+fn useable_overrides_the_interactivity_set_by_health() {
     #[rustfmt::skip]
     let cases = [("health 0", vec![("Health", 0)], false), ("health below 0", vec![("Health", -4)], false), ("no Health", vec![("MaxHealth", 9)], false), ("health 1", vec![("Health", 1)], true), ("Useable over a dead health", vec![("Health", 0), ("Useable", 1)], true), ("Useable 0 over a living one", vec![("Health", 9), ("Useable", 0)], false), ("Useable 7 is 1", vec![("Health", 9), ("Useable", 7)], true)];
     for (case, fields, interactive) in cases {
@@ -223,16 +229,24 @@ fn a_placeable_made_from_its_template_holds_the_templates_fields() {
 /// 0x0074CFFC]
 #[test]
 fn a_name_set_by_a_script_replaces_the_name_whole() {
+    use crate::scripting::commands::names::{GET_NAME, GET_NAME_STRREF};
     let (mut w, p) = made();
-    let name = |w: &World| (seen(w, p).name.text.clone(), seen(w, p).name.strref);
-    for_script_set_loc_name(&mut w, p, Some("Corpse".into()), None);
-    assert_eq!(name(&w), (Some("Corpse".into()), None));
-    for_script_set_loc_name(&mut w, p, Some("Old".into()), Some(7));
-    assert_eq!(name(&w), (Some("Old".into()), Some(7)));
-    for_script_set_loc_name(&mut w, p, None, Some(8));
-    assert_eq!(name(&w), (None, Some(8)));
-    for_script_set_loc_name(&mut w, p, Some("New".into()), None);
-    assert_eq!(name(&w), (Some("New".into()), None));
+    let talk = crate::test_support::Strings::default()
+        .string(7, "Unused")
+        .string(8, "Lever");
+    // GetName (0x0066BBA0) prefers literal text. GetNameStrRef must still expose
+    // any associated reference, and stop exposing it once the name is replaced.
+    for (literal, reference, shown, id) in [
+        (Some("Corpse"), None, "Corpse", -1),
+        (Some("Old"), Some(7), "Old", 7),
+        (None, Some(8), "Lever", 8),
+        (Some("New"), None, "New", -1),
+    ] {
+        for_script_set_loc_name(&mut w, p, literal.map(str::to_owned), reference);
+        let mut ask = |command| call_with(&mut w, Some(&talk), OBJECT_INVALID, command, &[Value::Object(p)]);
+        assert_eq!(ask(GET_NAME), [Value::String(shown.into())]);
+        assert_eq!(ask(GET_NAME_STRREF), [Value::Int(id)]);
+    }
 }
 
 /// Which of a placeable's fields a getter answers.
@@ -400,10 +414,6 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = 7;
-    // A creature holds no placeable's byte to set: whatever is asked of it, it answers 0.
-    if let Some(h) = w.placeable_mut(c) {
-        h.base_type = Some(3);
-    }
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, &base(220), o), [Value::Int(0)], "object {o}");
     }
@@ -424,23 +434,40 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
     w.placeable_mut(p).unwrap().labels.popup.strref = Some(77);
     w.placeable_mut(q).unwrap().labels.popup.strref = Some(5);
+    assert_eq!(ask(&mut w, None, p), text(""), "no talk table yet");
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"));
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"), "asked again");
-    assert_eq!(
-        w.placeable(p).map(|h| h.labels.popup.clone()),
-        Some(crate::world::state::object::TlkString {
-            strref: Some(77),
-            text: None
-        })
-    );
     assert_eq!(ask(&mut w, Some(&talk), q), text(""), "a string the table lacks");
-    assert_eq!(ask(&mut w, None, p), text(""), "no talk table");
     assert_eq!(ask(&mut w, Some(&talk), bare), text(""), "no LocPopupText");
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let module = w.module();
     for o in [c, area, module, OBJECT_INVALID] {
         assert_eq!(ask(&mut w, Some(&talk), o), text(""), "object {o}");
     }
+}
+
+/// GETPLACEABLEPOPUPTEXT (0x0065F2E0) calls LocString::GetText (0x004D1EB0) on the placeable's own string. Resolve
+/// (0x004D1D50) keeps a lookup's text only where the talk table had the string; one it lacks is left unresolved and
+/// looked up again at the next read. (A resolved string's kept text is the one talk table's, `g_tlkTable`, loaded once
+/// for the session, which every later read would answer the same: Paragon reads the table at each ask.)
+#[test]
+fn an_unresolved_popup_text_is_looked_up_again() {
+    let (mut w, p) = made();
+    words(&mut w, p).labels.popup.strref = Some(77);
+    let talk = crate::test_support::Strings::default().string(77, "Pull the lever");
+    let lacking = crate::test_support::Strings::default();
+    let ask = |w: &mut World, data: &dyn Data| {
+        call_with(
+            w,
+            Some(data),
+            OBJECT_INVALID,
+            GET_PLACEABLE_POPUP_TEXT,
+            &[Value::Object(p)],
+        )
+    };
+    assert_eq!(ask(&mut w, &lacking), [Value::String("".into())]);
+    assert_eq!(ask(&mut w, &talk), [Value::String("Pull the lever".into())]);
+    assert_eq!(ask(&mut w, &talk), [Value::String("Pull the lever".into())]);
 }
 
 /// When a script asks a placeable's maximum health, the placeable shall immediately answer its MaxHealth as kept, 0 as

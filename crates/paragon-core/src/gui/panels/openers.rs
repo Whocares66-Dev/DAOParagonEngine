@@ -46,7 +46,7 @@ pub fn take_screen_asks(world: &mut World) -> Vec<ScreenAsk> {
 
 impl Tree {
     /// One script's message handled by the GUI system: answers the scene it showed, none where nothing was shown (a
-    /// screen refused, kept for the end of a conversation, or crafting up already). A container's is
+    /// screen refused, kept for the GUI mode's enter, or crafting up already). A container's is
     /// `HandleMessage_ShowInventoryGUIMessage` (0x0060C530, through `ShowContainerGUIMessage` 0x0060C670):
     /// `GUIInventory.ShowContainer` set (the movie's own write of it at its last close gives way), then the inventory
     /// set full screen. Any other screen shown alone closes the loot panel with the rest of the stack

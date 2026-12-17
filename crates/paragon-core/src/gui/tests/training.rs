@@ -70,12 +70,12 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
         kind: 2,
         event: 0,
     };
-    world.interface_mut().tutorials.waiting = Some(waiting);
+    world.interface_mut().tutorials.waiting = waiting;
     assert!(world.set_paused(true, false));
     set_training(&mut world, 3, None);
     assert_eq!(world.interface().completed_training, 0);
     assert_eq!(world.interface().gui_highlights[3], Some(7));
-    assert_eq!(world.interface().tutorials.waiting, Some(waiting));
+    assert_eq!(world.interface().tutorials.waiting, waiting);
     // Nothing asked while none runs is the same: 0 again ends nothing.
     let mut idle = training_world();
     idle.interface_mut().gui_highlights[1] = Some(4);
@@ -94,12 +94,18 @@ fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
         kind: 2,
         event: 5,
     };
-    world.interface_mut().tutorials.waiting = Some(waiting);
+    world.interface_mut().tutorials.waiting = waiting;
     set_training(&mut world, 1, None);
-    assert_eq!(world.interface().tutorials.waiting, None);
-    world.interface_mut().tutorials.waiting = Some(waiting);
+    assert_eq!(
+        world.interface().tutorials.waiting,
+        crate::gui::tutorials::Waiting::default()
+    );
+    world.interface_mut().tutorials.waiting = waiting;
     set_training(&mut world, 0, None);
-    assert_eq!(world.interface().tutorials.waiting, None);
+    assert_eq!(
+        world.interface().tutorials.waiting,
+        crate::gui::tutorials::Waiting::default()
+    );
 }
 
 /// Each change ends with the GUI system's `OnGameModeChanged` (0x0060BC60, called at 0x0069316A), the HUD set for the

@@ -22,131 +22,58 @@ fn commands_of(w: &World, c: u32) -> (Option<i32>, Vec<i32>) {
     )
 }
 
-/// When a script makes a creature a statue, the creature shall immediately end its command under way, a static one too,
-/// and drop each queued command that is not static, whatever the byte held before. [SetIsStatue 0x0069F4A0:
-/// ClearAllCommands(1, 1) 0x0073C930 at 0x0069F4B3, the static kept 0x0073C985, no read of +0xC94 before 0x0069F4AF]
+/// SetIsStatue (0x0069F4A0) calls ClearAllCommands(1, 1) on each freeze, even a repeated one.
+/// The current command always ends and only static queued commands survive (0x0073C985).
+/// Thawing bypasses the clear (0x0069F4AF).
 #[test]
-fn a_statue_ends_what_the_creature_was_doing() {
-    struct Case {
-        name: &'static str,
-        before: &'static [i32],
-        value: i32,
-        under_way_static: bool,
-    }
-    let case = |name, before, value, under_way_static| Case {
-        name,
-        before,
-        value,
-        under_way_static,
-    };
-    let cases = [
-        case("a creature made a statue", &[], 1, false),
-        case("any int not 0", &[], 7, false),
-        case("a static command under way ended too", &[], 1, true),
-        case("a statue made one again: cleared again", &[1], 1, false),
-    ];
-    for c in cases {
+fn freezing_a_creature_clears_its_commands_and_thawing_preserves_them() {
+    for (case, before, value, current_static, after) in [
+        ("first freeze", &[][..], 1, false, (None, vec![SHEATHING])),
+        ("nonzero", &[], 7, false, (None, vec![SHEATHING])),
+        ("static in progress", &[], 1, true, (None, vec![SHEATHING])),
+        ("repeat freeze", &[1], 1, false, (None, vec![SHEATHING])),
+        ("thaw", &[1], 0, false, (Some(PLAY_ANIMATION), vec![WAIT, SHEATHING])),
+    ] {
         let (mut w, area) = world();
         let it = creature(&mut w, area, 0, Vec3::ZERO);
-        statue(&mut w, it, c.before);
-        doing(&mut w, it, PLAY_ANIMATION, c.under_way_static);
+        statue(&mut w, it, before);
+        doing(&mut w, it, PLAY_ANIMATION, current_static);
         queue_command(&mut w, it, WAIT);
         queue_static_command(&mut w, it, SHEATHING);
-        statue(&mut w, it, &[c.value]);
-        assert_eq!(commands_of(&w, it), (None, vec![SHEATHING]), "{}", c.name);
+        statue(&mut w, it, &[value]);
+        assert_eq!(commands_of(&w, it), after, "{case}");
     }
 }
 
-/// When a script makes a statue a creature again, the creature shall immediately keep its command under way and its
-/// queue. [SetIsStatue 0x0069F4A0: the JZ at 0x0069F4AF over ClearAllCommands]
+/// SetIsStatue (0x0069F4A0) pauses or resumes animation on every call. SetAnimationPaused
+/// (0x0069F590) also disables or enables look-at on that creature.
 #[test]
-fn a_statue_made_a_creature_again_keeps_its_commands() {
+fn each_statue_change_tells_the_host_and_switches_look_at_in_order() {
+    // (calls, freezes, look-at enabled)
+    for (calls, freezes, look_at) in [
+        (&[1][..], &[true][..], &[false][..]),
+        (&[0], &[false], &[true]),
+        (&[1, 0], &[true, false], &[false, true]),
+        (&[1, 1], &[true, true], &[false, false]),
+        (&[0, 1], &[false, true], &[true, false]),
+    ] {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        statue(&mut w, c, calls);
+        let changes = |values: &[bool]| values.iter().map(|&v| (c, v)).collect::<Vec<_>>();
+        assert_eq!(statues_told(&w), changes(freezes), "{calls:?}");
+        assert_eq!(crate::test_support::switches_written(&w), changes(look_at), "{calls:?}");
+    }
     let (mut w, area) = world();
-    let it = creature(&mut w, area, 0, Vec3::ZERO);
-    statue(&mut w, it, &[1]);
-    doing(&mut w, it, PLAY_ANIMATION, false);
-    queue_command(&mut w, it, WAIT);
-    statue(&mut w, it, &[0]);
-    assert_eq!(commands_of(&w, it), (Some(PLAY_ANIMATION), vec![WAIT]));
-}
-
-/// When a script sets a creature's statue byte, the creature shall immediately queue the host one change a call, a
-/// freeze for a statue and a thaw for a creature, in the order of the calls. [SetIsStatue 0x0069F4A0: pause 0x0069F4C9,
-/// replay 0x0069F4F1, speed 0 0x0069F500; unpause 0x0069F515, speed 1 0x0069F524]
-#[test]
-fn each_statue_change_is_queued_for_the_host_in_order() {
-    struct Case {
-        name: &'static str,
-        values: &'static [i32],
-        changes: &'static [bool],
-    }
-    let case = |name, values, changes| Case { name, values, changes };
-    let cases = [
-        case("a statue: a freeze", &[1], &[true]),
-        case("a creature again: a thaw", &[1, 0], &[true, false]),
-        case("a statue again: a second freeze", &[1, 1], &[true, true]),
-        case("a creature made a creature: a thaw", &[0], &[false]),
-    ];
-    for c in cases {
-        let (mut w, area) = world();
-        let it = creature(&mut w, area, 0, Vec3::ZERO);
-        statue(&mut w, it, c.values);
-        let changes: Vec<(u32, bool)> = c.changes.iter().map(|&s| (it, s)).collect();
-        assert_eq!(statues_told(&w), changes, "{}", c.name);
-    }
-}
-
-/// When a script sets a creature's statue byte, the creature shall immediately switch that creature's look-at for the
-/// host, off for a statue and on for a creature, in the order of the calls. [SetIsStatue 0x0069F4A0 through slot 0x4C,
-/// SetAnimationPaused 0x0069F590: LookAt::Disable 0x006C9E60 at 0x0069F5AC, LookAt::Enable 0x006CAB00 at 0x0069F5B6]
-#[test]
-fn a_statue_change_switches_the_look_at_in_order() {
-    /// Which of the two creatures a call is on.
-    #[derive(Clone, Copy)]
-    enum Who {
-        A,
-        B,
-    }
-    struct Case {
-        name: &'static str,
-        calls: &'static [(Who, i32)],
-        switches: &'static [(Who, bool)],
-    }
-    let case = |name, calls, switches| Case { name, calls, switches };
-    let cases = [
-        case("a statue: off", &[(Who::A, 1)], &[(Who::A, false)]),
-        case("a creature: on", &[(Who::A, 0)], &[(Who::A, true)]),
-        case(
-            "on then off: off last",
-            &[(Who::A, 0), (Who::A, 1)],
-            &[(Who::A, true), (Who::A, false)],
-        ),
-        case(
-            "each creature its own",
-            &[(Who::A, 1), (Who::B, 0)],
-            &[(Who::A, false), (Who::B, true)],
-        ),
-    ];
-    for c in cases {
-        let (mut w, area) = world();
-        let a = creature(&mut w, area, 0, Vec3::ZERO);
-        let b = creature(&mut w, area, 0, Vec3::ZERO);
-        w.clear_look_at_writes();
-        let id = |who| match who {
-            Who::A => a,
-            Who::B => b,
-        };
-        for &(who, v) in c.calls {
-            statue(&mut w, id(who), &[v]);
-        }
-        let switches: Vec<(u32, bool)> = c.switches.iter().map(|&(who, on)| (id(who), on)).collect();
-        assert_eq!(
-            crate::test_support::switches_written(&w),
-            crate::test_support::as_heard(&switches),
-            "{}",
-            c.name
-        );
-    }
+    let a = creature(&mut w, area, 0, Vec3::ZERO);
+    let b = creature(&mut w, area, 0, Vec3::ZERO);
+    statue(&mut w, a, &[1]);
+    statue(&mut w, b, &[0]);
+    assert_eq!(statues_told(&w), [(a, true), (b, false)]);
+    assert_eq!(
+        crate::test_support::switches_written(&w),
+        crate::test_support::as_heard(&[(a, false), (b, true)])
+    );
 }
 
 /// If SetCreatureIsStatue names an object that is no creature, then the creature shall never change it: its commands

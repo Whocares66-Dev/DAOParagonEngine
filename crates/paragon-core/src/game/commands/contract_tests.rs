@@ -648,7 +648,6 @@ impl Stage {
 
     /// `o` is shown: on the client pass's list, so it hears its clips' events, and its controller drawn.
     pub(crate) fn show(&mut self, o: u32) {
-        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         crate::world::objects::scene::set_visible(
             &mut crate::scripting::delivery::functions(&mut self.w).game,
             o,
@@ -656,6 +655,7 @@ impl Stage {
             0.0,
             0.0,
         );
+        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, true);
         assert!(self.w.visible_order().contains(&o), "fixture: listed");
     }
 
@@ -666,7 +666,8 @@ impl Stage {
         self.clips.insert(o, StageClips::default());
     }
 
-    /// `o` is taken out of the scene at once: off the client pass's list, a creature's controller not drawn.
+    /// `o` is taken out of the scene: hidden, its fade run out at once (a half-second step, then the end branch of the
+    /// next update, `UpdateFade` 0x00695A90), off the client pass's list, a creature's controller not drawn.
     pub(crate) fn hide(&mut self, o: u32) {
         crate::world::objects::scene::set_visible(
             &mut crate::scripting::delivery::functions(&mut self.w).game,
@@ -675,7 +676,9 @@ impl Stage {
             0.0,
             0.0,
         );
-        crate::world::objects::scene::set_visibility_immediate(&mut self.w, o, false);
+        for dt in [0.5, 0.0] {
+            crate::world::objects::scene::tick_scene(&mut self.w, dt, 0.0);
+        }
         assert!(!self.w.visible_order().contains(&o), "fixture: off the list");
     }
 

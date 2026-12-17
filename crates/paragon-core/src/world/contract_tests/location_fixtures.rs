@@ -4,7 +4,6 @@ use super::area_object_fixtures::set_location_in_mode;
 use super::{bare_world, call, functions, object};
 use crate::game::commands::{LOCATION, Location};
 use crate::math::Vec3;
-use crate::math::angle::DEGREES_PER_RADIAN;
 use crate::scripting::commands::names::{GET_FACING, LOCATION as LOCATION_COMMAND, SET_FACING};
 use crate::scripting::machine::{Machine, Op, Script};
 use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
@@ -124,17 +123,6 @@ pub(super) fn location_command(w: &mut World, caller: u32, area: u32, position: 
     let (ok, stack) = run(w, caller, LOCATION_COMMAND, 3, &cells);
     assert!(ok, "{stack:?}");
     stack
-}
-
-/// The degrees `Vector3::ToAngle` (0x004EE570) gives for an arctangent of `radians`: the float times the exe's degrees
-/// per radian (the double at 0x00AF0E50), rounded to a float; a quarter turn is 90.00008.
-pub(super) fn exe_degrees(radians: f32) -> f32 {
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
-}
-
-/// The degrees ToAngle gives for an arctangent of `turns_of_pi` times pi.
-pub(super) fn bearing(turns_of_pi: f64) -> f32 {
-    exe_degrees((turns_of_pi * std::f64::consts::PI) as f32)
 }
 
 /// The orientation the script command Location makes from a script facing (`FromAngle` with its y negated, 0x0065ADBA).

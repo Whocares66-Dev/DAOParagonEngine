@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::RefCell;
 
 /// `CloseScreen` 0x00523FF0 stops the movie before removing it and only unloads uncached definitions.
 #[test]
@@ -268,4 +269,67 @@ fn only_loading_scenes_receive_tokens_during_a_load() {
         assert!(runs_in_load(false, flags), "flags {flags:#x}");
         assert_eq!(runs_in_load(true, flags), during_load, "flags {flags:#x}");
     }
+}
+
+/// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
+/// of the attribute and no call.
+#[test]
+fn gui_scene_on_notified_0x00a55a70_leaves_another_attribute_alone() {
+    let asked = RefCell::new(Vec::new());
+    let call = gui_scene_on_notified(
+        false,
+        || {
+            asked.borrow_mut().push("cached");
+            true
+        },
+        || {
+            asked.borrow_mut().push("id");
+            7
+        },
+    );
+    assert_eq!(call, None);
+    assert!(asked.borrow().is_empty());
+}
+
+/// 0x00A55A70: the id is asked for once (the call at 0x00A55A90) and before the attribute's value is read (the call
+/// at 0x00A55A96), which is read once.
+#[test]
+fn gui_scene_on_notified_0x00a55a70_looks_the_id_up_once_before_reading_cached() {
+    for value in [true, false] {
+        let asked = RefCell::new(Vec::new());
+        gui_scene_on_notified(
+            true,
+            || {
+                asked.borrow_mut().push("cached");
+                value
+            },
+            || {
+                asked.borrow_mut().push("id");
+                7
+            },
+        );
+        assert_eq!(*asked.borrow(), ["id", "cached"]);
+    }
+}
+
+/// 0x00A55A70, the JZ at 0x00A55AA6 not taken: "Cached" set calls slot 0x50, CacheScene, with the id the lookup
+/// gave (pushed at 0x00A55AA5, which the decompile drops), the -1 of an unknown name too.
+#[test]
+fn gui_scene_on_notified_0x00a55a70_caches_a_scene_whose_cached_is_set() {
+    assert_eq!(gui_scene_on_notified(true, || true, || 7), Some(SceneCache::Cache(7)));
+    assert_eq!(gui_scene_on_notified(true, || true, || -1), Some(SceneCache::Cache(-1)));
+}
+
+/// 0x00A55A70, the JZ at 0x00A55AA6 taken: "Cached" clear calls slot 0x54, UncacheScene, with the id the lookup
+/// gave, the -1 of an unknown name too.
+#[test]
+fn gui_scene_on_notified_0x00a55a70_uncaches_a_scene_whose_cached_is_clear() {
+    assert_eq!(
+        gui_scene_on_notified(true, || false, || 7),
+        Some(SceneCache::Uncache(7))
+    );
+    assert_eq!(
+        gui_scene_on_notified(true, || false, || -1),
+        Some(SceneCache::Uncache(-1))
+    );
 }

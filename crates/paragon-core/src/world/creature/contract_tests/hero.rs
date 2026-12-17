@@ -92,41 +92,15 @@ fn a_destroy_spares_a_char_type_1_creature() {
     }
 }
 
-/// When a creature is made, the creature shall immediately answer a script's reads with its constructor's values:
-/// IsHero 0, GetCombatState 0, GetStealthEnabled 0, and IsPerceiving 0 for any creature. [CCCreature::InitMembers
-/// 0x006B4070: CharType 0x006B453E, SetCombatState(0) 0x006B4597, stealth +0x7F0 0x006B4545, the perceived set +0xC18
-/// 0x006B457F]
+/// InitMembers (0x006B4070) clears stealth and the perceived set. CharType and combat state are
+/// checked separately by the IsHero and combat constructor tests.
 #[test]
-fn a_creature_made_answers_its_constructors_values() {
-    struct Case {
-        name: &'static str,
-        command: u16,
-        asks_of_the_hero: bool,
-        answer: i32,
-    }
-    let case = |name, command, asks_of_the_hero, answer| Case {
-        name,
-        command,
-        asks_of_the_hero,
-        answer,
-    };
-    let cases = [
-        case("IsHero", IS_HERO, false, 0),
-        case("GetCombatState", GET_COMBAT_STATE, false, 0),
-        case("GetStealthEnabled", GET_STEALTH_ENABLED, false, 0),
-        case("IsPerceiving the hero", IS_PERCEIVING, true, 0),
-    ];
-    for c in cases {
-        let (mut w, area) = world();
-        let hero = w.hero();
-        let it = template_creature(&mut w, area, 0, Vec3::ZERO);
-        let args = if c.asks_of_the_hero {
-            vec![O(it), O(hero)]
-        } else {
-            vec![O(it)]
-        };
-        assert_eq!(int(&mut w, it, c.command, &args), c.answer, "{}", c.name);
-    }
+fn a_new_creature_starts_out_of_stealth_and_perceives_nobody() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = template_creature(&mut w, area, 0, Vec3::ZERO);
+    assert_eq!(int(&mut w, c, GET_STEALTH_ENABLED, &[O(c)]), 0);
+    assert_eq!(int(&mut w, c, IS_PERCEIVING, &[O(c), O(hero)]), 0);
 }
 
 /// When RestoreState runs on the player's character, the creature shall immediately make every item of its backpack

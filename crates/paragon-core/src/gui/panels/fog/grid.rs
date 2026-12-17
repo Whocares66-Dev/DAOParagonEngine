@@ -5,17 +5,17 @@ use crate::gui::panels::map::AreaMap;
 use std::borrow::Cow;
 
 /// A cell's side in metres (the double at 0xB1B7C0).
-const CELL: f64 = 6.0;
+const CELL: f32 = 6.0;
 /// The double 0.5 at 0x00AE70F8 `MapExploredGrid::WorldToCell` (0x007C9740) adds to a place's cells before truncating
 /// them (loaded at 0x007C977C).
-const CELL_ROUND: f64 = 0.5;
+const CELL_ROUND: f32 = 0.5;
 
 /// The explored cells of an area.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grid {
-    /// The map rectangle: left, bottom, right, top (`Area.MinimapLeft`, `Bottom`, `Right`, `Top`).
-    min: (f64, f64),
-    max: (f64, f64),
+    /// The map rectangle: left, bottom, right, top (`Area.MinimapLeft`, `Bottom`, `Right`, `Top`), floats in the exe.
+    min: (f32, f32),
+    max: (f32, f32),
     pub w: usize,
     pub h: usize,
     bits: Vec<u8>,
@@ -30,12 +30,11 @@ impl Grid {
     /// D3DCREATE_FPU_PRESERVE: [`crate::math::Quat`]'s `Mul` says where), so the side and its cells are each a float
     /// before the truncation.
     pub fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
-        let (min, max) = ((f64::from(left), f64::from(bottom)), (f64::from(right), f64::from(top)));
-        let w = ((right - left) / CELL as f32).max(0.0) as usize;
-        let h = ((top - bottom) / CELL as f32).max(0.0) as usize;
+        let w = ((right - left) / CELL).max(0.0) as usize;
+        let h = ((top - bottom) / CELL).max(0.0) as usize;
         Self {
-            min,
-            max,
+            min: (left, bottom),
+            max: (right, top),
             w,
             h,
             bits: vec![0; w * h / 8 + 1],
@@ -113,13 +112,10 @@ impl Grid {
     /// 0x007C978B and 0x007C97C5) to W and H (0x007C9797, 0x007C97D1): the cell at the top edge is outside the grid,
     /// and a place too far past it for an int is cell 0.
     pub(super) fn cell(&self, x: f32, y: f32) -> (i64, i64) {
-        let axis = |p: f32, min: f64, max: f64, n: usize| {
-            // The rectangle's sides are the floats it was made with.
-            let (min, max) = (min as f32, max as f32);
+        let axis = |p: f32, min: f32, max: f32, n: usize| {
             let fraction = (p - min) / (max - min);
             // `FILD` loads the count whole; the product is rounded once to a float.
-            let product = (n as f64 * f64::from(fraction)) as f32;
-            let sum = f64::from(product + CELL_ROUND as f32);
+            let sum = f64::from(n as f32 * fraction + CELL_ROUND);
             let truncated = if (-2_147_483_648.0..2_147_483_648.0).contains(&sum) {
                 sum as i32
             } else {
@@ -183,13 +179,15 @@ impl Grid {
     }
 
     /// `MapExploredGrid::CellToWorld` (0x007C9800): a cell's lower left corner in world metres. On each axis the cell
-    /// over the cell count (`FIDIV` at 0x007C9808 and 0x007C9814) is rounded to a float (0x007C980B, 0x007C9817), then
-    /// the rectangle's side times it plus its min, rounded to a float as it is stored (0x007C9828, 0x007C9836):
-    /// `f32((max - min) * f32(i / n) + min)`. The cell is not limited to the grid: W (or H) is the far edge.
+    /// over the cell count (`FIDIV` at 0x007C9808 and 0x007C9814), the rectangle's side, the side times that (`FMUL` at
+    /// 0x007C9824) and the min added (`FADD` at 0x007C9826) are each rounded to a float, the game thread's x87 running
+    /// at single precision (the device made without D3DCREATE_FPU_PRESERVE, `D3DDriver::ChooseBehaviorFlags`
+    /// 0x00865610): `(max - min) * (i / n) + min` in floats. The cell is not limited to the grid: W (or H) is the far
+    /// edge.
     pub fn cell_to_world(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
-        let world = |i: i64, n: usize, min: f64, max: f64| {
+        let world = |i: i64, n: usize, min: f32, max: f32| {
             let fraction = (i as f64 / n as f64) as f32;
-            ((max - min) * f64::from(fraction) + min) as f32
+            (max - min) * fraction + min
         };
         (
             world(ix, self.w, self.min.0, self.max.0),
@@ -213,7 +211,7 @@ impl Grid {
         self.bits.iter().any(|b| *b != 0)
     }
 
-    pub(super) fn world_width(&self) -> f64 {
+    pub(super) fn world_width(&self) -> f32 {
         self.max.0 - self.min.0
     }
 }

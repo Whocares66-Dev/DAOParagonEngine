@@ -687,7 +687,7 @@ fn a_member_gaining_an_ability_works_the_tracking_out_again() {
         if row.member {
             follower(&mut w, c, 1);
         }
-        listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
+        listed(&mut w, c, AbilityType::Skill, SURVIVAL_RANK_ONE);
         listed(&mut w, c, AbilityType::Talent, PLAIN_TALENT);
         stale_survival(&mut w, STALE);
         give(&mut w, c, row.ability);
@@ -717,10 +717,10 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
         if row.member {
             follower(&mut w, c, 1);
         }
-        listed(&mut w, c, AbilityType::Talent, SURVIVAL_RANK_ONE);
+        listed(&mut w, c, AbilityType::Skill, SURVIVAL_RANK_ONE);
         stale_survival(&mut w, STALE);
-        let talent = TableRows::default().int(abi_base::ID, "AbilityType", row.ability, AbilityType::Talent.number());
-        run_with(&mut w, &talent, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
+        let skill = TableRows::default().int(abi_base::ID, "AbilityType", row.ability, AbilityType::Skill.number());
+        run_with(&mut w, &skill, c, REMOVE_ABILITY, &[O(c), I(row.ability)]);
         assert_eq!(survival_rank(&w), row.rank, "{}", row.case);
     }
 }

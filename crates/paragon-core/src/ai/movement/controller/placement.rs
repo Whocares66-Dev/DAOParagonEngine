@@ -81,7 +81,7 @@ pub fn no_capsule_move(
         return None;
     }
     let radius = crate::game::combat::attack::reach::per_space_of(tables, model.appearance);
-    let lift = crate::world::creature::appearance::height(world, tables, creature);
+    let lift = crate::world::creature::appearance::height(world, creature);
     let Some(placed) = walk_without_capsule(scene, place, target, radius, lift, world.grid_clearance(area)) else {
         return Some(place.position);
     };

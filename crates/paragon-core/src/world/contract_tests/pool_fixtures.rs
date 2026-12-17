@@ -5,14 +5,6 @@ use super::{functions, object};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// `c` made by the pool of the resource `pool`, as `CCArea::CreatePoolCreatures` makes a pool's creature.
-pub(super) fn made_by_pool(w: &mut World, c: u32, pool: &str) {
-    w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
-        name: pool.into(),
-        available: false,
-    });
-}
-
 /// A creature parked in `area`'s pool `pool` as `CreatePoolCreatures` (0x00687570) leaves one: tagged `tag`, at the
 /// parking place, inactive, its pool reference named `pool` and available, its id appended to the pool.
 pub(super) fn parked(w: &mut World, area: u32, tag: &str, pool: &str) -> u32 {
@@ -44,7 +36,7 @@ pub(super) fn pool_slots(w: &World, area: u32, template: &str) -> Option<Vec<u32
 
 /// `n` empty slots.
 pub(super) fn empty_slots(n: usize) -> Vec<u32> {
-    vec![crate::world::pool::EMPTY_SLOT; n]
+    vec![0xffff_ffff; n] // CCArea::CreatePool (0x00687410)
 }
 
 /// Whether `id`'s pool reference is available (`CreaturePoolRef::GetAvailable` 0x0069E310; false with none).
@@ -178,9 +170,4 @@ pub(super) fn pool_available(w: &mut World, id: u32, on: bool) {
 pub(super) fn health_total(w: &mut World, c: u32, total: f32) {
     let o = w.properties_mut(c).expect("the creature");
     o.store(crate::game::combat::HEALTH, crate::world::properties::TOTAL, total);
-}
-
-/// `c` made from the template `resref`, as its template's load records it.
-pub(super) fn of_template(w: &mut World, c: u32, resref: &str) {
-    w.get_mut(c).expect("the creature").resref = resref.into();
 }

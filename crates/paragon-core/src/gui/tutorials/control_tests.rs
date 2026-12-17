@@ -110,11 +110,11 @@ fn with_no_module_the_escape_menus_show_leaves_the_tutorials() {
 fn the_escape_menus_show_touches_only_the_enabled_flag() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Combat, false);
-    let waiting = Some(Waiting {
+    let waiting = Waiting {
         step: 2,
         kind: 5,
         event: 0,
-    });
+    };
     {
         let t = &mut world.interface_mut().tutorials;
         t.entries = vec![page(1, "x"), page(2, "y")];
@@ -313,7 +313,8 @@ fn tree_of(t: &TutorialControl) -> crate::gui::tree::Tree {
 /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A); +0x74
 /// from a byte of 0 (0x00693A60); +0x84 = 0 (0x00693A74), so a consume that empties the list lifts no pause the
 /// control never took; +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for,
-/// so SendEvent sends nothing.
+/// so SendEvent sends nothing: the type is compared, 0 too, but the training mode (+0x88) is 0 (0x00693A7A,
+/// 0x006932D3).
 #[test]
 fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
     let mut t = TutorialControl::default();
@@ -322,12 +323,13 @@ fn a_new_control_is_empty_off_not_pausing_and_waits_for_no_training_event() {
     assert!(!t.paused);
     t.entries = vec![page(1, "a")];
     assert!(!t.consume_in(Consume::All, GameMode::Explore));
-    assert_eq!(t.waiting, None);
+    assert_eq!(t.waiting, Waiting::default());
     assert_eq!(t.training_step(), 0);
+    let mode = World::default().interface().training_mode;
+    assert_eq!(mode, 0);
     for kind in [0, 5, crate::world::TRAINING_UNPAUSE] {
-        assert_eq!(t.send_event(2, kind, 0), None, "event {kind}");
+        assert_eq!(t.send_event(mode, kind, 0), None, "event {kind}");
     }
-    assert_eq!(World::default().interface().training_mode, 0);
 }
 
 /// SetTrainingMode (0x00692E90) clears waitEventKind and waitEventArg to zero. SendEvent
@@ -461,11 +463,11 @@ fn a_consume_touches_only_the_list_and_the_pause_flag() {
     let mut t = paused_with(&[1, 2]);
     t.enabled = true;
     t.show = false;
-    t.waiting = Some(Waiting {
+    t.waiting = Waiting {
         step: 1,
         kind: 5,
         event: 0,
-    });
+    };
     let before = t.clone();
     t.consume_in(Consume::All, GameMode::Explore);
     assert_eq!(

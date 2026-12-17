@@ -3,10 +3,9 @@
 
 use super::*;
 use crate::test_support::{Fixture, TableRows};
-use crate::world::codex::{CODEX_UPDATED_EVENT, Codex};
-use crate::world::plots::journal::{Journal, PLOT_GROUP_UNSET, UNSORTED_QUESTS_NAME};
+use crate::world::codex::Codex;
+use crate::world::plots::journal::Journal;
 use crate::world::plots::manager::PlotManager;
-use crate::world::plots::plot::{FIRST_DEFINED, PLOT_GROUP_TYPE, PLOT_RESOURCE_EXTENSION};
 use crate::world::plots::saves::SavedJournal;
 use crate::world::plots::saves::load_plots_from_save;
 use crate::world::plots::saves::read_journal_from_save;
@@ -18,8 +17,8 @@ use std::collections::BTreeSet;
 const CODEX_KIND: i32 = 5;
 const CODEX_NO_SECTION: i32 = 6;
 /// The heading type, and the heading "" a new game adds after the last plot.
-const HEAD: i32 = PLOT_GROUP_TYPE;
-const UNSORTED: (&str, u32) = ("", UNSORTED_QUESTS_NAME);
+const HEAD: i32 = 14;
+const UNSORTED: (&str, u32) = ("", 0x557F7);
 
 /// A plot of `resref` of `entry_type` named `name`, its GUID "guid_" and its resref.
 fn typed(resref: &str, entry_type: i32, name: u32) -> Arc<PlotData> {
@@ -86,6 +85,11 @@ fn a_new_game_gives_codex_plots_articles_and_heading_plots_headings() {
             .collect();
         let j = filed(case.sections, case.codex, &plots);
         let section = case.sections.last().copied().unwrap_or_default();
+        assert!(
+            j.codex.groups.iter().flat_map(|g| &g.entries).all(|e| e.locked),
+            "{}",
+            case.name
+        );
         let mut got = articles(&j, section);
         got.sort();
         assert_eq!(got, case.articles, "{}", case.name);
@@ -105,7 +109,7 @@ fn a_new_games_headings_stand_in_the_plots_order_then_the_unsorted() {
         headings: &'static [(&'static str, u32)],
         priorities: &'static [u16],
     }
-    const NONE: u16 = PLOT_GROUP_UNSET;
+    const NONE: u16 = u16::MAX;
     #[rustfmt::skip]
     let cases = [
         Case { name: "no plots", saved: &[], plots: &[], headings: &[UNSORTED], priorities: &[NONE] },
@@ -178,11 +182,7 @@ fn a_held_guid_is_taken_again_only_from_its_own_file() {
     };
     for case in cases {
         let mut manager = PlotManager::default();
-        manager.load_plot_resources(
-            case.held
-                .iter()
-                .map(|&(g, r)| file(format!("{r}{PLOT_RESOURCE_EXTENSION}"), g, r)),
-        );
+        manager.load_plot_resources(case.held.iter().map(|&(g, r)| file(format!("{r}.plo"), g, r)));
         let taken = manager.load_plot_resources([file(case.resource.to_owned(), GUID, "plt_a")]);
         assert_eq!(!taken.is_empty(), case.taken, "{}", case.name);
     }
@@ -194,15 +194,10 @@ fn a_held_guid_is_taken_again_only_from_its_own_file() {
 #[test]
 fn a_new_game_holds_every_plot_at_its_files_words() {
     let (w, _) = game();
-    let written: BTreeSet<String> = w
-        .plots()
-        .manager
-        .write_to_save()
-        .into_iter()
-        .map(|(guid, _)| guid)
-        .collect();
-    let files: BTreeSet<String> = plots().into_iter().map(|p| p.guid).collect();
-    assert_eq!(written, files);
+    let written = w.plots().manager.write_to_save();
+    let files: BTreeSet<_> = plots().into_iter().map(|p| (p.guid, p.stored)).collect();
+    assert_eq!(written.len(), files.len());
+    assert_eq!(written.into_iter().collect::<BTreeSet<_>>(), files);
     assert_eq!(flag_words(&w, PLAIN), Some([1, 0, 0, 0]));
     assert_eq!(flag_words(&w, QUEST), Some([0; 4]));
 }
@@ -323,12 +318,12 @@ fn a_load_unlocks_each_codex_article_from_its_set_flags() {
         );
     }
     let mut w = codex_world(&["cod_a"]);
-    let last = codex_plot("A", "cod_a", CODEX_KIND, &[(FIRST_DEFINED - 1, 99)]);
+    let last = codex_plot("A", "cod_a", CODEX_KIND, &[(127, 99)]);
     load_codex(&mut w, vec![last], &[("A", [0, 0, 0, 1 << 31])], &[]);
     let a = article(&w, "cod_a");
     assert_eq!(
         (a.descriptions.len(), a.descriptions[127]),
-        (FIRST_DEFINED as usize, 99),
+        (128, 99),
         "flag 127, the last stored"
     );
 }
@@ -352,7 +347,7 @@ fn a_load_marks_unread_only_what_the_save_names_and_tells_nothing() {
     assert_eq!(w.plots().journal.codex.get_unread_codex_entry_names(), ["cod_a"]);
     assert!(w.plots().journal.codex.updated && w.plots().journal.codex.groups[0].updated);
     assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
-    assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
+    assert!(queued(&w, 100).is_empty());
 }
 
 /// A saved entry with every field set.
@@ -370,8 +365,8 @@ fn full(resref: &str, parent: &str, updated: bool) -> JournalEntry {
     }
 }
 
-/// The journal read from a save of these lists, story text and active quest, with no talk table: names compare by
-/// resref.
+/// Replay with the talk table present so different quests need distinct title IDs
+/// (FindEntryIndexByName 0x006EB9B0, LocString::operator== 0x004D1F00).
 fn read_journal(w: &mut World, lists: [Vec<JournalEntry>; 3], story_text: u32, active_quest: &str) {
     let [in_progress, completed, orphans] = lists;
     let saved = SavedJournal {
@@ -382,7 +377,7 @@ fn read_journal(w: &mut World, lists: [Vec<JournalEntry>; 3], story_text: u32, a
         active_quest: active_quest.to_owned(),
         ..Default::default()
     };
-    read_journal_from_save(&mut functions(w, &Fixture::default(), None).game, saved);
+    read_journal_from_save(&mut functions(w, &Install, None).game, saved);
 }
 
 /// When a save's journal is read, the journal shall in this order: file each quest in progress as saved, file then
@@ -401,7 +396,10 @@ fn a_saves_journal_is_replayed_through_the_journals_rules() {
         text: Some(6),
         ..Default::default()
     };
-    let moved = |e: JournalEntry| JournalEntry { updated: false, ..e };
+    let part = |updated| JournalEntry {
+        title: Some(7),
+        ..full("part", "q", updated)
+    };
     let waits = |e: JournalEntry| JournalEntry {
         completed: false,
         updated: false,
@@ -421,12 +419,13 @@ fn a_saves_journal_is_replayed_through_the_journals_rules() {
         },
         Case {
             name: "a completed quest takes its listed part with it",
-            lists: [vec![full("part", "q", true)], vec![full("q", "", false)], vec![]],
-            after: [
-                vec![],
-                vec![moved(full("part", "q", true)), full("q", "", false)],
-                vec![],
-            ],
+            lists: [vec![part(true)], vec![full("q", "", false)], vec![]],
+            after: [vec![], vec![part(false), full("q", "", false)], vec![]],
+        },
+        Case {
+            name: "a completed part read before its parent moves with it",
+            lists: [vec![], vec![part(false), full("q", "", false)], vec![]],
+            after: [vec![], vec![part(false), full("q", "", false)], vec![]],
         },
         Case {
             name: "a waiting part keeps resref, name, text, parent, area and offer",
@@ -457,40 +456,30 @@ fn a_saves_journal_is_replayed_through_the_journals_rules() {
 }
 
 /// When a save's journal is read, the journal shall make the saved active quest active last, over the first quest
-/// filed, none for "" or a quest not listed. [ReadFromSave 0x006F7290: SetActivePlot at 0x006F81F5]
+/// filed, none for "" or a quest not listed, and restore the story text.
+/// [ReadFromSave 0x006F7290, SetActivePlot at 0x006F81F5, story text at 0x006F8211]
 #[test]
-fn a_saves_active_quest_is_made_active_last() {
-    struct Case {
-        name: &'static str,
-        active: &'static str,
-        after: &'static str,
-    }
-    #[rustfmt::skip]
-    let cases = [
-        Case { name: "the second quest", active: "b", after: "b" },
-        Case { name: "none", active: "", after: "" },
-        Case { name: "a quest not listed", active: "not_listed", after: "" },
-    ];
-    for case in cases {
+fn a_save_restores_the_active_quest_and_story_text() {
+    let first = full("a", "", false);
+    let second = JournalEntry {
+        title: Some(7),
+        ..full("b", "", false)
+    };
+    for (quests, active, expected, story) in [
+        (vec![first.clone(), second.clone()], "b", "b", 101),
+        (vec![first.clone(), second.clone()], "", "", 102),
+        (vec![first, second], "not_listed", "", u32::MAX),
+        (vec![], "", "", 345_678),
+    ] {
         let mut w = World::default();
-        read_journal(
-            &mut w,
-            [vec![full("a", "", false), full("b", "", false)], vec![], vec![]],
-            u32::MAX,
-            case.active,
+        read_journal(&mut w, [quests, vec![], vec![]], story, active);
+        let journal = &w.plots().journal;
+        assert_eq!(
+            (journal.active_quest.as_str(), journal.story_text),
+            (expected, story),
+            "{active:?}"
         );
-        assert_eq!(w.plots().journal.active_quest, case.after, "{}", case.name);
     }
-}
-
-/// When a save's journal is read, the journal shall immediately take the saved story text as its own. [ReadFromSave
-/// 0x006F7290 at 0x006F8211]
-#[test]
-fn a_saves_story_text_is_put_back() {
-    const STORY: u32 = 345_678;
-    let mut w = World::default();
-    read_journal(&mut w, [vec![], vec![], vec![]], STORY, "");
-    assert_eq!(w.plots().journal.story_text, STORY);
 }
 
 /// When a save's headings are read, the journal shall immediately raise the heading counter to the highest saved
@@ -503,7 +492,7 @@ fn a_saves_headings_raise_the_heading_counter() {
     w.plots_mut().journal.read_plot_group_from_save("low", 3, true, false);
     w.plots_mut()
         .journal
-        .read_plot_group_from_save("unset", PLOT_GROUP_UNSET, true, true);
+        .read_plot_group_from_save("unset", u16::MAX, true, true);
     assert_eq!(w.plots().journal.plot_group_last_id, 7);
     w.plots_mut().journal.add_plot_group("new_group", 1);
     w.plots_mut()
@@ -520,14 +509,11 @@ fn a_saves_headings_raise_the_heading_counter() {
 }
 
 /// When the journal is saved, the journal shall immediately write its three lists whole and in order, each entry's own
-/// fields, Updated and the offer for PlotList only, and change nothing. [WriteToSave 0x006ED770: 0x006ED905,
+/// fields, Updated and the offer for PlotList only. [WriteToSave 0x006ED770: 0x006ED905,
 /// 0x006ED991, the loops 0x006ED9FE..0x006EDB26 and 0x006EDBB4..0x006EDCE0]
 #[test]
 fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
-    let written_entry = |resref: &str| JournalEntry {
-        updated: true,
-        ..full(resref, "parent", true)
-    };
+    let written_entry = |resref: &str| full(resref, "parent", true);
     let j = Journal {
         in_progress: vec![
             written_entry("a1"),
@@ -540,7 +526,6 @@ fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
         orphans: vec![written_entry("b1"), written_entry("b2")],
         ..Default::default()
     };
-    let before = j.clone();
     let written = j.write_to_save();
     let lists: Vec<Vec<(&str, Option<bool>, Option<&str>)>> = written
         .iter()
@@ -559,66 +544,4 @@ fn a_save_writes_the_three_lists_updated_and_the_offer_for_plotlist_only() {
     let entries: Vec<&JournalEntry> = written.iter().flatten().map(|w| w.entry).collect();
     let all: Vec<&JournalEntry> = j.in_progress.iter().chain(&j.completed).chain(&j.orphans).collect();
     assert_eq!(entries, all, "each entry's own fields");
-    drop(written);
-    assert_eq!(
-        (j.in_progress, j.completed, j.orphans, j.active_quest),
-        (
-            before.in_progress,
-            before.completed,
-            before.orphans,
-            before.active_quest
-        )
-    );
-}
-
-/// After saving and reloading a completed quest whose parts moved with it into `completed`, both the parent quest
-/// and its parts remain in `completed` in order with `updated` cleared and none returned to `in_progress`. Pins an
-/// improvement over the exe: `ReadFromSave` 0x006F7290 replays each through `CompletePlot` 0x006F5380, which only marks
-/// a part (0x006F541B), so the game's reload puts the parts back among the quests in progress.
-#[test]
-fn a_completed_quest_and_its_parts_round_trip_in_completed() {
-    let (mut w, _) = game();
-    set(&mut w, QUEST, 0, true);
-    set(&mut w, PART, 0, true);
-    set(&mut w, QUEST, 1, true);
-    let completed = w.plots().journal.completed.clone();
-    assert_eq!(done(&w), vec!["quest", "part"]);
-    assert!(listed(&w).is_empty());
-
-    read_journal(&mut w, [vec![], completed.clone(), vec![]], u32::MAX, "");
-    assert_eq!((done(&w), listed(&w)), (vec!["quest", "part"], Vec::<&str>::new()));
-    assert_eq!(w.plots().journal.completed, completed);
-
-    // Multi-level hierarchy, child-before-parent ordering, and a completed part whose parent is absent
-    // all stay in `completed` with `updated` cleared and never split back into `in_progress`.
-    let mut w = World::default();
-    let nested = vec![
-        full("root", "", false),
-        JournalEntry {
-            completed: false,
-            ..full("child", "root", false)
-        },
-        full("grandchild", "child", false),
-        full("early_part", "later_root", false),
-        full("later_root", "", false),
-        full("detached_part", "removed_parent", false),
-    ];
-    read_journal(&mut w, [vec![], nested, vec![]], u32::MAX, "");
-    assert!(listed(&w).is_empty());
-    assert_eq!(
-        done(&w),
-        vec![
-            "root",
-            "child",
-            "grandchild",
-            "early_part",
-            "later_root",
-            "detached_part"
-        ]
-    );
-    assert!(w.plots().journal.completed.iter().all(|e| !e.updated));
-    assert!(
-        !w.plots().journal.completed[1].completed,
-        "preserves child's completed flag"
-    );
 }

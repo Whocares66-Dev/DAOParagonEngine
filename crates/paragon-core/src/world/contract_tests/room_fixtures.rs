@@ -44,18 +44,7 @@ pub(super) const SHUT: i32 = 1;
 /// A door between rooms 2 and 3 of `area`, standing in `state`, made by the area's read and entered with its
 /// placeables.
 pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
-    let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-    w.model_state_mut(id).unwrap().appearance = 1;
-    w.get_mut(id).expect("the door");
-    if let Some(h) = w.placeable_mut(id) {
-        h.rooms.room_1 = 2;
-    }
-    if let Some(h) = w.placeable_mut(id) {
-        h.rooms.room_2 = 3;
-    }
-    w.placeable_mut(id).expect("a placeable's").load(state);
-    w.enter_waiting_objects(&[area], &Doors);
-    id
+    door_in(w, area, (2, 3), state)
 }
 
 /// One frame of the area's rooms (`CCArea::Update` 0x0068AF30): the seen states worked out where due, then each room's
@@ -138,14 +127,9 @@ pub(super) fn hide_object(rooms: &mut crate::world::rooms::RoomVisibility, objec
 pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     w.model_state_mut(id).unwrap().appearance = 1;
-    w.get_mut(id).expect("the door");
-    if let Some(h) = w.placeable_mut(id) {
-        h.rooms.room_1 = pair.0;
-    }
-    if let Some(h) = w.placeable_mut(id) {
-        h.rooms.room_2 = pair.1;
-    }
-    w.placeable_mut(id).expect("a placeable's").load(state);
+    let door = w.placeable_mut(id).unwrap();
+    (door.rooms.room_1, door.rooms.room_2) = pair;
+    door.load(state);
     w.enter_waiting_objects(&[area], &Doors);
     id
 }

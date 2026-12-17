@@ -1,7 +1,6 @@
 //! The plot actions control: the actions offered on screen, by set and state.
 
 use crate::game::Game;
-use std::collections::HashMap;
 mod cooldowns;
 mod events;
 mod save;
@@ -10,26 +9,20 @@ pub use cooldowns::{Cooldown, update_module};
 pub use events::{handle_message_use_plot_action_message, use_plot_action_event};
 
 /// The plot actions control (ArmyControl, 0x006FD5C2): which set it shows (0 hides it), whether the player can use it
-/// (`Enabled`, true until a script says otherwise: the constructor's bool at +0x48 is made 1), each action's state and
-/// count as scripts set them, and the list shown (five slots, the bar's buttons).
+/// (`Enabled`, true until a script says otherwise: the constructor's bool at +0x48 is made 1), its actions and the list
+/// shown (five slots, the bar's buttons).
 #[derive(Clone, Debug)]
 pub struct PlotActions {
     pub set: i32,
     pub enabled: bool,
-    pub states: HashMap<i32, i32>,
-    pub counts: HashMap<i32, i32>,
-    /// The actions flagged Updated (ArmyInfo +0x8C): a state raised to 1 from 0 or 2 (ForScript_SetPlotActionState
-    /// 0x006FD150), or saved so; the bar clears it when the player rolls over the button.
-    pub updated: std::collections::HashSet<i32>,
     /// `NewActionSet` (+0x58): SetPlotActionSet made it 1 (0x006FDB40); the bar plays its intro and clears it.
     pub new_set: bool,
-    /// The shown list: an action's id in each slot, 0 for an empty slot. Empty while the set is 0.
-    pub shown: Vec<i32>,
-    /// The engine's actions (ArmyInfo, one per plotactiondefines row with an ID and an ActionSet) in the table's row
-    /// order: (id, ActionSet). Loaded from the data tables once.
-    pub table: Vec<(i32, i32)>,
-    /// The actions' cooldowns under way, by action id (`ArmyInfo` +0x9C, +0xA0, +0xB0 and +0xC0 to +0xE0).
-    pub cooldowns: HashMap<i32, Cooldown>,
+    /// The shown list (+0x68): each slot's action, its row of [`Self::table`], none for the engine's empty one
+    /// (`ArmyInfo(0, 0)`). Empty while the set is 0.
+    pub shown: Vec<Option<usize>>,
+    /// The engine's actions (+0x58, one `ArmyInfo` per plotactiondefines row with an ID and an ActionSet) in the
+    /// table's row order. Loaded from the data tables once.
+    pub table: Vec<ArmyInfo>,
 }
 
 impl Default for PlotActions {
@@ -37,13 +30,40 @@ impl Default for PlotActions {
         Self {
             set: 0,
             enabled: true,
-            states: HashMap::new(),
-            counts: HashMap::new(),
-            updated: Default::default(),
             new_set: false,
             shown: Vec::new(),
             table: Vec::new(),
-            cooldowns: HashMap::new(),
+        }
+    }
+}
+
+/// One action (`ArmyInfo`, made by `ArmyInfo::ArmyInfo` 0x006FCBD0 for a row): each row its own, so two rows of one id
+/// keep two states, though a script reaches only the last ([`PlotActions::find_army_info_by_id`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArmyInfo {
+    /// Its id (+0x5C) and ActionSet.
+    pub id: i32,
+    pub set: i32,
+    /// Its state, 0 as made.
+    pub state: i32,
+    /// Its count (`Health`, +0x7C), [`ARMY_INFO_DEFAULT_COUNT`] as made.
+    pub count: i32,
+    /// Flagged Updated (+0x8C): a state raised to 1 from 0 or 2 (ForScript_SetPlotActionState 0x006FD150), or saved
+    /// so; the bar clears it when the player rolls over the button.
+    pub updated: bool,
+    /// Its cooldown under way (+0x9C, +0xA0, +0xB0 and +0xC0 to +0xE0), none as made.
+    pub cooldown: Option<Cooldown>,
+}
+
+impl ArmyInfo {
+    fn new((id, set): (i32, i32)) -> Self {
+        Self {
+            id,
+            set,
+            state: 0,
+            count: ARMY_INFO_DEFAULT_COUNT,
+            updated: false,
+            cooldown: None,
         }
     }
 }
@@ -64,7 +84,11 @@ impl PlotActions {
     /// (`ArmyControl::LoadArmyInfosFromGda` 0x006FDA30, ID 15874): an `ArmyInfo` only for a row whose ID and ActionSet
     /// are both non-zero, so an action with no set is never on the bar.
     pub fn load_table(&mut self, rows: impl IntoIterator<Item = (i32, i32)>) {
-        self.table = rows.into_iter().filter(|&(id, set)| id != 0 && set != 0).collect();
+        self.table = rows
+            .into_iter()
+            .filter(|&(id, set)| id != 0 && set != 0)
+            .map(ArmyInfo::new)
+            .collect();
     }
 
     /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`crate::tables::plotactiondefines::ID`],
@@ -92,43 +116,48 @@ impl PlotActions {
             return;
         }
         self.new_set = true;
-        for &(id, of) in &self.table {
-            if of == set && self.stored_state(id) != 0 {
-                self.shown.push(id);
-            }
-        }
-        self.shown.resize(self.shown.len().max(PLOT_ACTION_SLOTS), 0);
+        self.shown = (0..self.table.len())
+            .filter(|&r| self.table[r].set == set && self.table[r].state != 0)
+            .map(Some)
+            .collect();
+        self.shown.resize(self.shown.len().max(PLOT_ACTION_SLOTS), None);
     }
 
-    /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats
-    /// one.
+    /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the row of the action of that id in the list, the last if the table
+    /// repeats one (the loop keeps the last match).
     fn find_army_info_by_id(&self, id: i32) -> Option<usize> {
-        self.table.iter().rposition(|&(i, _)| i == id)
+        self.table.iter().rposition(|a| a.id == id)
+    }
+
+    /// The action a script's id reaches ([`Self::find_army_info_by_id`]).
+    pub fn info(&self, id: i32) -> Option<&ArmyInfo> {
+        self.find_army_info_by_id(id).map(|r| &self.table[r])
+    }
+
+    fn info_mut(&mut self, id: i32) -> Option<&mut ArmyInfo> {
+        self.find_army_info_by_id(id).map(|r| &mut self.table[r])
+    }
+
+    /// The action shown in `slot`, none for an empty slot or one past the list.
+    pub fn shown_info(&self, slot: usize) -> Option<&ArmyInfo> {
+        self.shown.get(slot).copied().flatten().map(|r| &self.table[r])
     }
 
     /// `ForScript_GetPlotActionState` (0x006FD020): the action's state, 0 for an id the list lacks.
     pub fn get_plot_action_state(&self, id: i32) -> i32 {
-        self.find_army_info_by_id(id).map_or(0, |_| self.stored_state(id))
+        self.info(id).map_or(0, |a| a.state)
     }
 
     /// `ForScript_GetPlotActionCount` (0x006FD080): the action's count, [`ARMY_INFO_DEFAULT_COUNT`] where none was set
     /// (the constructor's), 0 for an id the list lacks.
     pub fn get_plot_action_count(&self, id: i32) -> i32 {
-        self.find_army_info_by_id(id).map_or(0, |_| self.stored_count(id))
-    }
-
-    fn stored_state(&self, id: i32) -> i32 {
-        self.states.get(&id).copied().unwrap_or(0)
-    }
-
-    fn stored_count(&self, id: i32) -> i32 {
-        self.counts.get(&id).copied().unwrap_or(ARMY_INFO_DEFAULT_COUNT)
+        self.info(id).map_or(0, |a| a.count)
     }
 
     /// `ForScript_SetPlotActionCount` (0x006FD050): the action's count; nothing for an id the list lacks.
     pub fn set_plot_action_count(&mut self, id: i32, count: i32) {
-        if self.find_army_info_by_id(id).is_some() {
-            self.counts.insert(id, count);
+        if let Some(a) = self.info_mut(id) {
+            a.count = count;
         }
     }
 
@@ -137,23 +166,44 @@ impl PlotActions {
     /// else it takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
     pub fn set_state(&mut self, id: i32, state: i32) {
         // `FindArmyInfoById` (0x006FCA50) finds none for an id the list lacks: nothing is stored.
-        if self.find_army_info_by_id(id).is_none() {
+        let Some(row) = self.find_army_info_by_id(id) else {
             return;
-        }
-        let old = self.states.insert(id, state).unwrap_or(0);
+        };
+        let a = &mut self.table[row];
+        let old = std::mem::replace(&mut a.state, state);
         if matches!(old, 0 | 2) && state == 1 {
-            self.updated.insert(id);
+            a.updated = true;
         }
         if state == 0 {
-            if let Some(slot) = self.shown.iter_mut().find(|s| **s == id) {
-                *slot = 0;
+            if let Some(slot) = self.shown.iter_mut().find(|s| **s == Some(row)) {
+                *slot = None;
             }
         } else if old == 0
-            && !self.shown.contains(&id)
-            && let Some(slot) = self.shown.iter_mut().find(|s| **s == 0)
+            && !self.shown.contains(&Some(row))
+            && let Some(slot) = self.shown.iter_mut().find(|s| s.is_none())
         {
-            *slot = id;
+            *slot = Some(row);
         }
+    }
+}
+
+#[cfg(test)]
+impl PlotActions {
+    /// The cooldown of the action a script's id reaches.
+    pub(crate) fn cooldown_of(&self, id: i32) -> &Cooldown {
+        self.info(id).and_then(|a| a.cooldown.as_ref()).expect("a cooldown")
+    }
+
+    /// The shown list's ids, 0 for an empty slot.
+    pub(crate) fn shown_ids(&self) -> Vec<i32> {
+        (0..self.shown.len())
+            .map(|s| self.shown_info(s).map_or(0, |a| a.id))
+            .collect()
+    }
+
+    /// The actions' (id, ActionSet), in the list's order.
+    pub(crate) fn rows(&self) -> Vec<(i32, i32)> {
+        self.table.iter().map(|a| (a.id, a.set)).collect()
     }
 }
 

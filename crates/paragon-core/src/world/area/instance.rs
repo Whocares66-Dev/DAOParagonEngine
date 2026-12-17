@@ -176,9 +176,12 @@ impl World {
                 side.group = group as i32;
             }
         }
-        for (kind, ids) in &r.listeners {
-            for &listener in ids {
-                self.listen(object, listener, *kind);
+        // Each EventListeners entry is appended as its own record (0x0069AAD0), but `FindEventListener` (0x00697350)
+        // answers the first of a type, for the delivery and every later registration: a record of a type the object
+        // already holds is never read.
+        if let Some(s) = self.script_state_mut(object) {
+            for (kind, ids) in &r.listeners {
+                s.event_listeners.entry(*kind).or_insert_with(|| ids.clone());
             }
         }
         if let Some(level) = r.ai_level {

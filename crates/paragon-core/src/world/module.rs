@@ -310,13 +310,17 @@ mod tests {
         assert_eq!(w.get_object_id_by_tag("GUard", ObjectType::Creature, 0), Some(b));
         assert_eq!(w.get_object_id_by_tag("guard", ObjectType::Creature, 0), Some(a));
 
-        // UTF-16 truncation at 64 code units matches non-ASCII surrogate boundaries too.
-        let prefix = "é".repeat(TAG_INDEX_UNITS - 1);
+        // ECString::Left(tag, 0x40) at 0x00601893 cuts after the high surrogate.
+        // The first two characters share that unit, the third has a different one.
+        let prefix = "é".repeat(63);
         let long_a = format!("{prefix}😀_one");
-        let long_b = format!("{prefix}😀_two");
+        let long_b = format!("{prefix}😁_two");
+        let long_c = format!("{prefix}🧭_one");
         let u = w.add(ObjectType::Waypoint, &long_a, "", area, Vec3::ZERO);
         assert_eq!(w.by_tag(&long_b, 0), Some(u));
         assert_eq!(w.get_waypoint_id_by_tag(&long_b), Some(u));
+        assert_eq!(w.by_tag(&long_c, 0), None);
+        assert_eq!(w.get_waypoint_id_by_tag(&long_c), None);
 
         // Rekey updates the entry in place.
         w.rekey(a, a + 500);

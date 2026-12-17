@@ -486,7 +486,9 @@ mod tests {
         app.update();
         let interface = app.world().resource::<Interface>();
         assert!(interface.screen_asks.is_empty() && tree.lock().selected_asks.is_empty());
-        assert_eq!(tree.lock().top(), Screen::Store);
+        // Outside the GUI mode the last screen asked is kept as the mode's, for its enter to show
+        // (`GameModeGUI::SetScreen` 0x007183C0).
+        assert_eq!(tree.lock().full_screens.take_waiting(), Some(Screen::Store));
         assert_eq!(interface.selected_char, Some(hero));
     }
 

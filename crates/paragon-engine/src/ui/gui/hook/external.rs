@@ -1,7 +1,6 @@
 use super::{Hook, external_to_scaleform, gui_external_send_message, scaleform_to_external};
 use bevy::prelude::*;
 use paragon_gui::player::ExternalValue;
-use std::borrow::Cow;
 
 impl Hook {
     pub(super) fn handle_external(&self, name: &str, args: &[ExternalValue]) -> ExternalValue {
@@ -26,16 +25,13 @@ impl Hook {
             // `GuiExternal::GetNumber` 0x0051CFD0 (core's `gui_external_get_number`): one string argument, its
             // attribute's number; anything else null.
             "GetNumber" => paragon_core::gui::system::gui_external_get_number(args.len(), string, |path| {
-                self.tree_value(name, path, |text| text.parse().unwrap_or(0.0))
+                self.tree_value(name, path).map(|text| text.parse().unwrap_or(0.0))
             })
             .map_or(ExternalValue::Null, ExternalValue::Number),
             // `GuiExternal::GetValue` 0x0051EC60 (`GetString` 0x0051EE00 is its jump; core's `gui_external_get_value`):
             // one string argument, its attribute's text; anything else null.
             "GetValue" | "GetString" => paragon_core::gui::system::gui_external_get_value(args.len(), string, |path| {
-                self.tree_value(name, path, |text| match text {
-                    Cow::Borrowed(text) => text.to_owned(),
-                    Cow::Owned(text) => text,
-                })
+                self.tree_value(name, path)
             })
             .map_or(ExternalValue::Null, ExternalValue::String),
             // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first

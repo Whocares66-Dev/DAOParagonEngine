@@ -239,18 +239,12 @@ impl CreatureSelection {
         }
     }
 
-    /// Whether a saved creature is kept (a creature with no importance field always is: 0x00683A24 `CMP EAX,-0x1` on
-    /// the read's default, `JZ 0x00683a41` past the filter).
-    ///
-    /// Left: a field that holds -1 itself, which the exe cannot tell from a missing one. No save holds it: a creature's
-    /// importance is 0 from `CCCreature::CCCreature` (0x006B9ED0, the store at 0x006BA73D) or its file's 0 or 1, and
-    /// `CCCreature::SaveToStruct` (0x006B2470) writes that.
+    /// Whether a saved creature is kept: its importance read with the default -1 for a missing field, and -1 always
+    /// kept, a field that holds -1 itself as a missing one (0x00683A24 `CMP EAX,-0x1`, `JZ 0x00683a41` past the filter).
     pub fn keeps_saved(&self, importance: Option<i32>) -> bool {
-        match (self.saved, importance) {
-            (None, _) => false,
-            (Some(_), None) => true,
-            (Some((min, mode)), Some(i)) => importance_filter_matches(i, min, mode),
-        }
+        let importance = importance.unwrap_or(-1);
+        self.saved
+            .is_some_and(|(min, mode)| importance == -1 || importance_filter_matches(importance, min, mode))
     }
 
     /// Whether a creature of the area's file is made (one with no importance field is not).

@@ -71,9 +71,8 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
         return false;
     }
     if !gated(world, target, TRAP_TRIGGERED) {
-        let e = trap_triggered::on_use(user, target);
         // `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)`: delivered by the AI master's update only.
-        world.add_event_now(e.target, e);
+        world.add_event_now(target, trap_triggered::on_use(user));
     }
     true
 }
@@ -282,8 +281,8 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
 /// controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20). The raise sets the byte,
 /// which `CCPlaceable::AIUpdate` (0x0074D8C0) clears each unpaused frame, so a placeable raises once between two of its
 /// updates though the controlled creature enters several of its twins. The event is queued as
-/// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the
-/// placeable its creator and target, the creature object 0, no ints and no vector.
+/// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0) does, to wait for the next drain: type 77 to the
+/// placeable, its creator, the creature object 0, no ints and no vector.
 pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
     let controlled = crate::game::party::selection::controlled(world.party_state());
     if creature != controlled || !world.moving(creature) {
@@ -293,21 +292,19 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
         return;
     };
     p.collision_event_raised = true;
-    let e = placeable_collision::collision(placeable, creature);
-    world.add_event_now(e.target, e);
+    world.add_event_now(placeable, placeable_collision::collision(placeable, creature));
 }
 
 /// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): the trap's count taken off the walk grid first
 /// (`UnstampTrapPatch` 0x0074E640 at 0x0074F925, [`World::count_trap_patch`]: the placeable's current patch at its
 /// place and facing now; nothing where its area has no grid or its state no patch), its detected flag left as it is;
 /// then EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at
-/// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: the placeable its creator and target
+/// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: to the placeable, its creator
 /// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0
 /// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints.
 pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, position: Vec3) {
     world.count_trap_patch(placeable, crate::world::objects::walk_patch::PatchWrite::Lift);
-    let e = trap_triggered::triggered(placeable, object, position);
-    world.add_event_now(e.target, e);
+    world.add_event_now(placeable, trap_triggered::triggered(placeable, object, position));
 }
 
 #[cfg(test)]
@@ -367,9 +364,9 @@ mod tests {
         }
         on_trigger(&mut w, &crate::game::NO_TABLES, &reports);
         let mut collisions = Vec::new();
-        while let Some((_, q)) = w.next_due_to() {
+        while let Some((to, q)) = w.next_due_to() {
             if q.event.kind == 77 {
-                collisions.push(q.event.target);
+                collisions.push(to);
             }
         }
         assert_eq!(collisions, places);

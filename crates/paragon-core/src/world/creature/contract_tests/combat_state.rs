@@ -7,16 +7,23 @@ fn combat_state(w: &mut World, c: u32) -> i32 {
     int(w, c, GET_COMBAT_STATE, &[O(c)])
 }
 
-/// When a script sets a creature's combat state to 1 from another value, the creature shall immediately answer 1 to
-/// GetCombatState, the enter run and its command queued inside the call. [SetCombatState 0x006AE0A0, EnterCombat
-/// 0x006ABA40]
+/// When an idle beast enters combat, it shall immediately queue its enter animation once, including when the
+/// script repeats the same state. [SetCombatState 0x006AE0A0, EnterCombat 0x006ABA40, row 100 at 0x006ABBC9]
 #[test]
-fn entering_combat_runs_inside_the_call() {
+fn entering_combat_queues_one_enter_even_when_repeated() {
     let (mut w, area) = world();
-    let c = humanoid(&mut w, area);
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!(combat_state(&mut w, c), 1);
-    assert_eq!(w.orders(c).unwrap().commands.len(), 1, "the enter's draw queued");
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    for step in ["enter", "repeat"] {
+        call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert_eq!(combat_state(&mut w, c), 1, "{step}");
+        let queue = &w.orders(c).unwrap().commands;
+        assert_eq!(queue.len(), 1, "{step}");
+        assert_eq!(
+            (queue[0].kind, queue[0].int(0)),
+            (crate::game::commands::PLAY_ANIMATION, 100),
+            "{step}"
+        );
+    }
 }
 
 /// When a script sets a creature's combat state from 1 to another value, the creature shall immediately answer that
@@ -25,7 +32,7 @@ fn entering_combat_runs_inside_the_call() {
 fn leaving_combat_clears_the_attack_target_inside_the_call() {
     for to in [0, 2] {
         let (mut w, area) = world();
-        let c = humanoid(&mut w, area);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         let target = creature(&mut w, area, 1, Vec3::new(2.0, 0.0, 0.0));
         call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
         w.creature_data_mut(c).combat.set_attack_target(Some(target));
@@ -37,18 +44,6 @@ fn leaving_combat_clears_the_attack_target_inside_the_call() {
             "to {to}"
         );
     }
-}
-
-/// If a script sets a creature's combat state to the value it holds, then the creature shall immediately change
-/// nothing: no command queued, the state as it was. [SetCombatState 0x006AE0A0: the compare at its head]
-#[test]
-fn the_combat_state_held_changes_nothing() {
-    let (mut w, area) = world();
-    let c = humanoid(&mut w, area);
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
-    assert_eq!(w.orders(c).unwrap().commands.len(), 1, "one enter alone");
-    assert_eq!(combat_state(&mut w, c), 1);
 }
 
 /// When a script changes the combat state of a creature away from the controlled one, the creature shall immediately
@@ -102,7 +97,7 @@ fn a_creature_is_in_combat_for_1_alone() {
 
 /// If a script sets the combat state of an object that is no creature, or of no object, then the creature shall
 /// immediately store nothing, run no enter or leave and tell the host nothing. [SetCombatState 0x0065DD60:
-/// GetCreatureById 0x005D58C0, the JZ at 0x0065DDB6]
+/// GetCreatureById 0x005D58C0, the JZ at 0x0065DDB6, GetCombatState 0x0065DDD0]
 #[test]
 fn a_combat_state_set_on_no_creature_changes_nothing() {
     let (mut w, area) = world();
@@ -113,8 +108,8 @@ fn a_combat_state_set_on_no_creature_changes_nothing() {
     for (case, o) in [("a placeable", p), ("an area", area), ("a destroyed creature", gone)] {
         assert!(call(&mut w, hero, SET_COMBAT_STATE, &[O(o), I(1)]).is_empty(), "{case}");
     }
-    for o in [p, area] {
-        assert!(w.creature(o).is_none_or(|c| c.combat.state().is_out()), "{o}");
+    for target in [p, area, gone, hero] {
+        assert_eq!(int(&mut w, hero, GET_COMBAT_STATE, &[O(target)]), 0, "{target}");
     }
     assert_eq!(crate::ai::ai_level::ai_level(&w, p), 3, "the placeable's AI level kept");
     assert!(w.all_pending_combat_body().is_empty(), "the host told nothing");

@@ -14,8 +14,6 @@ const S4: i32 = 100_054;
 const SENSE_DARKSPAWN: i32 = 4050;
 /// `RACE_DARKSPAWN`.
 const DARKSPAWN: i32 = 7;
-/// ranges.gda row 16's PrimaryRange in [`tables`], which a rank's Range is a percentage of.
-const PRIMARY: f32 = 71.0;
 /// The tolerance a tracking range is compared with, in metres (a product of two table values in a float).
 const METRES: f32 = 0.01;
 
@@ -30,6 +28,7 @@ fn tracked(w: &World, c: u32) -> bool {
 }
 
 /// The party a tracking row works out: the hero's level and abilities, and a member's, killed after it joins or not.
+#[derive(Debug)]
 struct Party {
     hero: (f32, &'static [i32]),
     member: Option<(f32, &'static [i32])>,
@@ -77,14 +76,6 @@ const SENSE_AND_S2: Party = Party {
     killed: false,
 };
 
-/// The flags the tracking holds: Sense Darkspawn (0x20) and Survival 4's APPEAR at every update (0x10).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Flags {
-    Neither,
-    Darkspawn,
-    EveryUpdate,
-}
-
 /// When the party works out its tracking, perception shall immediately store its living members' best Survival rank,
 /// the threshold, the range and the flags as the case row says. [UpdateSurvival 0x00631F30: the rank 0x00631FD0, the
 /// dead 0x00631FBE, the level 0x00632008-0x0063203E, Sense Darkspawn 0x00632048-0x006320A1, no rank
@@ -92,22 +83,30 @@ enum Flags {
 /// 0x006321E2, the range 0x0063222C]
 #[test]
 fn the_partys_tracking_is_worked_out_from_its_living_members() {
-    use Flags::*;
-    const ROW_1: f32 = 60.0 * PRIMARY / 100.0;
-    const ROW_2: f32 = 72.0 * PRIMARY / 100.0;
-    const ROW_3: f32 = 85.0 * PRIMARY / 100.0;
-    // (case, the party, the rank, the threshold, the range, the flags)
-    const CASES: [(&str, Party, i32, i32, f32, Flags); 8] = [
-        ("no Survival", HERO_ALONE, 0, -1, 0.0, Neither),
-        ("Survival 1 at level 10", HERO_S1, 1, 8, ROW_1, Neither),
-        ("the members' highest rank", MEMBER_S2_S3, 3, 12, ROW_3, Neither),
-        ("Survival 4", HERO_S4, 4, 10_010, PRIMARY, EveryUpdate),
-        ("a dead member adds nothing", DEAD_MEMBER, 1, 8, ROW_1, Neither),
-        ("the best level, truncated", LEVEL_14_7, 2, 14, ROW_2, Neither),
-        ("Sense Darkspawn alone: row 1", SENSE_ALONE, 0, -1, ROW_1, Darkspawn),
-        ("Sense Darkspawn and a rank", SENSE_AND_S2, 2, 10, ROW_2, Darkspawn),
+    // survival.gda rows 1–4 against ranges.gda's PrimaryRange of 71 m. Both flags are independent.
+    // (party, rank, threshold, range, Sense Darkspawn, APPEAR every update)
+    let cases = [
+        (HERO_ALONE, 0, -1, 0.0, false, false),
+        (HERO_S1, 1, 8, 42.6, false, false),
+        (MEMBER_S2_S3, 3, 12, 60.35, false, false),
+        (HERO_S4, 4, 10_010, 71.0, false, true),
+        (DEAD_MEMBER, 1, 8, 42.6, false, false),
+        (LEVEL_14_7, 2, 14, 51.12, false, false),
+        (SENSE_ALONE, 0, -1, 42.6, true, false),
+        (SENSE_AND_S2, 2, 10, 51.12, true, false),
+        (
+            Party {
+                hero: (10.0, &[S4, SENSE_DARKSPAWN]),
+                ..HERO_ALONE
+            },
+            4,
+            10_010,
+            71.0,
+            true,
+            true,
+        ),
     ];
-    for (name, party, rank, detect, range, flags) in CASES {
+    for (party, rank, detect, range, darkspawn, every_update) in cases {
         let (mut w, area) = world();
         let hero = leader(&mut w, Vec3::ZERO);
         learn(&mut w, hero, party.hero.0, party.hero.1);
@@ -118,14 +117,29 @@ fn the_partys_tracking_is_worked_out_from_its_living_members() {
             }
         }
         let s = survival(&w);
-        let held = match (s.darkspawn, s.appear_every_update) {
-            (true, _) => Darkspawn,
-            (false, true) => EveryUpdate,
-            (false, false) => Neither,
-        };
-        assert_eq!((s.rank, s.detect, held), (rank, detect, flags), "{name}");
-        assert!((s.range - range).abs() < METRES, "{name}: {}", s.range);
+        assert_eq!((s.rank, s.detect), (rank, detect), "{party:?}");
+        assert_eq!(
+            (s.darkspawn, s.appear_every_update),
+            (darkspawn, every_update),
+            "{party:?}"
+        );
+        assert!((s.range - range).abs() < METRES, "{party:?}: {}", s.range);
     }
+}
+
+/// UpdateSurvival (0x00631F30) asks HasAbility (0x0071BEC0) with type 3 for both IDs. That
+/// explicit hint selects the skills list alone (0x00719990, 0x007199D0).
+#[test]
+fn survival_and_sense_darkspawn_only_count_as_skills() {
+    let (mut w, _, hero) = tracking_leader(10.0, &[]);
+    for id in [S1, SENSE_DARKSPAWN] {
+        w.abilities_mut(hero)
+            .unwrap()
+            .give(crate::game::abilities::held::AbilityType::Talent, id);
+    }
+    crate::game::combat::perception::refresh_survival(&mut w, &tables(None));
+    let s = survival(&w);
+    assert_eq!((s.rank, s.detect, s.range, s.darkspawn), (0, -1, 0.0, false));
 }
 
 /// When the party works out its tracking, perception shall immediately store the range as the rank's Range times
@@ -146,7 +160,7 @@ fn the_tracking_range_is_rounded_to_a_float_once() {
     let hero = leader(&mut w, Vec3::ZERO);
     w.abilities_mut(hero)
         .unwrap()
-        .give(crate::game::abilities::held::AbilityType::Talent, S1);
+        .give(crate::game::abilities::held::AbilityType::Skill, S1);
     crate::game::combat::perception::refresh_survival(&mut w, &tables);
     assert_eq!(survival(&w).range.to_bits(), ROUNDED_ONCE);
 }
@@ -208,8 +222,9 @@ fn killed_and_revived(w: &mut World, _: u32, m: u32) {
 fn levelled(w: &mut World, _: u32, m: u32) {
     set_with_tables(w, m, LEVEL, BASE, 20.0);
 }
-fn levelled_then_ability(w: &mut World, hero: u32, m: u32) {
+fn level_shown_then_ability(w: &mut World, hero: u32, m: u32) {
     set_with_tables(w, m, LEVEL, BASE, 20.0);
+    crate::game::creature_update::refresh_shown_level(w, m);
     add_ability(w, hero, S2);
 }
 
@@ -226,17 +241,32 @@ fn the_tracking_is_worked_out_again_only_where_the_exe_does() {
         ("the member killed", killed, (1, 8)),
         ("the member killed and revived", killed_and_revived, (3, 12)),
         ("the member's level raised to 20", levelled, (3, 12)),
-        ("levelled, then an ability added", levelled_then_ability, (3, 22)),
+        (
+            "new level shown, then an ability added",
+            level_shown_then_ability,
+            (3, 22),
+        ),
     ];
     for (name, act, after) in CASES {
         let (mut w, area) = world();
         let hero = leader(&mut w, Vec3::ZERO);
         learn(&mut w, hero, 10.0, &[S1]);
         let m = party_member(&mut w, area, 10.0, &[S3]);
-        assert_eq!((survival(&w).rank, survival(&w).detect), (3, 12), "fixture: {name}");
+        assert_eq!((survival(&w).rank, survival(&w).detect), (3, 12), "before {name}");
         act(&mut w, hero, m);
         assert_eq!((survival(&w).rank, survival(&w).detect), after, "{name}");
     }
+}
+
+/// AddAbility (0x0071EAC0) calls UpdateSurvival (0x00631F30) before any new RefreshCreatureAttributes
+/// (0x0071E300). The member still shows level 10, so Survival 3's +2 gives a threshold of 12.
+#[test]
+fn survival_uses_the_last_shown_party_level_when_an_ability_is_added() {
+    let (mut w, area, hero) = tracking_leader(10.0, &[S1]);
+    let m = party_member(&mut w, area, 10.0, &[S3]);
+    set_with_tables(&mut w, m, LEVEL, BASE, 20.0);
+    add_ability(&mut w, hero, S2);
+    assert_eq!((survival(&w).rank, survival(&w).detect), (3, 12));
 }
 
 /// Whether the party tracks the quarry.
@@ -371,11 +401,12 @@ enum Follower {
 fn only_the_leader_tracks() {
     use {Follower::*, Held::*, View::*};
     // (case, the hostile's distance, the sight, held by the party, the follower's)
-    const CASES: [(&str, f32, View, Held, Follower); 4] = [
+    const CASES: [(&str, f32, View, Held, Follower); 5] = [
         ("20 m off, out of sight", 20.0, OutOfSight, Tracked, Passes),
         ("20 m off, in sight", 20.0, InSight, Untracked, Perceives),
         ("40 m off, past the follower's 30 m", 40.0, InSight, Tracked, Passes),
         ("29 m off, in sight", 29.0, InSight, Untracked, Perceives),
+        ("past only the follower's 30 m", 33.0, InSight, Untracked, Passes),
     ];
     for (name, at, view, held, follows) in CASES {
         let (mut w, area, hero) = tracking_leader(10.0, &[S4]);
@@ -455,7 +486,8 @@ fn a_leaders_newcomer_past_its_own_range_is_tracked_not_perceived() {
         template_field(&mut w, friend, "creature.concealment.trackable", trackable);
         frames(&mut w, &Sight::default(), &[16.0]);
         let got = match (perceives(&mut w, hero, friend), tracked(&w, friend)) {
-            (true, _) => Met::Perceived,
+            (true, false) => Met::Perceived,
+            (true, true) => panic!("{name}: both perceived and tracked"),
             (false, true) => Met::Tracked,
             (false, false) => Met::Passed,
         };
@@ -485,7 +517,7 @@ fn the_tracked_set_is_emptied_when_no_rank_remains() {
             ..Sight::default()
         };
         frames(&mut w, &blind, &[16.0]);
-        assert!(tracked(&w, foe), "fixture: {name}");
+        assert!(tracked(&w, foe), "tracked before the member leaves: {name}");
         leaves(&mut w, hero, m);
         assert_eq!(if tracked(&w, foe) { Tracked } else { Untracked }, held, "{name}");
     }

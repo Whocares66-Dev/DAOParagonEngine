@@ -428,11 +428,11 @@ impl Rig {
 
     fn training(&mut self) {
         self.w.interface_mut().training_mode = 2;
-        self.w.interface_mut().tutorials.waiting = Some(crate::gui::tutorials::Waiting {
+        self.w.interface_mut().tutorials.waiting = crate::gui::tutorials::Waiting {
             step: 1,
             kind: 0x428,
             event: 0,
-        });
+        };
     }
 }
 

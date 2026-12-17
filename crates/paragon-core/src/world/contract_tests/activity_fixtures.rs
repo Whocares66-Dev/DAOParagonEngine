@@ -206,14 +206,6 @@ pub(super) fn deactivation_pending(w: &mut World, o: u32) {
     w.activity_mut(o).expect("the object").deactivating = true;
 }
 
-/// `o`'s AI level as stored, and the level `UpdateAILevel` would choose now.
-pub(super) fn ai_levels(w: &World, o: u32) -> (i32, i32) {
-    (
-        crate::ai::ai_level::ai_level(w, o),
-        crate::ai::ai_level::chosen_ai_level(w, o),
-    )
-}
-
 /// The deaths under way the effects manager holds, as (creature, killer, due).
 pub(super) fn deaths_under_way(w: &World) -> Vec<(u32, u32, Option<f64>)> {
     w.deaths().dying.iter().map(|d| (d.creature, d.killer, d.due)).collect()

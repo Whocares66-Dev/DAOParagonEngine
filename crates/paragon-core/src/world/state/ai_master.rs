@@ -523,8 +523,8 @@ impl World {
 mod tests {
     use super::*;
 
-    /// Plain/0x10 engine events stay in queue order behind earlier events and wait while the world is held,
-    /// rather than jumping ahead of the queue's front.
+    /// AIMaster::EventPending (0x0064A850) examines the front event. A restored stack use
+    /// waits its turn in that same queue and waits for the world to resume (0x0064B010).
     #[test]
     fn plain_events_respect_queue_order_and_world_held() {
         let mut world = World::default();
