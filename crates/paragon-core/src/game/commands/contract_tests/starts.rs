@@ -932,7 +932,13 @@ const MOST_FRAMES: usize = 100;
 /// A stage with an attacker and a target [`VICTIM_AWAY`] from it along +x. `humanoid`: every appearance has the combat
 /// humanoid's tree. The attacker's body was built with one weapon and has the default cast's clip.
 fn blow_stage(humanoid: bool) -> (Stage, u32, u32) {
-    let mut table = TableRows::default().text(crate::tables::anim_base::ID, "AnimName", DEATHBLOW_DEFAULT_CAST, "cast");
+    blow_stage_with_rows(humanoid, TableRows::default())
+}
+
+fn blow_stage_with_rows(humanoid: bool, rows: TableRows) -> (Stage, u32, u32) {
+    let mut table = rows
+        .text(crate::tables::anim_base::ID, "AnimName", DEATHBLOW_DEFAULT_CAST, "cast")
+        .int(crate::tables::bitm_base::ID, "PiercingType", 2, 1);
     if humanoid {
         table = table.text(crate::TABLE_APPEARANCE, "CombatModelTree", ANY, "combat_humanoid");
     }
@@ -944,8 +950,12 @@ fn blow_stage(humanoid: bool) -> (Stage, u32, u32) {
     for c in [attacker, target] {
         s.w.model_state_mut(c).unwrap().appearance = 1;
     }
+    let blade = sword(&mut s.w);
+    s.w.holdings_mut(attacker).unwrap().equipped.insert(SLOT_MAIN, blade);
+    s.w.creature_data_mut(attacker)
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::OneWeapon);
     let body = s.bodies.get_mut(&attacker).unwrap();
-    body.figures.built_wield = 1;
     body.clips.insert(DEATHBLOW_DEFAULT_CAST, CAST_SECONDS);
     body.step_lengths.insert(DEATHBLOW_DEFAULT_CAST, CAST_STEP_SECONDS);
     (s, attacker, target)
@@ -966,6 +976,32 @@ fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
 
 fn interaction_count(s: &Stage, c: u32) -> i32 {
     s.w.creature_data(c).controller.interaction_count
+}
+
+/// PickRandomRow (0x00A3A4CE) draws once from the shared CRT stream only for a choice.
+#[test]
+fn automatic_deathblow_draws_from_the_combat_stream_only_for_multiple_rows() {
+    use crate::tables::syncdeathanimations::ID;
+
+    for count in 0..=2 {
+        let mut table = TableRows::default().ids(ID, &[0, 1, 2][..=count]);
+        for row in 1..=count as i32 {
+            table = table
+                .int(ID, "PiercingType", row, 1)
+                .int(ID, "Position", row, 0)
+                .int(ID, "Appearance", row, 0)
+                .int(ID, "WeaponWield", row, 1)
+                .int(ID, "Partsbased", row, 0);
+        }
+        let (mut stage, attacker, target) = blow_stage_with_rows(true, table);
+        deathblow(&mut stage, attacker, target);
+        let mut expected = *stage.w.random();
+        if count > 1 {
+            expected.crt_rand();
+        }
+        stage.frame(FRAME_MS);
+        assert_eq!(*stage.w.random(), expected, "{count} matching rows");
+    }
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's

@@ -261,9 +261,18 @@ const DEATHBLOW_COLUMNS: Columns<'static> = [
 pub struct DeathblowAnimTable(Option<CombatAnimTable>);
 
 impl crate::world::World {
-    /// The command handler's deathblow table ([`DeathblowAnimTable`]), a resource of the rules' world.
-    pub fn deathblow_anims_mut(&mut self) -> &mut DeathblowAnimTable {
-        self.ecs_mut().resource_mut::<DeathblowAnimTable>().into_inner()
+    /// PickRandomRow (0x00A3A4CE) takes the same CRT stream as swings, and only for multiple rows.
+    pub(super) fn pick_deathblow(&mut self, data: &dyn Data, columns: [&[u32]; 3]) -> (i32, usize) {
+        self.ecs_mut()
+            .resource_scope(|ecs, mut cache: bevy_ecs::change_detection::Mut<DeathblowAnimTable>| {
+                let table = cache.table(data);
+                let key = table.pack_key_from_lists(columns) as i32;
+                let rows = table.rows(key);
+                let row = CombatAnimTable::pick_from_rows(rows, &mut || {
+                    ecs.resource_mut::<crate::random::Randoms>().crt_rand()
+                });
+                (row, rows.len())
+            })
     }
 }
 

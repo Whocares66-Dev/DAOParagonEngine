@@ -148,9 +148,6 @@ impl CommandHost<()> for Bare {
     fn deathblow_figures(&self, _: &World, _: u32) -> super::DeathblowFigures {
         self.figures
     }
-    fn random(&mut self, _: &mut World) -> u32 {
-        0
-    }
     fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32> {
         let set = world
             .get(object)

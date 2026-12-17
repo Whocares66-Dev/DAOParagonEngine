@@ -285,13 +285,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn random(&mut self, world: &mut RulesWorld) -> u32 {
-        world
-            .ecs_mut()
-            .get_mut::<Performer>(self.entity)
-            .map_or(0, |mut performer| performer.random())
-    }
-
     fn sheathing(&mut self, world: &mut RulesWorld, object: u32, request: &DataArrays) -> Option<f32> {
         self.sheathe(world, object, request)
     }

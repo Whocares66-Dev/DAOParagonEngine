@@ -1,7 +1,6 @@
 //! `Commands::DeathblowStart`'s choice: the row of table 102 and whom it kills.
 
 use crate::game::Game;
-use crate::game::combat::attack::combat_anim_table::CombatAnimTable;
 use crate::game::combat::attack::deathblow_sync_position;
 use crate::game::effects::death;
 use crate::tables::apr_base;
@@ -84,7 +83,6 @@ pub fn deathblow_choice(
     standin: Option<(i32, i32)>,
     target_look: Option<i32>,
     target_playing: Option<i32>,
-    rand: &mut dyn FnMut() -> u32,
 ) -> DeathblowChoice {
     let victim = (target != attacker)
         .then_some(target)
@@ -112,7 +110,7 @@ pub fn deathblow_choice(
         style => style,
     };
     let Some((t, o)) = victim.and_then(|t| Some((t, game.world.model_state(t)?))) else {
-        let (row, key) = sync_death_match(game.world, data, 0, piercing, 0, 0, style, rand);
+        let (row, key) = sync_death_match(game.world, data, 0, piercing, 0, 0, style);
         return choice(row, 0, None, format!("no target: {key}"));
     };
     if game
@@ -161,7 +159,7 @@ pub fn deathblow_choice(
         }
     }
     let wield = if position == 0 { style } else { 0 };
-    let (row, key) = sync_death_match(game.world, data, partsbased, piercing, position, look, wield, rand);
+    let (row, key) = sync_death_match(game.world, data, partsbased, piercing, position, look, wield);
     choice(row, position, victim, key)
 }
 
@@ -177,16 +175,11 @@ fn sync_death_match(
     position: i32,
     look: i32,
     wield: i32,
-    rand: &mut dyn FnMut() -> u32,
 ) -> (i32, String) {
-    let table = world.deathblow_anims_mut().table(data);
     let first = [piercing as u32];
     let second = [position as u32, look as u32, wield as u32];
     let third = [partsbased as u32];
-    let key = table.pack_key_from_lists([&first, &second, &third]) as i32;
-    let rows = table.rows(key);
-    let n = rows.len();
-    let row = CombatAnimTable::pick_from_rows(rows, rand);
+    let (row, n) = world.pick_deathblow(data, [&first, &second, &third]);
     let key = format!(
         "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {n} rows"
     );

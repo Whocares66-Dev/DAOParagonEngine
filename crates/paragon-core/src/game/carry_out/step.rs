@@ -196,8 +196,6 @@ pub trait CommandHost<N> {
     /// What a deathblow's start reads of this creature's figure and of its `target`'s
     /// ([`deathblow::DeathblowFigures`]).
     fn deathblow_figures(&self, world: &World, target: u32) -> deathblow::DeathblowFigures;
-    /// The next draw of the body's own generator, for a pick the engine makes with `rand()` among a deathblow's rows.
-    fn random(&mut self, world: &mut World) -> u32;
     /// Sub-action 48 (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) reads its own request.
     /// Returns the clip's duration in seconds or none when the step finishes immediately.
     fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32>;

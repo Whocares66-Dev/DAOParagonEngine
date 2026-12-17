@@ -27,14 +27,6 @@ pub fn swing_hand_mask(weapon_style: crate::game::combat::combat_data::WeaponSty
     }
 }
 
-/// The next of a small generator (xorshift), for the picks the engine makes with rand().
-pub fn xorshift(state: &mut u32) -> u32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 17;
-    *state ^= *state << 5;
-    *state
-}
-
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at
 /// 0x006AAE9E to 0x006AAF4E), after the clip and facing: the target is idle (no command) and the attacker's own queue
 /// is empty ([`waiting_commands`]: the command under way is not in it); or its own attack command is in its Swing

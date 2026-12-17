@@ -374,17 +374,7 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     let target = if no_target { OBJECT_INVALID } else { t };
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &Rows;
-    deathblow_choice(
-        &mut f.game,
-        a,
-        target,
-        kind,
-        true,
-        Some((1, 1)),
-        None,
-        playing,
-        &mut || 0,
-    )
+    deathblow_choice(&mut f.game, a, target, kind, true, Some((1, 1)), None, playing)
 }
 
 /// When an automatic deathblow chooses its row, the deathblow command shall immediately take row 0 for a target busy
@@ -500,14 +490,12 @@ fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
 fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = &KIT;
-    let mut rand = || 0;
     let host = DeathblowHost {
         gore: true,
         standin: Some(hand),
         attacker_look: None,
         target_look: None,
         target_playing: None,
-        rand: &mut rand,
     };
     deathblow_start(&mut f.game, a, t, kind, host)
 }
@@ -987,28 +975,20 @@ fn weapon_row(id: i32, piercing: i32, wield: i32) -> (i32, [Option<i32>; 5]) {
     (id, [Some(piercing), Some(0), Some(0), Some(wield), Some(0)])
 }
 
-/// The row a deathblow with no target, of the attacker's (PiercingType, WeaponWield) `weapon`, picks from `table` with
-/// each rand() answering `roll`, and how many were drawn.
-fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
+/// The selected row and the number of draws from the real CRT stream.
+fn picked_from(table: &dyn Data, weapon: (i32, i32), seed: u32) -> (i32, u32) {
     let mut w = World::default();
     let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+    w.random_mut().crt_srand(seed);
+    let mut expected = *w.random();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = table;
-    let mut drawn = 0;
-    let choice = deathblow_choice(
-        &mut f.game,
-        a,
-        OBJECT_INVALID,
-        0,
-        false,
-        Some(weapon),
-        None,
-        None,
-        &mut || {
-            drawn += 1;
-            roll
-        },
-    );
+    let choice = deathblow_choice(&mut f.game, a, OBJECT_INVALID, 0, false, Some(weapon), None, None);
+    let drawn = u32::from(*w.random() != expected);
+    if drawn != 0 {
+        expected.crt_rand();
+        assert_eq!(*w.random(), expected);
+    }
     (choice.row, drawn)
 }
 
@@ -1025,21 +1005,21 @@ fn table_102_is_filed_from_row_1_below_its_count_by_id() {
         gappy.push((id, cells));
     }
     gappy.push(blade_row(7));
-    // (case, the table, the roll, (the row, the draws))
+    // (case, the table, the CRT seed, (the row, the draws))
     #[rustfmt::skip]
     let cases = [
         ("rows 1 and 2 of a count of 3: the first", Table102 { count: 3, rows: first_four.clone() }, 0, (1, 1)),
         ("rows 1 and 2 of a count of 3: the second", Table102 { count: 3, rows: first_four.clone() }, 1, (2, 1)),
-        ("two rows filed: rand() % 2", Table102 { count: 3, rows: first_four.clone() }, 2, (1, 1)),
+        ("two rows filed: rand() % 2", Table102 { count: 3, rows: first_four.clone() }, 3, (1, 1)),
         ("a count of 1 files nothing", Table102 { count: 1, rows: first_four.clone() }, 0, (0, 0)),
         ("a count of 0 files nothing", Table102 { count: 0, rows: first_four }, 0, (0, 0)),
         ("a missing cell: rows 1 and 7 alone", Table102 { count: 8, rows: gappy.clone() }, 1, (7, 1)),
-        ("a missing cell, rolled 3", Table102 { count: 8, rows: gappy }, 3, (7, 1)),
+        ("a missing cell, rolled 45", Table102 { count: 8, rows: gappy }, 2, (7, 1)),
         ("the IDs, not their places: 4", Table102 { count: 10, rows: vec![blade_row(4), blade_row(9)] }, 0, (4, 1)),
         ("the IDs, not their places: 9", Table102 { count: 10, rows: vec![blade_row(4), blade_row(9)] }, 1, (9, 1)),
     ];
-    for (case, table, roll, expected) in cases {
-        assert_eq!(picked_from(&table, BLADE, roll), expected, "{case}");
+    for (case, table, seed, expected) in cases {
+        assert_eq!(picked_from(&table, BLADE, seed), expected, "{case}");
     }
 }
 
@@ -1052,16 +1032,16 @@ fn a_deathblows_row_is_rand_mod_n_of_its_keys_rows() {
         count: 24,
         rows: ids.iter().map(|&id| blade_row(id)).collect(),
     };
-    // (case, the key's rows, the roll, (the row, the draws))
+    // (case, the key's rows, the CRT seed, (the row, the draws))
     let cases: [(&str, Vec<i32>, u32, (i32, u32)); 5] = [
         ("no rows: 0, no draw", vec![], 5, (0, 0)),
         ("one row: no draw", vec![7], 5, (7, 0)),
-        ("three rows, rolled 4", vec![3, 9, 15], 4, (9, 1)),
-        ("three rows, rolled 5", vec![3, 9, 15], 5, (15, 1)),
-        ("three rows, rolled 6", vec![3, 9, 15], 6, (3, 1)),
+        ("three rows, rolled 58", vec![3, 9, 15], 6, (9, 1)),
+        ("three rows, rolled 41", vec![3, 9, 15], 1, (15, 1)),
+        ("three rows, rolled 45", vec![3, 9, 15], 2, (3, 1)),
     ];
-    for (case, ids, roll, expected) in cases {
-        assert_eq!(picked_from(&table(&ids), BLADE, roll), expected, "{case}");
+    for (case, ids, seed, expected) in cases {
+        assert_eq!(picked_from(&table(&ids), BLADE, seed), expected, "{case}");
     }
 }
 
@@ -1139,10 +1119,10 @@ fn a_deathblows_key_matches_its_rows_column_by_column() {
 /// 0x007460DB..0x0074613F]
 #[test]
 fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
-    // (case, the item's piercing and wield, the roll, (the row, the draws))
+    // (case, the item's piercing and wield, the CRT seed, (the row, the draws))
     const CASES: [(&str, (i32, i32), u32, (i32, u32)); 4] = [
-        ("a blade in one weapon, rolled 0: the blunt row", (1, 1), 0, (2, 1)),
-        ("a blade in one weapon, rolled 1: its own", (1, 1), 1, (4, 1)),
+        ("a blade in one weapon, rolled 38: the blunt row", (1, 1), 0, (2, 1)),
+        ("a blade in one weapon, rolled 41: its own", (1, 1), 1, (4, 1)),
         ("a blunt weapon (the item's 2): the blunt row alone", (2, 1), 1, (2, 0)),
         ("a blade in WeaponWield 2: that row alone", (1, 2), 1, (6, 0)),
     ];
@@ -1152,8 +1132,8 @@ fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
         count: 8,
         rows: vec![weapon_row(2, 0, 1), weapon_row(4, 1, 1), weapon_row(6, 1, 2)],
     };
-    for (case, weapon, roll, expected) in CASES {
-        assert_eq!(picked_from(&table, weapon, roll), expected, "{case}");
+    for (case, weapon, seed, expected) in CASES {
+        assert_eq!(picked_from(&table, weapon, seed), expected, "{case}");
     }
 }
 
@@ -1289,7 +1269,7 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
         w.place_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = &LARGE_TABLES;
-        let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None, &mut || 0);
+        let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None);
         assert_eq!(choice.placement, placement, "{case}");
     }
 }

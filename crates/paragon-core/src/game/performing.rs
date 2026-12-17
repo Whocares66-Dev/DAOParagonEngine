@@ -28,7 +28,7 @@ pub use lod::{
 pub use movement::{TRANSITIONS, run_flag, runs};
 pub use reactions::{
     EVADE_V1, EVADE_V2, evade_allowed, evade_faces, evade_row, play_miss_evade_reaction, swing_hand_mask,
-    waiting_commands, xorshift,
+    waiting_commands,
 };
 pub use stance::{
     DRAWS, QUICK_DRAW_ANIMATION, StanceStep, UNEQUIP_ROW, UPPER, as_asked_trees, combat_trees_asked_by,

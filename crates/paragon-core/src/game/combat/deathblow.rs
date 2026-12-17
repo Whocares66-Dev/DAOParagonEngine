@@ -139,7 +139,7 @@ pub use syncabilityanimations::DWARF_OFFSET as COLUMN_DWARF_OFFSET;
 pub const DWARF_APPEARANCE: i32 = 3;
 
 /// What the host knows of a deathblow's two creatures that the script world may not hold, for [`deathblow_start`].
-pub struct DeathblowHost<'a> {
+pub struct DeathblowHost {
     /// The gore option (`Stub::GetByte_0xC` of the client options +0x88, 0x00745FBF): the game's default is on.
     pub gore: bool,
     /// The (piercing, wield) of a creature whose weapons the script world does not hold.
@@ -149,8 +149,6 @@ pub struct DeathblowHost<'a> {
     pub target_look: Option<i32>,
     /// The target's playing animation (`GetPlayingAnimation` 0x006956B0).
     pub target_playing: Option<i32>,
-    /// `rand()`, for the row among several.
-    pub rand: &'a mut dyn FnMut() -> u32,
 }
 
 /// What [`deathblow_start`] did.
@@ -204,7 +202,7 @@ pub fn deathblow_start(
     attacker: u32,
     target: u32,
     kind: i32,
-    host: DeathblowHost<'_>,
+    host: DeathblowHost,
 ) -> DeathblowStarted {
     let creature = crate::game::combat::is_creature(game.world, attacker);
     let attacker_apr = appearance_of(game.world, attacker, host.attacker_look);
@@ -223,7 +221,6 @@ pub fn deathblow_start(
         host.standin,
         host.target_look,
         host.target_playing,
-        host.rand,
     );
     if choice.row == crate::game::combat::attack::deathblow_start::DEATHBLOW_REFUSED {
         return DeathblowStarted::Refused(choice);

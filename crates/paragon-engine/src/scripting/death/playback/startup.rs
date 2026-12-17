@@ -202,7 +202,6 @@ fn deathblow_merge_counts_off_chain_row() {
             attacker_look: None,
             target_look: None,
             target_playing: Some(PAUSE_ROW),
-            rand: &mut || 0,
         },
     );
     assert_eq!(

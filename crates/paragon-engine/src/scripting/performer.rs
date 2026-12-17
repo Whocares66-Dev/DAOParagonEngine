@@ -66,8 +66,6 @@ pub struct Performer {
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
     pub(super) stance_known: bool,
-    /// The state of its small generator (`random`).
-    rng: u32,
     /// Whether it fights with two weapons (each hand's swing has its own rows).
     pub dual_wield: bool,
     /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or
@@ -147,7 +145,6 @@ impl Performer {
             fighting: None,
             stance_wanted: false,
             stance_known: false,
-            rng: 0x9E37_79B9,
             dual_wield: false,
             layers: None,
             kinds: Default::default(),
@@ -218,11 +215,6 @@ impl Performer {
     /// else its own.
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
-    }
-
-    /// The next of a small generator (xorshift), for the picks the engine makes with rand().
-    pub(super) fn random(&mut self) -> u32 {
-        paragon_core::game::performing::xorshift(&mut self.rng)
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill

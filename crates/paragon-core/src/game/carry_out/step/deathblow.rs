@@ -71,36 +71,6 @@ pub(super) fn begin_deathblow<N>(
     let figures = host.deathblow_figures(cx.game.world, target);
     let bare_model = cx.game.world.holdings(attacker).is_some_and(|o| o.equipped.is_empty());
     let standin = bare_model.then_some((BARE_MODEL_PIERCING, figures.built_wield));
-    // The selection's callback runs while core borrows the game. Find out whether it needs a draw
-    // before borrowing the host's generator from that same world.
-    let mut needs_random = false;
-    let look = cx
-        .game
-        .world
-        .model_state(attacker)
-        .map(|o| o.appearance)
-        .filter(|&look| look != 0)
-        .or(figures.attacker_look);
-    if script_type == 0
-        && crate::game::combat::is_creature(cx.game.world, attacker)
-        && crate::game::combat::attack::deathblow_start::combat_humanoid_look(cx.game.tables, look.unwrap_or(0))
-    {
-        crate::game::combat::attack::deathblow_start::deathblow_choice(
-            cx.game,
-            attacker,
-            target,
-            script_type,
-            figures.gore,
-            standin,
-            figures.target_look,
-            figures.target_playing,
-            &mut || {
-                needs_random = true;
-                0
-            },
-        );
-    }
-    let random = if needs_random { host.random(cx.game.world) } else { 0 };
     let started = deathblow::deathblow_start(
         cx.game,
         attacker,
@@ -112,7 +82,6 @@ pub(super) fn begin_deathblow<N>(
             attacker_look: figures.attacker_look,
             target_look: figures.target_look,
             target_playing: figures.target_playing,
-            rand: &mut || random,
         },
     );
     let (choice, cast, placed) = match started {
