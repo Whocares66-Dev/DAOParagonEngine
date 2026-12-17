@@ -1494,7 +1494,7 @@ fn a_redirect_while_searching_consumes_the_order_once_and_keeps_the_new_band() {
     let mut grid = walled(Some((8, 20)));
     let start = centre(&grid, 2, 1).extend(0.0);
     let goal = centre(&grid, 2, 23).extend(0.0);
-    let (mut w, c) = mover(move_order(goal, &[]));
+    let (mut w, c) = mover(move_order(goal, &[0.5]));
     w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
     w.move_place(c, Some(start), None);
     let mut host = Bare {
@@ -1515,6 +1515,7 @@ fn a_redirect_while_searching_consumes_the_order_once_and_keeps_the_new_band() {
     let walk = front_walk(&w, c).unwrap();
     assert_eq!(walk.goal, Some(to));
     assert_eq!(walk.band.unwrap().goal, to.xy());
+    assert_eq!(walk.band.unwrap().float2, 0.5);
     assert_eq!(host.controller.path.last(), Some(&to));
 }
 
@@ -1552,4 +1553,42 @@ fn a_new_walk_observes_a_blocker_wait_inherited_from_the_last_order() {
     host.carrying.blocked = Blocked::Repath;
     step_on(&mut w, &mut host, c, 0.05, &mut grid);
     assert_eq!(host.controller.path.last(), Some(&to));
+}
+
+#[test]
+fn a_redirect_into_the_arrival_band_stops_in_the_same_update() {
+    let (mut w, c) = mover(move_order(Vec3::X * 3.0, &[]));
+    let mut host = Bare::default();
+    let mut grid = open_ground();
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(walking(&w, c));
+    // MoveUpdate continues through the band test after a direct path (0x007A964C).
+    let to = Vec3::Y * 0.03;
+    crate::game::party::follow::issue_move(&mut crate::game::Game::bare(&mut w), c, place(to, 0.0), true, true, 0);
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    assert!(w.finished(c));
+    assert_eq!(ended(&mut w, c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+}
+
+#[test]
+fn a_click_after_the_walk_step_is_not_lost_in_the_previous_move() {
+    for facing in [Vec3::ZERO, Vec3::X] {
+        let (mut w, c) = mover(move_here(facing, 0, &[]));
+        let mut host = Bare::default();
+        host.controller.orientation = Vec3::Y;
+        let mut grid = open_ground();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        assert_eq!(w.finished(c), facing == Vec3::ZERO);
+        assert!(front_walk(&w, c).is_none());
+        let to = Vec3::Y * 3.0;
+        let mut game = crate::game::Game::bare(&mut w);
+        game.tables = &crate::game::commands::queue::CommandsGda;
+        crate::game::party::follow::issue_move(&mut game, c, place(to, 0.0), true, true, 0);
+        let previous = ended(&mut w, c);
+        step_on(&mut w, &mut host, c, 0.05, &mut grid);
+        assert_eq!(host.controller.path.last(), Some(&to), "old facing {facing:?}");
+        if facing == Vec3::ZERO {
+            assert_eq!(previous, [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+        }
+    }
 }

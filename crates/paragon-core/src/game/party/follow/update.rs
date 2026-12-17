@@ -7,7 +7,7 @@ use super::{
 use crate::game::Game;
 use crate::game::combat::perception::distance_2d;
 use crate::game::combat::{is_creature, perception};
-use crate::game::commands::{Location, MOVE_TO_LOCATION};
+use crate::game::commands::Location;
 use crate::game::party::follower_info::for_script_get_follow_party_leader;
 use crate::game::party::membership::members;
 use crate::game::party::selection::controlled;
@@ -92,22 +92,6 @@ fn follow_member(game: &mut Game<'_>, leader: u32, follower: u32, area: u32, lea
     if leader_perceives(game.world, leader, follower) {
         // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
         set_catch_up(game.world, leader, follower);
-        // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a
-        // current move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is
-        // left alone, neither retargeted nor replaced. The type test reads the command begun alone:
-        // `GetCurrentCommandType` (0x0073C600) takes it from the current record (`[+0x2DC]`, which
-        // `CSCommandHandler::Start` fills at 0x00742DCD and `Commands::EndShared` empties at 0x007469DF), not from
-        // the queue (+0x2CC) that `StartNextCommand` (0x0073C7D0) pops. So a move queued and not yet begun is no
-        // move here: it goes the other way (0x007610A4), replaced by a new one.
-        let finished_move = game.world.finished(follower)
-            && game
-                .world
-                .orders(follower)
-                .and_then(|o| o.current.as_ref())
-                .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
-        if finished_move {
-            return;
-        }
         let at = Location {
             area,
             position: spot,

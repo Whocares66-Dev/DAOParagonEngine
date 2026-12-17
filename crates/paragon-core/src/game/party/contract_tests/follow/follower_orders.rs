@@ -155,8 +155,8 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     let member = creature(&mut w, area, 0, Vec3::new(10.0, 0.0, 0.0));
     set_follower_state(&mut w, member, ACTIVE);
     w.creature_data_mut(hero).perception.insert(member);
-    w.orders_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
-    w.orders_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
+    w.add_command(member, script_move());
+    w.start_next(member, &crate::game::NoTables);
     follow_update(&mut functions(&mut w).game);
     let first = current(&w, member).location();
     assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));

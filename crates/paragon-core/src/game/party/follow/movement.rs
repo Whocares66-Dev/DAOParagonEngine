@@ -22,35 +22,34 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
-        // The new goal in vector 0 alone, the command's vector 1 kept: the click's writes the command's (0x006ADF70, its
-        // last `SetVector(0, ..)`), the follow's its sub-action's, which the walk here reads off the command.
-        put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
-        c.set_flag(FLAG_RUN, run);
-        c.set_flag(FLAG_PLAYER, player);
-        if player {
-            // The click takes ownership (+0x10 = 1, 0x006ADF95) and replaces the start delay and distance
-            // (SetInteger at 0x006AE030, SetFloat at 0x006ADFFF). A follow keeps both (0x00761042-0x0076109C).
-            c.player_issued = true;
-            c.set_int(MOVE_DELAY, delay_ms);
-            put(&mut c.floats, 0, 0.0, distance);
-        }
-        // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.
-        c.set_flag(FLAG_REGOAL, true);
-        // A restored walk can still hold the old destination, even while waiting to start.
-        // Use the new order for the next search and keep the live record's other fields intact.
-        for step in obj.sub_actions.entries_mut() {
-            let SubAction::MoveToLocation(walk) = &mut step.action else {
+        for entry in obj.sub_actions.entries_mut() {
+            let SubAction::MoveToLocation(walk) = &mut entry.action else {
                 continue;
             };
-            walk.place = None;
-            walk.walk.run = None;
+            // A redirect during the delay changes the walk but keeps the running wait.
+            put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
+            c.set_flag(FLAG_RUN, run);
+            c.set_flag(FLAG_PLAYER, player);
+            c.set_flag(FLAG_REGOAL, true);
             if player {
+                c.player_issued = true;
+                c.set_int(MOVE_DELAY, delay_ms);
+                put(&mut c.floats, 0, 0.0, distance);
                 walk.range.0 = distance;
             }
-            step.write_payload = true;
-            break;
+            walk.place = None;
+            walk.walk.run = None;
+            entry.write_payload = true;
+            return;
         }
-        return;
+        // Vanilla writes the old command even after its walk is gone (0x006AE040).
+        // A final turn or an empty list cannot act on the click. Give it a new order.
+        if !player {
+            return;
+        }
+        if obj.sub_actions.is_empty() {
+            crate::scripting::events::end_finished_command(game.world, game.tables, o);
+        }
     }
     if !player {
         // The follow's `ForScript_RemoveCommand(0x14)` first (0x007610A4-0x007610A8).

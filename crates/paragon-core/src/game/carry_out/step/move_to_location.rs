@@ -145,9 +145,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     if !step.walk.begun {
         return first_run(cx, host, step);
     }
-    if let Some(walked) = retarget(cx, host, step) {
-        return answer(cx, walked);
-    }
+    retarget(cx, step);
     let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal, MOVE_WALK);
     answer(cx, walked)
 }
@@ -202,32 +200,20 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     answer(cx, walked)
 }
 
-/// #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's on a move under way): the
-/// same step, its way found again from where it is, run or walked as it now says. A walker waiting for a creature in
-/// its way takes no new goal until the wait is out: the move update answers 0 at its head in state 4, flag 3 or not
-/// (0x007A9190). The follow writes the move's vectors 0 and 1 and its flags 3, 1 and 6 itself (DAOLib dev/PARTY.md:226,
-/// "What the move does with it"), and the move update on flag 3 stops the walker (0x006A9430, its walker data zeroed,
-/// the movement state not set to stopping: 0x00A63AC0), frees its search (MovementPath's Free 0x00A625B0; 0x00A62890
-/// puts a new empty path object at MovementPath +0x14) and asks RequestPath afresh (0x007A9240): a new search, call 1
-/// in this update. Its straight walk (Direct, before the driver) answers 1 at once, so a re-follow over open ground
-/// walks on now; a search whose answer is not due (the setup's 4, DAOLib dev/PATHFINDING.md "Every walk's search, its
-/// answers and a retarget") holds it 1 or 2 updates ([`step_search`]). Meanwhile the walker goes on to the waypoint it
-/// was walking to, its movement state kept (`HoldAtWaypoint` 0x00A62BC0 before the free, `FinishDirectPath` 0x00A62C30
-/// on the fresh call's 4). None where no new goal was given.
-fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Option<Walked> {
+/// Queue a replacement search even when the original path is still pending.
+/// MoveUpdate handles waiting, requesting the path and walking it in one pass.
+/// A direct path reaches the blocker and arrival checks immediately (0x007A93D5).
+fn retarget(cx: &StepCx<'_, '_>, step: &mut MoveToLocation) {
     use crate::game::commands::FLAG_REGOAL;
-    if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
-        return None;
+    if let Some(c) = cx.current()
+        && c.kind == MOVE_TO_LOCATION
+        && c.flag(FLAG_REGOAL)
+        && let Some(&to) = c.vectors.first()
+    {
+        // Float 2 was set at first setup (0x007A9AEC), even if no path has arrived yet.
+        let range = step.walk.searching.as_ref().map_or(step.range, |search| search.range);
+        step.walk.searching = Some(Searching::new(Search::Retarget, to, range));
     }
-    // Only an explicit request changes the goal. PartyFollow may have changed the saved
-    // step without changing the order. A pending search takes the request just like a
-    // walker already on a path, once (0x007A9227, 0x007A9307).
-    let c = cx
-        .current()
-        .filter(|c| c.kind == MOVE_TO_LOCATION && c.flag(FLAG_REGOAL))?;
-    let to = *c.vectors.first()?;
-    step.walk.searching = Some(Searching::new(Search::Retarget, to, step.range));
-    Some(step_search(cx, host, &mut step.walk, Walking::ToGoal))
 }
 
 /// Only the approaches check the countdown, on later runs before MoveUpdate (0x007AA546 and 0x007AAA25).
