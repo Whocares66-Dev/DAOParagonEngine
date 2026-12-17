@@ -43,6 +43,8 @@ fn hash_item_state(w: &paragon_core::world::World, id: u32, hasher: &mut Default
     1u8.hash(hasher);
     o.tag.hash(hasher);
     o.resref.hash(hasher);
+    o.name.text.hash(hasher);
+    o.name.strref.hash(hasher);
     d.base_item.hash(hasher);
     d.variation.hash(hasher);
     d.sub_group.hash(hasher);
@@ -391,6 +393,9 @@ pub(in crate::ui::gui) fn write_back_newly_acquired(
 
 #[test]
 fn cached_lists_follow_items_sort_screens_and_store_identity() {
+    use paragon_core::scripting::commands::names::SET_NAME;
+    use paragon_core::scripting::machine::{Machine, Op, Script};
+    use paragon_core::scripting::value::Value;
     use paragon_core::world::state::object::ObjectType;
     let install =
         paragon_assets::Index::build(&std::env::temp_dir().join("paragon-inventory-cache"), None, None).unwrap();
@@ -441,6 +446,25 @@ fn cached_lists_follow_items_sort_screens_and_store_identity() {
     update(&mut tree, &w, false);
     assert_eq!(ids(&tree), [a, b]);
     assert_eq!(tree.plot_items[0].id, plot);
+
+    // EntryNameLess (0x007F8E11) compares the current names even if the items and their tags did not change.
+    let rename = vec![
+        Op::Const(Value::String("Z".into())),
+        Op::Const(Value::Object(a)),
+        Op::Action {
+            command: SET_NAME,
+            args: 2,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("rename", rename));
+    Machine::default()
+        .run(&script, &mut paragon_core::scripting::delivery::functions(&mut w))
+        .unwrap();
+    assert_eq!(w.get(a).unwrap().name.text.as_deref(), Some("Z"));
+    update(&mut tree, &w, false);
+    assert_eq!(ids(&tree), [b, a]);
+    assert_eq!(tree.backpack_items[1].name, "Z");
 
     tree.full_screens.show_only(Screen::Store);
     let [first, second] = ["first", "second"].map(|tag| w.add(ObjectType::Store, tag, "", w.module(), default()));

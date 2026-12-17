@@ -1,5 +1,5 @@
-//! An item as the interface's movies read it: its name, icon and texts from its template (`.uti`) and its base item
-//! (bitm_base), with the item's own values from the world, each template and base item read once.
+//! An item as the interface's movies read it, with its live name and values from the world and its icon and
+//! description from the template (`.uti`) and base item (bitm_base), each read once.
 //!
 //! The views are what `CCItem::RegisterDataTree` (0x007546F0) publishes of an item for the inventory, store, crafting
 //! and quickbar movies; the app hands them to the movies' data tree.
@@ -12,6 +12,8 @@ use paragon_formats::template::Template;
 #[derive(Default)]
 struct TemplateTexts {
     name: Option<String>,
+    /// Reuse the cached text for an unchanged talk-table reference, never for a template literal.
+    name_strref: Option<u32>,
     /// The template's Icon cut at its last '.', where the Icon is not empty ([`icon_stem`]).
     icon: Option<String>,
     description: Option<String>,
@@ -68,8 +70,10 @@ impl ItemCache {
         let bytes = install.read_with_campaign_fallback(&format!("{resref}.uti")).ok();
         let file = bytes.as_deref().and_then(|b| Template::parse(b).ok());
         let item = file.as_ref().map(Template::item);
+        let name = item.as_ref().and_then(paragon_formats::template::Item::localized_name);
         let texts = TemplateTexts {
-            name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
+            name_strref: name.as_ref().filter(|n| n.strings.is_empty()).map(|n| n.strref),
+            name: talks.text_of(name),
             icon: item
                 .as_ref()
                 .and_then(paragon_formats::template::Item::icon)
@@ -132,8 +136,7 @@ impl ItemCache {
     }
 }
 
-/// An item as the inventory movie reads it: its name from its template (`.uti`: Name), else its base item's
-/// (bitm_base's NameStrRef); its icon as [`icon_of`] says.
+/// The inventory movie and its name sort read the same live Name as GetName (0x0066BBA0).
 pub fn item_view(
     w: &paragon_core::world::World,
     install: &paragon_assets::Index,
@@ -156,12 +159,22 @@ pub fn item_view(
     let template = &cache.templates[o.resref.as_str()];
     let base = &cache.bases[&data.base_item];
     let variation_icon = cache.variation_icons[&(data.base_item, data.variation)].as_str();
-    let name = template
-        .name
-        .as_deref()
-        .or(base.name.as_deref())
-        .unwrap_or(&o.tag)
-        .to_owned();
+    let name = if o.name.text.is_none() && o.name.strref.is_none() {
+        template
+            .name
+            .as_deref()
+            .or(base.name.as_deref())
+            .unwrap_or(&o.tag)
+            .to_owned()
+    } else {
+        o.name.get_text(|id| {
+            if template.name_strref == Some(id) {
+                template.name.clone()
+            } else {
+                talks.string(id)
+            }
+        })
+    };
     let icon = icon_of(template.icon.as_deref(), variation_icon, &base.icon);
     let description = template.description.clone().unwrap_or_default();
     let slots = base.slots;
