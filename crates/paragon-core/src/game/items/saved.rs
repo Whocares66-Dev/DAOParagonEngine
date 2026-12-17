@@ -91,9 +91,9 @@ fn merge_vars<T: Clone>(dst: &mut Vars<T>, src: &Vars<T>) {
 /// flags' 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): an item
 /// that already has the saved id is loaded over (`GetItemById` at the head of 0x007626C0), any other made from its
 /// template under that id; then its saved values over what it holds, in its owner's slot or backpack (a stackable pack
-/// item merged onto a stack of the list that takes it whole). A pack item raises no event; a worn item of the active set
-/// raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's
-/// modifiers: the save's properties already hold them; they are only kept to be taken off again.
+/// item can merge into existing stacks). Loading a pack item raises no INVENTORY_ADDED. A fully merged item keeps
+/// its id until its queued destroy is delivered. A worn item of the active set raises EQUIP as the Equipment loader's
+/// add does (below). The save's properties already include its stats, so they are kept only to be taken off again.
 ///
 /// An item whose template of the exact saved name cannot be read (`CCItem::LoadTemplate` 0x00755820 failing, the
 /// cross-campaign lookup of the tables included) is deleted and nothing takes its place (0x007626C0); an empty name
@@ -228,13 +228,11 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     }
     runes::restore_runes(game, id, &saved.subitems);
     match holding {
-        // The list's add (`ItemLocation::Add` 0x00762240) runs under the load's flag 0x40, which is not the no-merge
-        // bit (0x1): with nothing at the item's own place it offers the item to each stack of the list in turn, and one
-        // that takes it whole uses the loaded item up (`MergeStack` 0x00755D10, then the item's destroy), as a
-        // template's list does (`inventory::add_listed`).
+        // The load's flag 0x40 allows stacking. On a complete merge, `ItemLocation::Add` calls
+        // `ForScript_DestroyObject(0)` at 0x00762354 or 0x007624B0, just as it does for an ordinary transfer.
         Holding::Pack => {
             if stacking::merge_onto_stacks(game.world, game.tables, owner, id) {
-                game.world.destroy(id);
+                inventory::for_script_destroy_object(game, id, 0);
             } else {
                 inventory::put_in(game, owner, id);
             }

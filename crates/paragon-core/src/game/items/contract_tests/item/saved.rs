@@ -8,6 +8,7 @@ use crate::game::items::saved::{Holding, SavedInventory, SavedItem, saved_proper
 use crate::game::items::{EVENT_INVENTORY_ADDED, ItemProps};
 use crate::game::store::StoreMark;
 use crate::tables::materialrules;
+use crate::world::destroy;
 use crate::world::state::script_variables::Locals;
 
 /// A saved item of the template `resref`, a stack of 1 and no other field.
@@ -769,11 +770,33 @@ fn a_loaded_stackable_item_joins_a_stack_of_its_kind_that_has_room() {
         ..saved("quiver")
     };
     let first = restored(&mut b, c, &quiver(20));
-    restored(&mut b, c, &quiver(30));
+    let donor = restored(&mut b, c, &quiver(30));
     assert_eq!(b.w.backpack(c), [first]);
-    assert_eq!(b.data(first).stack, 50);
+    assert_eq!(b.stack(first), 50);
+    assert_eq!(b.owner(donor), OBJECT_INVALID, "still an object, outside the pack");
+    assert_eq!(destroy::due_at(&b.w, donor), Some(b.w.world_ms()));
+    assert!(b.w.next_due_to().is_none(), "the destroy runs without a script event");
+    assert!(b.w.get(donor).is_none());
+    assert_eq!(b.stack(first), 50);
     restored(&mut b, c, &saved("plain"));
     assert_eq!(b.w.backpack(c).len(), 2, "a sword stacks on nothing");
+}
+
+/// A partial `MergeStack` leaves the excess on the arriving item. Only a complete merge requests its destruction
+/// (`ItemLocation::Add` 0x00762240).
+#[test]
+fn a_loaded_stackable_item_keeps_its_unmerged_remainder_in_the_pack() {
+    let mut b = bench();
+    let c = b.stranger();
+    let first = restored(&mut b, c, &saved("quiver"));
+    let full = SavedItem {
+        stack: STACK_SIZE,
+        ..saved("quiver")
+    };
+    let second = restored(&mut b, c, &full);
+    assert_eq!(b.w.backpack(c), [first, second]);
+    assert_eq!((b.stack(first), b.stack(second)), (STACK_SIZE, 1));
+    assert_eq!(destroy::due_at(&b.w, second), None);
 }
 
 /// When a save puts an item back, the item shall be the object of its saved id under its saved tag, with the saved plot
