@@ -2,8 +2,10 @@ use super::*;
 use crate::scripting::rules;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
-use paragon_core::game::effects::animation::EFFECT_KNOCKDOWN;
+use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, TYPE_PARALYZE};
 use paragon_core::game::effects::sync_pair::Released;
+use paragon_core::game::effects::{DURATION_TEMPORARY, EffectData};
+use paragon_core::game::sync::{TYPE_OVERWHELMED, TYPE_OVERWHELMING};
 use paragon_core::world::objects::scene;
 use paragon_core::world::state::object::ObjectType;
 use std::{sync::Arc, time::Duration};
@@ -29,9 +31,10 @@ fn pose_world() -> (paragon_core::world::World, u32) {
         0.0,
     );
     assert!(world.visible_order().contains(&object));
+    let victim = world.add(ObjectType::Creature, "victim", "", area, origin);
     let cast = &mut world.creature_mut(object).unwrap().cast;
     cast.ability = 90129; // Overwhelm
-    cast.target = object;
+    cast.target = victim;
     world.add_command(
         object,
         CommandData {
@@ -118,11 +121,13 @@ impl PosePlayer {
             active.repeat();
         }
         let mut performer = Performer::new(pause, default());
-        performer.pose = Some(Pose {
-            kind: if row == 148 { EFFECT_KNOCKDOWN } else { 1043 },
-            ending: false,
-        });
-        performer.borrowed = Some("sync-tree".into());
+        if row == 148 {
+            performer.pose = Some(Pose {
+                kind: EFFECT_KNOCKDOWN,
+                ending: false,
+            });
+            performer.borrowed = Some("sync-tree".into());
+        }
         let drawing = crate::scripting::objects::spawn_drawing(
             app.world_mut(),
             object,
@@ -142,21 +147,6 @@ impl PosePlayer {
         );
         let world = rules::rules_mut(app.world_mut());
         let body = world.entity_of(object).unwrap();
-        if looping {
-            use paragon_core::game::effects::{EffectData, sync_pair};
-            let mut effect = EffectData {
-                id: 1,
-                kind: 1043,
-                animation: row,
-                priority: 10,
-                ability: world.creature(object).unwrap().cast.ability,
-                creator: object,
-                ..default()
-            };
-            effect.engine.set_flag(sync_pair::Taken::Clip as usize, 1);
-            sync_pair::taken_over_by_its_command(&mut effect, true);
-            world.effects_mut(object).unwrap().with_invalid_mut().push(effect);
-        }
         app.world_mut().entity_mut(body).insert(rows);
         app.update(); // Bevy's first frame is zero seconds.
         Self { app, drawing, object }
@@ -167,20 +157,68 @@ impl PosePlayer {
         Self::new(install, "fall.ani", 148, 1.0, events)
     }
 
-    fn overwhelm(row: i32) -> Option<Self> {
+    fn overwhelm() -> Option<Self> {
+        const WEREWOLF: i32 = 22;
         let install = crate::test_support::install()?;
-        let (file, length, times): (_, _, &[f64]) = match row {
-            2019 => ("c_shka.tal_ovlm_en_w.ani", 3.567, &[0.0, 0.60, 1.43, 1.90, 2.53, 3.13]),
-            2053 => ("c_shka.tal_ovlm_lp.ani", 1.1, &[0.27, 0.77]),
-            _ => unreachable!(),
-        };
+        let file = "c_shka.tal_ovlm_lp_w.ani";
+        let times = [0.27, 0.77];
         let events = crate::scripting::performer::clips::clip_events(&install, file).unwrap();
         let marks: Vec<_> = events.iter().filter(|m| m.id == 7).cloned().collect();
         assert_eq!(marks.len(), times.len());
         for (mark, time) in marks.iter().zip(times) {
             assert!((mark.time - time).abs() < 0.001);
         }
-        Some(Self::new(install, file, row, length, &marks))
+        let mut pose = Self::new(install, file, 2053, 1.1, &marks);
+        // monster_talent_overwhelm.ncs applies 1043 for two seconds plus its entry clip.
+        // At the loop (2053), the command owns the clip and the effect still names the entry (2019).
+        let object = pose.object;
+        let mut drawing = pose.app.world_mut().entity_mut(pose.drawing);
+        drawing.get_mut::<crate::world::level::ClipTree>().unwrap().appearance = WEREWOLF;
+        drawing.get_mut::<Performer>().unwrap().pose = Some(Pose {
+            kind: TYPE_OVERWHELMING,
+            ending: false,
+        });
+        rules::with_tables(pose.app.world_mut(), |game| {
+            game.world.model_state_mut(object).unwrap().appearance = WEREWOLF;
+            let entry =
+                paragon_core::ai::ai_slice::ms_of(game.tables.animation_length(WEREWOLF, 0, 2019).unwrap()) as i32;
+            let cast = game.world.creature(object).unwrap().cast;
+            let mut attack = EffectData {
+                id: 1,
+                kind: TYPE_OVERWHELMING,
+                duration_type: DURATION_TEMPORARY,
+                duration_ms: entry + 2000,
+                elapsed_ms: entry,
+                started: true,
+                animation: 2019,
+                priority: 10,
+                flags: 543,
+                ability: cast.ability,
+                creator: object,
+                ..default()
+            };
+            attack.script.set_object(1, cast.target);
+            attack.engine.set_int(3, 1);
+            game.world.effects_mut(object).unwrap().with_invalid_mut().push(attack);
+            let victim = EffectData {
+                id: 2,
+                kind: TYPE_OVERWHELMED,
+                duration_type: 3, // Permanent until the pair breaks.
+                animation: 2055,
+                priority: 10,
+                flags: 543,
+                ability: cast.ability,
+                creator: object,
+                ..default()
+            };
+            game.world
+                .effects_mut(cast.target)
+                .unwrap()
+                .with_invalid_mut()
+                .push(victim);
+            paragon_core::frame::update_out_of_turn(game, object);
+        });
+        Some(pose)
     }
 
     fn frames(&mut self, n: usize) {
@@ -216,15 +254,51 @@ impl PosePlayer {
         assert_eq!(impact_count(&self.app), expected);
     }
 
-    fn release(&mut self) {
-        use paragon_core::game::effects::remove_effects_where;
-        let world = rules::rules_mut(self.app.world_mut());
-        remove_effects_where(&mut paragon_core::game::Game::bare(world), self.object, |e| e.id == 1);
-        assert_eq!(
-            world.playing(self.object),
-            Some(paragon_core::game::performing::PAUSE_ROW)
-        );
-        assert_ne!(world.creature(self.object).unwrap().cast.ability, 0);
+    // A higher-priority effect interrupts sub-action 51. The command releases both halves
+    // and restores the attacker's pause before the next impact mark.
+    fn paralyze_attacker(&mut self) {
+        let object = self.object;
+        rules::with_tables(self.app.world_mut(), |game| {
+            let mage = game.world.hero();
+            let paralysis = EffectData {
+                id: 3,
+                kind: TYPE_PARALYZE,
+                creator: mage,
+                duration_type: DURATION_TEMPORARY,
+                duration_ms: 1000,
+                priority: 998,
+                flags: 0xff,
+                ..default()
+            };
+            game.world
+                .effects_mut(object)
+                .unwrap()
+                .with_invalid_mut()
+                .push(paralysis);
+            paragon_core::frame::update_out_of_turn(game, object);
+            let cast = game.world.creature(object).unwrap().cast;
+            assert_ne!(cast.ability, 0);
+            assert!(
+                !game
+                    .world
+                    .effects(object)
+                    .unwrap()
+                    .valid()
+                    .any(|e| e.kind == TYPE_OVERWHELMING)
+            );
+            assert!(
+                !game
+                    .world
+                    .effects(cast.target)
+                    .unwrap()
+                    .valid()
+                    .any(|e| e.kind == TYPE_OVERWHELMED)
+            );
+            assert_eq!(
+                game.world.playing(object),
+                Some(paragon_core::game::performing::PAUSE_ROW)
+            );
+        });
     }
 }
 
@@ -236,77 +310,63 @@ fn impact_count(app: &App) -> usize {
         .count()
 }
 
-/// Distance LOD removes the model without ending ExecuteEffect. Its first mark
-/// waits for a playing frame, and the third stays at 1.43 seconds of clip time.
+/// Distance LOD pauses the looping effect. Only visible frames advance its two impact marks.
 #[test]
 fn overwhelm_waits_for_the_model_to_reenter_the_scene() {
-    let Some(mut pose) = PosePlayer::overwhelm(2019) else {
+    use paragon_core::game::performing::{LodManager, PassContext};
+    let Some(mut pose) = PosePlayer::overwhelm() else {
         return;
     };
     let object = pose.object;
-    let show = |app: &mut App, shown| {
+    let world = rules::rules_mut(pose.app.world_mut());
+    let hero = world.hero();
+    assert!(paragon_core::game::party::selection::set_selection_list(
+        world,
+        &[hero],
+        true
+    ));
+    // Switching control to a distant party member and back crosses even the combat show distance.
+    let mut lod = LodManager::default();
+    let mut show = |app: &mut App, shown| {
         rules::with_tables(app.world_mut(), |game| {
-            let hero = game.world.hero();
-            assert!(paragon_core::game::party::selection::set_selection_list(
-                game.world,
-                &[hero],
-                true
-            ));
-            scene::set_visible(game, object, shown, 0.5);
+            let (distance, band) = if shown { (5.0, 0) } else { (65.0, 3) };
+            let cx = PassContext {
+                explore: false,
+                cutscene: false,
+                dt: 0.5,
+                game_dt: 0.5,
+            };
+            lod.put_in_band(game, object, distance, band, cx);
             scene::tick_scene(game.world, 0.0);
             assert_eq!(scene::in_scene(game.world, object), shown);
+            // This harness advances the clip player only. Visibility must not grant more time.
+            let effect = game.world.effects(object).unwrap().valid().next().unwrap();
+            assert_eq!(effect.duration_ms - effect.elapsed_ms, 2000);
         });
     };
     for (shown, frames, hits) in [
-        (false, 3, 0),
-        (true, 1, 1),
-        (true, 6, 2),
-        (false, 10, 2),
-        (true, 7, 2),
-        (true, 1, 3),
-        (true, 5, 4),
-        (true, 6, 5),
-        (true, 6, 6),
-        (true, 4, 6),
+        (true, 3, 1), // 0.27 s
+        (false, 10, 1),
+        (true, 4, 1),
+        (true, 1, 2), // 0.77 s
     ] {
         show(&mut pose.app, shown);
         pose.frames(frames);
+        assert_eq!(rules::rules(pose.app.world()).playing(object), Some(2053));
         pose.dispatch(hits);
     }
 }
 
-/// The clip crossed an impact in PostUpdate. The client hands it out before the
-/// same frame's world pass can remove the effect and switch to the pause row.
+/// Paralysis at 0.7 s interrupts the pair before the 0.77 s impact.
 #[test]
-fn overwhelm_crossing_reaches_client_before_same_frame_release() {
-    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
-        return;
-    };
-    pose.frames(3);
-    let world = rules::rules(pose.app.world());
-    assert_eq!(world.playing(pose.object), Some(2053));
-    assert_eq!(
-        world.orders(pose.object).unwrap().current.as_ref().unwrap().kind,
-        EXECUTE_EFFECT
-    );
-    assert_ne!(world.creature(pose.object).unwrap().cast.ability, 0);
-    assert_eq!(impact_count(&pose.app), 0);
-    pose.dispatch(1);
-    pose.release();
-    pose.frames(1);
-    pose.dispatch(1);
-}
-
-/// Removal at 0.7 s plays the pause (0x006B944C) before the 0.77 s impact.
-#[test]
-fn removing_a_looping_sync_effect_suppresses_its_next_hit() {
-    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+fn paralyzing_the_overwhelming_attacker_suppresses_its_next_hit() {
+    let Some(mut pose) = PosePlayer::overwhelm() else {
         return;
     };
     pose.frames(7);
     pose.dispatch(1);
     let hits = rules::rules(pose.app.world()).creature(pose.object).unwrap().cast.hits;
-    pose.release();
+    pose.paralyze_attacker();
     pose.frames(2);
     pose.dispatch(1);
     assert_eq!(
@@ -317,12 +377,13 @@ fn removing_a_looping_sync_effect_suppresses_its_next_hit() {
 
 #[test]
 fn overwhelm_keeps_each_loop_crossing_once_across_held_client_passes_and_pause() {
-    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
+    let Some(mut pose) = PosePlayer::overwhelm() else {
         return;
     };
-    pose.frames(22);
+    // The entry has already played. The script gives the loop two more seconds.
+    pose.frames(11);
     assert_eq!(impact_count(&pose.app), 0);
-    pose.dispatch(4);
+    pose.dispatch(2);
     let pause = |app: &mut App, paused| {
         rules::rules_mut(app.world_mut()).set_paused(paused, false);
         let mut time = app.world_mut().resource_mut::<Time<Virtual>>();
@@ -334,22 +395,12 @@ fn overwhelm_keeps_each_loop_crossing_once_across_held_client_passes_and_pause()
     };
     pause(&mut pose.app, true);
     pose.frames(12);
-    pose.dispatch(4);
+    pose.dispatch(2);
     pause(&mut pose.app, false);
     pose.frames(3);
-    pose.dispatch(5);
-    pose.frames(8);
-    pose.dispatch(6);
-    pose.dispatch(6);
-}
-
-/// A single 2.2 s animation step covers two whole cycles of the 1.1 s clip.
-#[test]
-fn overwhelm_crosses_two_loops_in_one_frame() {
-    let Some(mut pose) = PosePlayer::overwhelm(2053) else {
-        return;
-    };
-    pose.scaled_frame(22.0, 0.0);
+    pose.dispatch(3);
+    pose.frames(5);
+    pose.dispatch(4);
     pose.dispatch(4);
 }
 
@@ -376,6 +427,11 @@ fn unending_flurry_crosses_two_loops_in_one_frame() {
     });
     let length = 0.733333;
     let mut pose = PosePlayer::new(Arc::new(install), "mh_c.dw_tal_endfury.ani", 30006, length, &marks);
+    rules::rules_mut(pose.app.world_mut())
+        .creature_mut(pose.object)
+        .unwrap()
+        .cast
+        .ability = 402103;
     pose.frames(7);
     assert!((pose.seek() - 0.70).abs() < 0.0001);
     pose.dispatch(2);

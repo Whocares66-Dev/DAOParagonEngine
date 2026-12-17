@@ -233,27 +233,27 @@ fn hand_over(held: Held, apart: f32, to_victim: bool) -> HandedOver {
     }
 }
 
-/// A spider holding its overwhelming as its top and its prey the overwhelmed, the prey's effects applied again with the
-/// holder told: the world, the spider, the prey and what the scripts printed.
-fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
+/// SetVisible reapplies both halves quietly. Distance still breaks a pair that has moved apart.
+#[test]
+fn showing_an_overwhelm_pair_does_not_make_either_half_outrank_itself() {
     let mut w = World::default();
     let spider = drawn(&mut w, "keeper");
     let prey = drawn(&mut w, "keeper");
-    w.effects_mut(spider).unwrap().push(EffectData {
-        priority: 10,
-        animation: 2019,
-        ..held(TYPE_OVERWHELMING, DURATION_PERMANENT, OVERWHELM, spider, 2)
-    });
-    w.effects_mut(prey).unwrap().push(EffectData {
-        priority: 10,
-        animation: 2055,
-        ..held(TYPE_OVERWHELMED, DURATION_PERMANENT, OVERWHELM, spider, 1)
-    });
-    let log = rule(&mut w, Some(&SYNC_ROWS), |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, prey, Notify::Told);
-    })
-    .1;
-    (w, spider, prey, log)
+    apply_sync(&mut w, spider, spider, TYPE_OVERWHELMING, prey, DURATION_PERMANENT);
+    apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
+    let show = |w: &mut World, id| {
+        rule(w, Some(&SYNC_ROWS), |f| {
+            crate::game::effects::suspend::apply_all_effects(&mut f.game, id, Notify::Quiet);
+        });
+    };
+    show(&mut w, prey);
+    show(&mut w, spider);
+    assert_eq!(effect_on(&w, spider).len(), 1);
+    assert_eq!(effect_on(&w, prey).len(), 1);
+    w.place_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
+    show(&mut w, prey);
+    assert!(effect_on(&w, prey).is_empty());
+    assert!(effect_on(&w, spider).is_empty());
 }
 
 /// If a sync half is applied under a top that ranks as high, or past its ability's Distance and 1 m from its partner,
@@ -337,10 +337,6 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
     w.place_mut(prey).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(effect_on(&w, prey).is_empty(), "too far");
-    // A listed top applied again is compared with itself: refused, no APPLY_EFFECT.
-    let (w, _, prey, log) = applied_again_outranking_itself();
-    assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
-    assert!(list_of(&w, prey)[0].invalid, "a listed top applied again");
 }
 
 /// When the effects manager refuses a sync half, the sync pairs shall immediately end the valid other half of its
@@ -396,9 +392,4 @@ fn a_refused_sync_half_ends_the_other_half() {
     );
     apply_sync(&mut w, spider, prey, TYPE_OVERWHELMED, prey, DURATION_PERMANENT);
     assert!(effect_on(&w, spider).is_empty(), "outranked: the maker's half ended");
-    let (w, spider, _, _) = applied_again_outranking_itself();
-    assert!(
-        effect_on(&w, spider).iter().all(|e| e.kind != TYPE_OVERWHELMING),
-        "a listed top applied again"
-    );
 }
