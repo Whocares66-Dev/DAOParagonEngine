@@ -128,6 +128,54 @@ fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
     assert_eq!(state_of(&world, id, "interaction.interactive"), Some(0));
 }
 
+/// Loading the item makes even a disabled crate interactive for the duration of the add. FinishLoad
+/// (0x007528D0) must reconcile its marker with the restored flag, including while a model is loading.
+#[test]
+fn finish_load_matches_a_filled_crates_marker_to_its_saved_useable_flag() {
+    use paragon_core::game::effects::shimmer;
+    use paragon_core::world::game::Data;
+
+    struct Crate {
+        model: bool,
+    }
+    impl Data for Crate {
+        fn item_template(&self, name: &str) -> Option<paragon_core::game::items::ItemTemplate> {
+            crate::save::test_support::AnyItem.item_template(name)
+        }
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([11, 0, 0, 0, 0, 0, 0]) // Open inventory
+        }
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (self.model && table == 93 && column == "ModelName").then(|| "crate".into())
+        }
+    }
+
+    for model in [true, false] {
+        for useable in [false, true] {
+            let (mut world, id) = placeable_in_world();
+            let saved = SavedPlaceable {
+                active: Some(true),
+                useable: Some(useable),
+                items: vec![SavedItem {
+                    template: Some("elfroot".into()),
+                    stack: Some(1),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let tables = Crate { model };
+            let mut f = functions(&mut world);
+            f.game.tables = &tables;
+            apply_placeable(&mut f, id, &saved, None);
+            assert!(shimmer::has_marker(f.game.world, id), "item added before FinishLoad");
+            placeables::finish_load(&mut f.game, id);
+            assert_eq!(shimmer::has_marker(&world, id), useable, "model={model}");
+            assert_eq!(world.standing(id).unwrap().interaction.interactive, useable);
+            assert_eq!(world.holdings(id).unwrap().inventory.len(), 1);
+        }
+    }
+}
+
 /// CCPlaceable::LoadFromStruct (0x0074FE30) reads the corpse link even without a body bag (0x0074FF30)
 /// and takes its appearance where present (0x0074FFB1), including zero. Missing fields preserve the template.
 #[test]

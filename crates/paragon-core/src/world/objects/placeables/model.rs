@@ -2,7 +2,7 @@ use super::super::door;
 use super::super::placeable::{for_script_set_placeable_state, state_of};
 use super::collect_node_points;
 use crate::game::Game;
-use crate::game::effects::projectiles;
+use crate::game::effects::{projectiles, shimmer};
 use crate::math::Vec3;
 use crate::tables::bitm_base;
 use crate::world::World;
@@ -17,12 +17,13 @@ use crate::world::objects::script_commands;
 /// (placeable_types, hash 0xFD8403D5). Where no model is loading (none asked for, an empty name), what its model's
 /// readiness would do is done at once ([`on_model_ready`]'s first acts): the state applied at once
 /// (`ForScript_SetPlaceableState(state, 1)`) and the activity set to what `IsActive` answers (`SetActive`).
+/// The last marker check runs either way. Loading items may have added a marker before the saved
+/// interactive flag was restored.
 ///
 /// INFERRED (#169): a model named is loaded (`LoadModel` failing, which also takes the at-once branch, is not
 /// modelled). Done elsewhere: the occlusion factor (placeable_types `OcclusionFactor`) and the name copied to the
 /// placeable's name attribute are the host's drawing and labels; the tag's named slot (`SetNamedSlot`) is the
-/// module's tag lookup; the top height (+0x6C8) is [`super::super::get_height`]'s, answered from the model; the
-/// interactive effect is asked of [`super::placeable_should_show_interactive_effect`] where it is drawn.
+/// module's tag lookup. The top height (+0x6C8) is [`super::super::get_height`]'s, answered from the model.
 pub fn finish_load(game: &mut Game<'_>, o: u32) {
     super::refresh_action_labels(game, o, true);
     let Some(p) = game.world.placeable(o) else {
@@ -32,18 +33,18 @@ pub fn finish_load(game: &mut Game<'_>, o: u32) {
     let loading = p.container.is_body_bag == 0
         && (p.container.lootable_object.is_some()
             || !crate::tables::placeable_types::model_name(game.tables, appearance).is_empty());
-    if loading {
-        return;
+    if !loading {
+        let state = p.state();
+        for_script_set_placeable_state(game, o, state, true);
+        if let Some(active) = game
+            .world
+            .activity(o)
+            .map(crate::world::state::activity::Activity::is_active)
+        {
+            script_commands::set_active(game, o, active);
+        }
     }
-    let state = p.state();
-    for_script_set_placeable_state(game, o, state, true);
-    if let Some(active) = game
-        .world
-        .activity(o)
-        .map(crate::world::state::activity::Activity::is_active)
-    {
-        script_commands::set_active(game, o, active);
-    }
+    shimmer::refresh_marker(game, o);
 }
 
 /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)

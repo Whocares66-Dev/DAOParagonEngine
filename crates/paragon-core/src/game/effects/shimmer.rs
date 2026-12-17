@@ -49,6 +49,11 @@ pub fn set_object_interactive(game: &mut Game<'_>, object: u32, on: bool) {
         return;
     };
     o.interaction.interactive = on;
+    refresh_marker(game, object);
+}
+
+/// Both SetObjectInteractive and a placeable's FinishLoad check the marker against the final state.
+pub(crate) fn refresh_marker(game: &mut Game<'_>, object: u32) {
     if shows_marker(game.world, game.tables, object) {
         add_marker(game, object);
     } else {
