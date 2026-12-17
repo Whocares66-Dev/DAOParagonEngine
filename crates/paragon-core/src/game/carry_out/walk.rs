@@ -213,14 +213,7 @@ fn barred_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Wal
 impl Walk {
     /// MoveUpdate (0x007A935F) decides the gait on a fresh path, at waypoint zero, or when the controller
     /// is no longer moving. Growing a path keeps the follower's waypoint even when the gait changes.
-    fn set_walking<N>(
-        &self,
-        cx: &StepCx<'_, '_>,
-        host: &mut dyn CommandHost<N>,
-        points: Vec<Vec3>,
-        goal: Vec3,
-        growing: bool,
-    ) {
+    fn set_walking<N>(&self, cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, growing: bool) {
         let object = cx.object;
         let w = host.controller_mut();
         let first = PathSearch::first_waypoint(w.search.as_ref());
@@ -234,8 +227,11 @@ impl Walk {
             let (flag, fighting) = cx.current().map_or((false, false), |c| {
                 (run_flag(c) && !self.no_run, fighting(cx.game.world, object))
             });
+            // IsLongPath reads the endpoints settled by RequestPath (0x00A62E50). The arrival
+            // band still refers to the requested target, even when it lay inside a wall.
+            let search = w.search.as_ref().expect("RequestPath returned waypoints");
             w.driven = false;
-            w.set_moving(runs(flag, fighting, points[0], goal, &points));
+            w.set_moving(runs(flag, fighting, search.start(), search.goal(), &points));
         }
         w.next = if growing {
             movement::grown_path_next(w.next, points.len(), first)
@@ -425,7 +421,7 @@ pub(super) fn step_search<N>(
     if points.len() < 2 {
         Walk::nothing_to_walk(host);
     } else {
-        walk.set_walking(cx, host, points, goal, false);
+        walk.set_walking(cx, host, points, false);
         if starts || search.kind == Search::Repath {
             host.begin_move(cx.game.world);
         }
@@ -450,7 +446,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         Answer::Path { points, .. } => {
             if points.len() > 1 {
                 let starting = host.parts().1.path.len() < 2;
-                walk.set_walking(cx, host, points, growing.goal, !starting);
+                walk.set_walking(cx, host, points, !starting);
                 if starting {
                     host.begin_move(cx.game.world);
                 }

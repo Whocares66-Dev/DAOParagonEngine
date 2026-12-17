@@ -380,6 +380,11 @@ impl PathSearch {
         self.driver.active || !self.driver.supers.is_empty()
     }
 
+    /// The start stored by MovementPath::SetStart (0x00A62990) after repairing blocked endpoints.
+    pub fn start(&self) -> Vec3 {
+        self.start
+    }
+
     /// The goal stored by MovementPath::SetGoal (0x00A629C0), including while only a first leg is available.
     pub fn goal(&self) -> Vec3 {
         self.goal

@@ -1126,6 +1126,42 @@ fn undrawn_move_uses_combat_speed_flag_independent_of_combat_state() {
     }
 }
 
+/// RequestPath moves a blocked goal toward the walker before IsLongPath reads it
+/// (0x0073ED5C, 0x007A93B7, 0x00A62E50). The arrival band still uses the requested point.
+#[test]
+fn a_retarget_uses_the_repaired_goal_for_gait() {
+    let mut grid = open_ground();
+    let start = Vec3::new(0.45, 0.25, 0.0);
+    let first = grid.centre(10, 13);
+    let blocked = Vec3::new(2.55, 0.25, 0.0);
+    grid.set_kind(10, 15, 8);
+    let (mut w, c) = mover(move_order(first, &[]));
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        ..Bare::default()
+    };
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    crate::game::party::follow::issue_move(
+        &mut crate::game::Game::bare(&mut w),
+        c,
+        place(blocked, 0.0),
+        true,
+        true,
+        0,
+    );
+    step_on(&mut w, &mut host, c, 0.05, &mut grid);
+    let goal = host.controller.search.as_ref().unwrap().goal();
+    assert_eq!(front_walk(&w, c).unwrap().band.unwrap().goal, blocked.xy());
+    assert_eq!(host.controller.path.as_slice(), &[start, first, goal]);
+    assert!(
+        start.distance(blocked) > 2.0 && start.distance(goal) <= 2.0,
+        "{start:?} -> {goal:?}"
+    );
+    assert_eq!(host.controller.motion, Motion::Moving);
+    assert!(!host.controller.running, "the repaired path is short enough to walk");
+}
+
 #[test]
 fn retarget_updates_the_arrival_band_and_recovery_goal() {
     let a = Vec3::new(1.5, 0.0, 0.0);
