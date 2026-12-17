@@ -210,10 +210,15 @@ pub(super) fn new_game_due(
 /// `playersoundsets`, m2da 212, from index 1 whose `Gender` and `Race` are the page's, the first one's `SoundSet`): the
 /// remote control's creation's set where it names none, and `PARAGON_NEW_GAME`'s. Empty where the table has none.
 pub(crate) fn first_sound_set(install: &paragon_assets::Index, race: i32, gender: i32) -> String {
+    sound_sets(install, race, gender).into_iter().next().unwrap_or_default()
+}
+
+/// Voices in the same order as the creation movie.
+pub(crate) fn sound_sets(install: &paragon_assets::Index, race: i32, gender: i32) -> Vec<String> {
     use paragon_data::tables::Tables;
     const PLAYER_SOUNDSETS: i32 = 212;
     let Ok(rows) = install.worksheet_rows(PLAYER_SOUNDSETS) else {
-        return String::new();
+        return Vec::new();
     };
     let number = |row, column| {
         install
@@ -224,15 +229,15 @@ pub(crate) fn first_sound_set(install: &paragon_assets::Index, race: i32, gender
     };
     rows.into_iter()
         .skip(1)
-        .find(|&row| number(row, "Gender") == Some(gender) && number(row, "Race") == Some(race))
-        .and_then(|row| {
+        .filter(|&row| number(row, "Gender") == Some(gender) && number(row, "Race") == Some(race))
+        .filter_map(|row| {
             install
                 .worksheet_cell(PLAYER_SOUNDSETS, row, "SoundSet")
                 .ok()?
                 .text()
                 .map(str::to_owned)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// Make the hero from PARAGON_NEW_GAME and run the origin's scripts.

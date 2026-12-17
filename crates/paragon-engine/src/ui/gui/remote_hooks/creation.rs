@@ -1,4 +1,4 @@
-//! The remote control's character creation (`paragon/chargen`): the open creation screen driven as a player drives it.
+//! The remote control's character creation (`paragon/chargen_create`): the open creation screen driven as a player drives it.
 //! The creation movie's own messages and tree writes (chargen.gfx's scripts) are posted in its order with its words,
 //! and each is delivered by the frame's drain (`dispatch`) before the next is posted, so the screen's own handlers make
 //! the hero: the choices' events, the appearance page's head, the voice, the points, the name and the end. Nothing
@@ -109,6 +109,16 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
     if preset as usize >= count {
         return Err(format!("head preset {preset} out of range ({count} available)"));
     }
+    let voices = crate::scripting::chargen::sound_sets(&install, c.race, c.gender);
+    let first = voices.first().ok_or("no player voices available")?;
+    let sound_set = if c.sound_set.is_empty() {
+        first
+    } else {
+        voices
+            .iter()
+            .find(|voice| voice.eq_ignore_ascii_case(&c.sound_set))
+            .ok_or("soundSet is unavailable for this race and gender")?
+    };
     let hero = rules::rules(world).hero();
     let mut made = Vec::new();
     let mut run = |world: &mut World, step: Step| {
@@ -162,12 +172,6 @@ pub(crate) fn create_hero(world: &mut World, c: &Chargen, preset: u32) -> Result
     ] {
         run(world, Step::Send(message.to_owned()))?;
     }
-    let first = crate::scripting::chargen::first_sound_set(&install, c.race, c.gender);
-    let sound_set = if c.sound_set.is_empty() {
-        first.clone()
-    } else {
-        c.sound_set.clone()
-    };
     run(world, Step::Send(format!("GUI.SetSoundSet {first}")))?;
     if sound_set != first {
         run(world, Step::Send(format!("GUI.SetSoundSet {sound_set}")))?;
@@ -351,7 +355,7 @@ mod tests {
         morphs.made_head_morph(&name).unwrap().parts
     }
 
-    /// `paragon/chargen` makes the hero at the open creation screen by its movie's messages: a city elf woman rogue
+    /// `paragon/chargen_create` makes the hero at the open creation screen by its movie's messages: a city elf woman rogue
     /// gets an elf woman's head and hair from the appearance page (made, and committed to the save's morph field), not
     /// the default player's human man's, and the scripts make of her what they make of the same choices: the same
     /// hero, the same origin start (CHARGEN_END's MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for her house).
@@ -359,7 +363,7 @@ mod tests {
     #[test]
     fn the_remote_creation_makes_the_hero_through_the_screen() {
         let mut c = chargen(2, 2, 3, 3, &[], &[]);
-        c.sound_set = "ss_pc_felf_wise".into();
+        c.sound_set = "ss_pc_felf_exp".into();
         let Some((direct, install)) = made(&c) else { return };
         let (world, tree, sent) = made_at_the_screen(&c, 0, &install);
         let hero = world.hero();
@@ -374,7 +378,8 @@ mod tests {
                 "Paperdoll.SetCameraPreset 1".to_owned(),
                 "Paperdoll.UpdatePortrait".to_owned(),
                 "GUI.SetSoundSet ss_pc_felf_wise".to_owned(),
-                format!("GUICharGen.CharGenSelectAppearanceAndSoundSet {hero} 0 ss_pc_felf_wise"),
+                "GUI.SetSoundSet ss_pc_felf_exp".to_owned(),
+                format!("GUICharGen.CharGenSelectAppearanceAndSoundSet {hero} 0 ss_pc_felf_exp"),
                 "SetValueUnicode GUICharGen.TempCharName Tester".to_owned(),
                 format!("GUICharGen.CharGenSelectName {hero}"),
                 "GUI.HideFullScreenGUI".to_owned(),

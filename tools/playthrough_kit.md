@@ -9,14 +9,16 @@ python3 tools/playthrough_kit.py --launch campaigns
 This launches a temporary menu session, lists the campaigns the engine can open and quits. For a sequence of actions keep the session open. For example, run the following in a Python shell at the repository root.
 
 ```python
-from tools.playthrough_kit import ParagonClient
+from tools.playthrough_kit import Background, Class, Gender, ParagonClient, Race
 
 game = ParagonClient(port=15702, out_dir="scratch/noble")
 game.start()
 game.wait_settle(skip=True)
 game.campaign(module="single player")
 game.wait_settle(skip=True)
-game.chargen(name="AgyNoble", race=3, gender=1, background=5, **{"class": 1})
+options = game.chargen_options(race=Race.HUMAN, gender=Gender.MALE)
+game.chargen(race=Race.HUMAN, class_=Class.WARRIOR, background=Background.NOBLE,
+             gender=Gender.MALE, name="AgyNoble", soundSet=next(iter(options["soundSets"]), None))
 state = game.wait_settle(skip=True)
 if state["conversation"]:
     game.run_dialogue(strategy="kind")
@@ -25,9 +27,23 @@ if state["mode"] == "explore":
     mark = game.checkpoint("Cousland Castle", "After the opening")
 ```
 
-`game.chargen()` requires the default `gui` feature and an open creation screen. Call `campaign` and `wait_settle` first. Choose `race`, `gender`, `class`, `background`, `name` and `soundSet`. The optional head `preset` must be an integer in the list for that race and gender, starting at 0. It defaults to the first head. Omit both `attributes` and `abilities` for Quick Play. For advanced creation, supply attribute pairs `[[property, points], ...]`, ability IDs `[id, ...]`, or both.
+## Choose a hero
 
-The kit retries while the movie is still starting. Once the engine accepts the choices, creation continues on its own. The kit and MCP bridge wait up to 60 seconds for the hero and the `messages` sent. Raw BRP clients that receive `{"creating": 7}` should poll `paragon/chargen` with only `{"result": 7}`, substituting the returned ID, until they receive the hero or an error. Do not resend accepted choices.
+`game.chargen()` requires the default `gui` feature and an open creation screen. Call `campaign` and `wait_settle` first. Supply all four choices. Python uses `class_` because `class` is a reserved word. MCP and CLI JSON use `class` and the uppercase enum values.
+
+The selected game checks combinations against its installed campaign and mods. The named choices cover the shipped IDs. Mods can change their availability and combinations through the game tables. A new ID needs a corresponding name in the tool and remote. The kit and MCP bridge never cache options across queries or sessions. Use the same MCP `instance` or kit port for discovery and creation. Query again after changing campaigns, mods or instances.
+
+Use `game.chargen_options()` or MCP `paragon_chargen_options` to inspect choices without changing the game. Start with no arguments, then pass the race, class and background in order, repeating earlier selections on every call. The response gives the `next` field and its `choices`, with `next` set to `complete` after the background. Choose a gender (`MALE` or `FEMALE`) independently at any step. The response always includes `genders`. With both race and gender, it also lists the available `presets` and `soundSets`.
+
+```sh
+python3 tools/playthrough_kit.py chargen-options --params '{"race":"ELF","class":"MAGE","gender":"FEMALE"}'
+```
+
+For example, the query above lists the backgrounds available to an elf mage. If a mod adds `DALISH` to the returned `choices`, you can select `Background.DALISH` in Python or `"background":"DALISH"` in JSON.
+
+For `game.chargen()` or MCP `paragon_chargen`, choose an optional voice by passing one resource name from `soundSets` as `soundSet`. You can also supply a `name` and a zero-based head `preset` from `presets`. The first head is the default. Omit both `attributes` and `abilities` for Quick Play. For advanced creation, supply attribute pairs `[[property, points], ...]`, ability IDs `[id, ...]`, or both.
+
+The kit retries while the movie is still starting. Once the engine accepts the choices, creation continues on its own. The kit and MCP bridge wait up to 60 seconds for the hero and the `messages` sent. Raw BRP clients use `paragon/chargen_options` for discovery and `paragon/chargen_create` for creation. Older games reject the new method. Never send named choices to the legacy numeric method, which can silently substitute defaults. Clients that receive `{"creating": 7}` should poll `paragon/chargen_create` with only `{"result": 7}`, substituting the returned ID, until they receive the hero or an error. Do not resend accepted choices. Reopening the appearance editor while pictures are being exported cancels the pending request.
 
 Call `game.stop()` when finished. For unattended scripts use `with ParagonClient() as game:` to launch and stop even on exceptions. Start each standalone campaign from the menu. Use `game.campaign(list=True)` to check availability of Awakening (`dao_prc_ep_1`), Witch Hunt (`dao_prc_str`) and other modules. In-game DLC quests use the current campaign and its journal.
 

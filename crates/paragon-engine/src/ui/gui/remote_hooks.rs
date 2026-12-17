@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowEvent};
 use paragon_gui::player::{ExternalValue, Gui};
 
-// The remote control's creation (remote.rs's `paragon/chargen`) and the tests'.
+// The remote control's creation (remote.rs's `paragon/chargen_create`) and the tests'.
 #[cfg(any(feature = "remote", test))]
 mod creation;
 #[cfg(feature = "remote")]

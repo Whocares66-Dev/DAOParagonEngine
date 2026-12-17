@@ -100,7 +100,7 @@ impl CharGenState {
     }
 
     #[cfg(any(feature = "remote", test))]
-    pub(super) fn preset_count(&mut self, install: &paragon_assets::Index, race: i32, gender: i32) -> usize {
+    pub(crate) fn preset_count(&mut self, install: &paragon_assets::Index, race: i32, gender: i32) -> usize {
         self.ensure_morph_config(install);
         let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
         self.morph_config

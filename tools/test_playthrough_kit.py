@@ -13,6 +13,9 @@ else:
 
 
 class KitTests(unittest.TestCase):
+    identity = dict(race=kit.Race.ELF, class_=kit.Class.ROGUE, background=kit.Background.CITY,
+                    gender=kit.Gender.FEMALE)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -24,7 +27,8 @@ class KitTests(unittest.TestCase):
         self.assertEqual(set(kit.METHODS), set(re.findall(r'with_method_main\("paragon/(\w+)"', source)))
         with patch.object(kit.bridge, "rpc") as rpc:
             for method in kit.METHODS:
-                getattr(self.game, method)()
+                params = self.identity if method == "chargen_create" else {}
+                getattr(self.game, method)(**params)
                 self.assertEqual(rpc.call_args.args[0], "paragon/" + method)
             self.game.pin("camp", travel=True)
             self.assertEqual(rpc.call_args.args[1], {"pin": "camp", "travel": True})
@@ -210,17 +214,62 @@ class KitTests(unittest.TestCase):
             game.run_dialogue()
         self.assertEqual(game.choose.call_count, 6)
 
+    def test_chargen_options_accepts_each_step_and_independent_gender(self):
+        game = self.game
+        game.rpc = Mock()
+        step = {}
+        for field, value in self.identity.items():
+            game.chargen_options(**step)
+            wire = {"class" if k == "class_" else k: v.value for k, v in step.items()}
+            game.rpc.assert_called_with("chargen_options", **wire)
+            step[field] = value
+        game.chargen_options(gender=kit.Gender.MALE)
+        game.rpc.assert_called_with("chargen_options", gender="MALE")
+        game.chargen_options(race=kit.Race.HUMAN, gender=kit.Gender.MALE)
+        game.rpc.assert_called_with("chargen_options", race="HUMAN", gender="MALE")
+        with self.assertRaises(ValueError):
+            game.chargen_options(class_=kit.Class.MAGE)
+
+    @patch.object(kit.bridge, "rpc")
+    def test_chargen_requeries_modded_backgrounds_and_accepts_dalish_mage(self, rpc):
+        rpc.side_effect = [{"next": "background", "choices": ["CIRCLE"]},
+                           {"next": "background", "choices": ["CIRCLE", "DALISH"]}, {"id": 7}]
+        mage = dict(race=kit.Race.ELF, class_=kit.Class.MAGE)
+        self.assertEqual(self.game.chargen_options(**mage)["choices"], ["CIRCLE"])
+        self.assertIn("DALISH", self.game.chargen_options(**mage)["choices"])
+        result = self.game.chargen(**mage, gender=kit.Gender.FEMALE, background=kit.Background.DALISH)
+        self.assertEqual(result, {"id": 7})
+        hero = {"race": "ELF", "class": "MAGE", "gender": "FEMALE", "background": "DALISH"}
+        self.assertEqual(rpc.call_args, call("paragon/chargen_create", hero, timeout=30, port=17842))
+
+    def test_chargen_requires_a_closed_identity_before_rpc(self):
+        self.game.rpc = Mock()
+        for params in [{}, dict(self.identity, gender=1), dict(self.identity, class_="UNKNOWN"),
+                       dict(self.identity, race="elf"), dict(self.identity, result=1)]:
+            with self.subTest(params=params), self.assertRaises((TypeError, ValueError)):
+                self.game.chargen(**params)
+        self.game.rpc.assert_not_called()
+
+    def test_chargen_cli_accepts_wire_class_and_preserves_explicit_options(self):
+        choices = {"race": "HUMAN", "class": "WARRIOR", "background": "NOBLE", "gender": "MALE",
+                   "preset": 0, "name": "AgyNoble", "soundSet": "voice", "attributes": [[1, 3]], "abilities": [123]}
+        with patch("sys.argv", ["kit", "chargen", "--params", json.dumps(choices)]), patch("builtins.print"):
+            with patch.object(kit.bridge, "rpc", return_value={}) as rpc:
+                kit.main()
+                self.assertEqual(rpc.call_args.args, ("paragon/chargen_create", choices))
+
     @patch.object(kit.time, "sleep")
     def test_chargen_waits_for_the_creation_movie_then_refuses_other_errors(self, _):
         game = self.game
         early = kit.PlaythroughError("chargen failed (the creation movie has not begun creation yet)")
         game.rpc = Mock(side_effect=[early, early, {"id": 1, "messages": []}])
-        self.assertEqual(game.chargen(race=2, gender=2, preset=1), {"id": 1, "messages": []})
-        self.assertEqual(game.rpc.call_args_list, [call("chargen", race=2, gender=2, preset=1)] * 3)
+        self.assertEqual(game.chargen(**self.identity), {"id": 1, "messages": []})
+        request = call("chargen_create", **{"race": "ELF", "class": "ROGUE", "background": "CITY", "gender": "FEMALE"})
+        self.assertEqual(game.rpc.call_args_list, [request] * 3)
         game.rpc = Mock(side_effect=kit.PlaythroughError("chargen failed (character creation is not open)"))
         with self.assertRaisesRegex(kit.PlaythroughError, "not open"):
-            game.chargen()
-        game.rpc.assert_called_once_with("chargen")
+            game.chargen(**self.identity)
+        self.assertEqual(game.rpc.call_args_list, [request])
 
     def test_first_levelup_opens_training_screen_before_spending(self):
         game = self.game

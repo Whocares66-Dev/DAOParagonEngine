@@ -1,10 +1,13 @@
 //! The remote control's way into the interface's movies: the pointer, a message, a variable, a method; and the hero
 //! made at the creation screen as a player makes it there.
 
+mod creation;
+pub(crate) use creation::{chargen, chargen_options};
+
 use crate::remote::inspection::object_json;
 use crate::remote::{bad, param, param_f64, param_str};
 use crate::ui::gui::SharedTree;
-use crate::ui::gui::remote_hooks::{Creation, create_hero};
+use crate::ui::gui::remote_hooks::Creation;
 use crate::world::level::figures::Paperdoll;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -145,102 +148,4 @@ pub(super) fn finish_creation(world: &mut World) {
         })
     };
     world.insert_resource(CreationResult { id, result });
-}
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Choices {
-    race: Option<i32>,
-    gender: Option<i32>,
-    class: Option<i32>,
-    background: Option<i32>,
-    #[serde(default)]
-    preset: u32,
-    #[serde(default)]
-    sound_set: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    attributes: Vec<(i32, i32)>,
-    #[serde(default)]
-    abilities: Vec<i32>,
-}
-
-/// Start a creation or read its result. Only the initial request applies choices. The driver
-/// polls the returned ticket while the two offscreen targets render on subsequent frames.
-pub(super) fn chargen(In(params): In<Option<Value>>, world: &mut World, mut sequence: Local<u64>) -> BrpResult {
-    let params = params.unwrap_or_else(|| json!({}));
-    if let Some(ticket) = params.get("result") {
-        let id = ticket.as_u64().ok_or_else(|| bad("invalid creation ticket"))?;
-        if world.get_resource::<Creating>().is_some_and(|s| s.id == id) {
-            return Ok(json!({ "creating": id }));
-        }
-        let finished = world
-            .get_resource::<CreationResult>()
-            .filter(|s| s.id == id)
-            .ok_or_else(|| bad("unknown creation ticket"))?;
-        return finished.result.clone().map_err(bad);
-    }
-    if world.contains_resource::<Creating>() {
-        return Err(bad("character creation already in progress"));
-    }
-    let choices: Choices =
-        serde_json::from_value(params).map_err(|e| bad(format!("invalid character choices: {e}")))?;
-    if choices.sound_set.contains(char::is_whitespace) {
-        return Err(bad("soundSet must be a single resource name"));
-    }
-    // Selective PARAGON_GUI builds can have a creation movie without a portrait studio.
-    if !world.contains_resource::<crate::ui::portrait::Studio>()
-        || !world.contains_resource::<crate::ui::paperdoll::CharGenScreenshot>()
-    {
-        return Err(bad("character creation requires the chargen and portraits movies"));
-    }
-    let c = paragon_core::game_modes::chargen::Chargen {
-        gender: choices.gender.unwrap_or(1),
-        race: choices.race.unwrap_or(3),
-        class: choices.class.unwrap_or(2),
-        background: choices.background.unwrap_or(4),
-        sound_set: choices.sound_set,
-        attributes: choices.attributes,
-        abilities: choices.abilities,
-        name: choices.name,
-        exit: None,
-    };
-    let creation = create_hero(world, &c, choices.preset).map_err(bad)?;
-    *sequence += 1;
-    let id = *sequence;
-    world.remove_resource::<CreationResult>();
-    world.insert_resource(Creating {
-        id,
-        generation: generation(world),
-        started: Instant::now(),
-        creation,
-    });
-    Ok(json!({ "creating": id }))
-}
-
-#[test]
-fn malformed_choices_are_rejected_before_character_creation() {
-    for bad in [json!(-1), json!(0.5), json!("1"), json!(null), json!(4294967296_u64)] {
-        assert!(serde_json::from_value::<Choices>(json!({"preset": bad})).is_err());
-    }
-    assert!(serde_json::from_value::<Choices>(json!({"attributes": [[1]]})).is_err());
-    assert_eq!(serde_json::from_value::<Choices>(json!({})).unwrap().preset, 0);
-}
-
-#[test]
-fn creation_checks_the_voice_and_renderers_before_sending_choices() {
-    let mut world = World::new();
-    for (choices, expected) in [
-        (json!({"soundSet":"invalid name"}), "single resource name"),
-        (json!({}), "chargen and portraits"),
-        (json!({"result": 1}), "unknown creation ticket"),
-    ] {
-        let error = world
-            .run_system_cached_with(chargen, Some(choices))
-            .unwrap()
-            .unwrap_err();
-        assert!(error.message.contains(expected), "{error:?}");
-        assert!(!world.contains_resource::<Creating>());
-    }
 }

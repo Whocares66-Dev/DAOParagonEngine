@@ -14,7 +14,7 @@ use crate::remote::game_control::{
     campaign, event, pause, quit, run, script_command, select, spawn, travel, use_placeable,
 };
 #[cfg(feature = "gui")]
-use crate::remote::gui_input::{chargen, gui};
+use crate::remote::gui_input::{chargen, chargen_options, gui};
 use crate::remote::inspection::{area_objects, creatures, journal, log_lines, mods, object, snapshot, trace, watchdog};
 use crate::remote::inventory::{equip, gift, give, levelup, loot, quickbar, store, use_item};
 use crate::remote::save_load::{load, save};
@@ -128,7 +128,8 @@ impl Plugin for ParagonRemotePlugin {
         #[cfg(feature = "gui")]
         let remote = remote
             .with_method_main("paragon/gui", gui)
-            .with_method_main("paragon/chargen", chargen);
+            .with_method_main("paragon/chargen_options", chargen_options)
+            .with_method_main("paragon/chargen_create", chargen);
         #[cfg(feature = "gui")]
         app.add_systems(
             Last,

@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import time
+from typing import Optional, Sequence
 import uuid
 
 if __package__:
@@ -25,6 +26,10 @@ if __package__:
 else:
     import paragon_mcp as bridge
 
+Gender = bridge.Gender
+Race = bridge.Race
+Class = bridge.Class
+Background = bridge.Background
 ROOT = Path(bridge.ROOT)
 OUTPUT = ROOT / "scratch" / "playthrough"
 STATE = ("status", "snapshot", "area_objects", "journal", "watchdog", "perf", "party")
@@ -37,7 +42,7 @@ COMMAND_WAIT = 13
 METHODS = """
 status campaign area_objects journal watchdog quit travel spawn select record screenshot camera
 creatures pick command event run script talk dialogue choose pause cutscene movie trace stamps log
-chargen object snapshot use setposition immortal sight effect plot pin tutorials loot property party
+chargen_create chargen_options object snapshot use setposition immortal sight effect plot pin tutorials loot property party
 follower tactics load save give gift store equip use_item quickbar levelup input mods memory perf gui
 """.split()
 
@@ -126,16 +131,32 @@ class ParagonClient:
         except RuntimeError as exc:
             raise PlaythroughError(f"{method} failed ({exc})") from exc
 
-    def chargen(self, *, timeout=30, **params):
+    def chargen_options(self, *, race: Optional[Race] = None, class_: Optional[Class] = None,
+                        background: Optional[Background] = None, gender: Optional[Gender] = None):
+        """Read the next choices. Include race and gender to list presets and sound sets."""
+        choices = {"race": race, "class": class_, "background": background, "gender": gender}
+        params = bridge.chargen_params({k: v for k, v in choices.items() if v is not None}, partial=True)
+        return self.rpc("chargen_options", **params)
+
+    def chargen(self, *, race: Race, class_: Class, background: Background, gender: Gender,
+                preset: Optional[int] = None, soundSet: Optional[str] = None, name: Optional[str] = None,
+                attributes: Optional[Sequence[Sequence[int]]] = None, abilities: Optional[Sequence[int]] = None,
+                timeout=30):
         """Make the hero at the open creation screen, asking again while its movie has not begun."""
+        choices = {"race": race, "class": class_, "background": background, "gender": gender}
+        options = dict(preset=preset, soundSet=soundSet, name=name, attributes=attributes, abilities=abilities)
+        choices.update({k: v for k, v in options.items() if v is not None})
+        params = bridge.chargen_params(choices)
         deadline = time.monotonic() + timeout
         while True:
             try:
-                return self.rpc("chargen", **params)
+                return self.rpc("chargen_create", **params)
             except PlaythroughError as exc:
                 if "has not begun" not in str(exc) or time.monotonic() >= deadline:
                     raise
             time.sleep(0.2)
+
+    chargen_create = chargen
 
     def pin(self, pin=None, *, travel=False, **params):
         """Travel dispatches the active primary pin's click while the map is open."""
@@ -612,6 +633,13 @@ def main():
     params = args.params
     if not isinstance(params, dict):
         parser.error("--params requires a JSON object")
+    if method == "chargen":
+        method = "chargen_create"
+    if method in ("chargen_create", "chargen_options"):
+        if "class_" in params:
+            parser.error('use "class" in JSON')
+        if "class" in params:
+            params["class_"] = params.pop("class")
     if method == "campaigns":
         method, params = "campaign", {"list": True}
     if method == "checkpoint":
@@ -631,7 +659,7 @@ def main():
             client.start()
             client.wait_settle(skip=True)
         print(json.dumps(getattr(client, method)(**params), ensure_ascii=False, indent=2))
-    except (RuntimeError, OSError, ValueError) as exc:
+    except (RuntimeError, OSError, TypeError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     finally:
         client.stop()

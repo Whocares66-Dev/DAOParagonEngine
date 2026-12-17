@@ -16,6 +16,7 @@ the two pictures side by side and differenced; it alone needs Pillow (the game's
 """
 
 import base64
+from enum import Enum
 import json
 import math
 import os
@@ -76,7 +77,10 @@ def _rpc_once(method, params, timeout, port):
 
 def rpc(method, params=None, timeout=10.0, port=PORT):
     """Wait for creation's rendered pictures without ever submitting the choices a second time."""
-    if method != "paragon/chargen":
+    # Older engines silently substitute numeric defaults for named choices.
+    if method == "paragon/chargen":
+        raise ValueError("use paragon/chargen_create with named character choices")
+    if method != "paragon/chargen_create":
         return _rpc_once(method, params, timeout, port)
 
     # The engine gives the render 40 seconds. Leave time to retrieve its result on a busy frame.
@@ -99,15 +103,15 @@ def rpc(method, params=None, timeout=10.0, port=PORT):
                 return reply
             pending = reply["creating"]
             if type(pending) is not int or not 0 <= pending < 2**64:
-                raise RuntimeError(f"paragon/chargen returned an invalid creation ID: {pending!r}")
+                raise RuntimeError(f"paragon/chargen_create returned an invalid creation ID: {pending!r}")
             if ticket is not None and pending != ticket:
-                raise RuntimeError(f"paragon/chargen changed creation ID from {ticket} to {pending}")
+                raise RuntimeError(f"paragon/chargen_create changed creation ID from {ticket} to {pending}")
             ticket = pending
         params = {"result": ticket}
         time.sleep(0.2)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError(f"paragon/chargen timed out waiting for creation {ticket}")
+            raise RuntimeError(f"paragon/chargen_create timed out waiting for creation {ticket}")
 
 
 def has_remote(exe):
@@ -508,10 +512,86 @@ def compare(args):
     }
 
 
-def forward(method):
+class Gender(str, Enum):
+    MALE = "MALE"
+    FEMALE = "FEMALE"
+
+
+class Race(str, Enum):
+    DWARF = "DWARF"
+    ELF = "ELF"
+    HUMAN = "HUMAN"
+
+
+class Class(str, Enum):
+    WARRIOR = "WARRIOR"
+    MAGE = "MAGE"
+    ROGUE = "ROGUE"
+
+
+class Background(str, Enum):
+    DALISH = "DALISH"
+    COMMONER = "COMMONER"
+    CITY = "CITY"
+    CIRCLE = "CIRCLE"
+    NOBLE = "NOBLE"
+
+
+IDENTITY = {"race": Race, "class": Class, "background": Background, "gender": Gender}
+IDENTITY_FIELDS = {
+    "instance": {"type": "string"},
+    **{key: {"type": "string", "enum": [item.value for item in enum]} for key, enum in IDENTITY.items()},
+}
+# The selected game decides which combinations its campaign and mods allow.
+CHARGEN_OPTIONS_SCHEMA = {
+    "type": "object",
+    "properties": IDENTITY_FIELDS,
+    "additionalProperties": False,
+    "dependentRequired": {"class": ["race"], "background": ["class"]},
+}
+CHARGEN_SCHEMA = {
+    "type": "object",
+    "required": list(IDENTITY),
+    "additionalProperties": False,
+    "properties": {
+        **IDENTITY_FIELDS,
+        "preset": {"type": "integer", "minimum": 0, "maximum": 2**32 - 1},
+        "name": {"type": "string"},
+        "soundSet": {"type": "string"},
+        "attributes": {
+            "type": "array",
+            "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}},
+        },
+        "abilities": {"type": "array", "items": {"type": "integer"}},
+    },
+}
+
+
+def chargen_params(params, *, partial=False):
+    """Check enum values and selection order. The engine checks compatibility."""
+    schema = CHARGEN_OPTIONS_SCHEMA if partial else CHARGEN_SCHEMA
+    extra = params.keys() - schema["properties"].keys()
+    if extra:
+        raise ValueError(f"unknown chargen options: {', '.join(sorted(extra))}")
+    missing = set(schema.get("required", ())) - params.keys()
+    if missing:
+        raise ValueError(f"missing chargen choices: {', '.join(sorted(missing))}")
+    for key, required in schema.get("dependentRequired", {}).items():
+        if key in params and not set(required).issubset(params):
+            raise ValueError(f"{key} requires {', '.join(required)}")
+    choices = {key: enum(params[key]).value for key, enum in IDENTITY.items() if key in params}
+    preset = params.get("preset", 0)
+    if type(preset) is not int or not 0 <= preset < 2**32:
+        raise ValueError("preset must be an integer from 0 to 4294967295")
+    return {**params, **choices}
+
+
+def forward(method, prepare=None):
     def call(args):
         g = game(args)
         params = {k: v for k, v in (args or {}).items() if k != "instance"}
+        if prepare:
+            params = prepare(params)
         return rpc(method, params or None, port=g["port"])
 
     return call
@@ -711,24 +791,22 @@ TOOLS = {
         "type}] locals, file a path to write it to as well.",
         {"plots": "array", "vars": "array", "file": "string"},
     ),
+    "paragon_chargen_options": (
+        forward("paragon/chargen_options", lambda params: chargen_params(params, partial=True)),
+        "Read the selected instance's current hero choices, including mods, without creating a hero. "
+        "Start empty, then supply race, class and background in order, keeping earlier choices. "
+        "Returns next, choices and genders. Include gender at any step. "
+        "With race and gender also returns head presets and soundSets.",
+        CHARGEN_OPTIONS_SCHEMA,
+    ),
     "paragon_chargen": (
-        forward("paragon/chargen"),
+        forward("paragon/chargen_create", chargen_params),
         "Create a hero in the open creation screen (requires GUI and paragon_campaign). "
-        "Choose race (1 dwarf, 2 elf, 3 human), gender (1 male, 2 female), class (1 warrior, 2 mage, 3 rogue), "
-        "background (1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble), preset (zero-based head index for that "
-        "race and gender), name and soundSet. Supply attributes [[property, points]] or abilities [id] for "
-        "advanced creation, or omit both for Quick Play. Waits for the hero and returns the messages sent.",
-        {
-            "race": "integer",
-            "gender": "integer",
-            "class": "integer",
-            "background": "integer",
-            "preset": "integer",
-            "name": "string",
-            "soundSet": "string",
-            "attributes": "array",
-            "abilities": "array",
-        },
+        "Choose race, class, background and gender via paragon_chargen_options. Optionally supply a zero-based "
+        "head preset, name and a soundSet from the returned soundSets. Supply attributes [[property, points]] "
+        "or abilities [id] for advanced creation, or omit both for Quick Play. Waits for the hero and returns "
+        "the messages sent.",
+        CHARGEN_SCHEMA,
     ),
     "paragon_pause": (forward("paragon/pause"), "Pause (paused true) or go on (false).", {"paused": "boolean"}),
     "paragon_trace": (
@@ -740,6 +818,8 @@ TOOLS = {
 
 
 def schema(fields):
+    if isinstance(fields.get("properties"), dict):
+        return fields  # A full input schema, including instance.
     # Every tool takes the game it goes to.
     fields = {"instance": "string", **fields}
     return {"type": "object", "properties": {k: {"type": v} for k, v in fields.items()}}

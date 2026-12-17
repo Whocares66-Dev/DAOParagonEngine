@@ -1,5 +1,6 @@
 """paragon_compare (#84): python -m unittest tools/test_paragon_mcp.py (needs Pillow, as the tool does)."""
 
+import json
 import os
 import sys
 import tempfile
@@ -127,47 +128,144 @@ class Compose(unittest.TestCase):
             paragon_mcp.compose(Image.new("RGB", (160, 100)), Image.new("RGB", (160, 90)))
 
 
+class CharacterTool(unittest.TestCase):
+    def test_list_requires_four_independent_choices(self):
+        tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "paragon_chargen")
+        identity = {
+            "race": ["DWARF", "ELF", "HUMAN"], "class": ["WARRIOR", "MAGE", "ROGUE"],
+            "background": ["DALISH", "COMMONER", "CITY", "CIRCLE", "NOBLE"], "gender": ["MALE", "FEMALE"],
+        }
+        self.assertEqual(set(schema["required"]), set(identity))
+        self.assertFalse(schema["additionalProperties"])
+        fields = schema["properties"]
+        self.assertEqual(set(fields), {*identity, "instance", "preset", "name", "soundSet", "attributes", "abilities"})
+        for key, values in identity.items():
+            self.assertEqual(fields[key], {"type": "string", "enum": values})
+
+        self.assertNotIn("oneOf", schema)
+        self.assertNotIn("anyOf", schema)
+        self.assertEqual(fields["preset"], {"type": "integer", "minimum": 0, "maximum": 2**32 - 1})
+        self.assertEqual(fields["attributes"]["items"], {
+            "type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"},
+        })
+        self.assertEqual(fields["abilities"]["items"], {"type": "integer"})
+
+    @patch.object(paragon_mcp, "rpc")
+    def test_modded_backgrounds_follow_the_selected_instance(self, rpc):
+        def invoke(tool, instance, args):
+            params = {"name": tool, "arguments": dict(args, instance=instance)}
+            result = paragon_mcp.handle({"id": 2, "method": "tools/call", "params": params})["result"]
+            self.assertNotIn("isError", result)
+            return json.loads(result["content"][0]["text"])
+
+        games = {"base": {"process": FakeProcess(1), "port": 16004},
+                 "mod": {"process": FakeProcess(2), "port": 16005}}
+        rpc.side_effect = [{"next": "background", "choices": ["CIRCLE"]},
+                           {"next": "background", "choices": ["CIRCLE", "DALISH"]}, {"id": 7}]
+        mage = {"race": "ELF", "class": "MAGE"}
+        hero = dict(mage, gender="FEMALE", background="DALISH")
+        with patch.dict(paragon_mcp.state, games=games):
+            self.assertEqual(invoke("paragon_chargen_options", "base", mage)["choices"], ["CIRCLE"])
+            self.assertIn("DALISH", invoke("paragon_chargen_options", "mod", mage)["choices"])
+            self.assertEqual(invoke("paragon_chargen", "mod", hero), {"id": 7})
+        self.assertEqual(rpc.call_args_list, [
+            call("paragon/chargen_options", mage, port=16004),
+            call("paragon/chargen_options", mage, port=16005),
+            call("paragon/chargen_create", hero, port=16005),
+        ])
+
+    @patch.object(paragon_mcp, "game", return_value={"port": 16004})
+    @patch.object(paragon_mcp, "rpc", return_value={"next": "class", "choices": ["WARRIOR", "ROGUE"]})
+    def test_options_accept_only_valid_steps_and_route_to_the_read_method(self, rpc, game):
+        tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "paragon_chargen_options")
+        self.assertEqual(set(schema["properties"]), {"race", "class", "background", "gender", "instance"})
+        self.assertFalse(schema.get("required"))
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(schema["dependentRequired"], {"class": ["race"], "background": ["class"]})
+        query = paragon_mcp.TOOLS["paragon_chargen_options"][0]
+        self.assertNotIn("anyOf", schema)
+        for args in [{"class": "MAGE"}, {"race": "ELF", "background": "CITY"}, {"race": "UNKNOWN"},
+                     {"gender": 2}, {"preset": 0}]:
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                query(args)
+        rpc.assert_not_called()
+        self.assertEqual(query({"race": "DWARF"}), rpc.return_value)
+        rpc.assert_called_once_with("paragon/chargen_options", {"race": "DWARF"}, port=16004)
+
+    @patch.object(paragon_mcp, "game", return_value={"port": 16004})
+    @patch.object(paragon_mcp, "rpc", return_value={"id": 3})
+    def test_tool_rejects_invalid_choices_and_private_polls_before_rpc(self, rpc, game):
+        def create(args):
+            params = {"name": "paragon_chargen", "arguments": args}
+            return paragon_mcp.handle({"id": 2, "method": "tools/call", "params": params})["result"]
+
+        choices = {"race": "ELF", "class": "MAGE", "background": "CIRCLE", "gender": "FEMALE"}
+        for args in [{}, {"result": 7}, dict(choices, result=7), dict(choices, unknown="value"),
+                     dict(choices, race="UNKNOWN"), dict(choices, gender="male"),
+                     *({k: v for k, v in choices.items() if k != key} for key in choices),
+                     *({**choices, key: 1} for key in choices),
+                     *(dict(choices, preset=p) for p in (True, -1, 0.5, 2**32))]:
+            with self.subTest(args=args):
+                self.assertTrue(create(args)["isError"])
+        rpc.assert_not_called()
+        self.assertNotIn("isError", create(dict(choices, instance="test", preset=0)))
+        rpc.assert_called_once_with("paragon/chargen_create", dict(choices, preset=0), port=16004)
+
+
 @patch.object(paragon_mcp.time, "sleep")
 @patch.object(paragon_mcp, "_rpc_once")
 class CharacterCreation(unittest.TestCase):
+    choices = {"race": "ELF", "class": "MAGE", "background": "CIRCLE", "gender": "FEMALE", "preset": 1}
+
+    def test_an_older_game_never_receives_a_legacy_creation_request(self, rpc, sleep):
+        with self.assertRaises(ValueError):
+            paragon_mcp.rpc("paragon/chargen", self.choices)
+        rpc.side_effect = RuntimeError("Method not found")
+        with self.assertRaisesRegex(RuntimeError, "Method not found"):
+            paragon_mcp.rpc("paragon/chargen_create", self.choices)
+        rpc.assert_called_once_with("paragon/chargen_create", self.choices, 10.0, paragon_mcp.PORT)
+        sleep.assert_not_called()
+
     def test_only_the_creation_id_is_polled_on_the_original_port(self, rpc, sleep):
         ticket = 2**64 - 1
-        choices = {"race": 2, "gender": 2, "preset": 1}
         hero = {"id": 3, "messages": ["made"]}
         rpc.side_effect = [{"creating": ticket}, {"creating": ticket}, hero]
-        self.assertEqual(paragon_mcp.rpc("paragon/chargen", choices, timeout=3, port=16004), hero)
+        self.assertEqual(paragon_mcp.rpc("paragon/chargen_create", self.choices, timeout=3, port=16004), hero)
         self.assertEqual(rpc.call_args_list, [
-            call("paragon/chargen", choices, 3, 16004),
-            call("paragon/chargen", {"result": ticket}, 3, 16004),
-            call("paragon/chargen", {"result": ticket}, 3, 16004),
+            call("paragon/chargen_create", self.choices, 3, 16004),
+            call("paragon/chargen_create", {"result": ticket}, 3, 16004),
+            call("paragon/chargen_create", {"result": ticket}, 3, 16004),
         ])
         self.assertEqual(sleep.call_count, 2)
 
     def test_loading_the_origin_can_time_out_result_reads_before_success(self, rpc, sleep):
         hero = {"id": 3, "messages": ["made"]}
         rpc.side_effect = [{"creating": 7}, TimeoutError(), URLError(TimeoutError()), hero]
-        self.assertEqual(paragon_mcp.rpc("paragon/chargen", {"gender": 2}), hero)
-        self.assertEqual([c.args[1] for c in rpc.call_args_list], [{"gender": 2}] + [{"result": 7}] * 3)
+        self.assertEqual(paragon_mcp.rpc("paragon/chargen_create", self.choices), hero)
+        self.assertEqual([c.args[1] for c in rpc.call_args_list], [self.choices] + [{"result": 7}] * 3)
 
     def test_initial_timeout_and_non_timeout_network_errors_are_not_retried(self, rpc, sleep):
         rpc.side_effect = [TimeoutError(), {"creating": 7}, URLError(ConnectionRefusedError())]
         with self.assertRaises(TimeoutError):
-            paragon_mcp.rpc("paragon/chargen", {"gender": 2})
+            paragon_mcp.rpc("paragon/chargen_create", self.choices)
         with self.assertRaises(URLError):
-            paragon_mcp.rpc("paragon/chargen")
+            paragon_mcp.rpc("paragon/chargen_create", self.choices)
         self.assertEqual(rpc.call_count, 3)
 
     def test_no_poll_for_immediate_results_or_other_methods(self, rpc, sleep):
-        for method, reply in [("paragon/chargen", {"id": 3}), ("paragon/status", {"creating": 3})]:
+        for method, params, reply in [("paragon/chargen_create", self.choices, {"id": 3}),
+                                      ("paragon/status", None, {"creating": 3})]:
             rpc.return_value = reply
-            self.assertEqual(paragon_mcp.rpc(method), reply)
+            self.assertEqual(paragon_mcp.rpc(method, params), reply)
         self.assertEqual(rpc.call_count, 2)
         sleep.assert_not_called()
 
     def test_creation_failure_stops_polling(self, rpc, sleep):
         rpc.side_effect = [{"creating": 0}, RuntimeError("portrait failed")]
         with self.assertRaisesRegex(RuntimeError, "portrait failed"):
-            paragon_mcp.rpc("paragon/chargen")
+            paragon_mcp.rpc("paragon/chargen_create", self.choices)
         self.assertEqual(rpc.call_count, 2)
         self.assertEqual(rpc.call_args.args[1], {"result": 0})
 
@@ -176,16 +274,16 @@ class CharacterCreation(unittest.TestCase):
             with self.subTest(pending=pending):
                 rpc.return_value = {"creating": pending}
                 with self.assertRaisesRegex(RuntimeError, "creation ID"):
-                    paragon_mcp.rpc("paragon/chargen", {"result": 1})
+                    paragon_mcp.rpc("paragon/chargen_create", {"result": 1})
         sleep.assert_not_called()
 
     @patch.object(paragon_mcp.time, "monotonic", side_effect=[0.0, 59.5, 60.1])
     def test_poll_deadline_also_caps_the_http_timeout(self, clock, rpc, sleep):
         rpc.side_effect = [{"creating": 7}, TimeoutError()]
         with self.assertRaisesRegex(RuntimeError, "timed out.*7"):
-            paragon_mcp.rpc("paragon/chargen")
+            paragon_mcp.rpc("paragon/chargen_create", self.choices)
         self.assertEqual(rpc.call_count, 2)
-        self.assertEqual(rpc.call_args, call("paragon/chargen", {"result": 7}, 0.5, paragon_mcp.PORT))
+        self.assertEqual(rpc.call_args, call("paragon/chargen_create", {"result": 7}, 0.5, paragon_mcp.PORT))
 
 
 class FakeProcess:
