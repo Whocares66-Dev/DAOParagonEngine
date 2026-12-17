@@ -4,8 +4,7 @@
 //! slot of the walking formation, or a jump when the controlled creature no longer perceives it;
 //! `carry_out` (scripting/commands.rs) carries those out as any command. Here, each frame:
 //!
-//! - the creatures walking a path give the script world their movement (`Motion`: the path's end
-//!   and the way), which turns the formation and sets the start distance;
+//! - the controller's last movement direction turns the formation, and its destination sets the start distance;
 //! - the follow's clock is moved on (`party_follow`), its slots' free ground the tables' NearestFree over the
 //!   area's scene (`Data::nearest_free`);
 //! - at a conversation's end, the members out of reach are put on their slots;
@@ -21,7 +20,7 @@ use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
 use crate::scripting::Draws;
 use crate::scripting::rules;
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToCore;
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -164,37 +163,19 @@ pub(crate) fn mark_controlled(
 /// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation`
 /// 0x00760810): it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves,
 /// and the start distance is measured from the end of its path (`MovementPath` +0x30) only when the path has more than
-/// one waypoint and the creature is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33). The
-/// formation is turned by its direction (+0xAB0, the controller's desired direction) where that is a unit vector, else
-/// by its facing: a driven creature's direction is the drive's, a walker's the way to its next waypoint; the direction
-/// a stopping creature keeps (+0xAB0 is never cleared) is not kept here, so its formation turns by its facing
-/// (INFERRED, #169).
+/// one waypoint and the creature is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33).
+/// WouldBeLocation reads the heading stored by FollowPath (0x00A64484) or Drive even after SetState(0)
+/// (0x00A6383F) clears the drive. It uses the leader's facing when no such heading exists.
 pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::game::party::follow::Motion> {
     use paragon_core::ai::movement::Motion as State;
-    if !matches!(walker.motion, State::Moving | State::Stopping) {
-        return None;
-    }
-    if let Some(direction) = walker.driving() {
-        return Some(paragon_core::game::party::follow::Motion {
-            destination: at.core(),
-            direction,
-        });
-    }
-    // The path's end while the path has its waypoints (`waypoints.size() > 1` at 0x00760A06, whatever the follower's
-    // index): a leader stopping at its last waypoint is still measured from there until the stop clears the path.
-    let (destination, direction) = if walker.path.len() > 1 {
-        let way = walker
-            .path
-            .get(walker.next)
-            .map_or(Vec2::ZERO, |next| (next.glam() - at).truncate().normalize_or_zero());
-        (walker.path[walker.path.len() - 1].glam(), way)
-    } else {
-        (at, Vec2::ZERO)
+    let direction = walker.move_dir;
+    let destination = match walker.motion {
+        State::Idle | State::Turning if direction == paragon_core::math::Vec2::ZERO => return None,
+        State::Idle | State::Turning => None,
+        State::Moving | State::Stopping if !walker.driven && walker.path.len() > 1 => walker.path.last().copied(),
+        State::Moving | State::Stopping => Some(at.core()),
     };
-    Some(paragon_core::game::party::follow::Motion {
-        destination: destination.core(),
-        direction: direction.core(),
-    })
+    Some(paragon_core::game::party::follow::Motion { destination, direction })
 }
 
 /// Place the party as the conversation's mode leaves, on the frame it ends.
@@ -390,8 +371,57 @@ mod tests {
         assert!(matches!(target, Some(CameraTarget::Switched { from }) if from == Vec3::ZERO));
     }
 
+    /// WouldBeLocation (0x0076084C) uses the last movement direction even as the path bends or the leader
+    /// turns in place. A follower still catching up must stay behind the last leg of the walk.
+    #[test]
+    fn the_walking_slot_stays_behind_the_last_step() {
+        use paragon_core::ai::movement::Motion as State;
+        use paragon_core::game::party::{follow::get_follower_would_be_location, membership};
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut world = ScriptWorld::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "area", "", world.module(), CoreVec3::ZERO);
+        world.put_in_area(hero, area);
+        let follower = world.add(
+            ObjectType::Creature,
+            "follower",
+            "",
+            area,
+            CoreVec3::new(0.0, -10.0, 0.0),
+        );
+        membership::set_follower_state(&mut world, follower, membership::ACTIVE);
+        let mut walker = Walker::default();
+        walker.set_state(State::Moving);
+        walker.move_dir = Vec2::Y.core();
+        walker.path = vec![CoreVec3::ZERO, CoreVec3::X];
+        walker.next = 1;
+
+        let mut slot = |walker: &Walker, facing: CoreVec3| {
+            world.place_mut(hero).unwrap().orientation = facing;
+            let motion = leader_motion(walker, Vec3::ZERO);
+            world.party_state_mut().motion.clear();
+            if let Some(motion) = motion {
+                world.party_state_mut().motion.insert(hero, motion);
+            }
+            world.with_installed_tables(|game| get_follower_would_be_location(game, follower, hero).unwrap())
+        };
+        let start = slot(&Walker::default(), -CoreVec3::Y);
+        assert!(start.distance(CoreVec3::new(1.5, 1.0, 0.0)) < 0.0001);
+        let corner = slot(&walker, CoreVec3::Y);
+        walker.stop_movement(true);
+        walker.set_state(State::Idle);
+        let stopped = slot(&walker, -CoreVec3::Y);
+        for spot in [corner, stopped] {
+            assert!(
+                spot.distance(CoreVec3::new(-1.5, -1.0, 0.0)) < 0.0001,
+                "after walking north, turning east at {corner:?}, stopped at {stopped:?}"
+            );
+        }
+    }
+
     /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the
-    /// path's end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
+    /// path's end), a walking one from its path's end; a standing one retains only its direction.
     #[test]
     fn the_follow_reads_the_leaders_own_movement() {
         use paragon_core::ai::movement::Motion as State;
@@ -400,7 +430,7 @@ mod tests {
             controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: State::Moving,
                 driven: true,
-                desired: Some(Vec2::X.core()),
+                move_dir: Vec2::X.core(),
                 path: vec![at.core(), Vec3::new(9.0, 2.0, 0.0).core()],
                 next: 1,
                 ..Default::default()
@@ -408,12 +438,12 @@ mod tests {
             ..Default::default()
         };
         let m = leader_motion(&walker, at).unwrap();
-        assert_eq!((m.destination, m.direction), (at.core(), Vec2::X.core()));
+        assert_eq!((m.destination, m.direction), (Some(at.core()), Vec2::X.core()));
         walker.driven = false;
         let m = leader_motion(&walker, at).unwrap();
         assert_eq!(
             (m.destination, m.direction),
-            (Vec3::new(9.0, 2.0, 0.0).core(), Vec2::X.core())
+            (Some(Vec3::new(9.0, 2.0, 0.0).core()), Vec2::X.core())
         );
         // Stopping past its last waypoint with the path still held, it is measured from the path's end yet.
         walker.next = 2;
@@ -421,16 +451,17 @@ mod tests {
         let m = leader_motion(&walker, at).unwrap();
         assert_eq!(
             (m.destination, m.direction),
-            (Vec3::new(9.0, 2.0, 0.0).core(), Vec2::ZERO.core())
+            (Some(Vec3::new(9.0, 2.0, 0.0).core()), Vec2::X.core())
         );
         // Stopping with its path done is still moving to the follow (state 3), standing (0 or 4) is not.
         walker.path.clear();
         walker.motion = State::Stopping;
         let m = leader_motion(&walker, at).unwrap();
-        assert_eq!((m.destination, m.direction), (at.core(), Vec2::ZERO.core()));
+        assert_eq!((m.destination, m.direction), (Some(at.core()), Vec2::X.core()));
         for state in [State::Idle, State::Turning] {
             walker.motion = state;
-            assert!(leader_motion(&walker, at).is_none());
+            let m = leader_motion(&walker, at).unwrap();
+            assert_eq!((m.destination, m.direction), (None, Vec2::X.core()));
         }
     }
 

@@ -165,7 +165,13 @@ fn put(w: &mut World, o: u32, at: Vec3) {
 
 /// The host's word that `o` walks a path ending at `destination` along `direction`.
 fn walk_to(w: &mut World, o: u32, destination: Vec3, direction: Vec2) {
-    w.party_state_mut().motion.insert(o, Motion { destination, direction });
+    w.party_state_mut().motion.insert(
+        o,
+        Motion {
+            destination: Some(destination),
+            direction,
+        },
+    );
 }
 
 fn set_combat(w: &mut World, o: u32, state: CombatState) {

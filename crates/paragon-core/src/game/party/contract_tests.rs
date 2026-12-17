@@ -10,10 +10,6 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled.
 //!
-//! 1. A standing leader's formation: the exe turns the walking slots by the leader's last movement direction while it
-//!    is still 0.99 long or more (`WouldBeLocation` 0x007608A1, the movement controller's +0xAB0), Paragon by its
-//!    facing once the host stops giving its motion. Settled by reading when +0xAB0 is cleared, or by a standing
-//!    leader's slots measured in the running game after a walk.
 //! 2. A member past slot 10 placed after a conversation: the exe asks a safe place within 4 m (0x0076092B), Paragon
 //!    takes the leader's place; the requirement states the case without a walk grid, where both agree.
 //! 3. The arrival placement of a transition (`world/transition.rs` `place_party`) takes the arrival slot's offset

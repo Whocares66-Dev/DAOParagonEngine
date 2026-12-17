@@ -79,7 +79,7 @@ pub struct PartyData {
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
     pub follow: follow::FollowState,
-    /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
+    /// Current destinations and last movement directions for formation placement.
     pub motion: HashMap<u32, follow::Motion>,
     /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a
     /// follower runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp`
@@ -142,6 +142,11 @@ impl Default for PartyData {
 }
 
 impl PartyData {
+    /// A standing leader can still have a formation direction.
+    pub fn moving_destination(&self, id: u32) -> Option<crate::math::Vec3> {
+        self.motion.get(&id).and_then(|m| m.destination)
+    }
+
     /// Moves every object-id reference in party state from `old` to `new` (`World::rekey`).
     pub(crate) fn rekey(&mut self, old: u32, new: u32) {
         self.membership.rekey(old, new);

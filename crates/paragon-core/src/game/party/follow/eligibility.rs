@@ -42,7 +42,7 @@ pub(crate) fn leader_perceives(world: &World, leader: u32, follower: u32) -> boo
 /// The start distance is measured on the ground from the leader's path's end while it walks a path of more than one
 /// point, undriven, its state neither idle nor turning (0x00760A06-0x00760A2F: the host's `Motion`), else from where it
 /// stands; it is the follower's personal space, the slot's length and 2 m, and 2 m more while the leader's state is
-/// idle or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance
+/// idle or turning (0x00760A8A-0x00760AA7, no moving destination). Exactly at the distance
 /// moves (0x00760ABD `TEST AH, 0x41`).
 pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32, slot: usize) -> bool {
     if world.get(follower).is_none() || world.get(leader).is_none() {
@@ -55,9 +55,9 @@ pub(crate) fn should_move(world: &World, tables: &dyn Data, follower: u32, leade
     let (Some(oc), Some(lc)) = (world.creature(follower), world.creature(leader)) else {
         return false;
     };
-    let motion = world.party_state().motion.get(&leader);
-    let reference = motion.map_or(l_place.position, |m| m.destination);
-    let standing = motion.is_none();
+    let destination = world.party_state().moving_destination(leader);
+    let reference = destination.unwrap_or(l_place.position);
+    let standing = destination.is_none();
     let start =
         reach::per_space(world, tables, follower) + slot_length(slot) + MARGIN + if standing { MARGIN } else { 0.0 };
     // Measured in line as `Distance2D` (0x0067A000) measures it (0x00760A33-0x00760A68: the sum, then its root, each

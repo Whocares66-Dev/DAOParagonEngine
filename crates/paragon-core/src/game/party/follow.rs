@@ -9,7 +9,7 @@
 //!   formation (0x00C0D240), or the one it has retargeted in place;
 //! - the slot is its place in the active party less one, the controlled creature skipped, the
 //!   non-party followers after the party; slot 11 and up doesn't follow;
-//! - the formation is turned by the leader's way while it moves, by its facing when it stands; the
+//! - the formation uses the leader's last movement direction, falling back to its facing before the first step. The
 //!   sides swap with the party's byte +0x450 (a steering turn past 90 degrees, a click behind);
 //! - it sets off past its personal space + the slot's length + 2 m from the leader's path's end
 //!   while it moves, + 2 m more from a standing leader; a spot within 1 m isn't issued;
@@ -81,12 +81,11 @@ pub struct LastOrder {
     pub point: Vec3,
 }
 
-/// How a creature moves, as the host's mover has it: where its path ends (the movement
-/// controller's +0x30), and its way, a unit vector in x and y (+0xAB0). Kept in
-/// `PartyData::motion` only while it walks a path; a creature not in it stands.
+/// The leader's movement direction (+0xAB0) survives a stop or a turn in place.
+/// Only a moving leader has a destination for ShouldMove (0x00760A06).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
-    pub destination: Vec3,
+    pub destination: Option<Vec3>,
     pub direction: Vec2,
 }
 

@@ -148,9 +148,8 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool) {
     let goal = game
         .world
         .party_state()
-        .motion
-        .get(&leader)
-        .map_or(Vec3::ZERO, |m| m.destination);
+        .moving_destination(leader)
+        .unwrap_or(Vec3::ZERO);
     if goal.distance(point) < SAME_DESTINATION {
         return;
     }
