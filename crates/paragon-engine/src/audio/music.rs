@@ -424,6 +424,48 @@ mod tests {
         assert!(player.state(track).playing);
     }
 
+    /// The original FMOD 4.24.24 mixer at music_state 1 multiplies the event and sound
+    /// definition gains. A controller volume of 1.0 leaves that product unchanged.
+    #[test]
+    fn lothering_music_reaches_the_output_with_its_authored_gain_once() {
+        use crate::audio::mixer::tests::{front_gains_for_voice, test_mixer};
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let bank = std::sync::Arc::new(crate::audio::soundbank::SoundBank::for_campaign(
+            &game,
+            "Single Player",
+            &[],
+        ));
+        for (name, db) in [("main", -15.0), ("combat", -3.0)] {
+            for volume in [1.0, 0.5] {
+                let mut mixer = test_mixer();
+                mixer.bank = bank.clone();
+                let mut events = ThemeEvents::default();
+                let mut player = ThemePlayer::new(&mut events, &mut mixer);
+                assert!(player.load_group("music", "Lothering"));
+                let cue = player.event(name).unwrap();
+                player.set_music_state(cue, 1.0);
+                player.start(cue);
+                player.set_volume(cue, volume);
+                let mut active = player.events.events[&cue]
+                    .voices
+                    .iter()
+                    .copied()
+                    .filter(|&id| player.mixer.is_loading(id));
+                let id = active.next().unwrap();
+                assert!(active.next().is_none());
+                let expected = 10.0_f32.powf(db / 20.0) * volume;
+                for gain in front_gains_for_voice(mixer, id) {
+                    assert!(
+                        (gain - expected).abs() < 0.0001,
+                        "{name} at {volume}: {gain} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_castle_transition_plays_and_stops_both_layers_together() {
         let Some(game) = crate::test_support::game() else {

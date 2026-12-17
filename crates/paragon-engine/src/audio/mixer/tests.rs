@@ -829,6 +829,20 @@ fn gains(app: &App, id: VoiceId) -> [f32; 2] {
     [l, r]
 }
 
+/// Exercise the real mixer with only the wave decoder and audio device replaced.
+pub(crate) fn front_gains_for_voice(mixer: Mixer, id: VoiceId) -> [f32; 2] {
+    let mut app = driven(mixer);
+    let entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(sounding(entity, 60.0));
+    app.update();
+    gains(&app, id)
+}
+
 #[test]
 fn shipped_channel_budgets_and_event_priority_reach_the_mixer() {
     let Some(game) = crate::test_support::game() else {
