@@ -25,13 +25,13 @@
 //! controller's update and the ends of a stop and a standing turn) is the caller's: the controller's one update,
 //! `MovementController::update` (frame_update.rs).
 
-use crate::ai::movement::FollowPathInput;
 use crate::ai::movement::Motion;
 use crate::ai::movement::STOP_RADIUS;
 use crate::ai::movement::follow_path;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::step_length;
 use crate::ai::movement::step_position;
+use crate::ai::movement::{FollowPathInput, transition};
 use crate::ai::pathfinding::request_path::PathSearch;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -134,10 +134,9 @@ impl<N> MovementController<N> {
     /// whole (0x00A640D2) and moves the path on (`AdvanceWaypoint` 0x00A63E10). Whether it stopped.
     fn follow(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip>) -> bool {
         let remaining = self.distance_to_end(frame.position);
-        let (guard, travel_left) = match stop_clip {
-            Some(clips) => (Some(self.stop_trigger_guard(clips)), self.stop_clip_travel_left(clips)),
-            None => (None, 0.0),
-        };
+        let clip = stop_clip.and_then(|clips| self.named_stop_clip(clips));
+        let guard = clip.map(|(end, _)| transition::stop_trigger_guard(Some(end)));
+        let travel_left = transition::stop_clip_travel_left(clip.is_some(), self.speed, clip);
         self.step_speed(true, frame.pace, frame.ms, frame.drawn);
         let length = step_length(self.speed, frame.ms);
         let slope_kept = self.slope;
@@ -146,7 +145,8 @@ impl<N> MovementController<N> {
         let slope = self.slope.unwrap_or(1.0);
         let first = self.path.first().copied();
         let walked_to = self.path.get(self.next).copied();
-        let target_direction = self.move_target.and_then(|_| (frame.aim)(frame.position));
+        // FollowPath writes the position (0x00A64476) before asking DirectionToTarget (0x00A6449C).
+        let height = |passed: bool| walked_to.filter(|_| passed).map_or(frame.position.z, |w| w.z);
         let followed = follow_path(FollowPathInput {
             remaining,
             guard,
@@ -162,7 +162,10 @@ impl<N> MovementController<N> {
             // follower: its first point is walked to, the heading blended as on any other frame.
             fresh: !self.search.as_ref().is_some_and(PathSearch::starts_away_from_mover)
                 && (self.followed != first || self.move_dir == Vec2::ZERO),
-            target_direction,
+            target_direction: &|step| {
+                self.move_target
+                    .and_then(|_| (frame.aim)(step.position.extend(height(step.passed))))
+            },
         });
         match followed.step {
             Some(step) => {
@@ -170,8 +173,7 @@ impl<N> MovementController<N> {
                 self.move_dir = step.move_dir;
                 self.desired_facing = step.desired_facing.extend(0.0);
                 self.slope = Some(step.slope);
-                let height = walked_to.filter(|_| step.passed).map_or(frame.position.z, |w| w.z);
-                frame.position = step.position.extend(height);
+                frame.position = step.position.extend(height(step.passed));
                 if step.passed {
                     self.pass_waypoint();
                 }

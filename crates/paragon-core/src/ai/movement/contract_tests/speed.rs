@@ -260,11 +260,16 @@ fn the_speed_wanted_is_the_appearances_column_of_the_controllers_flags() {
         Case { name: "walking in combat with a move target: Game_CbtStrFSpeed", running: false, combat: true, move_target: Some(MOVE_TARGET), wanted: 2.5 },
         Case { name: "running in combat with a move target: Game_CbtStrFSpeed", running: true, combat: true, move_target: Some(MOVE_TARGET), wanted: 2.5 },
     ];
+    for state in [0, 3, 4] {
+        for combat in [false, true] {
+            assert!(walker_in(state).speed_column(combat).is_none());
+        }
+    }
     let (w, c) = speed_creature();
     for case in cases {
         let mut controller = walker_in(if case.running { 2 } else { 1 });
         controller.move_target = case.move_target;
-        let column = controller.speed_column(case.combat);
+        let column = controller.speed_column(case.combat).expect("moving");
         assert_eq!(
             crate::ai::movement::get_speed(&w, &FOUR_SPEEDS, c, column),
             case.wanted,
@@ -293,7 +298,7 @@ fn a_speed_whose_cell_is_absent_is_5() {
     for (case, running, combat, move_target) in flags {
         let mut controller = walker_in(if running { 2 } else { 1 });
         controller.move_target = move_target;
-        let column = controller.speed_column(combat);
+        let column = controller.speed_column(combat).expect("moving");
         let wanted =
             |w: &World, tables: &dyn crate::world::game::Data| crate::ai::movement::get_speed(w, tables, c, column);
         assert_eq!(wanted(&w, &crate::test_support::Tables::NONE), 5.0, "{case}: no table");

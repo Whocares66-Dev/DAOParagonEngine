@@ -34,14 +34,16 @@ impl<N> MovementController<N> {
         transition::stop_clip_travel_left(true, self.speed, clip)
     }
 
+    /// While following a path (states 1 and 2), the guard and travel use the same row and playhead.
+    pub(in crate::ai::movement) fn named_stop_clip(&self, clips: &dyn StopClip) -> Option<(Vec3, Option<Vec3>)> {
+        self.travel_query_row().and_then(|row| clips.row_clip(row))
+    }
+
     /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) of a creature whose animation holds `clips`: a quarter of
     /// the end translation's length ([`transition::stop_trigger_guard`]) of the clip the chooser names
     /// ([`Self::travel_query_row`]) on its node of the active tree (`GetNodeById` 0x00A5E390), 0 with none.
     pub fn stop_trigger_guard(&self, clips: &dyn StopClip) -> f32 {
-        let end = self
-            .travel_query_row()
-            .and_then(|row| clips.row_clip(row))
-            .map(|(end, _)| end);
+        let end = self.named_stop_clip(clips).map(|(end, _)| end);
         transition::stop_trigger_guard(end)
     }
 
@@ -61,8 +63,10 @@ impl<N> MovementController<N> {
 
     /// The apr_base column `GetSpeed` (0x00A63120) reads this controller's wanted speed from in its moving states: by
     /// the combat flag `combat_speed` (+0xF9), its move target (+0xF8) and its run (state 2) or walk (state 1).
-    pub fn speed_column(&self, combat_speed: bool) -> movement::SpeedColumn {
-        movement::SpeedColumn::of(self.running, combat_speed, self.move_target.is_some())
+    /// States 0, 3 and 4 skip the table read (jump table at 0x00A631B0).
+    pub fn speed_column(&self, combat_speed: bool) -> Option<movement::SpeedColumn> {
+        (self.motion == Motion::Moving)
+            .then(|| movement::SpeedColumn::of(self.running, combat_speed, self.move_target.is_some()))
     }
 
     /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's

@@ -46,19 +46,10 @@
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled. Items are numbered by mechanism: M the mover's, W the walks'.
 //!
-//! - M1. The last waypoint's stop radius is 0 where the exe's is 0.05 m: `MoveUpdate` 0x007A9130 stores its third
-//!   argument, 0.05 from every caller, at 0x007A92E8 into the path's +0x90, which `AdvanceAlongPath` 0x00A64128 reads;
-//!   the frame's step passes 0.0 (ai/movement/frame_step.rs, the `FollowPathInput` it builds). A walker inside 5 cm of
-//!   its last waypoint is put on it and arrives that update in the exe, a frame or more later here. The follower's own
-//!   rule with a radius given is follow.rs's.
 //! - M3. A creature hidden in Explore or Combat stays on the client master's list until its fade-out ends (0x00695A90)
 //!   with its drawn byte already 0, so a walking one would be stepped by both the client pass and its sub-action in a
 //!   frame (`UpdateMovement` 0x006BB890 and `MoveUpdate` 0x007A9130 at 0x007A950A): read from the code, not run, not
 //!   yet decided whether a player or a script can tell; on the running-game list.
-//! - W1. A path whose start the fan search replaced is walked from waypoint 1: the exe marks the path as starting away
-//!   from the creature (`MovementPath+8`, `RequestPath` 0x0073EA80) so the follower walks to waypoint 0 first;
-//!   `request_ends` (ai/pathfinding/request_path.rs) replaces the start with no mark and every walk begins at next 1
-//!   (move_update.rs, multi_move.rs), so the creature heads from its blocked spot straight for waypoint 1.
 //! - W2. The stamps lifted about a request are written back as they were (`WalkGrid::with_lifted`, the request's
 //!   put-back), where the exe places them anew from the state at that moment (`PlaceObstacle` 0x006A3BC0 at
 //!   0x0073EF7B): a stamp left soft by a cancelled walk turns hard there in the exe and stays soft here. The

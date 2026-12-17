@@ -48,6 +48,28 @@ fn a_step_turns_the_frame_and_leaves_the_controllers_facing() {
     assert_eq!(look(&c).orientation, Vec3::Y);
 }
 
+/// FollowPath stores the advanced position before DirectionToTarget selects a strike point
+/// (0x00A64476, 0x00A6449C). The desired facing used by the animation must start there too.
+#[test]
+fn a_path_follower_aims_from_the_waypoint_it_just_reached() {
+    let waypoint = Vec3::new(0.25, 0.0, 0.5);
+    let mut c = on_path(&[Vec3::ZERO, waypoint, Vec3::new(3.0, 0.0, 0.5)]);
+    c.set_off();
+    c.move_target = Some(MOVE_TARGET);
+    c.speed = 5.0;
+    let mut f = Frame {
+        pace: 5.0,
+        aim: &|from| {
+            assert_eq!(from, waypoint);
+            Some((waypoint + Vec3::Y - from).normalized())
+        },
+        ..frame(Vec3::ZERO, Vec3::X, 100)
+    };
+    c.step_frame(&mut f, None).expect("moving");
+    assert_eq!(f.position, waypoint);
+    assert_eq!(c.desired_facing, Vec3::Y);
+}
+
 /// When a drawn walker comes within its stop clip's travel of its path's end, the movement controller shall begin its
 /// stop in that update (state 3); with no stop clip, or farther off, it walks on. [FollowPath 0x00A64350: 0x00A643D5]
 #[test]

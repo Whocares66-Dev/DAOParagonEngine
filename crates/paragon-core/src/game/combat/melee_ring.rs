@@ -412,14 +412,6 @@ impl MeleeRings {
         !self.rings.is_empty()
     }
 
-    /// Each usable ring's `(centre, radius)` in ring order (rings whose disabled arc is under a full turn).
-    pub fn usable_centres(&self) -> impl Iterator<Item = (Vec3, f32)> + '_ {
-        self.rings
-            .iter()
-            .filter(|ring| !ring.row.closes_ring())
-            .map(|ring| (ring.centre, ring.radius))
-    }
-
     /// The nearest usable ring's `(centre, radius)` from `from`, matching [`nearest_usable_ring`].
     pub fn nearest_usable(&self, from: Vec3) -> Option<(Vec3, f32)> {
         self.rings

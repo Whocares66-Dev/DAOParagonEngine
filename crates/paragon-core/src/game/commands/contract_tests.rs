@@ -487,8 +487,9 @@ fn move_drawn(
                 .on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
         }
         let combat_speed = body.combat_speed;
-        let column = body.controller.speed_column(combat_speed);
-        let pace = crate::ai::movement::get_speed(f.world, f.tables, o, column);
+        let pace = body.controller.speed_column(combat_speed).map_or(0.0, |column| {
+            crate::ai::movement::get_speed(f.world, f.tables, o, column)
+        });
         let (updated, to) = {
             let functions = &*f;
             let target = body.controller.move_target;
