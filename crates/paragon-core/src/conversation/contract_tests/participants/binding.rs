@@ -215,6 +215,23 @@ fn a_bound_creature_is_moving_no_more_until_its_release() {
     assert!(walker.is_moving(w.movement_enabled(c), true), "released");
 }
 
+/// Release can recreate the physics controller before the next walking update. The snap must see the
+/// hard stop from BindLookAt even if the creature was still turning on its last update.
+#[test]
+fn a_bind_stops_the_motion_used_by_the_release_snap() {
+    let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
+    w.set_moving(c, true);
+    w.insert_move_direction(c, crate::math::Vec2::X);
+    let mut list = Participants::default();
+    assert!(list.bind_participant(c));
+    bind_effects(&mut w, &mut Watch::default(), c);
+    assert!(!w.moving(c));
+    assert_eq!(w.move_direction(c), None);
+    release_effects(&mut w, &mut Watch::default(), &list.release_all(false));
+    assert!(w.movement_enabled(c));
+    assert!(!w.moving(c));
+}
+
 /// When a cut first binds a creature through its conversation, the conversation shall immediately end the creature's
 /// barks, before the module hears event 86; a bind without a conversation ends none. [BindParticipant 0x007F1E90:
 /// Clear(id, 0, 0) at 0x007F1EBA, BindLookAt at 0x007F1EC0; BindObject 0x007CF390: 0x007CF399, 0x007CF3B8]
