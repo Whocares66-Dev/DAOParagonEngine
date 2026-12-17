@@ -247,6 +247,7 @@ pub(super) fn drive_weapons(
     mut commands: Commands,
     objects: ObjectDrawings,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
+    parents: Query<&ChildOf>,
     mut drives: ResMut<super::CutsceneDrives>,
     mut bound_objects: Local<Vec<u32>>,
     mut wanted: Local<Vec<(u32, (bool, bool))>>,
@@ -255,11 +256,27 @@ pub(super) fn drive_weapons(
     wanted.clear();
     if let Some(playing) = cutscenes.playing.as_ref() {
         for acted in &playing.actors {
-            if let (Some(_), Some(object)) = (acted.entity, acted.object) {
+            let Some(entity) = acted.entity else { continue };
+            if let Some(object) = acted.object {
                 wanted.push((
                     object,
                     acted.weapons.unwrap_or_else(rules::player::action_draw_weapon_reset),
                 ));
+            } else if acted.figure
+                && let Some(ask) = acted.weapons
+                && let Some(equipment) = weapons.of(entity)
+            {
+                // A template figure has its own skeleton but no rules object. It leaves
+                // with the cut, so there is no world equipment state to restore.
+                for w in &equipment.0 {
+                    let drawn = w.of_hands(ask);
+                    let node = if drawn { w.drawn } else { Some(w.sheathed) };
+                    if let Some((node, _)) = node
+                        && !parents.get(w.holder).is_ok_and(|p| p.parent() == node)
+                    {
+                        attach_slot(&mut commands, w, drawn);
+                    }
+                }
             }
         }
     }
@@ -349,6 +366,50 @@ mod tests {
 
     fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
         world.get::<ChildOf>(entity).map(ChildOf::parent)
+    }
+
+    #[test]
+    fn wynne_draws_and_returns_the_staff_on_her_cutscene_figure() {
+        use crate::creature::figure::FigureOf;
+        use crate::world::level::{Weapons, Wielded};
+
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let cut = Cutscene::parse(&index.read("cir200cs_wynnes_intro.cut").unwrap()).unwrap();
+        let i = cut.actors.iter().position(|a| a.creature == "gen00fl_wynne").unwrap();
+        let mut app = App::new();
+        paragon_core::world::World::default().move_into(app.world_mut());
+        app.init_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
+            .init_resource::<Cutscenes>()
+            .init_resource::<super::super::CutsceneDrives>()
+            .add_systems(Update, drive_weapons);
+        let world = app.world_mut();
+        let actor = world.spawn_empty().id();
+        let back = world.spawn_empty().id();
+        let hand = world.spawn_empty().id();
+        let holder = world.spawn(ChildOf(back)).id();
+        world.spawn((
+            FigureOf(actor),
+            Weapons(vec![Wielded {
+                slot: 3,
+                holder,
+                sheathed: (back, Transform::IDENTITY),
+                drawn: Some((hand, Transform::IDENTITY)),
+            }]),
+        ));
+        let mut playing = play(cut);
+        playing.actors[i].entity = Some(actor);
+        playing.actors[i].figure = true;
+        world.resource_mut::<Cutscenes>().playing = Some(playing);
+        for (seconds, expected) in [(0.1, hand), (7.5, hand), (9.0, back)] {
+            let mut cuts = app.world_mut().resource_mut::<Cutscenes>();
+            let playing = cuts.playing.as_mut().unwrap();
+            playing.run_to(seconds);
+            assert_eq!(playing.actors[i].weapons.map(|hands| hands.0), Some(expected == hand));
+            app.update();
+            assert_eq!(parent_of(app.world(), holder), Some(expected), "at {seconds}");
+        }
     }
 
     /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0): a base item whose row has no cell in the column (GetInt false, the
