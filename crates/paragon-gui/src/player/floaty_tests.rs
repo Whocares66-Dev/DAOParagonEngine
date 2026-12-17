@@ -1,42 +1,8 @@
 use super::*;
-use crate::gfx;
 use ruffle_render::backend::null::NullRenderer;
 
 fn load_real_hud(name: &str) -> Option<Gui> {
-    let game_dir = std::env::var("PARAGON_GAME").ok()?;
-    let index = std::sync::Arc::new(
-        paragon_assets::Index::build(std::path::Path::new(&game_dir), None, None).expect("open install"),
-    );
-    let mut atlases = paragon_assets::atlas::Atlases::new(index.clone());
-    let raw = index.read(&format!("{name}.gfx")).expect("read HUD movie");
-    let (swf, _) = gfx::to_swf(&raw, &mut |n| atlases.image(n)).expect("convert HUD movie");
-    let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
-    let view = (1280, 720);
-    let files = Box::new(move |url: &str| {
-        let file = url.rsplit('/').next().unwrap_or("");
-        let bytes = index.read(&file.replace(".swf", ".gfx")).ok()?;
-        gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
-    });
-    let init = [
-        ("_root.Filename".to_owned(), Init::Str(name.to_owned())),
-        ("_root.OriginalStageWidth".to_owned(), Init::Int(own.0 as i32)),
-        ("_root.OriginalStageHeight".to_owned(), Init::Int(own.1 as i32)),
-    ];
-    let renderer = NullRenderer::new(ViewportDimensions {
-        width: view.0,
-        height: view.1,
-        scale_factor: view_scale(view),
-    });
-    let mut gui = Gui::new(
-        Box::new(renderer),
-        &swf,
-        &format!("{name}.swf"),
-        view,
-        files,
-        None,
-        &init,
-    )
-    .expect("build HUD player");
+    let mut gui = super::tests::installed_movie(name)?;
     gui.preload_hud();
     assert!(
         gui.is_ready(),

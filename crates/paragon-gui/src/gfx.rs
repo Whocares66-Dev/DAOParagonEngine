@@ -176,9 +176,35 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     if body.len() + header.len() < u32_at(header, 4).unwrap() as usize {
         return Err("cut movie body".into());
     }
+    // Ruffle executes DoInitAction while preloading, before PlaceObject has
+    // instantiated even the clips preceding it in the stream. The game's
+    // screen classes can read those clips in static initializers. Run such
+    // guarded class definitions as the first frame's actions, ahead of the
+    // screen's InitMovie call. Keep registrations and other classes at preload.
+    let mut first_frame = matches!(sig, b"GFX" | b"CFX");
+    let mut placed = false;
+    let mut first_action = None;
+    let mut initializers = Vec::new();
     while at < body.len() {
         let tag = read_tag(&body[at..]).ok_or("cut tag")?;
         report.tags += 1;
+        if first_frame {
+            match tag.code {
+                1 => first_frame = false,
+                4 | 26 | 70 => placed = true,
+                12 if first_action.is_none() => first_action = Some(out.len()),
+                59 if placed
+                    && let Some(actions) = tag.payload.get(2..)
+                    && crate::patch::class_reads_timeline(actions) =>
+                {
+                    first_action.get_or_insert(out.len());
+                    push_tag(&mut initializers, 12, actions);
+                    at += tag.raw.len();
+                    continue;
+                }
+                _ => {}
+            }
+        }
         if tag.code == 1000 {
             gradients_exported = exporter_flags(tag.payload) & EXF_GRADIENT_TEXTURES_EXPORTED != 0;
         }
@@ -258,6 +284,11 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
         if tag.code == 0 {
             break;
         }
+    }
+    if let Some(offset) = first_action
+        && !initializers.is_empty()
+    {
+        out.splice(offset..offset, initializers);
     }
     let mut swf = Vec::with_capacity(out.len() + 8);
     swf.extend_from_slice(b"FWS");
