@@ -1,7 +1,10 @@
-//! Shared Bevy ECS / state vocabulary across Paragon's engine crates.
+//! Shared game state, effect blueprints and lighting types.
 
+pub mod emitter;
+
+#[cfg(feature = "ecs")]
 pub mod game_mode;
-
+#[cfg(feature = "ecs")]
 pub use game_mode::{ExploreOrCombat, GameMode, ModeSlots};
 
 /// What a cutscene actor's light actions (33 to 35) last wrote: the radius, the intensity and the colour (RGB).

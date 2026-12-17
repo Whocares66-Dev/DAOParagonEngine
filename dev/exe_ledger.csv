@@ -14317,7 +14317,7 @@ Rendering,0x00541bd0,7728,GraphicsStructures::SplatObject::SplatObject,not-neede
 Rendering,0x00541e00,7729,GraphicsStructures::ObjectNodeEmitter::ObjectNodeEmitter,replaced,crates/core/src/rendering/emitter/fade.rs,yes,render/vfx/emitter.rs: EmitterSim::new
 Rendering,0x005420f0,7730,GraphicsStructures::ObjectNodeEmitter::BindToPhysicsShapes,ported,crates/core/src/rendering/emitter/sim.rs,,
 Rendering,0x005422d0,7731,GraphicsStructures::ObjectNodeEmitter::ResolveAttachPose,replaced,,,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
-Rendering,0x00542440,7732,GraphicsStructures::ObjectNodeEmitter::UpdateMotionFrames,ported,crates/core/src/rendering/emitter/instancing.rs,yes,
+Rendering,0x00542440,7732,GraphicsStructures::ObjectNodeEmitter::UpdateMotionFrames,ported,crates/paragon-rendering/src/emitter/sim/scene.rs,yes,
 Rendering,0x00542630,7734,GraphicsStructures::RemoteMaterial::GetChannelField,replaced,crates/core/src/rendering/remote_material.rs,,RemoteMaterial::GetChannelField: the field for channel ids 0x21 to 0x23 of a remote material; the remote-material player is render/vfx/remote.rs
 Rendering,0x00542660,7735,GraphicsStructures::Object::FindMaterialInstanceFromRoot,replaced,,yes,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 Rendering,0x00542680,7736,GraphicsStructures::Object::SetAnimationScale,replaced,,yes,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
@@ -14862,14 +14862,14 @@ Rendering,0x005600e0,8386,GraphicsStructures::ObjectNodeEmitterBlueprint::Constr
 Rendering,0x00560140,8387,GraphicsStructures::ObjectNodeEmitterBlueprint::ConstructSpriteNode,replaced,crates/core/src/rendering/emitter/sim.rs,yes,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 Rendering,0x005601a0,8388,GraphicsStructures::ObjectNodeEmitterBlueprint::ConstructLinkedPhysicsSpriteNode,replaced,crates/core/src/rendering/emitter/sim.rs,yes,"PhysX 5: PxPhysics::createRigidStatic/createRigidDynamic + PxRigidActor::attachShape + PxScene::addActor; Collision::add_prop (collision.rs) and ControllerScene::Add, native/physx_queries.cpp; names via Collision::prop_nodes"
 Rendering,0x00560200,8389,GraphicsStructures::ObjectNodeEmitterBlueprint::ConstructPhysicsSpriteNode,replaced,crates/core/src/rendering/emitter/sim.rs,yes,"PhysX 5: PxPhysics::createRigidStatic/createRigidDynamic + PxRigidActor::attachShape + PxScene::addActor; Collision::add_prop (collision.rs) and ControllerScene::Add, native/physx_queries.cpp; names via Collision::prop_nodes"
-Rendering,0x00560370,8393,GraphicsStructures::ObjectNodeEmitterBlueprint::ResolveTargetNode,ported,crates/core/src/rendering/emitter/instancing.rs,yes,
+Rendering,0x00560370,8393,GraphicsStructures::ObjectNodeEmitterBlueprint::ResolveTargetNode,ported,crates/paragon-engine/src/render/vfx/emitter/blueprint.rs,yes,
 Rendering,0x005603b0,8394,GraphicsStructures::ObjectNodeEmitterBlueprint::CollectResourceFootprint,not-needed,,yes,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 Rendering,0x00560490,8397,GraphicsStructures::SpawnVolumeMesh::GetTriangle,replaced,,yes,a mesh spawn volume's triangle by index: render/vfx/emitter/birth.rs sample_volume
 Rendering,0x005604d0,8398,GraphicsStructures::ObjectNodeEmitterBlueprint::GetMemoryFootprint,not-needed,,yes,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 Rendering,0x00560620,8402,GraphicsStructures::PrepareAgeMap,ported,crates/core/src/rendering/emitter/fill.rs,,
 Rendering,0x005607c0,8403,GraphicsStructures::EvaluateAgeMap,ported,crates/core/src/rendering/emitter/fill.rs,,
-Rendering,0x005609e0,8404,GraphicsStructures::ObjectNodeEmitterBlueprint::CreateStandardEmitter,ported,crates/core/src/rendering/emitter/blueprint.rs,yes,
-Rendering,0x00560e10,8405,GraphicsStructures::ObjectNodeEmitterBlueprint::CreatePhysicsEmitter,ported,crates/core/src/rendering/emitter/blueprint.rs,yes,
+Rendering,0x005609e0,8404,GraphicsStructures::ObjectNodeEmitterBlueprint::CreateStandardEmitter,ported,crates/paragon-types/src/emitter.rs,yes,
+Rendering,0x00560e10,8405,GraphicsStructures::ObjectNodeEmitterBlueprint::CreatePhysicsEmitter,ported,crates/paragon-types/src/emitter.rs,yes,
 Rendering,0x005613d0,8409,GraphicsStructures::ObjectNodeEmitterBlueprint::CreateNode,replaced,,yes,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 Rendering,0x00561960,8419,GraphicsStructures::EmitterSplatParameters::~EmitterSplatParameters,not-needed,,yes,destructor: Rust ownership
 Rendering,0x00561980,8420,GraphicsStructures::ObjectNodeEmitterBlueprint::~ObjectNodeEmitterBlueprint,not-needed,,yes,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none

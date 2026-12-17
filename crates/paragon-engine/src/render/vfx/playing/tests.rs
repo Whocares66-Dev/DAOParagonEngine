@@ -134,9 +134,7 @@ fn placed(phases: [Option<PhaseClip>; 4], hold: bool) -> (World, Entity) {
         ..Default::default()
     }];
     let (mut ecs, entity) = spawned(made, Assets::default(), Some(hold));
-    effect(&mut ecs, entity)
-        .emitters
-        .push(EmitterSim::bare(0, &crate::render::vfx::emitter::blueprint(&emitter)));
+    effect(&mut ecs, entity).emitters.push(EmitterSim::bare(0, &emitter));
     (ecs, entity)
 }
 

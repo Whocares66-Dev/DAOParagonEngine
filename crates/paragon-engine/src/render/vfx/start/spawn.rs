@@ -180,7 +180,7 @@ pub(crate) fn spawn_effect(
         }
         // The distortion's material takes the tangent vertex (a vertex stream of kind 6, 0x00553D4D).
         let tangents = matches!(material, VfxMaterial::Distortion(_));
-        let target = crate::render::vfx::emitter::resolve_target(&asset.effect, emitter);
+        let target = crate::render::vfx::emitter::resolve_target(&asset.effect, &emitter.target_name);
         for copy in 0..copies(i) {
             let name = format!("particles {}", item.name);
             let (mesh_entity, mesh) = match material {

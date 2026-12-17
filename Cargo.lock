@@ -5137,6 +5137,7 @@ dependencies = [
  "paragon-formats",
  "paragon-math",
  "paragon-native",
+ "paragon-types",
  "serde",
 ]
 

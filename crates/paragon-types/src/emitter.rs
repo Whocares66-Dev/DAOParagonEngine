@@ -1,7 +1,5 @@
-//! An emitter's blueprint (`ObjectNodeEmitterBlueprint`): the model's "nemt" node as read, shared by every instance of
-//! the model, with its age map, spawn volume, attachment and splat. The app fills it from the shim's structs of the
-//! same names when an effect's model is loaded; the three-float fields are the file's own arrays. What the file's
-//! numbers mean to the area (the emit type, the kind of node the maker builds) is read from it here, once.
+//! The normalized emitter blueprint shared by the asset reader and particle simulation.
+//! The model owns the age map, spawn geometry and splat data for all its instances.
 
 /// A key of an emitter's age map: a particle's scale and colour at a share of its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

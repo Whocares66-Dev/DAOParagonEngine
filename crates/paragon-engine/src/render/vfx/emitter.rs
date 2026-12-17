@@ -16,16 +16,11 @@ use crate::render::material::effects::{DaoVfxMesh, compute::GpuVfx};
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
-use paragon_core::rendering::emitter::{blueprint::Emitter, sim::Frame};
+use paragon_core::rendering::emitter::sim::Frame;
 
-pub(crate) use blueprint::{blueprint, resolve_target};
+pub(crate) use blueprint::resolve_target;
 pub(crate) use scene::{node_frame, pose};
 pub(crate) use simulation::{silent_effects, simulate_emitters};
-
-/// Translate the effect's emitter blueprints for core once, when the effect is loaded.
-pub(crate) fn blueprints(effect: &paragon_assets::Effect) -> Vec<Option<Emitter>> {
-    effect.items.iter().map(|i| i.emitter.as_ref().map(blueprint)).collect()
-}
 
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.
 #[derive(Resource, Default)]
@@ -66,7 +61,7 @@ impl std::ops::DerefMut for EmitterSim {
 #[cfg(test)]
 impl EmitterSim {
     /// The emitter of model node `item` with nothing born from it yet and nothing to draw it with, as the tests begin.
-    pub(crate) fn bare(item: usize, emitter: &Emitter) -> Self {
+    pub(crate) fn bare(item: usize, emitter: &paragon_assets::Emitter) -> Self {
         use paragon_core::rendering::emitter::instancing::Target;
         Self {
             sim: paragon_core::rendering::emitter::sim::EmitterSim::new(item, 0, emitter, false, Target::Untargeted),

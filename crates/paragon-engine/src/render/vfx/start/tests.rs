@@ -1212,7 +1212,6 @@ fn attach_scaled(
     };
     let asset = Arc::new(EffectAsset {
         row,
-        emitters: crate::render::vfx::emitter::blueprints(&effect),
         effect,
         ..Default::default()
     });

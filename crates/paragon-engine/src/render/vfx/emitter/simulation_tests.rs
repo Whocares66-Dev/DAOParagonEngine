@@ -15,15 +15,14 @@ fn the_scenes_cutoff_starts_at_one_so_cut_away_emitters_start_whole() {
 fn two_sprites(object: Entity, nodes: Vec<Entity>) -> VisualEffect {
     let emitter = Emitter::default();
     let asset = crate::render::vfx::asset::EffectAsset {
-        emitters: vec![Some(emitter.clone()), Some(emitter.clone())],
         effect: paragon_assets::Effect {
             items: vec![
                 paragon_assets::EffectItem {
-                    emitter: Some(paragon_assets::Emitter::default()),
+                    emitter: Some(emitter.clone()),
                     ..Default::default()
                 },
                 paragon_assets::EffectItem {
-                    emitter: Some(paragon_assets::Emitter::default()),
+                    emitter: Some(emitter.clone()),
                     ..Default::default()
                 },
             ],
@@ -148,10 +147,9 @@ fn hidden_cutscene_effect_hides_emitter_meshes_and_skips_emission() {
         ..Emitter::default()
     };
     let asset = crate::render::vfx::asset::EffectAsset {
-        emitters: vec![Some(emitter.clone())],
         effect: paragon_assets::Effect {
             items: vec![paragon_assets::EffectItem {
-                emitter: Some(paragon_assets::Emitter::default()),
+                emitter: Some(emitter.clone()),
                 ..Default::default()
             }],
             ..Default::default()

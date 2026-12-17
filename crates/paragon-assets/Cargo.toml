@@ -14,6 +14,8 @@ native = ["dep:paragon-native"]
 paragon-native = { workspace = true, optional = true }
 paragon-formats = { workspace = true, features = ["serde"] }
 paragon-math.workspace = true
+# Asset tools need the emitter blueprint without the Bevy runtime.
+paragon-types = { path = "../paragon-types", default-features = false }
 serde = { version = "1", features = ["derive"] }
 
 [lints]
