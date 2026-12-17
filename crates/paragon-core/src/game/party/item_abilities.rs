@@ -10,7 +10,8 @@
 //! (+0x240). Taken away when the item leaves it (`OnItemRemoved` 0x00631470 -> `RemoveItemAbilityFromMembers`
 //! 0x0062FB40): when the first active member's instance holds that very item, another item of the pack with the ability
 //! and the same tag takes its place on every member (`CCCreature::FindAbilityItem`'s exact-tag search), else the
-//! instance goes from every member. A creature joining the pool is given the hero's (`AddToPool` 0x0063A020 ->
+//! active members lose the instance and other pool members lose only the source. A creature joining the pool is given
+//! the hero's (`AddToPool` 0x0063A020 ->
 //! `GuiAbilitiesAddIfNotOwner` 0x00719B30 -> `AddInstancesToStats` 0x0062A8A0).
 //!
 //! A load is the same path: the party's pack is read by `Inventory::Load` (0x00740790) after every pool member
@@ -27,8 +28,7 @@
 use crate::game::Game;
 use crate::game::abilities::giving::Removal;
 use crate::game::items::can_use::has_item_ability;
-use crate::game::party::membership::members;
-use crate::game::party::membership::pool;
+use crate::game::party::membership::{members, pool};
 use crate::world::World;
 
 /// One item ability a creature holds: the ability, the tag of the item that gives it (lower case: tags compare without
@@ -198,30 +198,48 @@ pub(crate) fn add_item_ability_to_members(game: &mut Game<'_>, item: u32) {
 /// `CCParty::RemoveItemAbilityFromMembers` (0x0062FB40) for an item that has left the party's pack (the pack no longer
 /// holds it). `ability` and `tag` are the item's own. Only where the first of the active party (+0x234) had this very
 /// item as the source of the ability and tag (`HasAbilitySource` with the item's id): another item of the pack with the
-/// ability and the tag (`CCCreature::FindAbilityItem` 0x006A6400 exact) becomes the source on every active member
-/// (`AddAbility`); with none, the ability is taken from every active member (`RemoveAbility`), the vector kept
+/// ability and the tag (`CCCreature::FindAbilityItem` 0x006A6400 exact) becomes the source on every pool member
+/// (`AddAbility`); with none, the ability is taken from active members (`RemoveAbility`), the vector kept
 /// ([`Removal::KeepAbility`]) where an item of the ability with another tag is still held
-/// (`FindAbilityItem`'s fallback), else as a whole. The pool's members outside the active party keep theirs.
+/// (`FindAbilityItem`'s fallback), else as a whole.
 pub(crate) fn remove_item_ability_from_members_in(game: &mut Game<'_>, item: u32, ability: i32, tag: &str) {
     if !has_item_ability(ability) {
         return;
     }
-    let active = members(game.world);
-    let Some(&first) = active.first() else {
+    let Some(&first) = game.world.party_state().membership.active().first() else {
         return;
     };
     if !has_ability_source(game.world, first, ability, tag, Some(item)) {
         return;
     }
     let find = |exact| crate::game::combat::ability::find_ability_item(game.world, first, ability, tag, exact);
-    let same = find(true);
-    let other = same.is_none() && find(false).is_some();
-    for m in active {
-        match same {
-            Some(src) => add_ability_in(game, m, ability, src),
-            None if other => remove_ability_in(game, m, ability, tag, Removal::KeepAbility),
-            None => remove_ability_in(game, m, ability, tag, Removal::Whole),
+    if let Some(src) = find(true) {
+        // Improvement over the exe. AddItemAbilityToMembers shares the source with the whole pool.
+        // Updating only active members leaves a returning companion pointing at a destroyed stack.
+        for m in pool(game.world) {
+            add_ability_in(game, m, ability, src);
         }
+        return;
+    }
+    let how = if find(false).is_some() {
+        Removal::KeepAbility
+    } else {
+        Removal::Whole
+    };
+    // In Redcliffe the hero can be benched while a mage uses the last poultice.
+    // A stale hero source blocks the next grant. Clear only the spent reference,
+    // preserving inactive members' abilities, cooldowns, quickslots and orders.
+    let party = game.world.party_state_mut();
+    for member in party.membership.pool() {
+        if !party.membership.active().contains(member)
+            && let Some(list) = party.item_abilities.get_mut(member)
+            && let Some(source) = list.iter_mut().find(|i| i.item == item && i.ability == ability)
+        {
+            source.item = crate::scripting::value::OBJECT_INVALID;
+        }
+    }
+    for m in members(game.world) {
+        remove_ability_in(game, m, ability, tag, how);
     }
 }
 

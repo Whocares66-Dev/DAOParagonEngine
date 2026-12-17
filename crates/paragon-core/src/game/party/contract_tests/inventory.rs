@@ -199,6 +199,106 @@ fn an_item_leaving_the_party_takes_its_ability_from_the_pool() {
     assert!(!g.w.abilities(hero).unwrap().holds(ABILITY));
 }
 
+const POULTICE: &str = "gen_im_qck_health_101";
+const HEAL: i32 = 200_010;
+
+fn poultice_bench() -> Bench {
+    use crate::gui::explore_targeting::TARGET_SELF;
+    use crate::tables::{abi_base, bitm_base};
+
+    let mut g = Bench::new();
+    g.data.ints.insert((abi_base::ID, "abilitytype".into(), HEAL), 4);
+    g.data
+        .ints
+        .insert((abi_base::ID, "targettype".into(), HEAL), TARGET_SELF);
+    g.data.ints.insert((bitm_base::ID, "stacksize".into(), 113), 99);
+    g.data.items.insert(
+        POULTICE.into(),
+        crate::game::items::ItemTemplate {
+            tag: POULTICE.into(),
+            base_item: 113,
+            ability: HEAL,
+            stack: 1,
+            ..Default::default()
+        },
+    );
+    g
+}
+
+fn assert_can_use_poultice(g: &mut Bench, caster: u32, source: u32) {
+    use crate::gui::explore_targeting::{Order, PerformAbility, handle_message_perform_ability_message};
+
+    let result = g.with(|f| handle_message_perform_ability_message(&mut f.game, HEAL, caster, source, false, None));
+    match result {
+        PerformAbility::Allowed {
+            order: Order::Use(target),
+            ..
+        } => assert_eq!(target, caster),
+        PerformAbility::Refused(reason) => panic!("the poultice was refused: {reason:?}"),
+        _ => panic!("the poultice should target its user"),
+    }
+}
+
+#[test]
+fn a_returning_companion_can_use_the_next_stack_of_poultices_from_the_quickbar() {
+    use crate::game::party::membership::{ACTIVE, AVAILABLE};
+    use crate::gui::quickbar::{handle_message_set_quickslot_message, quickslot_usable};
+    use crate::scripting::commands::names::REMOVE_ITEM;
+
+    let mut g = poultice_bench();
+    let (hero, companion) = (g.w.hero(), g.stranger());
+    crate::test_support::set_health(&mut g.w, companion, 10.0);
+    g.call(hero, SET_FOLLOWER_STATE, &[O(companion), I(ACTIVE)]);
+    let spare = g.create(POULTICE, hero, 100);
+    let first = g.w.backpack(hero)[0];
+    g.with(|f| handle_message_set_quickslot_message(&mut f.game, companion, 0, HEAL, POULTICE, POULTICE));
+    assert_eq!(g.with(|f| quickslot_usable(&mut f.game, companion, 0)), Ok(()));
+
+    // Only the last use of the first stack happens while the companion is in camp.
+    g.call(hero, REMOVE_ITEM, &[O(first), I(98)]);
+    g.call(hero, SET_FOLLOWER_STATE, &[O(companion), I(AVAILABLE)]);
+    g.call(hero, REMOVE_ITEM, &[O(first), I(1)]);
+    crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, &g.data);
+    assert!(g.w.item(first).is_none());
+    g.call(hero, SET_FOLLOWER_STATE, &[O(companion), I(ACTIVE)]);
+
+    let bar = &g.w.interface().quickbars[&companion];
+    let source = bar.slots[&(bar.current, 0)].item(&g.w, companion);
+    assert_eq!(source, spare);
+    assert_can_use_poultice(&mut g, companion, source);
+}
+
+#[test]
+fn the_hero_can_use_a_new_poultice_after_the_mage_used_the_last_one_in_redcliffes_fade() {
+    use crate::game::party::membership::{ACTIVE, UNAVAILABLE};
+    use crate::scripting::commands::names::{REMOVE_ITEM, SET_PARTY_LEADER};
+
+    let mut g = poultice_bench();
+    let (hero, mage) = (g.w.hero(), g.stranger());
+    crate::test_support::set_health(&mut g.w, mage, 10.0);
+    crate::test_support::set_health(&mut g.w, hero, 10.0);
+    let first = g.create(POULTICE, hero, 1);
+
+    // arl300pt_fade flag 15, Morrigan or Wynne. The party keeps its inventory.
+    g.call(hero, SET_FOLLOWER_STATE, &[O(mage), I(ACTIVE)]);
+    g.call(hero, SET_PARTY_LEADER, &[O(mage)]);
+    g.call(hero, SET_FOLLOWER_STATE, &[O(hero), I(UNAVAILABLE)]);
+    assert_eq!(controlled(&g), mage);
+    assert_can_use_poultice(&mut g, mage, first);
+    // ability_core removes one item on use.
+    g.call(mage, REMOVE_ITEM, &[O(first), I(1)]);
+    crate::scripting::events::dispatch(&mut g.w, &mut g.scripts, &g.data);
+    assert!(g.w.item(first).is_none());
+
+    // arl300pt_fade flag 14 returns control to the hero.
+    g.call(mage, SET_FOLLOWER_STATE, &[O(hero), I(ACTIVE)]);
+    g.call(mage, SET_PARTY_LEADER, &[O(hero)]);
+    g.call(mage, SET_FOLLOWER_STATE, &[O(mage), I(UNAVAILABLE)]);
+    assert_eq!(controlled(&g), hero);
+    let fresh = g.create(POULTICE, hero, 1);
+    assert_can_use_poultice(&mut g, hero, fresh);
+}
+
 /// When an item with an ability arrives in the party's inventory, the party shall queue INVENTORY_ADDED to the
 /// controlled creature before its ABILITY_ACQUIRED. [`CCParty::OnItemAdded` 0x006313A0: CALL 0x00631460 after CALL
 /// 0x00631415]
