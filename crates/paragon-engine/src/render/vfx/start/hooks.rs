@@ -1,5 +1,5 @@
 //! Pair crust hook copies and attach effects to their owner's model.
-use super::bindings::is_followed_actor_emitter;
+use super::bindings::{OwnerNames, is_followed_actor_emitter};
 use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ pub(super) fn hook_bones(
     asset: &EffectAsset,
     owner_hooks: &[(u8, Entity)],
     parents: &Query<&ChildOf>,
-    names: &Query<&Name>,
+    names: &OwnerNames,
 ) -> Vec<Vec<Option<String>>> {
     if !asset.row.crust {
         return Vec::new();
@@ -53,7 +53,7 @@ pub(super) fn bind_effect_root(
     commands: &mut Commands,
     effect: &VisualEffect,
     children: &Query<&Children>,
-    names: &Query<&Name>,
+    names: &OwnerNames,
     level_root: Entity,
 ) {
     use paragon_core::rendering::visual_effect::placement::attach_effect_object;
