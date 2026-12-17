@@ -3,6 +3,7 @@
 //! 0x00742F20), the approach, the turn and the conjure's length.
 
 use super::*;
+use crate::game::carry_out::SubAction;
 use crate::game::combat::ability::{
     AbilityRow, MAX_RANGE, TARGET_AREA_OF_EFFECT, TARGET_BODY, TARGET_FOLLOWER_VS_FOLLOWER, TARGET_FRIENDLY,
     TARGET_GROUND, TARGET_HOSTILE, TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, approach_kind,
@@ -401,7 +402,6 @@ fn a_refused_spell_finishes_successfully_without_retargeting_or_conjuring() {
 
 #[test]
 fn a_use_replaced_inside_the_callback_leaves_the_new_commands_steps_alone() {
-    use crate::game::carry_out::SubAction;
     use crate::game::carry_out::tests::{Bare, step_with_tables};
 
     let (mut w, area) = world();
@@ -767,14 +767,6 @@ fn a_row_with_an_unreadable_conjure_column_has_no_use_step() {
 /// 0x00744387..0x00744406]
 #[test]
 fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
-    struct Walk {
-        case: &'static str,
-        approach_sight: bool,
-        projectile: i32,
-        unseen: bool,
-        walks: bool,
-    }
-
     struct Row {
         case: &'static str,
         projectile: Option<i32>,
@@ -799,21 +791,18 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
             row.case
         );
     }
-    #[rustfmt::skip]
-    let walks = [
-        Walk { case: "the flag, unseen: it walks on", approach_sight: true, projectile: 0, unseen: true, walks: true },
-        Walk { case: "no flag, a projectile: arrived unseen", approach_sight: false, projectile: 9, unseen: true, walks: false },
-        Walk { case: "seen within reach: arrived", approach_sight: true, projectile: 0, unseen: false, walks: false },
-    ];
-    for walk in walks {
+    // The use's approach (15) carries the flag 7 the row gives: a walk that must see its target to end in its band.
+    for approach_sight in [true, false] {
         let row = AbilityRow {
             range: 1,
-            approach_sight: walk.approach_sight,
-            projectile: walk.projectile,
+            approach_sight,
             ..Default::default()
         };
-        let (_, asked) = ranged_approach(row, 5.0, false, walk.unseen);
-        assert_eq!(asked.contains(&"walk"), walk.walks, "{}", walk.case);
+        let walk = approach_of(row, 5.0, false);
+        assert!(
+            matches!(walk, SubAction::ApproachRanged(a) if a.sight == approach_sight && a.range == (5.0, 0.0)),
+            "{approach_sight}"
+        );
     }
 }
 
@@ -822,13 +811,6 @@ fn the_ranged_approach_walks_on_for_a_sight_by_the_rows_projectile() {
 /// [UseAbilityStart 0x00743F50: 0x00744433..0x00744440; ApproachTargetValid 0x007A59C0]
 #[test]
 fn the_ranged_approach_goes_on_to_a_dead_target_only_for_a_body_ability() {
-    struct Walk {
-        case: &'static str,
-        target_type: i32,
-        dead: bool,
-        goes_on: bool,
-    }
-
     struct Row {
         case: &'static str,
         range: i32,
@@ -850,189 +832,60 @@ fn the_ranged_approach_goes_on_to_a_dead_target_only_for_a_body_ability() {
         };
         assert_eq!(ability.approach_allows_dead(), row.allows_dead, "{}", row.case);
     }
-    #[rustfmt::skip]
-    let walks = [
-        Walk { case: "a body ability, a dead target: walks on", target_type: TARGET_BODY, dead: true, goes_on: true },
-        Walk { case: "a hostile ability, a dead target: ends", target_type: TARGET_HOSTILE, dead: true, goes_on: false },
-        Walk { case: "a hostile ability, a living target: walks on", target_type: TARGET_HOSTILE, dead: false, goes_on: true },
-    ];
-    for walk in walks {
+    // The use's approach (15) carries the leave as its flag 13 (`ApproachTargetValid` 0x007A59C0's allowDead).
+    for (target_type, allows) in [(TARGET_BODY, true), (TARGET_HOSTILE, false)] {
         let row = AbilityRow {
             range: 1,
-            target_type: walk.target_type,
+            target_type,
             ..Default::default()
         };
-        let (goes_on, asked) = ranged_approach(row, 0.5, walk.dead, false);
-        assert_eq!(goes_on, walk.goes_on, "{}", walk.case);
-        if walk.dead {
-            assert_eq!(asked.contains(&"walk"), walk.goes_on, "{}", walk.case);
-        }
+        assert!(
+            matches!(approach_of(row, 0.5, false), SubAction::ApproachRanged(a) if a.allow_dead == allows),
+            "{target_type}"
+        );
     }
 }
 
-/// When a ground-targeted ability has Range != 0 and a Projectile (flag 7 set in `UseAbilityStart` 0x00743F50), its
-/// approach (`MoveToLocation` 0x007A99B0 -> `MoveUpdate` 0x007A9130) shall test `Combat::LineOfSightToPoint`
-/// (0x0067C700) to the grounded point: arriving at once only when visible, walking and shortening the band when
-/// occluded, failing `-9` on a barred search before sight-band give-up, and leaving Range 0 and non-projectile ground
-/// abilities without the sight gate (#227).
+/// When a ground-targeted ability is used, its approach shall be the walk to a place (sub-action 14) at the command's
+/// point within the ability's reach, with flag 7 (a sight of the point to end in the band) exactly when its Range is
+/// not 0 and its row has a Projectile; a Range 0 one walks to within 0.05 m with no sight (#227). What such a walk does
+/// with its flag is the walks' (`walks::moves`). [UseAbilityStart 0x00743F50: 0x00744387, AddSubAction(14)]
 #[test]
 fn a_ground_approach_checks_line_of_sight_to_the_grounded_point_when_flag_7_is_set() {
-    use crate::game::Game;
-    use crate::game::approach::Band;
-    use crate::game::combat::perception::EYE_HEIGHT;
+    let point = Vec3::new(4.0, 0.0, 9.0);
+    // (case, Range, approach sight, reach, sight)
+    let cases = [
+        ("a projectile row", 2, true, 8.0, true),
+        ("no Projectile: Cone of Cold", 2, false, 8.0, false),
+        ("Range 0: never", 0, true, 0.0, false),
+    ];
+    for (case, range, approach_sight, reach, sight) in cases {
+        let row = AbilityRow {
+            range,
+            target_type: TARGET_GROUND,
+            approach_sight,
+            ..Default::default()
+        };
+        let walk = approach_of(row, reach, true);
+        assert!(
+            matches!(&walk, SubAction::MoveToLocation(m)
+                if m.place == Some(point) && m.range == (reach, 0.0) && m.sight == sight),
+            "{case}: {walk:?}"
+        );
+    }
+}
 
-    fn ground_state(world: &mut World, row: AbilityRow, reach: f32, point: Vec3) -> (u32, Casting) {
-        let (caster, _, mut state) = casting(world, CastPhase::Approach);
+/// The approach (`UseAbilityStart` 0x00743F50) a use of `row` within `reach` puts first: at the fixture's target, or at
+/// the ground point (4, 0, 9) where `ground`.
+fn approach_of(row: AbilityRow, reach: f32, ground: bool) -> SubAction {
+    let mut world = World::default();
+    let (_, _, mut state) = casting(&mut world, CastPhase::Approach);
+    if ground {
         state.target = OBJECT_INVALID;
-        state.point = point;
-        state.seen = point;
-        state.vector = point;
-        state.row = row;
-        state.reach = Some(reach);
-        state.moves.approach = true;
-        (caster, state)
+        state.point = Vec3::new(4.0, 0.0, 9.0);
     }
-
-    let proj_row = AbilityRow {
-        range: 2,
-        target_type: TARGET_GROUND,
-        approach_sight: true,
-        projectile: 7,
-        ..Default::default()
-    };
-
-    // Visible point within reach: arrives at once without walking.
-    {
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, proj_row, 8.0, Vec3::new(4.0, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: false,
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
-        assert!(!host.asked.contains(&"walk"), "visible point in range arrives at once");
-    }
-
-    // Occluded point within reach: walks on, cuts float 2 by 1 m per run, then gives up at caster's personal space.
-    {
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, proj_row, 2.0, Vec3::new(0.5, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        // Run 1: band starts at 2.0, cut by 1.0 to 1.0 (> 0.6 personal space) -> keeps walking.
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::GoingOn);
-        assert!(host.asked.contains(&"walk"), "occluded point in range walks on");
-        assert_eq!(
-            state.approach.band,
-            Some(Band {
-                goal: crate::math::Vec2::new(0.5, 0.0),
-                float2: 1.0,
-            })
-        );
-        // Run 2: 1.0 - 1.0 = 0.0 <= 0.6 personal space -> MoveUpdate turns -6 into arrival (Done).
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
-    }
-
-    // Barred search (-9) ends the approach BEFORE MoveUpdate's sight-band give-up, even when reach <= spaces + 1.0.
-    {
-        const BARRED: i32 = -9;
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, proj_row, 1.0, Vec3::new(0.5, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            walk_ends: Some(BARRED),
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(
-            state.approach_run(&mut game, &mut host, caster),
-            Answer::Failed(BARRED),
-            "RequestPath Barred (-9) takes precedence over sight-band give-up"
-        );
-    }
-
-    // Non-projectile ground ability (e.g. Cone of Cold, flag 7 clear): occluded point in range arrives at once;
-    // out-of-range barred search fails -9.
-    {
-        let cone_row = AbilityRow {
-            range: 2,
-            target_type: TARGET_GROUND,
-            approach_sight: false,
-            projectile: 0,
-            ..Default::default()
-        };
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, cone_row, 8.0, Vec3::new(4.0, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
-        assert!(!host.asked.contains(&"walk"));
-
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, cone_row, 8.0, Vec3::new(12.0, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            walk_ends: Some(-9),
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Failed(-9));
-    }
-
-    // Range 0 ground ability never sets flag 7 (UseAbilityStart 0x00743F50): arrives within 0.05 m even when occluded,
-    // and walks when farther.
-    {
-        let range0_row = AbilityRow {
-            range: 0,
-            target_type: TARGET_GROUND,
-            approach_sight: true,
-            projectile: 7,
-            ..Default::default()
-        };
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, range0_row, 0.0, Vec3::new(0.03, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
-        assert!(!host.asked.contains(&"walk"));
-
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, range0_row, 0.0, Vec3::new(1.0, 0.0, 0.0));
-        let mut host = Recorded {
-            blind: true,
-            ..Recorded::default()
-        };
-        let mut game = Game::bare(&mut world);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::GoingOn);
-        assert!(host.asked.contains(&"walk"));
-    }
-
-    // MoveToLocation grounds the point via Data::ground_height before building point_sight_ray.
-    {
-        struct GroundAt(f32);
-        impl Data for GroundAt {
-            fn ground_height(&self, _: Vec3) -> Option<f32> {
-                Some(self.0)
-            }
-        }
-        let mut world = World::default();
-        let (caster, mut state) = ground_state(&mut world, proj_row, 8.0, Vec3::new(4.0, 0.0, 9.0));
-        let ground = GroundAt(2.5);
-        let mut host = Recorded::default();
-        let mut game = Game::new(&mut world, &ground, None);
-        assert_eq!(state.approach_run(&mut game, &mut host, caster), Answer::Done);
-        let ray = host.last_point_ray.get().expect("point_sight called");
-        assert_eq!(ray.end, Vec3::new(4.0, 0.0, 2.5));
-        assert!((ray.to.z - (2.5 + EYE_HEIGHT)).abs() < 1e-4, "{ray:?}");
-    }
+    state.row = row;
+    state.reach = Some(reach);
+    state.moves.approach = true;
+    crate::game::carry_out::use_approach(&state).expect("the use approaches")
 }

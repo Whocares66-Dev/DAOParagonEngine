@@ -436,3 +436,18 @@ fn is_segment_clear_except_mover_casts_from_its_second_point_into_a_trigger_twin
         "cast from inside the twin out"
     );
 }
+
+#[test]
+fn proof_cursor_deduplicates_before_limiting_hits() {
+    // World::Raycast 0x006497A0 limits accepted records, not the number of raw shapes examined.
+    let g = scene(&[]);
+    let boxes: Vec<_> = (1..=128).map(|n| [n as f32 * 2.0, 0.0, 0.0]).collect();
+    add(&g, OWNER, &phy_of_actors(&boxes), &[], [0.0; 3], true);
+    add(&g, OWNER + 1, &phy_of_actors(&[[0.0; 3]]), &[], [260.0, 0.0, 0.0], true);
+    let owners: Vec<_> = g
+        .cursor_hits([0.0; 3], [1.0, 0.0, 0.0])
+        .into_iter()
+        .map(|h| h.1)
+        .collect();
+    assert_eq!(owners, [Some(OWNER), Some(OWNER + 1)]);
+}

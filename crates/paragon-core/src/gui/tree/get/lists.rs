@@ -89,12 +89,11 @@ impl Tree {
             .then(|| self.get(path).and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    /// The level-up's list by its token name ([`crate::gui::tree::lists::chain_kind`]; any other name is `SkillChains`'), a member
-    /// of it.
+    /// The level-up's list by its token name ([`crate::gui::tree::lists::chain_kind`]), a member of it; none for any
+    /// other name, which `ResolvePath` 0x005C6C80 finds no member for (the creature's Stats file only the three,
+    /// `RegisterCreatureAbilitiesAttributes` 0x0071AB10), so `GetAbilityAttributes` 0x00714570 answers nothing.
     pub fn chain(&self, list: &str, n: usize) -> Option<&ChainView> {
-        const SKILL_CHAINS: i32 = 3;
-        let kind = crate::gui::tree::lists::chain_kind(list).unwrap_or(SKILL_CHAINS);
-        self.chains.get(&kind)?.get(n)
+        self.chains.get(&crate::gui::tree::lists::chain_kind(list)?)?.get(n)
     }
 
     /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, the store's,

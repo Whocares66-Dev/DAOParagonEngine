@@ -109,9 +109,11 @@ fn a_name_is_found_with_or_without_its_message_and_its_path() {
 fn handle_message_set_cursor_message_0x00523940_hands_the_name_unchanged() {
     for (text, expected) in [
         ("GUI.SetCursorMessage hand2", Some("hand2")),
-        ("SetCursorMessage hand2", Some("hand2")),
+        ("SetCursorMessage hand2", None),
         ("GUI.SetCursor hand2", Some("hand2")),
-        ("SetCursor standard", Some("standard")),
+        ("SetCursor standard", None),
+        ("NoSuchReceiver.SetCursorMessage hand2", None),
+        ("GUI.SelectedChar.SetCursorMessage hand2", None),
         ("GUI.SetCursorMessage   pickup  ", Some("pickup")),
         ("GUI.SetCursorMessage", Some("")),
         ("GUI.SetCursorMessageX hand2", None),
@@ -136,7 +138,7 @@ fn handle_message_set_cursor_message_0x00523940_hands_the_name_unchanged() {
     }
     assert_eq!(
         set_cursor_name(&from_values(&[s("SetCursorMessage")]).unwrap()).as_deref(),
-        Some("")
+        None
     );
     assert_eq!(
         set_cursor_name(&from_values(&[s("GUI.SetCursor")]).unwrap()).as_deref(),

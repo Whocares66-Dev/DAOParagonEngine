@@ -40,6 +40,7 @@ fn pick_system(
     scene: PickScene,
     world: &World,
     last: Res<LastPick>,
+    kinds: Res<paragon_core::input::pick::RecordKinds>,
 ) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
     let cast = match from {
@@ -63,6 +64,7 @@ fn pick_system(
         &install.0,
         cast,
         &mut kept,
+        &mut { *kinds },
         collision,
         &scene,
         &creatures,
@@ -91,8 +93,9 @@ pub struct PickScene<'w, 's> {
 }
 
 impl PickScene<'_, '_> {
-    /// `CameraRig::IsFadedObject` (0x006C37A0): the camera is fading the creature (no rig, none faded).
-    fn is_faded_object(&self, creature: Entity) -> bool {
+    /// Part of `CameraRig::IsFadedObject` (0x006C37A0): the rig's list (core's) asked of the creature (no rig, none
+    /// faded).
+    fn is_faded_object(&self, creature: u32) -> bool {
         self.near_fade.as_ref().is_some_and(|n| n.is_faded_object(creature))
     }
 
@@ -142,6 +145,7 @@ pub(super) fn cursor_pick(
     install: &paragon_assets::Index,
     cast: Segment,
     last: &mut Option<u32>,
+    kinds: &mut paragon_core::input::pick::RecordKinds,
     collision: &Ground,
     scene: &PickScene,
     creatures: &Creatures,
@@ -228,6 +232,7 @@ pub(super) fn cursor_pick(
         scene.rooms.state_of(collision.room_at(at)) == Some(paragon_core::world::rooms::RoomSeen::NeverSeen)
     };
     let (skips, aim_target_type) = (scene.skips(w), scene.input.aim.aim_target_type());
+    kinds.reuse(&mut hits.entries[..hits.len]);
     pick(
         hits.as_slice(),
         scene.flag_b(),
@@ -248,7 +253,11 @@ impl PickHits {
     fn new() -> Self {
         const EMPTY: Hit = Hit {
             distance: 0.0,
-            met: Met::Other(None),
+            met: Met::Other {
+                owner: None,
+                walkable: false,
+                at: [0.0; 3],
+            },
             selection: false,
         };
         Self {

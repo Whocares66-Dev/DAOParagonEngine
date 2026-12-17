@@ -1,14 +1,12 @@
 //! The move update's path search (`CSSubActionHandler::MoveUpdate` 0x007A9130 and its callees): the mover a creature
-//! is, one RequestPath call over the walk grid with the mover's stamp lifted about it, a plain approach's goal, and an
-//! approach's walk (the move update as `ApproachMelee` 0x007AA560, `ApproachRanged` 0x007AA200 and `MoveToLocation`
-//! 0x007A99B0 run it for an attack's or an ability's approach, [`walk`]). What it asks of the area beyond the grid (the
-//! physics scene's rays and heights, the safe-spot search's sphere, the camera's focus) is the host's, given as a
-//! [`PathContext`].
+//! is, one RequestPath call over the walk grid with the mover's stamp lifted about it, a plain approach's goal, and the
+//! step of a creature not drawn. The move update itself is the walks' (`crate::game::carry_out::step::move_to_location`).
+//! What it asks of the area beyond the grid (the physics scene's rays and heights, the safe-spot search's sphere, the
+//! camera's focus) is the host's, given as a [`PathContext`].
 
 mod approach_walk;
 mod request;
 
-pub use approach_walk::{MoveCx, Started, Walk, walk};
 pub use request::{path_blocker, request_path};
 
 use crate::ai::movement::creature_stamps::is_ghost;

@@ -187,7 +187,6 @@ fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_ti
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advanced: 0,
         advances: Arc::default(),
         scaleform: None,
     };
@@ -250,7 +249,6 @@ fn party_movie() -> (App, Hook, u32, u32) {
         tags: Vec::new(),
         lend: Lend::default(),
         time_scale: Arc::new(Mutex::new(1.0)),
-        advanced: 0,
         advances: Arc::default(),
         scaleform: None,
     };
@@ -461,4 +459,146 @@ fn learn_poison_changes_the_next_item_requirements_answer() {
     })
     .unwrap();
     assert_eq!(ask(&mut hook), before.replacen("0;", "1;", 1));
+}
+
+/// GuiFSCommand::SetValueUnicode 0x0051F6E0 passes the decoded text to the string
+/// attribute that SaveLoadProxy::HandleMessage 0x006D1C60 uses for a manual save.
+#[test]
+fn proof_bridge_manual_save_name_is_text_even_when_it_spells_nan() {
+    let (_, mut hook, _, _) = party_movie();
+    hook.movie = "saveload".into();
+    hook.fscommand("SetValueUnicode", "SaveLoad.SaveName NaN");
+    assert_eq!(hook.tree.lock().get(Tree::SAVE_NAME).as_deref(), Some("NaN"));
+}
+
+/// GuiFSCommand::GetValue 0x0051D3B0 sets fsc_retval to the resolved token's text.
+/// ScaleformManager 0x00517790 registers Platform with the value PC.
+#[test]
+fn proof_bridge_fscommand_get_value_reads_the_same_platform() {
+    let (_, mut hook, _, _) = party_movie();
+    let path = "Scaleform.Platform";
+    let pc = ExternalValue::String("PC".into());
+    assert_eq!(hook.external("GetValue", &[ExternalValue::String(path.into())]), pc);
+    assert_eq!(hook.fscommand("GetValue", path).map(|r| r.0), Some(pc));
+}
+
+/// GuiExternal::GetGender 0x007140C0 calls CCCreature::GetGender 0x006A3650
+/// on the creature found by object id, including a creature outside the party.
+#[test]
+fn proof_bridge_get_gender_reads_the_lent_world_for_an_npc() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, hero, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let area = world.place(hero).unwrap().area;
+    let npc = world.add(ObjectType::Creature, "npc", "", area, default());
+    world.creature_mut(npc).unwrap().identity.gender = 2;
+    app.update();
+    assert!(hook.tree.lock().creature(npc).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let gender = hook.external("GetGender", &[ExternalValue::Number(f64::from(npc))]);
+    assert_eq!(gender, ExternalValue::Number(2.0));
+}
+
+/// GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers for any live creature.
+/// CCCreature::CanLevelUp 0x006ACBC0 returns false without any unspent points.
+#[test]
+fn proof_bridge_level_up_answers_for_an_npc_without_points() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, hero, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let area = world.place(hero).unwrap().area;
+    let npc = world.add(ObjectType::Creature, "npc", "", area, default());
+    app.update();
+    assert!(hook.tree.lock().creature(npc).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let answer = hook.external("CanLevelUpFromCharacterSheet", &[ExternalValue::Number(f64::from(npc))]);
+    assert_eq!(answer, ExternalValue::Bool(false));
+}
+
+/// GuiExternal::IgnoreItemRequirements 0x00713F00 finds an item by id even outside the inventory.
+/// CCItem::IgnoresRequirements 0x00755E50 returns false on an empty property list.
+#[test]
+fn proof_bridge_requirements_answer_for_an_item_in_a_closed_store() {
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, mut hook, _, _) = party_movie();
+    let world = rules::rules_mut(app.world_mut());
+    let store = world.add(ObjectType::Store, "shop", "", world.module(), default());
+    let item = world.add(ObjectType::Item, "item", "", store, default());
+    let mut data = paragon_core::game::items::ItemData::of(&default());
+    data.owner = store;
+    assert!(data.props.properties.is_empty());
+    world.insert_part(item, data);
+    world.holdings_mut(store).unwrap().inventory.push(item);
+    app.update();
+    assert!(hook.tree.lock().item(item).is_none());
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    let answer = hook.external("IgnoreItemRequirements", &[ExternalValue::Number(f64::from(item))]);
+    assert_eq!(answer, ExternalValue::Bool(false));
+}
+
+/// GuiExternal::GetAbilityAttributes 0x00714570 only writes a resolved instance.
+/// CCCreatureStats::RegisterCreatureAbilitiesAttributes 0x0071AB10 registers no MissingChains.
+#[test]
+fn proof_bridge_unknown_ability_list_does_not_return_a_skill() {
+    let (_, mut hook, _, _) = party_movie();
+    let mut skill = paragon_core::gui::views::ChainView::default();
+    skill.entry.id = 42;
+    hook.tree.lock().chains.insert(3, vec![skill]);
+    let path = ExternalValue::String("GUI.SelectedChar.Stats.MissingChains.0".into());
+    assert_eq!(hook.external("GetAbilityAttributes", &[path]), ExternalValue::Undefined);
+}
+
+/// GuiFSCommand::SendMessage 0x0051B5E0 and GuiExternal::SendMessage 0x0051C800
+/// require a receiver from FromCallbackText 0x00524BE0 or BuildSendMessage 0x00524E30.
+#[test]
+fn proof_bridge_send_message_needs_a_receiver_for_set_cursor() {
+    let (mut app, mut hook, _, _) = party_movie();
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    hook.fscommand("SendMessage", "NoSuchReceiver.SetCursorMessage Hand");
+    hook.external(
+        "SendMessage",
+        &[
+            ExternalValue::String("NoSuchReceiver.SetCursorMessage".into()),
+            ExternalValue::String("ibeam".into()),
+        ],
+    );
+    assert_eq!(hook.tree.lock().cursor_asks, Vec::<String>::new());
+}
+
+/// GuiFSCommand::HideGuiScene 0x0051B840 calls GUISystem::CloseScreen 0x00523FF0
+/// for the named scene. The movie driver consumes these requests via take_closed.
+#[test]
+fn proof_bridge_hide_gui_scene_requests_the_named_movie_close() {
+    use paragon_core::gui::full_screen::Screen;
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.tree.lock().full_screens.show_and_push(Screen::Inventory);
+    hook.tree.lock().full_screens.take_closed();
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+    hook.fscommand("HideGuiScene", "Inventory");
+    assert_eq!(hook.tree.lock().full_screens.take_closed(), [Screen::Inventory]);
+}
+
+/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0 steps the movie while its count is under 2, and `GuiMovie::Step`
+/// 0x0051ADA0 sets the count to 0 after each advance: a third ask waits for the next step, and is taken after it.
+#[test]
+fn advance_frame_allows_two_a_step() {
+    let (_, mut hook, _, _) = party_movie();
+    for _ in 0..3 {
+        hook.fscommand("AdvanceFrame", "");
+    }
+    assert_eq!(hook.advances.lock().unwrap().len(), 2);
+    // The movie's step takes the advances asked (drive_movies), which resets the count.
+    hook.advances.lock().unwrap().clear();
+    hook.fscommand("AdvanceFrame", "");
+    assert_eq!(hook.advances.lock().unwrap().len(), 1);
 }

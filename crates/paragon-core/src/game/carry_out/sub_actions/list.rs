@@ -130,20 +130,6 @@ impl SubActionList {
         &mut self.entries
     }
 
-    /// The approach countdown of an attack's or a use's approach on the list ticked by the creature's update
-    /// (`CCCreature::TickApproachTimer` 0x006A2D10, the creature's +0xCEC that the approach under way armed).
-    pub fn tick_approach(&mut self, update_ms: f32) {
-        for entry in &mut self.entries {
-            match &mut entry.action {
-                SubAction::AttackApproach(step) => step.approach.tick_in_update(update_ms),
-                SubAction::Use(step) if step.step == UseStep::Approach => {
-                    step.casting.approach.tick_in_update(update_ms);
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// The ability a use on the list is conjuring now (its conjure the front step, set up): what `CanUseAbility`'s last
     /// test asks (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
     pub fn conjuring(&self) -> Option<i32> {

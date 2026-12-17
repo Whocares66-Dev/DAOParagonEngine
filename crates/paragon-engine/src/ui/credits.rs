@@ -75,6 +75,7 @@ fn refresh_credit_entries(
 /// the scene pushed.
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
+    mode: Res<State<GameMode>>,
     install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
     switches: Option<MessageReader<StateTransitionEvent<GameMode>>>,
@@ -93,6 +94,9 @@ pub(crate) fn pregame(
         let theme = t.game_mode_pregame_enter(&paragon_assets::language(), |file| install.0.has(file));
         info!("front end: the pregame mode entered (theme {theme})");
         music.write(MusicCommand::Theme(theme.into()));
+    }
+    if *mode.get() == GameMode::Pregame {
+        t.game_mode_pregame_update(); // `GameModePregame::Update` 0x0064CD20
     }
 }
 

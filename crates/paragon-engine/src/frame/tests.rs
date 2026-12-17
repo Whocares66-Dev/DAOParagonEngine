@@ -517,3 +517,35 @@ fn mod_stages_bracket_world_pass_between_input_and_mode_update() {
         vec!["input", "pre_mod", "world_pass", "post_mod", "mode"]
     );
 }
+
+/// GUIPartyPicker::OnShow (0x0072B5B0) lifts pause. FrameUpdate (0x005D7560) advances the timer
+/// before GameModeController::Update (0x00641F90) skips the world pass.
+#[test]
+fn ecs_proof_party_picker_advances_world_timer_without_running_ai() {
+    use crate::scripting::rules::{rules, rules_into, rules_mut};
+    use paragon_core::gui::GameMode;
+
+    let mut app = App::new();
+    rules_into(app.world_mut(), paragon_core::world::World::default());
+    let world = rules_mut(app.world_mut());
+    world.set_game_mode(GameMode::PartyPicker, false);
+    world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+    assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
+    assert!(!world.game_mode_controller().runs_world());
+    paragon_core::gui::panels::party::kept_pause_lifted(world);
+    assert!(!world.paused());
+    app.add_plugins(bevy::time::TimePlugin)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            50,
+        )))
+        .insert_resource(ClockHolds { picker: true })
+        .add_systems(First, follow_pause.before(bevy::time::TimeSystems))
+        .add_systems(Update, |world: &mut World| {
+            let elapsed = world.resource::<Time>().elapsed_secs_f64();
+            rules_mut(world).advance_clock(elapsed);
+        });
+    app.update();
+    let before = rules(app.world()).clock().world_ms();
+    app.update();
+    assert_eq!(rules(app.world()).clock().world_ms() - before, 50);
+}

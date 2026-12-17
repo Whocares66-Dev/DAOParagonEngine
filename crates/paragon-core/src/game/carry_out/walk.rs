@@ -64,6 +64,45 @@ pub struct Walk {
     pub searching: Option<Searching>,
     /// A path still being made longer by the search's later calls (flag 4, [`grow_path`]).
     pub growing: Option<Growing>,
+    /// Flag 7: what the walk must see to end in its band ([`Walk::ends_in_band`]); none for a walk without it.
+    pub sight: Option<Sight>,
+    /// Flag 1 clear where its command's run flag is set: a ranged weapon's approach, whose data `AttackStart`
+    /// (0x00742FD0) gives no flag 1, runs only in combat (the move update's `SetMoving`, 0x007A9370).
+    pub no_run: bool,
+}
+
+/// What flag 7 of a walk's data has the move update look at once the walker is in its band (0x007A9130, the flag read
+/// after `WithinBand`): its object 0 (`Combat::LineOfSight` 0x0067C750, the target ignored), or, with none, its vector 0
+/// (`Combat::LineOfSightToPoint` 0x0067C700, nothing ignored). `UseAbilityStart` (0x00743F50) sets it from the
+/// ability's Projectile column, `AttackStart` (0x00742FD0) on a ranged weapon's approach.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sight {
+    Object(u32),
+    Point(Vec3),
+}
+
+impl Sight {
+    /// Whether `object` sees it from where it stands, and the object whose personal space the band's cut keeps (none
+    /// for a point: `CCObject::PersonalSpaces` of the walker alone).
+    pub(super) fn seen<N>(
+        self,
+        game: &mut crate::game::Game<'_>,
+        object: u32,
+        host: &dyn CommandHost<N>,
+    ) -> (bool, u32) {
+        use crate::game::combat::attack::line_of_sight;
+        match self {
+            Self::Object(target) => (
+                host.sees(line_of_sight::attack_sight_ray(game, object, target), target),
+                target,
+            ),
+            Self::Point(point) => (
+                line_of_sight::point_sight_ray(game.world, object, point)
+                    .is_some_and(|ray| host.sees(Some(ray), line_of_sight::NO_IGNORE)),
+                crate::scripting::value::OBJECT_INVALID,
+            ),
+        }
+    }
 }
 
 /// What kind of search a walk asks, which decides what its first call does before RequestPath (the move update's flag-3
@@ -157,7 +196,7 @@ pub enum Walked {
     NoPath,
 }
 
-/// `MoveUpdate` (0x007A9130, `result == 6`): holds the current waypoint (`HoldAtWaypoint` 0x00A62BC0) and clears the
+/// Part of `MoveUpdate` (0x007A9130): its `result == 6`, which holds the current waypoint (`HoldAtWaypoint` 0x00A62BC0) and clears the
 /// path without stopping movement (`StopMovement(false)`).
 fn barred_path<N>(host: &mut dyn CommandHost<N>) -> Walked {
     let w = host.controller_mut();
@@ -176,15 +215,35 @@ impl Walk {
     }
 
     /// Decide the gait again when taking a path (#277). The search block owns the standing count.
-    fn set_walking<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
+    fn set_walking<N>(&self, cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, points: Vec<Vec3>, goal: Vec3) {
         let object = cx.object;
-        let (flag, fighting) = cx
-            .current()
-            .map_or((false, false), |c| (run_flag(c), fighting(cx.game.world, object)));
+        let (flag, fighting) = cx.current().map_or((false, false), |c| {
+            (run_flag(c) && !self.no_run, fighting(cx.game.world, object))
+        });
         let w = host.controller_mut();
         w.running = runs(flag, fighting, points[0], goal, &points);
         w.path = points;
         w.next = PathSearch::first_waypoint(w.search.as_ref());
+    }
+
+    /// The move update's end of a walk at `here` (0x007A964C to 0x007A9770): within its band (`WithinBand` of vector 1
+    /// and float 2), and with flag 7 ([`Walk::sight`]) seeing what it asks; not seen, float 2 is cut by a metre and the
+    /// walk goes on, until a cut would leave it at both personal spaces or less, whose -6 the parameter's bit 4 (the
+    /// approaches' and the move's 7) answers 1 ([`crate::game::combat::attack::reach::ranged_run`]). No band, no end.
+    pub(super) fn ends_in_band<N>(&mut self, cx: &mut StepCx<'_, '_>, host: &dyn CommandHost<N>, here: Vec3) -> bool {
+        let Some(band) = self.band.as_mut() else {
+            return false;
+        };
+        let within = band.holds(here.xy());
+        let Some(sight) = self.sight.filter(|_| within) else {
+            return within;
+        };
+        let (seen, other) = sight.seen(cx.game, cx.object, host);
+        let spaces = crate::game::combat::attack::reach::ranged_spaces(cx.game.world, cx.game.tables, cx.object, other);
+        let (arrived, float2, gave_up) =
+            crate::game::combat::attack::reach::ranged_run(within, seen, band.float2, spaces);
+        band.float2 = float2;
+        arrived || gave_up
     }
 
     /// No path left to walk, the walker where it stands: the walk's band or its standing count ends it (a path of the
@@ -330,11 +389,10 @@ pub(super) fn step_search<N>(
     let (goal, (most, least)) = (search.goal, search.range);
     let starts = matches!(search.kind, Search::First | Search::Respot);
     if starts {
-        let band = Band::ranged(goal.xy(), most, least);
-        if points.len() < 2 && walk.growing.is_none() && band.holds(here.xy()) {
+        walk.band = Some(Band::ranged(goal.xy(), most, least));
+        if points.len() < 2 && walk.growing.is_none() && walk.ends_in_band(cx, host, here) {
             return Walked::Arrived;
         }
-        walk.band = Some(band);
     }
     walk.moving = true;
     // A search can stop short or still be growing with only the start point. Keep it active
@@ -342,7 +400,7 @@ pub(super) fn step_search<N>(
     if points.len() < 2 {
         Walk::nothing_to_walk(host);
     } else {
-        Walk::set_walking(cx, host, points, goal);
+        walk.set_walking(cx, host, points, goal);
         if starts || search.kind == Search::Repath {
             host.begin_move(cx.game.world);
         }
@@ -365,7 +423,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     match request_path(cx, host, growing.goal) {
         Answer::Path { points, done } => {
             if points.len() > 1 && host.parts().1.path.len() < 2 {
-                Walk::set_walking(cx, host, points, growing.goal);
+                walk.set_walking(cx, host, points, growing.goal);
                 host.begin_move(cx.game.world);
             } else if points.len() > 1 {
                 let w = host.controller_mut();

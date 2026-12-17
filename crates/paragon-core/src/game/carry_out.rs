@@ -31,6 +31,8 @@ pub use step::move_to_location::MoveToLocation;
 pub use step::move_to_points::PointsWalk;
 pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
+#[cfg(test)]
+pub(crate) use step::use_ability::use_approach;
 pub use step::use_object::ApproachMelee;
 pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
 pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList, queue_temporary_trees_removal};
@@ -44,11 +46,10 @@ pub(crate) use use_object::use_check;
 pub use use_object::use_object;
 pub use walk::{Growing, Search, Searching, Walk};
 
-use crate::game::combat::melee_ring;
 use crate::game::commands::{
     CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL,
 };
-use crate::math::{Vec2, Vec3};
+use crate::math::Vec3;
 
 /// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that
 /// names no object adds no sub-action, and a command with none ends in success (DAOLib
@@ -59,14 +60,6 @@ pub(crate) fn no_target_status(kind: i32) -> i32 {
     } else {
         crate::game::combat::attack::FAILED
     }
-}
-
-/// Whether a move to an object that is no placeable searches for its way at its start: unless the creature is in range
-/// already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action
-/// 15, `MoveToObjectStart` 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update
-/// 0x007A9130 from its first run (0x007AA200).
-pub(crate) fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
-    !flees && !melee_ring::within_band(here, there, range, least)
 }
 
 /// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float

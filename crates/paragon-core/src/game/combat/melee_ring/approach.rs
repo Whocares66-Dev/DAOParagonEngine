@@ -38,8 +38,9 @@ const STALL_UPDATE_MS: f32 = 300.0;
 /// A step this far squared (0.0004, 2 cm) or more starts the count again (`0x007A9130`).
 const STALL_STEP_SQUARED: f32 = 0.0004;
 
-/// At high refresh rates a normal walk can cover less than 2 cm per frame.
-/// Sample displacement over at least one nominal 60 Hz update (whole milliseconds).
+/// Improvement over the exe (PROTECTED_IMPROVEMENTS A17, `44a788122`): at high refresh rates a normal walk can cover
+/// less than 2 cm a frame, which the exe's every-update compare (`MoveUpdate` 0x007A9130) counts as standing; the
+/// displacement is sampled over at least one nominal 60 Hz update (whole milliseconds).
 const STALL_SAMPLE_MS: f32 = 16.0;
 
 /// The approach's standing counter (the sub-action's integer 1 and flag 8; `0x007A9130`, DAOLib dev/TURN_BASED.md).

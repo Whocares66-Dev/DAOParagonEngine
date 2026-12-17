@@ -205,8 +205,9 @@ fn a_stop_ends_not_drawn_or_out_of_its_clip() {
     }
 }
 
-/// When the movement controller sets off, it shall immediately be in state 1 with no turn asked, the stop clip named
-/// and the start's lock forgotten. [EnterStart 0x00A6AE30; SetState(1) 0x00A63800]
+/// When the movement controller sets off, it shall immediately be in state 1 with no turn asked and the stop clip named
+/// forgotten, the start's lock kept for the clips' events. [EnterStart 0x00A6AE30; SetState(1) 0x00A63800;
+/// OnEnterStartMode 0x00A6B710 leaves +0x6E]
 #[test]
 fn setting_off_forgets_the_stop_named_and_the_turn_asked() {
     let mut c = MovementController::<()> {
@@ -218,7 +219,7 @@ fn setting_off_forgets_the_stop_named_and_the_turn_asked() {
     c.set_off();
     assert_eq!(
         (state_of(&c), look(&c).turn_asked, c.anim.stop_row, c.anim.start_locked),
-        (1, None, 0, false)
+        (1, None, 0, true)
     );
 }
 

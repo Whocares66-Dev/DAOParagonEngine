@@ -128,11 +128,19 @@ impl Updated {
 }
 
 impl<N> MovementController<N> {
-    /// One frame's update of the controller (`MovementController::Update` 0x00A644E0), with the drawn creature's
-    /// movement animation, or none for a creature not drawn (the controller's byte +0x74 clear).
+    /// One frame's update of the controller (`MovementController::Update` 0x00A644E0), with the creature's movement
+    /// animation where it has one. `UpdateAnimController` (0x00A63CE0) pushes the anim input whatever the creature, and
+    /// updates the anim controller (its clips: the start, the stop, the turn, the loops) only where the controller's
+    /// byte +0x74 is set (`frame.drawn`): a creature not drawn plays no clip of its movement, its animation or not.
     pub fn update(&mut self, frame: &mut Frame<'_>, animation: Option<&mut dyn MovementAnimation<N>>) -> Updated {
         match animation {
-            Some(animation) => self.update_drawn(frame, animation),
+            Some(animation) if frame.drawn => self.update_drawn(frame, animation),
+            Some(animation) => {
+                let z = frame.position.z;
+                let updated = self.update_unanimated(frame);
+                self.update_anim_controller(animation.animated(), z, self.anim.combat);
+                updated
+            }
             None => self.update_unanimated(frame),
         }
     }
@@ -174,6 +182,13 @@ impl<N> MovementController<N> {
 
         self.set_combat(animation);
         self.end_carried_transition(animation, start, drawn, &mut began);
+        // A new path after a stop asked and not yet played (`RequestStop` 0x00A63AC0's state 3, then the move update's
+        // `SetMoving` 0x00A639C0 before the anim controller's update): the controller moves again, its loops going on
+        // with no stop and no start (`UpdateMotion` 0x00A6BD80 does nothing from mode 2).
+        if moving && self.motion == Motion::Stopping && self.stop_pending {
+            self.stop_pending = false;
+            self.set_state(Motion::Moving);
+        }
         began |= self.stop_asked(animation);
         if moving && matches!(self.motion, Motion::Stopping | Motion::Turning) {
             self.cut_for_a_new_move(animation);
@@ -267,15 +282,24 @@ impl<N> MovementController<N> {
     }
 
     /// The mode a start, stop or turn enters: its clip where one began; else the transition ends at once
-    /// (`EndTransition` 0x00A6BF70), a start in the loops and a stop or a turn in the pause. Whether a clip began.
-    fn enter_transition(&mut self, kind: Kind, begun: Option<Held<N>>) -> bool {
+    /// (`EndTransition` 0x00A6BF70), a start in the loops and a stop or a turn in the pause, entered as `SetMode(1)`
+    /// enters it (`OnEnterIdleMode` 0x00A6B6C0, [`Self::enter_idle_mode`]). Whether a clip began.
+    fn enter_transition(
+        &mut self,
+        animation: &mut dyn MovementAnimation<N>,
+        kind: Kind,
+        begun: Option<Held<N>>,
+    ) -> bool {
         let began = begun.is_some();
-        let to = match (begun, end_transition(kind)) {
-            (Some(held), _) => Mode::Transition(held),
-            (None, EndsIn::Motion) => Mode::Motion,
-            (None, EndsIn::Idle) => Mode::Idle,
-        };
-        self.anim.set_mode(to);
+        match (begun, end_transition(kind)) {
+            (Some(held), _) => {
+                self.anim.set_mode(Mode::Transition(held));
+            }
+            (None, EndsIn::Motion) => {
+                self.anim.set_mode(Mode::Motion);
+            }
+            (None, EndsIn::Idle) => self.enter_idle_mode(animation),
+        }
         began
     }
 
@@ -284,13 +308,13 @@ impl<N> MovementController<N> {
     fn enter_stop(&mut self, animation: &mut dyn MovementAnimation<N>, remaining: f32) -> bool {
         let begun = animation.enter_stop(self, remaining);
         self.anim.stop_row = 0;
-        self.enter_transition(Kind::Stop, begun)
+        self.enter_transition(animation, Kind::Stop, begun)
     }
 
     /// `EnterStart` (0x00A6AE30): the start begun by the creature's side, or the loops. Whether a clip began.
     fn enter_start(&mut self, animation: &mut dyn MovementAnimation<N>, remaining: f32, pace: f32) -> bool {
         let begun = animation.enter_start(self, remaining, pace);
-        self.enter_transition(Kind::Start, begun)
+        self.enter_transition(animation, Kind::Start, begun)
     }
 
     /// The transition clip held whose root motion has run out, or which a stop of its own cut, ends (`EndTransition`
@@ -309,6 +333,8 @@ impl<N> MovementController<N> {
         let Some(held) = self.anim.let_go() else {
             return;
         };
+        // The clip's Done unlocks the start (`OnAnimEvent` 0x00A6BFA0, events 11 and 13: `locked = false`).
+        self.anim.start_locked = false;
         match end_transition(held.kind) {
             EndsIn::Motion if self.motion == Motion::Moving => animation.resume_loops(&mut self.anim, self.running),
             EndsIn::Motion if self.motion == Motion::Stopping => {
@@ -359,7 +385,7 @@ impl<N> MovementController<N> {
         match self.set_desired_facing_once(asked, drawn, held_clip) {
             Some(turn) => {
                 let begun = animation.enter_turn_in_place(self, turn);
-                self.enter_transition(Kind::Turn, begun)
+                self.enter_transition(animation, Kind::Turn, begun)
             }
             None => false,
         }
@@ -376,7 +402,7 @@ impl<N> MovementController<N> {
         match self.ask_turn(drawn, held_clip) {
             Some(turn) => {
                 let begun = animation.enter_turn_in_place(self, turn);
-                self.enter_transition(Kind::Turn, begun)
+                self.enter_transition(animation, Kind::Turn, begun)
             }
             None => false,
         }
@@ -663,4 +689,77 @@ mod drop_walk_idle_tests {
         controller.update(&mut drawn, Some(&mut spy));
         assert_eq!(spy.enter_start_calls, 1);
     }
+
+    #[test]
+    fn audit_ai_hidden_controller_skips_animation_update() {
+        // UpdateAnimController 0x00A63CE0 requires visibility even when an animation controller exists.
+        let mut controller = MovementController::<u32> {
+            path: vec![Vec3::ZERO, Vec3::Y * 10.0],
+            next: 1,
+            walk_speed: 1.54,
+            run_speed: 6.0,
+            ..Default::default()
+        };
+        let mut frame = Frame {
+            ms: 16,
+            position: Vec3::ZERO,
+            orientation: Vec3::Y,
+            ground_normal: Vec3::Z,
+            pace: 1.54,
+            in_combat: true,
+            drawn: false,
+            aim: &|_| None,
+        };
+        let mut spy = Spy::default();
+        controller.update(&mut frame, Some(&mut spy));
+        assert_eq!(spy.enter_start_calls, 0);
+    }
+
+    #[test]
+    fn audit_ai_new_path_before_update_keeps_motion_loops() {
+        // RequestStop 0x00A63AC0 followed by SetMoving 0x00A639C0 before the animation update leaves
+        // the controller moving. UpdateMotion 0x00A6BD80 does not re-enter Start from MotionMode.
+        let mut controller = MovementController::<u32>::default();
+        controller.set_state(Motion::Moving);
+        controller.anim.set_combat(true);
+        controller.anim.set_mode(Mode::Motion);
+        controller.speed = 1.54;
+        controller.stop_movement(true);
+        controller.path = vec![Vec3::ZERO, Vec3::Y * 10.0];
+        controller.next = 1;
+        let mut frame = Frame {
+            ms: 16,
+            position: Vec3::ZERO,
+            orientation: Vec3::Y,
+            ground_normal: Vec3::Z,
+            pace: 1.54,
+            in_combat: true,
+            drawn: true,
+            aim: &|_| None,
+        };
+        let mut spy = Spy::default();
+        controller.update(&mut frame, Some(&mut spy));
+        assert_eq!(spy.enter_start_calls, 0);
+    }
+
+    #[test]
+    fn audit_ai_clipless_stop_enters_idle() {
+        // EnterStop 0x00A6AD50 without a stop row calls EndTransition 0x00A6BF70, then
+        // SetMode 0x00A6BC40 dispatches OnEnterIdleMode 0x00A6B6C0.
+        let mut controller = MovementController::<u32>::default();
+        controller.anim.set_mode(Mode::Motion);
+        let mut spy = Spy::default();
+        controller.enter_stop(&mut spy, 0.0);
+        assert_eq!(spy.enter_idle_calls, 1);
+    }
+
+    #[test]
+    fn audit_ai_setting_off_preserves_movement_lock() {
+        // OnEnterStartMode 0x00A6B710 leaves the lock alone. OnAnimEvent 0x00A6BFA0 clears it.
+        let mut controller = MovementController::<u32>::default();
+        controller.anim.start_locked = true;
+        controller.set_off();
+        assert!(controller.anim.start_locked, "start cleared the movement lock");
+    }
+
 }

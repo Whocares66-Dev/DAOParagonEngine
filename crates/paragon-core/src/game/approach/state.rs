@@ -1,4 +1,3 @@
-use super::goal_moved;
 use crate::game::commands::CommandData;
 use crate::math::Vec2;
 
@@ -51,24 +50,11 @@ pub fn clamp_range(most: f32, least: f32) -> (f32, f32) {
     (if most < least { least } else { most }, least)
 }
 
-/// A ranged approach's run: where the walker and the target stand, the sub-action's floats 0 and 1, whether the target
-/// is seen (true where no sight is needed) and both personal spaces.
-pub struct Ranged {
-    pub here: Vec2,
-    pub target: Vec2,
-    pub most: f32,
-    pub least: f32,
-    pub sight: bool,
-    pub spaces: f32,
-    /// The stop clip's travel still to come ([`goal_moved`]'s `stop_left`).
-    pub stop_left: f32,
-}
-
 /// The milliseconds in a second of the approach countdown's arm: the double at 0x00AEBC00 (1000.0), the `FMUL` at
 /// 0x007AA312 (`ApproachRanged`) and 0x007AA6A8 (`ApproachMelee`).
 const COUNTDOWN_MS_PER_SECOND: f64 = 1000.0;
 
-/// An approach under way.
+/// The creature's approach countdown, as a walk's first run arms it.
 #[derive(Clone, Copy, Default)]
 pub struct Approach {
     /// When it began (the creature's clock), for the timeout.
@@ -81,31 +67,6 @@ pub struct Approach {
     /// its `ObjectTimer` milliseconds, and read by `ApproachTimedOut` (0x007A2210).
     pub countdown_ms: i32,
     pub ticking: bool,
-    /// Where the approach is walking to (its place on the target's melee ring when the path was found).
-    pub goal: Option<Vec2>,
-    /// A ranged approach's band (sub-action 15, 0x007AA200): vector 1, the goal SetApproachGoal 0x007A6CA0 chose (the
-    /// target's place with the least distance toward the walker, made safe: `move_update::plain_goal`), and float 2,
-    /// written at the first run as the most less the least distance and after that only by the sight's cut, never by a
-    /// re-goal.
-    pub band: Option<Band>,
-    /// The target's place when the goal was last chosen (vector 3, 0x007AA2C4 and 0x007AA3F5): the re-goal test
-    /// (ApproachGoalMoved 0x007A50F0) measures the target against it, not the goal.
-    pub seen: Vec2,
-    /// A melee or ranged approach's first run is over (the sub-action's flag 0): ApproachMelee's slot 33 test is asked
-    /// at the first run only, for a creature (0x007AA893).
-    pub begun: bool,
-    /// The goal was chosen again this update (SetApproachGoal sets flag 3 0x007A6D82): the path is searched again.
-    pub regoaled: bool,
-    /// A path search under way, answering 4 or a path not yet done (RequestPath 0x0073EA80 called once an update by the
-    /// move update while flag 4 is set): the goal it keeps (new ends only when the walker is idle) and the calls it has
-    /// had.
-    pub search: Option<(Vec2, usize)>,
-    /// The search under way has given the walker its path, which its later calls make longer.
-    pub growing: bool,
-    /// How long the walker has stood (the approach's counter).
-    pub stall: crate::game::combat::melee_ring::Stall,
-    /// The creature-in-the-way reaction's last answer, for the trace.
-    pub blocked_seen: Option<crate::ai::in_way::Blocked>,
 }
 
 impl Approach {
@@ -121,7 +82,6 @@ impl Approach {
             timeout,
             countdown_ms,
             ticking: countdown_ms > 0,
-            ..Self::default()
         }
     }
 
@@ -151,81 +111,5 @@ impl Approach {
         }
         self.ticking = self.countdown_ms > 0;
         self.countdown_ms < 1
-    }
-
-    /// Flag 3 of the update: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged
-    /// approach's and a moved target's), taken (cleared) as the update's search block takes it; else whether the goal
-    /// has moved ([`goal_moved`]) from where the walk was last sent (vector 3: the goal of a search under way, else of
-    /// the path walked; none yet on the first run). `stop_left` is [`goal_moved`]'s.
-    pub(crate) fn goal_chosen(&mut self, here: Vec2, goal: Vec2, stop_left: f32) -> bool {
-        let sent = self.sent_goal();
-        std::mem::take(&mut self.regoaled) || goal_moved(sent, here, goal, stop_left)
-    }
-
-    /// Pre-walk phase of `ApproachRanged` (0x007AA200) and `MoveToLocation` (0x007A99B0), before `MoveUpdate`:
-    /// - On the first run, answers `true` at once with no goal chosen when `here` is already within the clamped band
-    ///   `[least, most]` of `target` with `sight` (0x007AA47B, 0x007A9B53..0x007A9B66).
-    /// - Otherwise chooses the goal (`regoal`, `SetApproachGoal` 0x007A6CA0) and sets `float2 = most - least`.
-    /// - On a later run, chooses the goal again when `target` moved from `self.seen` (`ApproachGoalMoved` 0x007A50F0),
-    ///   keeping `float2`.
-    pub(crate) fn ranged_prepare(&mut self, run: &Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
-        if let Some(band) = &mut self.band {
-            if goal_moved(Some(self.seen), run.here, run.target, run.stop_left) {
-                band.goal = regoal();
-                self.seen = run.target;
-                self.regoaled = true;
-            }
-            false
-        } else {
-            let (most, least) = clamp_range(run.most, run.least);
-            if run.sight && crate::game::combat::melee_ring::within_band(run.here, run.target, most, least) {
-                return true;
-            }
-            self.seen = run.target;
-            self.regoaled = true;
-            self.band = Some(Band::from_clamped_range(regoal(), most, least));
-            false
-        }
-    }
-
-    /// Post-walk band and sight check of `MoveUpdate` (0x007A9130, 0x007A973E..0x007A976E): runs after `RequestPath`
-    /// succeeds. Answers `true` when arrived in the band with `sight`, or when a sight cut would reach `spaces` (the
-    /// `-6` turned into `1` by `flags & 4`).
-    pub(crate) fn ranged_check(&mut self, here: Vec2, sight: bool, spaces: f32) -> bool {
-        let Some(band) = &mut self.band else {
-            return true;
-        };
-        let (arrived, float2, gave_up) =
-            crate::game::combat::attack::reach::ranged_run(band.holds(here), sight, band.float2, spaces);
-        band.float2 = float2;
-        arrived || gave_up
-    }
-
-    /// A ranged approach's run combining [`Self::ranged_prepare`] and [`Self::ranged_check`].
-    pub(crate) fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
-        self.ranged_prepare(&run, regoal) || self.ranged_check(run.here, run.sight, run.spaces)
-    }
-
-    /// A melee approach's vector 1 as this run of `ApproachMelee` (0x007AA560) leaves it, toward a creature: the ring
-    /// place asked this run (vector 0) where the goal is chosen (the first run's `SetVector(1)`, and a later run's
-    /// where `ApproachGoalMoved` 0x007A50F0 finds vector 0 moved from vector 3, which a creature's approach keeps equal
-    /// to vector 1: [`goal_moved`]), else the goal the walk was sent to (a search's under way, or the path's). The move
-    /// update's arrival is the band about it (`WithinBand(position, vector 1, float 2)`, 0x007A9130), not about the
-    /// place asked this run: a place that has drifted by no more than the band's slack moves no goal, and the walker
-    /// stopped within its stop radius of the goal has arrived.
-    pub(crate) fn melee_goal(&self, here: Vec2, place: Vec2, stop_left: f32) -> Vec2 {
-        match self.sent_goal() {
-            Some(sent) if !goal_moved(Some(sent), here, place, stop_left) => sent,
-            _ => place,
-        }
-    }
-
-    fn sent_goal(&self) -> Option<Vec2> {
-        self.search.map(|(goal, _)| goal).or(self.goal)
-    }
-
-    /// Where the walk goes: vector 1, once [`Approach::ranged_over`] has chosen it.
-    pub(crate) fn band_goal(&self) -> Option<Vec2> {
-        self.band.map(|b| b.goal)
     }
 }

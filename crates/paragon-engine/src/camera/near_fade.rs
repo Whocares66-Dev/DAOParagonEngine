@@ -23,20 +23,15 @@ use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::camera::MANAGER_STEP;
-use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA, NEAR_FADE_MASK, NEAR_FADE_RADIUS, NEAR_FADE_RATE};
 use paragon_core::world::resources::VisibleOrder;
 use paragon_core::world::state::object::{Object, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
 use std::sync::Arc;
 
 /// The rig's fade list (`paragon_core::camera::near_fade::NearFade`, where its rules are: `CameraRig::IsFadedObject`
-/// 0x006C37A0, `SetNearFadeTarget` 0x006C3C80, `FadeNearbyObjects` 0x006C4130), with each creature's entity as its key.
+/// 0x006C37A0, `SetNearFadeTarget` 0x006C3C80, `FadeNearbyObjects` 0x006C4130), keyed by object id as the rig's map is.
 #[derive(Resource, Default, Deref, DerefMut)]
-pub struct NearFade {
-    #[deref]
-    list: paragon_core::camera::near_fade::NearFade<Entity>,
-    hits: Vec<Entity>,
-}
+pub struct NearFade(paragon_core::camera::near_fade::NearFade<u32>);
 
 /// Conservative bounding radius (m) around a figure's root before testing individual bone shapes against the camera
 /// sphere. Covers large bosses/creatures while culling distant figures in O(1).
@@ -110,7 +105,7 @@ pub fn overlap_sphere<'a, O>(
     !hits.is_empty()
 }
 
-/// `CameraRig::FadeNearbyObjects` (0x006C4130), the rule core's (`NearFade::fade_nearby_objects`): the creatures within
+/// Part of `CameraRig::FadeNearbyObjects` (0x006C4130), the rule core's (`NearFade::fade_nearby_objects`): the creatures within
 /// 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second. Here: the game mode, the rig's step (the
 /// frame's, capped at the manager's, as `CameraRig::Update` 0x006C4C60 passes it), the sphere's query over the posed
 /// bodies about the camera's eye (none while the camera is off or no level stands, as `World::OverlapSphere`
@@ -132,7 +127,7 @@ pub(super) fn fade_near(
     mut object_fades: Query<(&Object, &mut ModelState)>,
     visible: Option<ResMut<VisibleOrder>>,
     mut read: Local<HashMap<String, Arc<Vec<paragon_assets::PhysicsShape>>>>,
-    mut fades: Local<Vec<(Entity, Option<u32>, f32)>>,
+    mut fades: Local<Vec<(u32, f32)>>,
 ) {
     let (Some(table), Some(install), Some(mut state), Some(mut visible)) =
         (object_table, &shapes.install, near, visible)
@@ -155,18 +150,15 @@ pub(super) fn fade_near(
     let (Some(time), Some(game)) = (&pass.time, &pass.game) else {
         return;
     };
-    let mode = *mode.get();
-    state.hits.clear();
-    if !matches!(
-        mode,
-        paragon_core::gui::GameMode::FlyCam
-            | paragon_core::gui::GameMode::Dialog
-            | paragon_core::gui::GameMode::Cutscene
-    ) && let (Some((eye, _)), Ok(root)) = (game.eye_and_focus(), pass.roots.single())
-    {
+    let eye = game.eye_and_focus().map(|(eye, _)| eye);
+    let overlap = |found: &mut Vec<u32>, radius: f32, mask: u32| {
+        let (Some(eye), Ok(root)) = (eye, pass.roots.single()) else {
+            found.clear();
+            return;
+        };
         let to_level = root.affine().inverse();
         let globals = &pass.globals;
-        let max_root_dist_sq = (FIGURE_NEAR_BOUND + NEAR_FADE_RADIUS) * (FIGURE_NEAR_BOUND + NEAR_FADE_RADIUS);
+        let max_root_dist_sq = (FIGURE_NEAR_BOUND + radius) * (FIGURE_NEAR_BOUND + radius);
         let bodies = pass
             .figures
             .iter()
@@ -176,50 +168,26 @@ pub(super) fn fade_near(
                         to_level.transform_point3(g.translation()).distance_squared(eye) <= max_root_dist_sq
                     })
             })
-            .flat_map(move |(_, of, shapes)| {
+            .filter_map(|(_, of, shapes)| Some((pass.drawings.get(of.0).ok()?.id_in(&pass.ids)?, shapes)))
+            .flat_map(move |(id, shapes)| {
                 shapes.0.iter().filter_map(move |(node, local, shape)| {
-                    if shape.mask & NEAR_FADE_MASK == 0 {
-                        return None;
-                    }
                     let global = globals.get(*node).ok()?;
-                    Some((of.0, shape, to_level * global.affine() * *local))
+                    Some((id, shape, to_level * global.affine() * *local))
                 })
             });
-        overlap_sphere(&mut state.hits, bodies, eye, NEAR_FADE_RADIUS, NEAR_FADE_MASK);
-    }
-    if state.targets.is_empty() && state.hits.is_empty() {
-        return;
-    }
-    let NearFade { list, hits } = &mut *state;
-    list.set_near_fade_target(1.0, None);
-    for &entity in hits.iter() {
-        list.set_near_fade_target(NEAR_FADE_ALPHA, Some(entity));
-    }
-
-    let step = time.delta_secs().min(MANAGER_STEP) * NEAR_FADE_RATE;
-    // Read all starting alphas before writing, since multiple figures can draw the same object.
-    fades.extend(state.targets.iter().map(|(&entity, &target)| {
-        let id = pass.drawings.get(entity).ok().and_then(|draws| draws.id_in(&pass.ids));
-        let was = id
-            .and_then(|id| table.entity(id))
+        overlap_sphere(found, bodies, eye, radius, mask);
+    };
+    let fade_of = |id: u32| {
+        table
+            .entity(id)
             .and_then(|e| object_fades.get(e).ok())
             .filter(|(object, _)| object.kind.is_object())
-            .map_or(1.0, |(_, model)| model.scene.alpha());
-        let alpha = if was > target {
-            let down = was - step;
-            if down > target { down } else { target }
-        } else {
-            let up = was + step;
-            if up < target { up } else { target }
-        };
-        (entity, id, alpha)
-    }));
-    for (entity, id, alpha) in fades.drain(..) {
-        if alpha == 1.0 {
-            state.targets.remove(&entity);
-        }
-        if let Some(id) = id
-            && let Some(entity) = table.entity(id)
+            .map_or(1.0, |(_, model)| model.scene.alpha())
+    };
+    let dt = time.delta_secs().min(MANAGER_STEP);
+    state.fade_nearby_objects(dt, *mode.get(), overlap, fade_of, |id, alpha| fades.push((id, alpha)));
+    for (id, alpha) in fades.drain(..) {
+        if let Some(entity) = table.entity(id)
             && let Ok((object, mut model)) = object_fades.get_mut(entity)
             && object.kind.is_object()
             && model.scene.in_scene()
@@ -260,8 +228,8 @@ mod tests {
     use crate::creature::body_shapes::BODY_MASK;
     use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA as NEAR_ALPHA, NEAR_FADE_RADIUS as NEAR_RADIUS};
 
-    fn object(index: u32) -> Entity {
-        Entity::from_raw_u32(index).unwrap()
+    fn object(index: u32) -> u32 {
+        index
     }
 
     /// A list holding the objects given, each with its target.

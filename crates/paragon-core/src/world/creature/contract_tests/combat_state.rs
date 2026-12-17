@@ -134,7 +134,7 @@ fn a_creature_is_made_out_of_combat_with_nothing_set() {
     assert_eq!(crate::ai::drive::creature_movement_mode(&w, c), 2);
     let data = &w.creature_data(c).combat;
     assert_eq!((data.attack_duration_ms(), data.aim_loop_ms()), (0, 0));
-    let swing = crate::game::combat::attack::swing::swing_timing(data.attack_duration_ms(), Some(1.0), 1.5);
+    let swing = crate::game::combat::attack::swing::swing_timing(data.attack_duration_ms(), Some(1.0));
     assert_eq!(swing.speed, 1.0, "a swing plays its clip at its own length");
     assert_eq!(data.impact_effects().count(), 0);
 }

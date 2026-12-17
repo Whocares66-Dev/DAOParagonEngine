@@ -15,7 +15,8 @@
 //!
 //! and defines the properties `_root.fsc_retval` and `fsc_retval2` (the answer to an `fscommand`, which the game's
 //! script reads right after the call and Ruffle's `fscommand` hook cannot set: the getter asks the embedder),
-//! `Mouse.LEFT`, `RIGHT` and `MIDDLE`, and `Mouse.getTopMostEntity`.
+//! `Mouse.LEFT`, `RIGHT` and `MIDDLE`, and `Mouse.getTopMostEntity`; and replaces `Key.isDown` and `Key.isToggled`
+//! by questions to the embedder (`daoKeyDown`, `daoKeyToggled`): the movie root's keyboard state.
 //!
 //! The script is ActionScript 2 compiled to bytecode once, not by the build, so the build needs no JDK.
 
@@ -28,6 +29,8 @@ pub const TARGET: &str = "daoTarget";
 pub const HIT: &str = "daoHit";
 pub const RETVAL: &str = "daoRetval";
 pub const RETVAL2: &str = "daoRetval2";
+pub const KEY_DOWN: &str = "daoKeyDown";
+pub const KEY_TOGGLED: &str = "daoKeyToggled";
 
 /// The compiled `as/bridge.as`: a DoAction's actions, ending with the end action.
 const SCRIPT: &[u8] = include_bytes!("bridge.bin");

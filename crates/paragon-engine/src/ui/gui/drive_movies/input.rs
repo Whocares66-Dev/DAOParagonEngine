@@ -1,14 +1,11 @@
 //! Window input collection and external drag callbacks.
 
 use super::{Kept, Raw};
-use crate::ui::gui::{
-    SharedTree,
-    remote_hooks::{GuiInput, RemoteEvent},
-};
+use crate::input::KeyMessage;
+use crate::ui::gui::{SharedTree, remote_hooks::GuiInput};
 use crate::ui::hud::GuiTaken;
 use bevy::ecs::system::{InMut, SystemParam};
 use bevy::input::keyboard::KeyboardInput;
-use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{Ime, WindowFocused};
 use paragon_gui::ime::{Message, ResultString};
@@ -16,13 +13,45 @@ use paragon_gui::keys::{self, RawKey};
 use paragon_gui::player::{ExternalValue, Gui};
 
 pub(super) struct WindowInput {
-    pub(super) notches: f32,
+    /// `Input::IsDown` of the left, right and middle buttons.
     pub(super) pointer_buttons: [bool; 3],
-    pub(super) remote_down: [bool; 3],
     /// The remote control is at the window (`GuiInput::attend`): the movies keep their focus flag.
     pub(super) remote_focus: bool,
     pub(super) layout: u16,
     pub(super) taken: GuiTaken,
+}
+
+/// The interface's cursor as the game's input tells it (the `GUICursor*Message` registrations, `Input.cpp`, each to its
+/// `ScaleformManager::HandleMessage`): a button's press (a double click's too) or release, or a turn of the wheel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Cursor {
+    /// `DispatchMouseDown` 0x00512340 (`down`, with the double click) or `DispatchMouseUp` 0x00512480 of the engine's
+    /// button (0 left, 1 right, 2 middle; the handlers 0x00512960 to 0x005129E0).
+    Button { id: u8, down: bool, double: bool },
+    /// The wheel's event to the front movie, +3 a notch up and -3 down (the scroll handlers 0x005125E0, 0x005126F0).
+    Wheel(f64),
+}
+
+/// The interface's cursor event a message of the game's input is, none for any other message.
+fn cursor(message: &KeyMessage) -> Option<Cursor> {
+    let KeyMessage::Other(text) = message else {
+        return None;
+    };
+    let name = text.strip_prefix("GUICursor")?.strip_suffix("Message")?;
+    match name {
+        "ScrollUp" => return Some(Cursor::Wheel(3.0)),
+        "ScrollDown" => return Some(Cursor::Wheel(-3.0)),
+        _ => {}
+    }
+    let (button, kind) = name.split_once("Button")?;
+    let id = ["Left", "Right", "Middle"].iter().position(|b| *b == button)? as u8;
+    let (down, double) = match kind {
+        "Down" => (true, false),
+        "DblClick" => (true, true),
+        "Up" => (false, false),
+        _ => return None,
+    };
+    Some(Cursor::Button { id, down, double })
 }
 
 // The movie driver is exclusive while ActionScript can call back into the world.
@@ -35,8 +64,9 @@ pub(super) fn read(world: &mut World, raw: &mut Raw, keep: &mut Kept) -> WindowI
 #[derive(SystemParam)]
 struct InputStreams<'w> {
     mouse: Res<'w, ButtonInput<MouseButton>>,
+    buttons: Option<Res<'w, crate::input::controls::MouseButtons>>,
     keyboard: Res<'w, ButtonInput<KeyCode>>,
-    wheel: Res<'w, Messages<MouseWheel>>,
+    messages: Res<'w, Messages<KeyMessage>>,
     keys: Res<'w, Messages<KeyboardInput>>,
     focus: Res<'w, Messages<WindowFocused>>,
     ime: Res<'w, Messages<Ime>>,
@@ -48,51 +78,29 @@ fn collect_input(
     mut remote: ResMut<GuiInput>,
     mut taken: ResMut<GuiTaken>,
 ) -> WindowInput {
-    let mut notches: f32 = raw
-        .wheel
-        .read(&streams.wheel)
-        .map(|e| {
-            if e.unit == MouseScrollUnit::Line {
-                e.y
-            } else {
-                e.y / 40.0
-            }
-        })
-        .sum();
-    let button_events = &mut keep.button_events;
-    button_events.clear();
+    // The game's input's messages for the interface's cursor, in the order its mouse records made them: the swap of
+    // `SwapMouseButtons` and the double click's 200 ms are its own (`RawInputWin32::ReadMouse` 0x0087FF40).
+    let events = &mut keep.cursor;
+    events.clear();
+    events.extend(raw.messages.read(&streams.messages).filter_map(cursor));
     let typed = &mut keep.typed;
     typed.clear();
-    let mouse = &streams.mouse;
-    let mouse_buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
-    let pointer_buttons = mouse_buttons.map(|button| mouse.pressed(button));
-    for (id, button) in (0u8..).zip(mouse_buttons) {
-        let pressed = mouse.just_pressed(button);
-        let released = mouse.just_released(button);
-        if pressed {
-            button_events.push((id, true));
-        }
-        if released {
-            button_events.push((id, false));
-        }
-    }
-    let remote_focus = remote.at_window();
-    let remote_down = {
-        let GuiInput { events, down, .. } = &mut *remote;
-        for event in events.drain(..) {
-            match event {
-                RemoteEvent::Button(id, pressed) => {
-                    button_events.push((id, pressed));
-                    if let Some(state) = down.get_mut(usize::from(id)) {
-                        *state = pressed;
-                    }
-                }
-                RemoteEvent::Wheel(n) => notches += n,
-                RemoteEvent::Text(t) => typed.extend(t.chars()),
-            }
-        }
-        *down
+    typed.extend(remote.typed.drain(..));
+    // `Input::IsDown` of the three mouse inputs (0x36 left, 0x37 middle, 0x38 right) are the logical buttons, the
+    // physical ones (the mouse's and the remote control's) swapped under `SwapMouseButtons`: the button that selects
+    // is the GUI's left, the one that acts its right.
+    let (left, right) = streams
+        .buttons
+        .as_deref()
+        .map_or((MouseButton::Left, MouseButton::Right), |b| (b.select, b.act));
+    let held = |button: MouseButton| {
+        let at = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
+            .iter()
+            .position(|b| *b == button);
+        streams.mouse.pressed(button) || at.is_some_and(|at| remote.down[at])
     };
+    let pointer_buttons = [held(left), held(right), held(MouseButton::Middle)];
+    let remote_focus = remote.at_window();
     // The raw input `SendKeysAndText` 0x00514C90 reads: the typed characters (the keys' text, an input method's
     // commits, a test's typing) and the key records, the modifiers being what is held as each key goes.
     let keyboard = &streams.keyboard;
@@ -173,17 +181,17 @@ fn collect_input(
     }
     // A press begins: whether the interface takes it is told below, by the movie it is over.
     let taken = {
-        for &(id, down) in button_events.iter() {
-            if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
+        for event in &keep.cursor {
+            if let Cursor::Button { id, down: true, .. } = *event
+                && let Some(took) = taken.1.get_mut(usize::from(id))
+            {
                 *took = false;
             }
         }
         GuiTaken(taken.0, taken.1)
     };
     WindowInput {
-        notches,
         pointer_buttons,
-        remote_down,
         remote_focus,
         layout,
         taken,
@@ -215,7 +223,10 @@ pub(super) fn external_drag(tree: &SharedTree, name: &str, gui: &mut Gui, cursor
                         gui.mouse_event("onMouseDown", button);
                     }
                     StartDraggingCall::Move => gui.mouse_move(x, y),
-                    StartDraggingCall::Step(dt) => gui.tick(f64::from(dt)),
+                    StartDraggingCall::Step(dt) => {
+                        gui.tick(f64::from(dt));
+                        gui.process_observer_batches();
+                    }
                     StartDraggingCall::Invoke([a, b]) => {
                         gui.invoke(
                             "Tooltips",
@@ -332,7 +343,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<ButtonInput<KeyCode>>();
-        world.init_resource::<Messages<MouseWheel>>();
+        world.init_resource::<Messages<KeyMessage>>();
         world.init_resource::<Messages<KeyboardInput>>();
         world.init_resource::<Messages<WindowFocused>>();
         world.init_resource::<Messages<Ime>>();
@@ -341,9 +352,49 @@ mod tests {
         world
     }
 
+    /// RawInputWin32::ReadMouse 0x0087FF40 swaps left and right before the GUI mapping: a physical left held under
+    /// `SwapMouseButtons` is the GUI's right (`Input::IsDown` 0x38). The movies' buttons are the game's input's
+    /// `GUICursor*Message`s (ScaleformManager::HandleMessage 0x00512960-0x005129E0), in their order, a double click
+    /// its own; the wheel a notch each, +3 up and -3 down (0x005125E0, 0x005126F0).
+    #[test]
+    fn proof_bridge_swapped_left_becomes_gui_right() {
+        let mut world = world();
+        world.insert_resource(crate::input::controls::MouseButtons {
+            act: MouseButton::Left,
+            select: MouseButton::Right,
+        });
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        for text in [
+            "GUICursorRightButtonDownMessage",
+            "GUICursorScrollUpMessage",
+            "GUICursorRightButtonUpMessage",
+            "GUICursorRightButtonDblClickMessage",
+            "GUICursorScrollDownMessage",
+            "CameraZoomInMessage",
+        ] {
+            world.write_message(KeyMessage::from_text(text));
+        }
+        let mut keep = Kept::default();
+        let input = read(&mut world, &mut Raw::default(), &mut keep);
+        let button = |down, double| Cursor::Button { id: 1, down, double };
+        assert_eq!(input.pointer_buttons, [false, true, false]);
+        assert_eq!(
+            keep.cursor,
+            [
+                button(true, false),
+                Cursor::Wheel(3.0),
+                button(false, false),
+                button(true, true),
+                Cursor::Wheel(-3.0)
+            ]
+        );
+    }
+
     /// The movies' focus as the drive is given it: the window's own changes, SetFocus and KillFocus as the system
     /// reports them, and the remote control at the window, which holds the flag over an unfocused window from its
-    /// first input on (its press is a frame's button event beside it). A player's frames carry only the window's.
+    /// first input on. A player's frames carry only the window's.
     #[test]
     fn the_remote_at_the_window_is_reported_beside_the_windows_focus() {
         let mut world = world();
@@ -354,13 +405,9 @@ mod tests {
         assert!(!frame.remote_focus, "a player's window: its focus alone");
         assert_eq!(keep.focus_events, [false]);
 
-        world
-            .resource_mut::<GuiInput>()
-            .push("press", 640.0, 360.0, 0, 1.0)
-            .unwrap();
+        world.resource_mut::<GuiInput>().point(640.0, 360.0);
         let frame = read(&mut world, &mut raw, &mut keep);
         assert!(frame.remote_focus);
-        assert_eq!(keep.button_events, [(0, true)]);
         assert!(keep.focus_events.is_empty(), "the window is told nothing");
 
         // Kept on the frames after, whatever the window's focus does.
@@ -369,6 +416,5 @@ mod tests {
         let frame = read(&mut world, &mut raw, &mut keep);
         assert!(frame.remote_focus);
         assert_eq!(keep.focus_events, [true, false]);
-        assert!(keep.button_events.is_empty());
     }
 }

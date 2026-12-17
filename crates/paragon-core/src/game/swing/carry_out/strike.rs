@@ -1,6 +1,6 @@
 //! Strike dispatch, melee blows, and the progress of a strike already under way.
 
-use super::super::{ATTACK_SWING, AttackOrder, SWING_SECONDS, SwingState, aim_wait_failure};
+use super::super::{ATTACK_SWING, AttackOrder, SwingState, aim_wait_failure};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
 use crate::game::Game;
@@ -272,7 +272,7 @@ pub(super) fn melee_swing(
     // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0,
     // [`crate::game::combat::attack::swing::swing_timing`]).
     let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
-    let timing = crate::game::combat::attack::swing::swing_timing(duration, clip, SWING_SECONDS);
+    let timing = crate::game::combat::attack::swing::swing_timing(duration, clip);
     let (seconds, speed) = (timing.seconds, timing.speed);
     match clip {
         Some(_) => host.play_at(row, speed, timing.fade),

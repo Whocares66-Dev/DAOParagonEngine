@@ -530,3 +530,63 @@ fn a_search_starts_from_the_cell_the_grids_padding_gives_its_start() {
     assert_eq!(g.point_cell(from), (1, 1));
     assert_eq!(g.cell_of(from), (0, 0), "the cell the point lies over");
 }
+
+/// CCArea::FanSearch 0x0073DF70 adds RandomRange(-45, 14) directly to the sweep in radians.
+#[test]
+fn geometry_proof_fan_first_candidate_uses_the_raw_draw() {
+    let g = open();
+    let start = centre(&g, 5, 5);
+    // Seed 0 advances to 0x269ec3, so the first offset is 38 % 60 - 45 = -7.
+    let expected = start + Vec3::X.rotate_about_axis(Vec3::Z, -7.0).xy() * 0.25;
+    let got = fan_search(&g, start, Vec2::X, 0.25, Mover::default(), &mut Randoms::default());
+    assert_eq!(got, Some(expected));
+}
+
+/// CCArea::RequestPath 0x0073EA80 calls Direct and appends both waypoints even for a short clear line.
+#[test]
+fn geometry_proof_direct_path_keeps_a_goal_five_mm_away() {
+    let g = open();
+    let start = centre(&g, 4, 4);
+    let goal = start + Vec2::X * 0.005;
+    let m = Mover::default();
+    assert!(g.direct(start, goal, m));
+    let route = g.find_route(start, goal, m).unwrap();
+    assert_eq!(route.points, [start.extend(0.0), goal.extend(0.0)]);
+}
+
+/// CCArea::RequestPath 0x0073EA80 appends the goal written by NearestFree 0x0073E7F0, including ground z.
+#[test]
+fn geometry_proof_direct_path_keeps_the_repaired_goals_height() {
+    let mut g = open();
+    let start = centre(&g, 4, 2);
+    let goal = centre(&g, 4, 7);
+    g.set_kind(4, 7, WALL);
+    let m = Mover::default();
+    let ground = Ground::flat(0.125);
+    let probe = SafeProbe {
+        half: m.stamp_radius(),
+        ..SafeProbe::default()
+    };
+    assert!(!g.is_free(goal, probe.half));
+    let repaired = g
+        .nearest_free(Some(&ground), goal.extend(0.0), -Vec2::X, GOAL_REACH, &probe)
+        .unwrap();
+    assert!(g.direct(start, repaired.xy(), m));
+    let route = g
+        .find_route_with(start, goal, m, true, Some(&ground), &mut Randoms::default())
+        .unwrap();
+    assert_eq!(route.points.last(), Some(&repaired));
+}
+
+/// IsSegmentClearExceptMover 0x0067CFA0 fails without a physics scene, including the ray of 0x0073DE70.
+#[test]
+fn geometry_proof_no_scene_cannot_certify_a_safe_location() {
+    let g = open();
+    let p = centre(&g, 5, 5);
+    let probe = SafeProbe {
+        half: 0.3,
+        ..SafeProbe::default()
+    };
+    assert!(g.is_free(p, probe.half));
+    assert!(!g.is_location_safe_in(None, p.extend(0.0), &probe));
+}

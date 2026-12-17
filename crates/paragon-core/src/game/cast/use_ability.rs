@@ -28,7 +28,6 @@ mod conjure;
 mod impact;
 
 use super::Impacts;
-use crate::game::approach::Approach;
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::commands::{ATTACK, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING};
@@ -91,7 +90,8 @@ pub struct Casting {
     pub target: u32,
     /// The ground target's place (the command's vector).
     pub point: Vec3,
-    /// An object target's place when last seen alive, for a projectile launched after the target is gone.
+    /// An object target's place when last seen alive (at the start, then each run of the turn), for a projectile launched
+    /// after the target is gone.
     pub seen: Vec3,
     /// The use's sub-actions' vector 0 (`UseAbilityStart` 0x00743F50, its `SetVector(0)` on sub-action 50's data): the
     /// target's position when the command began, else the command's point. COMMAND_PENDING's location and the aim's
@@ -121,22 +121,17 @@ pub struct Casting {
     /// The conjure clip's speed, the step's float 0 ([`crate::game::combat::ability::conjure_speed`]):
     /// `CSSubActionHandler::Conjure` 0x007A66A0 plays its ConjureAnim at it (the creature's slot +0xB0, 0x007A676C).
     pub conjure_speed: f32,
-    /// The stance the use asks ([`crate::game::combat::ability::ability_stance`]), and whether its approach has yet had
-    /// to move, the first run that must walk being the one that draws or sheathes over the legs
-    /// (`CSSubActionHandler::ApproachRanged` 0x007AA200, past its within-band return).
+    /// The stance the use asks ([`crate::game::combat::ability::ability_stance`]): its approach's int 2, which the walk's
+    /// first run that must move draws or sheathes over the legs by (`SetWeaponState`, `ApproachRanged` 0x007AA200 past
+    /// its within-band return), and the conjure's and the cast's own.
     pub stance: Option<bool>,
-    pub walked_off: bool,
     /// The turn to face the target (sub-action 39, 0x007A51F0) has begun: the arrival is not asked again.
     pub turning: bool,
-    /// The approach's and the turn's sub-actions have had their first step (their `begin` on the progress record is
-    /// once).
-    pub approach_begun: bool,
-    pub turn_begun: bool,
     /// The pending step saw its target and the ability's rules column 0xD97C90C5 has bit 0 (abi_base `Flags` & 1): it
     /// queued the aim steps (`QueueAimFireIfSeen`, 0x007A4DD0, called at 0x007A876F), which [`CastPhase::Aimed`] plays.
     pub aim_fire: bool,
-    /// The walk into range, the same as an attack's; its timeout is the command's float 5 ([`crate::game::approach::approach_timeout`]).
-    pub approach: Approach,
+    /// The approach's timeout, the command's float 5 ([`crate::game::approach::approach_timeout`]).
+    pub timeout: Option<f32>,
     pub phase: CastPhase,
     /// When the clip's "Projectile Load" (event 9) makes the projectile, for a use that flies one:
     /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60, CALL 0x0069EBF0 at 0x006B729A) hands the caster's cast
@@ -222,8 +217,6 @@ pub enum CastPhase {
 /// `UseAbilityPending` 0x007A83F0 the last two).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UseStep {
-    /// The approach: 4 to a melee ring, 15 to another object, 14 to a point ([`Casting::approach_run`]).
-    Approach,
     /// The turn: 39 to an object, 40 to a point ([`Casting::turn_run`]).
     Turn,
     /// COMMAND_PENDING, 50 ([`Casting::pending_run`]).
@@ -257,7 +250,6 @@ impl UseAbility {
     pub fn number(&self) -> u32 {
         let ground = self.casting.target == crate::scripting::value::OBJECT_INVALID;
         match self.step {
-            UseStep::Approach => crate::game::combat::ability::approach_kind(self.casting.row.range, ground),
             UseStep::Turn => crate::game::combat::ability::turn_kind(ground),
             UseStep::Pending => SUBACTION_PENDING,
             UseStep::Conjure => SUBACTION_CONJURE,
@@ -265,19 +257,15 @@ impl UseAbility {
         }
     }
 
-    /// The steps `Commands::UseAbilityStart` (0x00743F50) adds for a use begun, each with byte 0: the approach where
-    /// the use moves, the turn where it turns ([`crate::game::combat::ability::use_moves`]), and the pending step, none
-    /// for a row with an unreadable conjure column (`AbilityRow::conjure_unread`, 0x00744576, 0x00744596, 0x007445B6):
-    /// the approach and the turn are then all there is, and the command ends with success after them.
+    /// The steps `Commands::UseAbilityStart` (0x00743F50) adds for a use begun behind its approach (a walk's own,
+    /// `crate::game::carry_out::step`), each with byte 0: the turn where it turns
+    /// ([`crate::game::combat::ability::use_moves`]), and the pending step, none for a row with an unreadable conjure
+    /// column (`AbilityRow::conjure_unread`, 0x00744576, 0x00744596, 0x007445B6): the approach and the turn are then all
+    /// there is, and the command ends with success after them.
     pub fn started(casting: Casting) -> Vec<Entry> {
-        let count = usize::from(casting.moves.approach)
-            + usize::from(casting.moves.turn)
-            + usize::from(!casting.row.conjure_unread);
+        let count = usize::from(casting.moves.turn) + usize::from(!casting.row.conjure_unread);
         let mut steps = Vec::with_capacity(count);
         let entry = |step| Entry::giving_way(SubAction::Use(Box::new(Self { step, casting })));
-        if casting.moves.approach {
-            steps.push(entry(UseStep::Approach));
-        }
         if casting.moves.turn {
             steps.push(entry(UseStep::Turn));
         }

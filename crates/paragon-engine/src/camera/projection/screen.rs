@@ -72,10 +72,10 @@ pub fn cursor_segment(
 /// not for a point behind the camera, whose pixel is still given.
 pub(crate) fn project_to_screen(camera: &Camera, eye: &GlobalTransform, size: Vec2, at: Vec3) -> Option<(Vec2, bool)> {
     let ndc = camera.world_to_ndc(eye, at)?;
-    // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height (the viewport's slots 0x14 and 0x18).
+    // x = (ndc.x * 0.5 + 0.5) * width, y = (0.5 - ndc.y * 0.5) * height, in double (0x00465C8F-0x00465CCB).
     let px = Vec2::new(
-        (ndc.x * NDC_HALF + NDC_HALF) * size.x,
-        (NDC_HALF - ndc.y * NDC_HALF) * size.y,
+        ((f64::from(ndc.x) * f64::from(NDC_HALF) + f64::from(NDC_HALF)) * f64::from(size.x)) as f32,
+        ((f64::from(NDC_HALF) - f64::from(ndc.y) * f64::from(NDC_HALF)) * f64::from(size.y)) as f32,
     );
     // 0x0063C0A0: onScreen is z >= 0 in the game's depth (0 at the near plane, no upper bound: a point past the far
     // plane counts), tested on the clip z before the divide by w (FLDZ / FCOMP at 0x00465C5A, the divide at

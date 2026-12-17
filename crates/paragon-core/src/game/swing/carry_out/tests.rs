@@ -18,9 +18,6 @@ use crate::world::resources::ClipEvents;
 use crate::world::state::object::ObjectType;
 
 impl AttackHost for Recorded {
-    fn stop_movement(&mut self) {
-        self.asked.push("stop_movement");
-    }
     fn play_at(&mut self, row: i32, speed: f32, _fade: Option<f32>) {
         self.asked.push("play_at");
         self.played.push(row);
@@ -65,7 +62,6 @@ impl Runs for Attacker<'_, '_> {
         } = entry;
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
-            SubAction::AttackApproach(step) => approach_run(&mut f.game, host, object, step),
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, *order, turning),
             SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
@@ -142,7 +138,12 @@ fn attacking(world: &mut World, forced: i32) -> (u32, u32, AttackOrder) {
     );
     world.start_next(attacker, &crate::game::NoTables);
     let order = super::super::attack_start(world, &crate::game::NO_TABLES, attacker, target).expect("an attack begins");
-    list(world, attacker, attack_steps(order, None, 0.0));
+    // The attack past its approach (the walks' own sub-action 4, not this runner's): its preparation.
+    list(
+        world,
+        attacker,
+        vec![Entry::giving_way(SubAction::AttackPrepare(order))],
+    );
     (attacker, target, order)
 }
 
@@ -231,8 +232,8 @@ fn current_kind(world: &World, object: u32) -> Option<i32> {
     world.orders(object).unwrap().current.as_ref().map(|c| c.kind)
 }
 
-/// `AttackStart` (0x00742FD0) adds the approach (4 for a melee weapon) and the preparation (50), both giving way to
-/// a soft clear (byte 0); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39,
+/// `AttackStart` (0x00742FD0) adds the preparation (50) giving way to a soft clear (byte 0), behind its approach (the
+/// walks' own, `walks::uses`); `AttackPrepare` (0x007A6150) then adds the draw (48, byte 1) in front of the turn (39,
 /// byte 0) and the swing (1, byte 1) for a creature whose weapons are not drawn.
 #[test]
 fn an_attacks_steps_are_the_exes_with_their_bytes() {
@@ -246,7 +247,7 @@ fn an_attacks_steps_are_the_exes_with_their_bytes() {
             .map(|e| (e.action.number(), e.uninterruptible))
             .collect()
     };
-    assert_eq!(bytes(&world), [(4, false), (50, false)]);
+    assert_eq!(bytes(&world), [(50, false)]);
     approached(&mut world, attacker, order);
     let mut host = Recorded {
         stance: Some(1.0),
@@ -273,22 +274,6 @@ fn an_attack_whose_target_is_gone_ends_target_destroyed() {
     assert_eq!(current_kind(f.game.world, attacker), None);
 }
 
-/// If an attack's target is in another area than the attacker, then the approach shall end the attack with
-/// COMMAND_FAILED_TARGET_DESTROYED on the run that finds it, walking nowhere. [ApproachTargetValid 0x007A59C0: the
-/// area ids at 0x007A59F2; called first by ApproachMelee 0x007AA560 and ApproachRanged 0x007AA200]
-#[test]
-fn an_attack_whose_target_is_in_another_area_ends_target_destroyed() {
-    let mut world = World::default();
-    let (attacker, target, _) = attacking(&mut world, 0);
-    let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
-    world.place_mut(target).unwrap().area = elsewhere;
-    let mut host = host();
-    let mut f = functions(&mut world);
-    let destroyed = TARGET_DESTROYED;
-    assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
-    assert_eq!(current_kind(f.game.world, attacker), None);
-}
-
 /// If a blow's first run finds both its attacker disabled (its effects' flags' bit 4) and its target gone, then the
 /// attack shall end with the attacker's failure (-8), not the target's (-7), a swing and a shot alike. [Swing
 /// 0x007A87C0: 0x007A8830 before 0x007A888A; ShotPending 0x007A6490: 0x007A6510 before 0x007A6530]
@@ -309,38 +294,6 @@ fn a_disabled_attackers_blow_at_a_target_gone_ends_disabled() {
             "{kind:?}"
         );
     }
-}
-
-/// The approach's move update ends the attack with its status (0x007A9130's answer other than 0 or 1), and goes on
-/// while it answers 0; the first run that does not arrive draws over the legs (`SetWeaponState` 0x007A4F90 with its
-/// overlay, the call at 0x007AA76E).
-#[test]
-fn an_attack_out_of_reach_draws_on_the_move_and_walks_until_the_walk_ends() {
-    let mut world = World::default();
-    let (attacker, target, _) = attacking(&mut world, 0);
-    world.place_mut(target).unwrap().position = HERE + Vec3::X * 6.0;
-    crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
-    let mut host = host();
-    let mut f = functions(&mut world);
-    assert_eq!(
-        step(&mut f, &mut host, attacker, 0.0),
-        Answer::GoingOn,
-        "{:?}",
-        host.lines
-    );
-    assert_eq!(host.asked, ["overlay_stance", "walk"]);
-    assert_eq!(steps(f.game.world, attacker), [4, 50]);
-    host.walk_ends = Some(crate::game::approach::TIMEOUT);
-    assert_eq!(
-        step(&mut f, &mut host, attacker, 0.1),
-        Answer::Failed(crate::game::approach::TIMEOUT)
-    );
-    assert!(
-        host.lines
-            .last()
-            .unwrap()
-            .ends_with(&format!(": {}", crate::game::approach::TIMEOUT))
-    );
 }
 
 /// `AttackPrepare` (0x007A6150) puts the standing draw in front (sub-action 48), and the turn and the swing wait
@@ -1020,4 +973,20 @@ fn a_target_not_seen_is_not_shot_at_and_the_command_ends_in_success() {
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Done);
     assert!(host.played.is_empty() && host.launched.is_empty());
     assert!(f.game.world.finished(attacker));
+}
+
+#[test]
+fn audit_ai_fire_without_load_does_not_create_an_arrow() {
+    // CCCreature::RaiseProjectileLaunched 0x006AFA40 and CCObject::RaiseProjectileLaunched
+    // 0x006985A0 inspect and pop the queue. Creation belongs to ProjectileLoad 0x006B6F60.
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    let mut shot = shooting(target, 1);
+    shot.shot.as_mut().unwrap().load_at = None;
+    at_shot(&mut world, attacker, order, shot);
+    let mut host = host();
+    let mut f = functions(&mut world);
+    assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn);
+    let w = &f.game.world;
+    assert_eq!(w.ids().into_iter().filter(|&id| w.projectile(id).is_some()).count(), 0);
 }

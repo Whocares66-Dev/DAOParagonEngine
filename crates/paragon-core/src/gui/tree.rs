@@ -97,13 +97,12 @@ pub struct Tree {
     /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's
     /// `travel`).
     pub map_movie: bool,
-    /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`,
-    /// and whether the movie has been told the area is loaded (`AreaLoadedNotify`).
+    /// A travel's leg on the world map (gui_map.rs): where it is; and the movie's `GetTravelling` and `GetAnimating`
+    /// asked since the last poll (`map_motion`).
     pub map_leg: super::panels::world_map::Leg,
     /// The main interface hidden by `ToggleMainInterfaceMessage` (the GUI system's +0x1F8, 0x00606720).
     pub interface_hidden: bool,
     pub map_motion: Option<(bool, bool)>,
-    pub map_notified: bool,
     /// The journal screen's data.
     pub journal: JournalView,
     /// The popup movie's box is up and has the pointer and the keys: an engine box shown (`ShowPendingDialogBox`
@@ -222,9 +221,9 @@ pub struct Tree {
     pub add_ins_dirty: bool,
     /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
     pub to_start_menu: bool,
-    /// The scene ShowStartMenu's pregame data has the pregame mode push (62, the credits; -1 or 0 none), kept over the
+    /// The scene ShowStartMenu's pregame data has the pregame mode push (the credits, or none for -1), kept over the
     /// start over (gui_credits.rs).
-    pub pregame_scene: i32,
+    pub pregame_scene: super::full_screen::Screen,
     /// The module's name ShowStartMenu's `ReturnToStartMenu` (0x005DD310) looks for credits under
     /// (`PregameData::credits_module`), kept over the start over with the scene (gui_credits.rs).
     pub pregame_credits_module: Option<String>,
@@ -257,6 +256,12 @@ pub struct Tree {
     pub module_name: Option<String>,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
     pub game_mode: crate::gui::GameMode,
+    /// `GameMode.CloseSceneCompletely`: the GUI mode's finished attribute (`CloseSceneCompletely`, cleared by its enter
+    /// 0x007187D0, set by `SetFinished` 0x00717BA0), false in any other mode.
+    pub gui_finished: bool,
+    /// `GameMode.ShowStartMenuContents`: the pregame mode's bool (+0x8C), cleared by its enter (0x0064CB50) and set by
+    /// its update (0x0064CD20).
+    pub show_start_menu_contents: bool,
     /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `crate::save::ask::saving_enabled`): the main menu greys
     /// Save without it.
     pub saving_enabled: bool,

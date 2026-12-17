@@ -240,7 +240,7 @@ fn register_party_data_attributes_0x0071ab10_files_the_three_chain_lists_by_name
     t.chains.insert(1, vec![chain(10, 1)]);
     t.chains.insert(2, vec![chain(20, 2)]);
     t.chains.insert(3, vec![chain(30, 3)]);
-    assert_eq!(t.chain("Unknown", 0).unwrap().name, "a30");
+    assert!(t.chain("Unknown", 0).is_none());
     assert_eq!(t.get("GUI.SelectedChar.Stats.Unknown.0.DisplayState"), None);
     let lists = [
         ("TalentChains", "a10", "1"),

@@ -346,15 +346,20 @@ impl Ground {
         // past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let props = self.0.props.lock().ok();
-        let met = c
-            .cast_all_front(eye, to, super::CURSOR_MASK, CURSOR_HITS * 4)
-            .into_iter()
-            .map(|hit| {
-                let owner = hit
-                    .prop
-                    .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
-                (hit, owner)
-            });
+        // The scene's whole report (`RaycastAllRay` keeps every hit): the cast asked again, twice as large, while it
+        // fills its buffer, so `World::Raycast`'s owner rule sees every hit before its 32 are kept.
+        let mut capacity = CURSOR_HITS * 4;
+        let mut report = c.cast_all_front(eye, to, super::CURSOR_MASK, capacity);
+        while report.len() >= capacity {
+            capacity *= 2;
+            report = c.cast_all_front(eye, to, super::CURSOR_MASK, capacity);
+        }
+        let met = report.into_iter().map(|hit| {
+            let owner = hit
+                .prop
+                .and_then(|p| props.as_ref().and_then(|o| o.get(&p).map(|prop| prop.owner)));
+            (hit, owner)
+        });
         // CastCursorRay passes the selection-volume flag (`PUSH 0x1` at 0x0070B662).
         paragon_core::input::pick::raycast(met, CURSOR_HITS, true, |(hit, owner)| (*owner, hit.bits0))
     }

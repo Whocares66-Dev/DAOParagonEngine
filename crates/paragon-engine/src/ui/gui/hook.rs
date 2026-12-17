@@ -97,9 +97,9 @@ pub(super) struct Hook {
     pub(super) lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
     pub(super) time_scale: Arc<Mutex<f32>>,
-    /// How many `AdvanceFrame`s have stepped the movie (`GuiMovie` +0x104, 0 as it is made: a new player, a new hook).
-    pub(super) advanced: i32,
-    /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them after its step.
+    /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them right after its step: so
+    /// their count is the movie's count of them since its last step (`GuiMovie` +0x104, which `GuiMovie::Step`
+    /// 0x0051ADA0 sets to 0 after each advance).
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
     /// Composable mod Scaleform `ExternalInterface` / `fscommand` handler registry.
     pub(super) scaleform: Option<ModScaleform>,

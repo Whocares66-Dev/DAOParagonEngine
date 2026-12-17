@@ -80,6 +80,7 @@ pub struct CursorFrame<'w, 's> {
 pub struct CursorWrites<'w, 's> {
     under: ResMut<'w, UnderCursor>,
     last: ResMut<'w, LastPick>,
+    kinds: ResMut<'w, paragon_core::input::pick::RecordKinds>,
     interface: Option<ResMut<'w, Interface>>,
     models: Query<'w, 's, &'static mut ModelState>,
 }
@@ -97,7 +98,7 @@ pub fn update_cursor(
     mut access: ParamSet<((&World, Res<LastPick>, Res<Interface>), CursorWrites)>,
 ) {
     let Some(f) = &mut frame else { return };
-    let (found, kept, highlight) = {
+    let (found, kept, kinds, highlight) = {
         let (world, last_pick, interface) = access.p0();
         let w = paragon_core::world::World::from_ecs(world);
         // `AxisPair(CursorPosition)` (input 0x2B, 0x0071308F): -1 on both with the cursor held or out of the client
@@ -115,12 +116,13 @@ pub fn update_cursor(
         // creatures' controllers), read from the world and the install's tables.
         let controlled = paragon_core::game::party::selection::controlled(&f.party);
         // The id the pick keeps ([`LastPick`]), where this pick set it.
-        let mut kept = None;
+        let (mut kept, mut kinds) = (None, None);
         let picked = 'pick: {
             // The pick answers nothing with the pointer over the interface (MouseOverInterface, 0x0070EAAC).
             if f.over.over {
                 break 'pick Picked::Nothing;
             }
+            kept = Some(None); // a pick of no records (no pointer or camera: 0x0070B590) clears it (0x0070EDF2)
             // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670),
             // the window's pixels as ints; a negative one casts nothing (core `input::cursor::cast_cursor_ray`). The
             // point is -1 on both with the cursor held or out of the client area (`OnWindowMessage` 0x00414970,
@@ -142,21 +144,23 @@ pub fn update_cursor(
             // nothing is under the cursor and a click finds nowhere to walk (clicks.rs). No walk grid, mesh or terrain
             // is asked in its place.
             let Some(collision) = f.scene.scene() else {
-                kept = Some(None); // MOV dword ptr [EBX + 0x6e8], ESI at 0x0070EDF2
                 break 'pick Picked::Nothing;
             };
             let mut last = last_pick.0;
+            let mut records = *world.resource::<paragon_core::input::pick::RecordKinds>();
             let picked = cursor_pick(
                 w,
                 &f.install.0,
                 cast,
                 &mut last,
+                &mut records,
                 collision,
                 &f.scene,
                 &f.creatures,
                 None,
             );
             kept = Some(last);
+            kinds = Some(records);
             picked
         };
         // `UpdateCursor`'s rule (core `input::pick::update_cursor`): the portrait's creature over the pick, the pick's
@@ -196,11 +200,14 @@ pub fn update_cursor(
         } else {
             None
         };
-        (found, kept, highlight)
+        (found, kept, kinds, highlight)
     };
     let mut write = access.p1();
     if let Some(kept) = kept {
         write.last.set_if_neq(LastPick(kept));
+    }
+    if let Some(kinds) = kinds {
+        write.kinds.set_if_neq(kinds);
     }
     write.under.set_if_neq(found);
     if let Some((old, new, id)) = highlight {

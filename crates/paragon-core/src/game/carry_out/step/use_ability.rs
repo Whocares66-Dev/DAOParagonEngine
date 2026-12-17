@@ -9,8 +9,11 @@
 //! allowed pending step puts the conjure and the use behind it ([`run`]); a projectile launched goes to the host to
 //! fly; at the end of a use that did not succeed, the body is handed back ([`use_end`]).
 
-use crate::game::carry_out::step::{CommandHost, StepCx, use_object};
-use crate::game::carry_out::sub_actions::{Answer, SubAction};
+use crate::game::carry_out::step::approach_ranged::ApproachRanged;
+use crate::game::carry_out::step::move_to_location::MoveToLocation;
+use crate::game::carry_out::step::use_object::ApproachMelee;
+use crate::game::carry_out::step::{CommandHost, StepCx};
+use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::CommandData;
 use crate::game::effects::projectiles;
@@ -24,24 +27,10 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
-    // A melee use's approach at a target that is no creature is the walk to its spot, int 2 the use's stance
-    // (`0x00742F20`: 0 leaves the weapons, 1 draws, 2 sheathes) and float 5 the command's.
-    let mode = match casting.stance {
-        None => 0,
-        Some(true) => 1,
-        Some(false) => 2,
-    };
-    let at_object = casting
-        .melee
-        .then(|| use_object::melee_approach_at_object(cx.game.world, casting.target, casting.approach.timeout, mode))
-        .flatten();
-    let mut steps = UseAbility::started(casting);
-    if let Some(walk) = at_object
-        && let Some(first) = steps.first_mut()
-        && matches!(&first.action, SubAction::Use(u) if u.step == UseStep::Approach)
-    {
-        *first = walk;
-    }
+    let steps = use_approach(&casting)
+        .map(Entry::giving_way)
+        .into_iter()
+        .chain(UseAbility::started(casting));
     if let Some(o) = cx.game.world.orders_mut(object)
         && let Some(current) = o.current.as_mut().filter(|c| c.id == command.id)
     {
@@ -54,6 +43,37 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
             o.sub_actions.push(step);
         }
     }
+}
+
+/// The use's approach `Commands::UseAbilityStart` (0x00743F50) puts first, where the use moves to another object or a
+/// point ([`crate::game::combat::ability::use_moves`]): the walks' own, flag 1 set, int 2 the use's stance (0 leaves the
+/// weapons, 1 draws, 2 sheathes: `GetAbilityAutoDraw`) and float 5 the command's. A Range 0 use at an object walks to
+/// its place on the target's melee ring or its spot (sub-action 4, [`ApproachMelee`]); at a point to within its reach
+/// of it (14, [`MoveToLocation`]); else to within its reach of the target (15, [`ApproachRanged`], flag 13 a body's
+/// leave). A ranged use whose row has a Projectile sets flag 7, its sight. None for a use at the caster.
+pub(crate) fn use_approach(casting: &Casting) -> Option<SubAction> {
+    let reach = casting.reach.filter(|_| casting.moves.approach)?;
+    let mode = match casting.stance {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    };
+    let sight = casting.row.range != 0 && casting.row.approach_sight;
+    Some(if casting.melee {
+        SubAction::ApproachMelee(ApproachMelee::new(casting.target, casting.timeout, mode))
+    } else if casting.target == crate::scripting::value::OBJECT_INVALID {
+        SubAction::MoveToLocation(MoveToLocation {
+            sight,
+            ..MoveToLocation::new(Some(casting.point), (reach, 0.0), mode)
+        })
+    } else {
+        SubAction::ApproachRanged(ApproachRanged {
+            mode,
+            timeout: casting.timeout,
+            sight,
+            ..ApproachRanged::new(casting.target, (reach, 0.0), casting.row.approach_allows_dead())
+        })
+    })
 }
 
 /// One run of a use's step by its kind, its questions of the body asked of the host's use side
@@ -71,7 +91,6 @@ pub(super) fn run<N>(
     host.using(cx.game, now, ms, &mut |game, caster| {
         let casting = &mut step.casting;
         answer = match step.step {
-            UseStep::Approach => casting.approach_run(game, caster, object),
             UseStep::Turn => casting.turn_run(game, caster, object),
             UseStep::Pending => casting.pending_run(game, caster, object),
             UseStep::Conjure => casting.conjure_run(game.world, game.tables, caster, object, length_ms),

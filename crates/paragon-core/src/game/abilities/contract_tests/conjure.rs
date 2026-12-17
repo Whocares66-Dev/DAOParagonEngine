@@ -478,3 +478,14 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
         assert!(w.told::<FailedUse>().is_empty(), "{}: taken", row.case);
     }
 }
+
+/// CSSubActionHandler::UseAbility (0x007A7440) returns -1 if GetInt(CastAnim) fails, before the flags check.
+#[test]
+fn proof_ability_missing_cast_anim() {
+    let (mut w, area) = world();
+    let c = living(&mut w, area);
+    let result = rule_with(&mut w, &use_rows(), |f| {
+        cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID)
+    });
+    assert_eq!(result, Err(FAILED));
+}

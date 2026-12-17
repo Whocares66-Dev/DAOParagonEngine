@@ -557,11 +557,6 @@ impl World {
         self.clock_mut().set_held(held);
     }
 
-    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540, [`WorldClock::set_world_clocks_stopped`]).
-    pub fn set_world_clocks_stopped(&mut self, stopped: bool) {
-        self.clock_mut().set_world_clocks_stopped(stopped);
-    }
-
     /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
     /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: by
     /// the object's update before its effects' ([`crate::game::effects::age::age_effects`]), at each change of its
@@ -594,7 +589,8 @@ impl World {
         self.slice().update_secs(id, frame_secs)
     }
 
-    /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no
+    /// Part of `CClientExoApp::SetPaused` (0x005D6740), the call with byPlayer 0 ([`Self::set_paused_by`]). The game is
+    /// paused or not (the host's clock): a paused world updates no
     /// creature, so a command queued in a pause (the save's own: the module's GAMEMODE_CHANGE handler gives the party a
     /// Wait) begins when the game goes on, as the original's saves hold it queued.
     ///
@@ -606,7 +602,7 @@ impl World {
     /// ([`crate::gui::tutorials::TutorialControl::consume_in`]). The explore and combat modes' own addition,
     /// `StopIfNoInput`, is the host's (steer.rs). What the change does to the sound (the `OnGamePause` duck and the
     /// speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::set_paused`], which the host
-    /// gives this flag as it changes.
+    /// gives each change told ([`PauseChanged`]).
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while
     /// the tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is
@@ -622,8 +618,10 @@ impl World {
         self.set_paused_by(paused, false)
     }
 
-    /// `CClientExoApp::SetPaused(paused, byPlayer)` (0x005D6740): sets the pause state and records `byPlayer` in
-    /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes.
+    /// `CClientExoApp::SetPaused` (0x005D6740) with `by_player`: sets the pause state and records `byPlayer` in
+    /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes. Its parts: the call with byPlayer 0
+    /// ([`Self::set_paused`]), the player's unpause of a training step ([`crate::gui::tutorials::user_set_paused`]),
+    /// the sound's share (`Ducking::set_paused`, from [`PauseChanged`]).
     pub(crate) fn set_paused_by(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused() == paused {
             return true;
@@ -637,7 +635,7 @@ impl World {
     }
 
     /// The pause set (`SetWorldClocksStopped` and the mode's `OnPausedChanged`, 0x005D67D9 on), once `SetPaused` has
-    /// let it.
+    /// let it, and told the host with the mode then current ([`PauseChanged`]).
     pub(crate) fn apply_paused(&mut self, paused: bool, by_player: bool) {
         let clock = self.clock_mut();
         clock.set_world_clocks_stopped(paused);
@@ -646,6 +644,8 @@ impl World {
         if !paused {
             self.interface_mut().tutorials.paused = false;
         }
+        let mode = self.game_mode_controller().mode();
+        self.tell(PauseChanged { paused, mode });
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -685,4 +685,14 @@ impl World {
     pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
         self.clock().timer_after(seconds)
     }
+}
+
+/// A `CClientExoApp::SetPaused` (0x005D6740) that changed the pause, with the mode current at the call: the host carries
+/// out its effects for each change in order, the mode told (`GameModeExplore::OnPausedChanged` 0x0070B950, the steering
+/// stopped on an unpause) and the sound (the `OnGamePause` duck and the speech categories, 0x005D67E8..0x005D69CF,
+/// [`crate::audio::ducking::Ducking::set_paused`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PauseChanged {
+    pub paused: bool,
+    pub mode: crate::gui::GameMode,
 }

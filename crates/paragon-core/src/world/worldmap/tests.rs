@@ -894,3 +894,30 @@ fn the_movie_reads_the_status_the_last_pin_and_a_pins_first_activation() {
     w.world_map_mut().set_pin_recently_activated(c.pins[LOTHERING], false);
     assert_eq!(flash(&w, LOTHERING), "0");
 }
+
+/// `GameModeLoading::AreaLoadSteps` 0x006C8EF0 polls again while step 7 waits, and `GUIWorldMap::PollTravelDone`
+/// 0x0072EDC0 invokes `AreaLoadedNotify` at every poll that finds the movie travelling and no longer animating, on the
+/// same leg too: each answer the host asks is polled once.
+#[test]
+fn the_poll_tells_area_loaded_at_each_poll_while_the_load_waits() {
+    let mut world = at_step_7();
+    let mut t = Tree {
+        map_movie: true,
+        map_leg: Leg::Sent,
+        ..Default::default()
+    };
+    let mut poll = TravelPoll::default();
+    let mut told = Vec::new();
+    for motion in [Some((true, false)), Some((true, false)), None] {
+        assert!(world.world_map_load_waits());
+        t.map_motion = motion;
+        travel(&mut t, &mut world, &mut poll, &mut Vec::new());
+        told.push(
+            t.invokes
+                .drain(..)
+                .filter(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify")
+                .count(),
+        );
+    }
+    assert_eq!(told, [1, 1, 0], "an answer polled once, none without one");
+}

@@ -64,7 +64,6 @@ use crate::game::abilities::held::AbilityType;
 use crate::game::abilities::lists::saved_lists;
 use crate::game::abilities::passives::WeaponStyle;
 use crate::game::abilities::passives::saved_properties;
-use crate::game::approach::Approach;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::use_ability::{CastPhase, Casting, Launched};
@@ -1313,12 +1312,9 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: Approach::default(),
+        timeout: None,
         phase,
         load: None,
         loaded: None,
@@ -1349,27 +1345,9 @@ pub(super) fn ended_with(host: &Recorded, status: i32) -> bool {
         .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
 }
 
-/// A use of a ranged ability approaching its target, out of its reach of half a metre (`dead` sets the target's
-/// health to 0), run one frame: whether it goes on, and what it asked of its host.
-pub(super) fn ranged_approach(row: AbilityRow, reach: f32, dead: bool, blind: bool) -> (bool, Vec<&'static str>) {
-    let mut world = World::default();
-    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
-    crate::test_support::set_health(&mut world, caster, 10.0);
-    crate::test_support::set_health(&mut world, target, if dead { 0.0 } else { 10.0 });
-    state.row = row;
-    state.reach = Some(reach);
-    state.moves.approach = true;
-    let mut host = Recorded {
-        blind,
-        ..Recorded::default()
-    };
-    let (left, _) = step_use(&mut world, None, state, &mut host, caster);
-    (left.is_some(), host.asked)
-}
-
 /// The use's steps run for one of its owner's steps, from where `state`'s phase and flags say it is, in the order the
-/// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`): the approach unless
-/// the use moves not or its turn has begun, the turn, the pending step, the conjure, the use; each done hands on to
+/// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`), past its approach
+/// (the walks' own): the turn, the pending step, the conjure, the use; each done hands on to
 /// the next in the same step. A failure ends the command, as the runner does. The state while the use goes on (its
 /// last step done too: finished, the command waiting for its next step's head), and the projectile launched.
 pub(super) fn run_use(
@@ -1383,12 +1361,6 @@ pub(super) fn run_use(
     let answer = (|| {
         match state.phase {
             CastPhase::Approach => {
-                if state.moves.approach && !state.turning && !state.turn_begun {
-                    let answer = state.approach_run(&mut f.game, host, caster);
-                    if answer != Answer::Done {
-                        return answer;
-                    }
-                }
                 if state.moves.turn {
                     let answer = state.turn_run(&mut f.game, host, caster);
                     if answer != Answer::Done {

@@ -124,4 +124,10 @@ mod tests {
         assert!(wrap_degrees(f32::NAN, -HALF_TURN, HALF_TURN).is_nan());
         assert!(wrap_degrees(f32::NAN, 0.0, 360.0).is_nan());
     }
+
+    /// Angle::Wrap 0x004EDD70 adds turns to the inclusive lower endpoint, even above a million degrees.
+    #[test]
+    fn geometry_proof_negative_half_turns_stop_at_the_lower_endpoint() {
+        assert_eq!(wrap_degrees(-1_080_180.0, -180.0, 180.0), -180.0);
+    }
 }

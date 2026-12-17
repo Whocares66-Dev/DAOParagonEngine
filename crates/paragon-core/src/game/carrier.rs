@@ -1,6 +1,6 @@
 //! What the carrier of a command asks of its host, whichever command it is: an attack's
 //! ([`crate::game::swing::carry_out`]) and a use's ([`crate::game::cast::use_ability`]) drive the same body through the
-//! same sub-actions (the approach's move update, the turn to face, the draw, a clip's play), so the questions they
+//! same sub-actions (the turn to face, the draw, a clip's play), so the questions they
 //! share are asked once, here. Each carrier's own questions are its own trait's, which extends this one.
 //!
 //! The host is the creature's body as the sub-action handler drives it (its animation object and its movement
@@ -8,10 +8,9 @@
 //! players and the install.
 
 use crate::game::Game;
-use crate::game::approach::Approach;
 use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
 use crate::game::combat::attack::turn_toward::TurnRun;
-use crate::math::{Vec2, Vec3};
+use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::place::Place;
 
@@ -56,20 +55,6 @@ pub trait CarrierHost {
     fn drop_path(&mut self);
     /// What is left of the stop clip's travel (`StopClipTravelLeft` 0x00A636B0), for the approach's goal tests.
     fn stop_left(&self, world: &World, object: u32) -> f32;
-    /// One run of the approach's move update (0x007A9130) toward `goal`: the walk begun or gone on with, its cycle
-    /// played where it starts; `runs` is the sub-action's flag 1, a run on a long path. The status the walk ended with,
-    /// none while it goes on. It is given the game: a creature pushed aside from the walker's way is given a command
-    /// whose event its script receives at once (`QueueCommand` 0x0073CD10).
-    fn walk(
-        &mut self,
-        game: &mut crate::game::Game<'_>,
-        approach: &mut Approach,
-        object: u32,
-        goal: Vec2,
-        look_ahead: bool,
-        stop_left: f32,
-        runs: bool,
-    ) -> Option<i32>;
     /// The movement controller given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at 0x007A5336, the
     /// move target at 0x007A5345 and, for a creature not drawn, the step at 0x007A53D6), `drawn` and `ms` the
     /// creature's.
@@ -82,8 +67,6 @@ pub trait CarrierHost {
     fn shot_sight(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool;
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
     fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool;
-    /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
-    fn ranged_goal(&mut self, f: &mut Game<'_>, object: u32, here: Vec2, place: Vec3, most: f32, least: f32) -> Vec2;
 }
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
@@ -162,8 +145,6 @@ pub(crate) mod recorded {
         pub stance: Option<f32>,
         /// The level's rays see nothing.
         pub blind: bool,
-        /// What the walk ends with, where it ends.
-        pub walk_ends: Option<i32>,
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
@@ -224,19 +205,6 @@ pub(crate) mod recorded {
         fn stop_left(&self, _world: &World, _object: u32) -> f32 {
             0.0
         }
-        fn walk(
-            &mut self,
-            _game: &mut crate::game::Game<'_>,
-            _approach: &mut Approach,
-            _object: u32,
-            _goal: Vec2,
-            _look_ahead: bool,
-            _stop_left: f32,
-            _runs: bool,
-        ) -> Option<i32> {
-            self.asked.push("walk");
-            self.walk_ends
-        }
         fn turn_toward(&mut self, way: Vec3, _drawn: bool, _ms: f32) {
             self.asked.push("turn_toward");
             // The controller's step, taken whole: the body faces the way asked.
@@ -251,17 +219,6 @@ pub(crate) mod recorded {
         fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool {
             self.last_point_ray.set(Some(ray));
             !self.blind
-        }
-        fn ranged_goal(
-            &mut self,
-            _f: &mut Game<'_>,
-            _object: u32,
-            _here: Vec2,
-            place: Vec3,
-            _most: f32,
-            _least: f32,
-        ) -> Vec2 {
-            place.xy()
         }
     }
 }

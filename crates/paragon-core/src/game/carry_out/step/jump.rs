@@ -105,10 +105,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     let mut jump_area = jump_area;
     let target = match (kind, args.target_object) {
         (JUMP_TO_OBJECT, Some(to)) => {
-            // JumpToObject's refusal of a jump to itself (the two ids equal, 0x007A3D1E): -3 before anything is drawn.
-            // Its refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no
-            // commands (`step_commands`).
-            if to == object {
+            // JumpToObject's refusals of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) and of a jump to itself
+            // (the two ids equal, 0x007A3D1E): -3 before anything is drawn.
+            if to == object || cx.game.world.creature_dead(object) {
                 return Answer::Failed(crate::game::commands::INVALID_DATA);
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
@@ -142,9 +141,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // blocked where CreatureContactTest 0x0073D570 answers false for a disc it crosses, and with its modes 0 (the
     // trailing arguments here) it always does: any disc blocks.
     let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, true);
-    // The grid asked is the creature's area's: a location in another area has none here to ask.
-    let same_area = jump_area.is_none_or(|a| cx.game.world.place(object).is_some_and(|o| o.area == a));
-    let target = match cx.game.world.walk_grid_of(object).filter(|_| same_area) {
+    // The area asked is the destination's (`area->GetSafeLocation`, 0x007A3F20 and 0x007A4294: the target's area, the
+    // location's object 0), the creature's own for a jump that names none; a destination with no walk grid loaded
+    // takes the point as it is.
+    let area = jump_area.or_else(|| cx.game.world.place(object).map(|o| o.area));
+    let target = match area.and_then(|a| cx.game.world.walk_grid(a)) {
         Some(g) => {
             // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
             // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push

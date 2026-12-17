@@ -130,7 +130,12 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, tur
         },
     };
     let turn = if turning.begun { Turn::UnderWay } else { Turn::Starting };
-    match turn_toward(cx, host, way, turn) {
+    // TurnToObject hands TurnToward its object (0x007A6A9F), TurnToPoint and the facing's turn -1.
+    let target = match turning.toward {
+        Toward::Object(target) => Some(target),
+        Toward::Facing(_) | Toward::Point(_) => None,
+    };
+    match turn_toward(cx, host, way, turn, target) {
         TurnRun::Disabled => Answer::Failed(TURN_DISABLED),
         TurnRun::Done => Answer::Done,
         TurnRun::Turning => {
@@ -155,10 +160,18 @@ enum Turn {
 ///
 /// A turn starting that finds the creature within a degree of the way is done before anything is asked of the
 /// controller (0x007A52D3). Over a degree with the effects' bit 2 the answer is the failure -8, the controller left as
-/// it was (0x007A5301). Else the controller is given the way (`SetDesiredFacing` 0x00A638B0 at 0x007A5336) and, for a
-/// creature not drawn, stepped once in this run (0x007A534A to 0x007A53E2). A turn under way that is now within a
-/// degree gets that step too, then its way is let go (0x007A53FC) and it is done.
-fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: Vec3, turn: Turn) -> TurnRun {
+/// it was (0x007A5301). Else the controller is given the way (`SetDesiredFacing` 0x00A638B0 at 0x007A5336) and the
+/// turn's object as its move target (`SetMoveTarget` 0x007A3400 at 0x007A5345; none for a turn to a point or a facing,
+/// whose -1 changes nothing) and, for a creature not drawn, stepped once in this run (0x007A534A to 0x007A53E2). A turn
+/// under way that is now within a degree gets that step too, then its move target and its way are let go
+/// (`ClearMoveTarget` at 0x007A53FC, `RequestStop` at 0x007A5403) and it is done.
+fn turn_toward<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    way: Vec3,
+    turn: Turn,
+    target: Option<u32>,
+) -> TurnRun {
     let object = cx.object;
     let facing = host.parts().1.orientation.to_angle();
     let run =
@@ -169,11 +182,18 @@ fn turn_toward<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, way: V
     match (run, turn) {
         (TurnRun::Disabled, _) | (TurnRun::Done, Turn::Starting) => {}
         (TurnRun::Done, Turn::UnderWay) => {
+            if target.is_some() {
+                w.take_move_target(target);
+            }
             w.turn_toward_update(drawn, way, ms);
+            w.clear_move_target();
             w.turning = None;
         }
         (TurnRun::Turning, _) => {
             w.turning = Some(way);
+            if target.is_some() {
+                w.take_move_target(target);
+            }
             w.turn_toward_update(drawn, way, ms);
         }
     }

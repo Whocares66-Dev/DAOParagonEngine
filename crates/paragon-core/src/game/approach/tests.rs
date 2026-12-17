@@ -2,7 +2,6 @@ use super::path::{REPATH_EPSILON, REPATH_FAR_TOLERANCE, REPATH_NEAR};
 use super::use_spot::{MELEE_REACH, ON_SPOT};
 use crate::game::commands::CommandData;
 use crate::math::{Vec2, Vec3};
-use crate::world::state::object::ObjectType;
 
 use super::*;
 use crate::ai::movement::Motion;
@@ -235,27 +234,6 @@ fn clamp_range_floors_negatives_at_zero_then_raises_most_to_least() {
     }
 }
 
-/// While an approach has no away distance, its target shall be refused where it stands in another area than the
-/// walker or is the walker itself, and taken where it is another object of the walker's area; a target that is not
-/// there is the life test's to refuse. [ApproachTargetValid 0x007A59C0: 0x007A59F2 and the ids' compare]
-#[test]
-fn a_target_elsewhere_or_the_walker_itself_is_refused() {
-    let (mut w, area) = crate::test_support::world();
-    let walker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-    let near = crate::test_support::creature(&mut w, area, 0, Vec3::X);
-    let far = crate::test_support::creature(&mut w, area, 0, Vec3::X);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    w.place_mut(far).unwrap().area = elsewhere;
-    assert!(!elsewhere_or_itself(&w, walker, near));
-    assert!(elsewhere_or_itself(&w, walker, far));
-    assert!(elsewhere_or_itself(&w, walker, walker));
-    assert!(!elsewhere_or_itself(
-        &w,
-        walker,
-        crate::scripting::value::OBJECT_INVALID
-    ));
-}
-
 #[test]
 fn an_approach_target_is_valid_unless_dead_or_oneself() {
     assert!(target_gone(true, false, false, false, 0.0));
@@ -263,51 +241,6 @@ fn an_approach_target_is_valid_unless_dead_or_oneself() {
     assert!(target_gone(false, false, false, true, 0.0));
     assert!(!target_gone(false, false, false, true, 1.0));
     assert!(target_gone(false, false, true, false, 1.0));
-}
-
-/// `ApproachMelee` 0x007AA560 toward a creature and its move update 0x007A9130 (#582): vector 1, which the move
-/// update's band is about, is the ring place only where the goal is chosen (the first run, or vector 0 moved from
-/// vector 3 by more than the band's 0.05 m slack, `ApproachGoalMoved` 0x007A50F0); else it is the goal the walk was
-/// sent to. A walker stopped 0.045 m short of its goal, its target's ring place drifted 0.04 m the other way, has
-/// arrived by its goal's band though it is 0.085 m from the place asked now; a drift of 0.06 m makes the place the
-/// goal. A search under way keeps its own goal as vector 1.
-#[test]
-fn approach_melee_0x007aa560_arrives_by_the_band_of_the_goal_it_was_sent_to() {
-    use crate::game::combat::melee_ring::on_place;
-    let goal = Vec2::new(0.0, 0.0);
-    let mut approach = Approach::new(0.0, None);
-    let drifted = Vec2::new(0.04, 0.0);
-    assert_eq!(
-        approach.melee_goal(Vec2::new(3.0, 0.0), drifted, 0.0),
-        drifted,
-        "the first run's goal is the place asked"
-    );
-    approach.goal = Some(goal);
-    let stopped = Vec2::new(-0.045, 0.0);
-    assert_eq!(
-        approach.melee_goal(stopped, drifted, 0.0),
-        goal,
-        "a drift within the slack moves no goal"
-    );
-    assert!(on_place(stopped, goal), "arrived by the goal's band");
-    assert!(
-        !on_place(stopped, drifted),
-        "though out of the band of the place asked now"
-    );
-    let moved = Vec2::new(0.06, 0.0);
-    assert_eq!(
-        approach.melee_goal(stopped, moved, 0.0),
-        moved,
-        "a drift past the slack is the goal"
-    );
-    let searched = Vec2::new(0.0, 1.0);
-    approach.search = Some((searched, 2));
-    let near = Vec2::new(0.03, 1.0);
-    assert_eq!(
-        approach.melee_goal(Vec2::new(0.0, 3.0), near, 0.0),
-        searched,
-        "a search under way keeps its goal"
-    );
 }
 
 #[test]
@@ -390,16 +323,6 @@ fn goal_moved_is_the_negation_of_the_band_with_least_zero() {
     }
 }
 
-#[test]
-fn a_ranged_approach_ends_in_the_band_about_its_goal_not_the_target() {
-    let mut approach = Approach::default();
-    // The goal is 1 m (the least) from the target toward the walker; float 2 is 9: it stops 10 m from the target.
-    assert!(!approach.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0)));
-    assert_eq!(approach.band_goal(), Some(Vec2::new(1.0, 0.0)));
-    assert!(!approach.ranged_over(ranged(10.2, 0.0, 10.0, 1.0, true), || unreachable!()));
-    assert!(approach.ranged_over(ranged(10.0, 0.0, 10.0, 1.0, true), || unreachable!()));
-}
-
 /// `ApproachMelee` (0x007AA560) at 0x007AA8DD..0x007AA905: int 3 less the update's ms, kept while not below 0 and
 /// the target unmoved; below 0 (`JNS` not taken) the spot is due and int 3 is 1500 again; exactly 0 left is not
 /// due.
@@ -448,19 +371,6 @@ fn approach_melee_0x007aa560_a_new_spot_is_the_goal_only_past_a_tenth_of_a_metre
     assert!(!use_spot_moved(spot, Vec2::new(f32::NAN, 0.0)));
 }
 
-/// A run of a ranged approach along x with the floats as given and no stop clip.
-fn ranged(here: f32, target: f32, most: f32, least: f32, sight: bool) -> Ranged {
-    Ranged {
-        here: Vec2::new(here, 0.0),
-        target: Vec2::new(target, 0.0),
-        most,
-        least,
-        sight,
-        spaces: 1.0,
-        stop_left: 0.0,
-    }
-}
-
 /// The first run's float 2 is most - least after ClampRangeFloats (0x007A2270), 0 where that is below 0
 /// (0x007AA3A7).
 #[test]
@@ -478,89 +388,12 @@ fn approach_ranged_sets_float_2_to_the_clamped_most_less_least() {
         ((-0.0, 0.0), -0.0_f32),
     ];
     for ((most, least), float2) in rows {
-        let mut a = Approach::default();
-        a.ranged_over(ranged(50.0, 0.0, most, least, true), far_goal);
-        assert_eq!(
-            a.band.map(|b| b.float2.to_bits()),
-            Some(float2.to_bits()),
-            "{most} {least}"
-        );
         assert_eq!(
             Band::ranged(far_goal(), most, least).float2.to_bits(),
             float2.to_bits(),
             "{most} {least}"
         );
     }
-}
-
-/// The first run answers 1 at once, with no goal chosen, for a walker within the clamped band [least, most] (and
-/// its 0.05 slack, WithinBand 0x007A3090) about the target, who sees it (0x007AA47B).
-#[test]
-fn approach_ranged_answers_at_once_in_the_targets_band_with_a_sight() {
-    for here in [1.0, 6.0, 10.0, 10.04] {
-        let mut a = Approach::default();
-        assert!(
-            a.ranged_over(ranged(here, 0.0, 10.0, 1.0, true), || unreachable!()),
-            "{here}"
-        );
-        assert!(a.band.is_none() && !a.regoaled, "{here}");
-    }
-    // The band is the clamped one: a most below the least is raised to it.
-    let mut a = Approach::default();
-    assert!(a.ranged_over(ranged(3.0, 0.0, 1.0, 3.0, true), || unreachable!()));
-    // In the band without a sight it does not answer: it walks to the goal instead.
-    let mut a = Approach::default();
-    assert!(!a.ranged_over(ranged(6.0, 0.0, 10.0, 1.0, false), || Vec2::new(1.0, 0.0)));
-}
-
-/// Outside the band (nearer than the least, or farther than the most) or with no sight, the first run records the
-/// target's place (vector 3) and chooses the goal (SetApproachGoal 0x007A6CA0, flag 3), the plain goal taken
-/// whatever it is (MOV BL, 1 at 0x007A6CF7).
-#[test]
-fn approach_ranged_chooses_the_goal_outside_the_band_or_without_a_sight() {
-    for (here, sight) in [(0.5, true), (11.0, true), (6.0, false)] {
-        let mut a = Approach::default();
-        let target = 2.0;
-        a.ranged_over(ranged(here + target, target, 10.0, 1.0, sight), || {
-            Vec2::new(-100.0, 0.0)
-        });
-        assert_eq!(a.band_goal(), Some(Vec2::new(-100.0, 0.0)), "{here} {sight}");
-        assert_eq!(a.seen, Vec2::new(target, 0.0), "{here} {sight}");
-        assert!(a.regoaled, "{here} {sight}");
-    }
-    // The plain branch always answers 1: float 4 of 0 never fails for want of a goal, and the plain goal is taken
-    // whatever it is, the origin too.
-    assert!(!asks_away_goal(0.0));
-    let mut a = Approach::default();
-    a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::ZERO);
-    assert_eq!(a.band_goal(), Some(Vec2::ZERO));
-    assert!(a.regoaled);
-}
-
-/// A later run whose target moved from vector 3 (ApproachGoalMoved 0x007A50F0) records its new place and chooses
-/// the goal again, written to vector 1 (SetVector(1) at 0x007A6D77); float 2 is not written again.
-#[test]
-fn approach_ranged_regoals_a_moved_target_and_keeps_float_2() {
-    let mut a = Approach::default();
-    a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
-    a.regoaled = false;
-    a.ranged_over(ranged(30.0, 5.0, 4.0, 0.0, true), || Vec2::new(6.0, 0.0));
-    assert_eq!(a.band_goal(), Some(Vec2::new(6.0, 0.0)));
-    assert_eq!(a.seen, Vec2::new(5.0, 0.0));
-    assert_eq!(a.band.map(|b| b.float2), Some(9.0));
-    assert!(a.regoaled);
-}
-
-/// A later run whose target has not moved (far off, within the 1.55 m tolerance) keeps its goal and chooses none.
-#[test]
-fn approach_ranged_keeps_the_goal_of_a_target_that_has_not_moved() {
-    let mut a = Approach::default();
-    a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
-    a.regoaled = false;
-    a.ranged_over(ranged(30.0, 0.2, 10.0, 1.0, true), || unreachable!());
-    assert_eq!(a.band_goal(), Some(Vec2::new(1.0, 0.0)));
-    assert_eq!(a.seen, Vec2::ZERO);
-    assert!(!a.regoaled);
 }
 
 /// `SetApproachGoal` 0x007A6CA0: any float 4 but 0, negative too, asks `ChooseAwayGoal` (0x007A5450); 0 (either
@@ -580,21 +413,6 @@ fn set_approach_goal_asks_the_away_goal_for_any_float_4_but_0() {
     for (away, asks) in rows {
         assert_eq!(asks_away_goal(away), asks, "{away}");
     }
-}
-
-/// A goal found sets flag 3 (SetFlag(3, 1) at 0x007A6D82): the move update's search block takes it once, searching
-/// again, and clears it.
-#[test]
-fn set_approach_goal_sets_flag_3_which_the_update_takes_once() {
-    let mut approach = Approach::default();
-    approach.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::new(1.0, 0.0));
-    assert!(approach.regoaled);
-    let (here, goal) = (Vec2::new(1.0, 0.0), Vec2::new(1.0, 0.0));
-    approach.goal = Some(goal);
-    // On the goal it was sent to, nothing has moved: only the flag says search.
-    assert!(approach.goal_chosen(here, goal, 0.0));
-    assert!(!approach.regoaled);
-    assert!(!approach.goal_chosen(here, goal, 0.0));
 }
 
 /// A wall at x = 3 below y = 2: a line that crosses it there is blocked.

@@ -140,6 +140,7 @@ pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
                 uninterruptible: s.flag,
                 spent_ms: s.elapsed_ms,
                 length_ms: s.length_ms,
+                last_ms: s.last_ms,
             },
             None => Entry::new(SubAction::BeginAgain { first: front.kind }, front.flag),
         }];

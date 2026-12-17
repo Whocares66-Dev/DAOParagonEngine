@@ -449,3 +449,9 @@ fn emitter_sim_fill_matches_quads_and_bounds_for_shown_and_hidden() {
     assert_eq!(hidden_budget.used, [2, 0]);
     assert_eq!(hidden.bounds, reference.bounds);
 }
+
+/// RandomUnitFloat 0x0053DEF0 and RandomBelow 0x0053DF70 use Random15 on the zero-initialized particle state.
+#[test]
+fn geometry_proof_particle_first_draw_starts_from_zero() {
+    assert_eq!(Lcg::default().raw(), 38);
+}

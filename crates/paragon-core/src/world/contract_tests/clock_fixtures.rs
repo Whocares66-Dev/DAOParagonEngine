@@ -43,7 +43,7 @@ pub(super) fn paused(w: &World) -> bool {
 
 /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) asked directly.
 pub(super) fn stop_clocks(w: &mut World, on: bool) {
-    w.set_world_clocks_stopped(on);
+    w.clock_mut().set_world_clocks_stopped(on);
 }
 
 /// Whether the animation manager is paused, as the stop of the clocks tells it (slot 0x14 at 0x005D55AD).

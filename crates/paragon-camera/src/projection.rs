@@ -2,7 +2,7 @@
 
 use crate::camera_rig::CameraRig;
 use crate::constants::{
-    BEHIND_TURN_DEGREES, CLOSE_VIEW_ZOOM, EDGE_PIXELS, NDC_HALF, PARTY_MARGIN, ROOF_CUTOFF_DEFAULT,
+    BEHIND_TURN_DEGREES, CLOSE_VIEW_ZOOM, EDGE_PIXELS, NDC_HALF, PARTY_HEIGHT_KEEP, ROOF_CUTOFF_DEFAULT,
     ROOF_CUTOFF_HEIGHTS, SUBSTEP,
 };
 use crate::types::{Frame, Member};
@@ -85,8 +85,10 @@ pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     [near(at[0], size[0]), -near(at[1], size[1])]
 }
 
-/// The party's height the tactical view looks at (`EaseTacticalHeight` 0x00770030): max(the highest member's z less
-/// [`PARTY_MARGIN`], the members' mean z); none without members.
+/// The party's height the tactical view looks at (`EaseTacticalHeight` 0x00770030): max(the highest member's z less the
+/// allowed drop, the members' mean z); none without members. The drop is the vertical range, the cosine of the tactical
+/// pitch in the game's radians (`cosf` of 45 x 0.017453279346227646) times the far radius, less
+/// [`PARTY_HEIGHT_KEEP`] of it, and not under 0.
 pub fn party_height(members: &[Member]) -> Option<f32> {
     if members.is_empty() {
         return None;
@@ -99,7 +101,8 @@ pub fn party_height(members: &[Member]) -> Option<f32> {
         sum += z;
     }
     let mean = sum / members.len() as f32;
-    Some((top - PARTY_MARGIN).max(mean))
+    let vertical = degrees_to_radians(crate::TACTICAL_PITCH).cos() * crate::FAR_RADIUS;
+    Some((top - (vertical - PARTY_HEIGHT_KEEP * vertical).max(0.0)).max(mean))
 }
 
 /// `CameraControllerBase::TurnBehind` (0x007EE880): the rig's yaw that puts the camera behind a creature whose forward
@@ -159,12 +162,11 @@ impl ScreenProjector {
         if depth.is_nan() || depth < self.near {
             return false;
         }
-        // x = (ndc.x x 0.5 + 0.5) x width, y = (0.5 - ndc.y x 0.5) x height (0x00465C8F-0x00465CCB).
-        let (ndc_x, ndc_y) = (x / (depth * self.half * self.aspect), y / (depth * self.half));
-        let pixel = [
-            ((ndc_x * NDC_HALF + NDC_HALF) * self.client[0]).trunc(),
-            ((NDC_HALF - ndc_y * NDC_HALF) * self.client[1]).trunc(),
-        ];
+        // x = (ndc.x x 0.5 + 0.5) x width, y = (0.5 - ndc.y x 0.5) x height in double (0x00465C8F-0x00465CCB),
+        // truncated as a float pixel (`ProjectToScreenInt` 0x00465700).
+        let ndc = [x / (depth * self.half * self.aspect), y / (depth * self.half)];
+        let ([ndc_x, ndc_y], half, [w, h]) = (ndc.map(f64::from), f64::from(NDC_HALF), self.client.map(f64::from));
+        let pixel = [((ndc_x * half + half) * w) as f32, ((half - ndc_y * half) * h) as f32].map(f32::trunc);
         contains_point_with_margin([0.0; 2], self.client, pixel, margin)
     }
 }

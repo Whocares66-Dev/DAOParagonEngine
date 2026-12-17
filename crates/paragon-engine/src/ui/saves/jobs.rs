@@ -242,7 +242,7 @@ pub(crate) fn pregame_unload(world: &mut World) {
             i.end_credits_music, i.pregame.scene
         );
         t.end_credits = i.end_credits_music;
-        t.pregame_scene = i.pregame.scene;
+        t.pregame_scene = paragon_core::gui::full_screen::Screen::of_id(i.pregame.scene);
         t.pregame_credits_module = i.pregame.credits_module.clone();
     }
     close_screens(world);

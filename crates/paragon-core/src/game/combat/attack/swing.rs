@@ -421,8 +421,10 @@ pub fn blend_length_ms(ms: i32) -> i32 {
 /// (`AnimationLength`, `ftol`, [`crate::ai::ai_slice::ms_of`]). `PlayAttackAnimationRow` (0x006A41A0, read 2026-11-06)
 /// gates the scripts' time by its value alone (`[+0xC60]+0x64 > 0`), whatever the creature: with it the fade is
 /// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is
-/// `BlendLength(L)`, the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]).
-pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32) -> SwingTiming {
+/// `BlendLength(L)`, the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]). With neither, the
+/// clip's length is `AnimationLength`'s 0 for a row the creature has no node for (0x00694E50) and `BlendLength(0, -2)`
+/// 0: the swing lasts nothing.
+pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>) -> SwingTiming {
     let secs = crate::ai::movement::ms_seconds;
     let asked = (attack_duration_ms > 0).then_some(attack_duration_ms);
     let clip = length.map(|seconds| ai_slice::ms_of(seconds) as i32);
@@ -436,7 +438,7 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32)
             (secs(l - blend), 1.0, Some(secs(blend)))
         }
         (Some(d), None) => (secs(d), 1.0, None),
-        (None, None) => (fallback, 1.0, None),
+        (None, None) => (0.0, 1.0, None),
     };
     SwingTiming { seconds, speed, fade }
 }

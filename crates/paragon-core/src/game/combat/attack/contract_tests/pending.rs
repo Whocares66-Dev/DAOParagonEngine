@@ -274,3 +274,16 @@ fn command_pending_that_clears_its_own_command_ends_it_once_as_cleared() {
     assert_eq!(result_heard(&mut s, a), CLEARED);
     assert!(s.fighters[&a].played.is_empty(), "no swing after the clear");
 }
+
+/// Swing 0x007A87C0 normalizes before Elevation 0x004EE5A0. At half a millimetre 0x00451A30 gives +X.
+#[test]
+fn geometry_proof_swing_uses_the_normalized_direction_for_elevation() {
+    let (mut w, _, a, t) = scripted(1, 0);
+    w.orders_mut(a).unwrap().current.as_mut().unwrap().ints = vec![RESULT_MISS];
+    w.place_mut(t).unwrap().position = Vec3::X * 0.0005;
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    assert!(attack_pending(&mut f.game, a, t, false).is_ok());
+    f.game.world.place_mut(t).unwrap().position = Vec3::Z * 0.0005;
+    let result = attack_pending(&mut f.game, a, t, false);
+    assert_eq!(result.err(), None);
+}

@@ -21,7 +21,6 @@ mod tests;
 use self::backend::{External, Fs, Log, Navigator, Shared, Ui};
 use crate::bridge::{self, Init};
 use crate::ime::Imm;
-use crate::input::MovieInput;
 use crate::layers::{Layers, MovieTarget};
 use crate::sticky::Sticky;
 use ruffle_core::backend::navigator::NullExecutor;
@@ -117,13 +116,6 @@ pub struct Gui {
     shared: Rc<Shared>,
     scale_mode: MovieScaleMode,
     preloaded: bool,
-    /// What the movie root keeps of the engine's input: the focus flag, the keys down, the toggle keys (`input.rs`).
-    input: MovieInput,
-    /// The key codes sent down to the player and not yet up, kept sorted: what a loss of focus lets go of.
-    sent_down: Vec<u32>,
-    /// The toggle keys as the player has them (Ruffle flips one on each press of its key), each (toggled, held), in the
-    /// order of `LOCKS`.
-    locks: [(bool, bool); 3],
     /// The variables kept for clips not yet made (`sticky.rs`), and the paths seen made since they were last absent.
     sticky: Sticky<Value>,
     appeared: HashSet<String>,
@@ -284,9 +276,6 @@ impl Gui {
             shared,
             scale_mode,
             preloaded: false,
-            input: MovieInput::default(),
-            sent_down: Vec::new(),
-            locks: [(false, false); 3],
             sticky: Sticky::default(),
             appeared: HashSet::new(),
             imm: Imm::present(),

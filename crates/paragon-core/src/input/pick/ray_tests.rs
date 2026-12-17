@@ -117,7 +117,7 @@ fn a_hit_of_neither_kind_leaves_its_shapes_owner_as_the_object_last_picked() {
 #[test]
 fn pick_under_cursor_0x0070eaa0_a_hit_of_neither_kind_ends_with_nothing() {
     let other = Hit::of(0.0, 0, None, [0.0; 3]);
-    assert_eq!(other.met, Met::Other(None));
+    assert!(matches!(other.met, Met::Other { owner: None, .. }));
     assert_eq!(seen(&[other, ground(true)]), Picked::Nothing);
     assert_eq!(seen(&[ground(false), other, body(TAKEN)]), Picked::Nothing);
 }
@@ -239,7 +239,10 @@ fn classify_hit_0x00648b70_an_object_group_with_an_owner_is_that_object() {
 fn classify_hit_0x00648b70_an_object_group_with_no_owner_is_neither_not_the_ground() {
     let at = [0.0; 3];
     for groups in [0x1, 0x2, 0x4, SELECTION, 0x4 | 0x20, 0x1 | 0x8] {
-        assert_eq!(classify(groups, None, at), Met::Other(None), "groups {groups:#x}");
+        assert!(
+            matches!(classify(groups, None, at), Met::Other { owner: None, .. }),
+            "groups {groups:#x}"
+        );
     }
 }
 
@@ -267,8 +270,14 @@ fn classify_hit_0x00648b70_static_geometry_or_a_trigger_is_the_ground() {
 fn classify_hit_0x00648b70_any_other_group_is_neither() {
     let at = [0.0; 3];
     for groups in [0, 0x10, 0x200, 0x1000, 0x8000_0000] {
-        assert_eq!(classify(groups, None, at), Met::Other(None), "groups {groups:#x}");
-        assert_eq!(classify(groups, Some(7), at), Met::Other(Some(7)), "groups {groups:#x}");
+        assert!(
+            matches!(classify(groups, None, at), Met::Other { owner: None, .. }),
+            "groups {groups:#x}"
+        );
+        assert!(
+            matches!(classify(groups, Some(7), at), Met::Other { owner: Some(7), .. }),
+            "groups {groups:#x}"
+        );
     }
 }
 
@@ -278,9 +287,15 @@ fn classify_hit_0x00648b70_other_bits_do_not_change_the_kind() {
     let at = [0.0; 3];
     let extra = NONWALKABLE | 0x1000 | 0x8200_0000;
     assert_eq!(classify(0x4 | extra, Some(7), at), Met::Object(7));
-    assert_eq!(classify(0x4 | extra, None, at), Met::Other(None));
+    assert!(matches!(
+        classify(0x4 | extra, None, at),
+        Met::Other { owner: None, .. }
+    ));
     assert!(matches!(classify(0x20 | extra, None, at), Met::Ground { .. }));
-    assert_eq!(classify(extra, Some(7), at), Met::Other(Some(7)));
+    assert!(matches!(
+        classify(extra, Some(7), at),
+        Met::Other { owner: Some(7), .. }
+    ));
     // Walkability is Raycast's (0x0064992B), not the kind's: the ground stays the ground either way.
     assert_eq!(classify(0x20, None, at), Met::Ground { walkable: true, at });
     assert_eq!(
@@ -441,9 +456,12 @@ fn raycast_0x006497a0_a_record_carries_its_hits_kind_owner_and_walkable_byte() {
 /// but ClassifyHit 0x00648B70 leaves the old type intact for an ownerless object-group hit.
 #[test]
 fn proof_camera_unclassified_hit_keeps_the_previous_rays_ground_kind() {
+    let mut kinds = RecordKinds::default();
     let mut slot = [Hit::of(2.0, LEVEL, None, [0.0; 3])];
+    kinds.reuse(&mut slot);
     assert_eq!(seen(&slot), floor(true));
     let at = [1.0, 2.0, 3.0];
-    slot[0] = Hit::of(1.0, BODY | NONWALKABLE, None, at);
+    let mut slot = [Hit::of(1.0, BODY | NONWALKABLE, None, at)];
+    kinds.reuse(&mut slot);
     assert_eq!(seen(&slot), Picked::Ground { walkable: false, at });
 }

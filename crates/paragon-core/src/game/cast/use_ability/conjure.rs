@@ -3,7 +3,7 @@ use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{conjure_loop_from, sub_action_begin, sub_action_end};
+use crate::game::cast::{conjure_loop_from, sub_action_end};
 use crate::game::commands::SUBACTION_CONJURE;
 use crate::game::effects::engine_adds;
 use crate::world::World;
@@ -142,7 +142,6 @@ impl Casting {
         // The sub-action record's length is in ms (+0x14, field 0x4160, `SubAction::Read` 0x00744FC0).
         let length = (seconds * MS_PER_SECOND).round() as i32;
         *length_ms = length;
-        sub_action_begin(world, object, SUBACTION_CONJURE, 0);
         sub_action_end(world, object, SUBACTION_CONJURE, 0, length, 0);
         self.phase = CastPhase::Conjure {
             from: now,

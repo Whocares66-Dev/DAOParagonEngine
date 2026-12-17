@@ -259,24 +259,17 @@ impl World {
             }
         }
         o.commands = commands;
-        self.bind_restored_attack(object);
         true
     }
 
-    /// AttackStart's target write (0x00742FD0), also needed by a resumed attack whose start is skipped.
+    /// AttackStart's target write (0x00742FD0, `combatData->attackTargetId = id`). A load runs no start
+    /// (`CurrentActionQueue::Read` 0x00747100 appends the saved records) and saves no target: a resumed attack's
+    /// target stays none, as `CCCombatData` is made (`Game/CCCombatData.cpp:183`).
     fn bind_attack_target(&mut self, object: u32, target: u32) {
         if self.get(target).is_some()
             && let Some(c) = self.creature_mut(object)
         {
             c.combat.set_attack_target(Some(target));
-        }
-    }
-
-    pub(crate) fn bind_restored_attack(&mut self, object: u32) {
-        if let Some(c) = self.orders(object).and_then(|o| o.current.as_ref())
-            && c.kind == ATTACK
-        {
-            self.bind_attack_target(object, c.object(0));
         }
     }
 

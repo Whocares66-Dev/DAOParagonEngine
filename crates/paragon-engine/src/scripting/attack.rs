@@ -125,10 +125,6 @@ impl Host<'_, '_, Shown<'_>> {
 }
 
 impl AttackHost for Host<'_, '_, Shown<'_>> {
-    fn stop_movement(&mut self) {
-        self.body.walker.stop_movement(true);
-    }
-
     fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>) {
         let Body {
             performer,

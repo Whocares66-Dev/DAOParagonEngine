@@ -1392,6 +1392,7 @@ mod tests {
         let pump = |gui: &mut Gui| {
             let tv = token_value.clone();
             let st = seen_tokens.clone();
+            gui.process_observer_batches();
             gui.pump_tokens(
                 0.033,
                 || (),

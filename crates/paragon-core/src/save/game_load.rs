@@ -83,11 +83,6 @@ impl World {
             arrive(self);
             return 0;
         };
-        // The hero and earlier area creatures can attack objects created later in step 0x11.
-        // Resolve those references before restoring events, without replaying command startup.
-        for id in self.ids() {
-            self.bind_restored_attack(id);
-        }
         let restored = self.load(load.events); // step 0x12, CALL 0x0064AAD0
         arrive(self); // step 0x15, CALL 0x006C73C0
         let everyone: Vec<u32> = self

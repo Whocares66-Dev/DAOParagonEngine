@@ -278,7 +278,7 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         item: OBJECT_INVALID,
         row: crate::game::combat::ability::AbilityRow::default(),
         reach: Some(1.0),
-        melee: false,
+        melee: true,
         loop_anim: None,
         flight: None,
         stance: None,
@@ -289,12 +289,9 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: crate::game::approach::Approach::default(),
+        timeout: None,
         phase: crate::game::cast::use_ability::CastPhase::Approach,
         load: None,
         loaded: None,
@@ -304,8 +301,15 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
     let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {
         steps.iter().map(|e| (e.action.number(), e.uninterruptible)).collect()
     };
+    let start = |casting: Casting| -> Vec<Entry> {
+        crate::game::carry_out::use_approach(&casting)
+            .map(Entry::giving_way)
+            .into_iter()
+            .chain(UseAbility::started(casting))
+            .collect()
+    };
     assert_eq!(
-        bytes(&UseAbility::started(casting)),
+        bytes(&start(casting)),
         [(4, false), (39, false), (50, false)],
         "the start's"
     );
@@ -317,11 +321,11 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
     let mut unread = casting;
     unread.row.conjure_unread = true;
     assert_eq!(
-        bytes(&UseAbility::started(unread)),
+        bytes(&start(unread)),
         [(4, false), (39, false)],
         "no pending step without a conjure column"
     );
-    assert!(SubActionList::of(UseAbility::started(casting)).front_gives_way());
+    assert!(SubActionList::of(start(casting)).front_gives_way());
     assert!(!SubActionList::of(UseAbility::queued_by_pending(casting).to_vec()).front_gives_way());
 }
 

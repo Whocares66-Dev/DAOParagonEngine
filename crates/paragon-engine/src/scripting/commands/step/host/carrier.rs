@@ -9,12 +9,11 @@ use crate::scripting::performer::Performer;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::Game;
-use paragon_core::game::approach::Approach;
 use paragon_core::game::carrier::{Blend, CarrierHost};
 use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::game::combat::attack::line_of_sight::SightRay;
 use paragon_core::game::swing::carry_out::AttackHost;
-use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
+use paragon_core::math::Vec3 as CoreVec3;
 
 /// The animation state an attack or ability carrier reads and can change while it runs rules or scripts.
 /// The drawing remains readable in Bevy during the call. Only the carrier's edits are applied afterward.
@@ -140,7 +139,6 @@ macro_rules! with_carrier {
         let mut carrier = Carrier {
             host: Host {
                 ground: $step.ground,
-                focus: $step.focus,
                 now: $now,
                 ms: $ms,
                 install: $step.install,
@@ -227,27 +225,11 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
         fn shot_sight([&] self, ray: Option<SightRay>, target: u32) -> bool;
         fn point_sight([&] self, ray: SightRay) -> bool;
-        fn ranged_goal([&mut] self, f: &mut paragon_core::game::Game<'_>, object: u32, here: CoreVec2, place: CoreVec3, most: f32, least: f32) -> CoreVec2;
     }
 
     fn drop_path(&mut self) {
         *self.walker_changed |= !self.host.body.walker.path.is_empty() || self.host.body.walker.next != 0;
         self.host.drop_path();
-    }
-
-    fn walk(
-        &mut self,
-        game: &mut Game<'_>,
-        approach: &mut Approach,
-        object: u32,
-        goal: CoreVec2,
-        look_ahead: bool,
-        stop_left: f32,
-        runs: bool,
-    ) -> Option<i32> {
-        *self.walker_changed = true;
-        self.host
-            .walk(game, approach, object, goal, look_ahead, stop_left, runs)
     }
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
@@ -299,11 +281,6 @@ impl AttackHost for Carrier<'_, '_, Shown<'_>> {
         fn built_dual_wield([&] self) -> bool;
         fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
         fn arrow_launched([&mut] self, shooter: u32, target: u32, row: i32, from: CoreVec3, to: CoreVec3, seconds: f32);
-    }
-
-    fn stop_movement(&mut self) {
-        *self.walker_changed = true;
-        self.host.stop_movement();
     }
 
     fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {

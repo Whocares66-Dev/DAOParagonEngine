@@ -329,3 +329,16 @@ fn what_is_no_area_is_refused() {
     assert!(read(&b.bytes()).is_err());
     assert!(read(&area()[..40]).is_err());
 }
+
+/// ReadFieldCResRef 0x00A37130 calls Set 0x00A29E70 even for a placed object's EventScript.
+#[test]
+fn geometry_proof_placed_script_uses_the_resref_buffer() {
+    let mut b = Builder::new(*b"ARE ");
+    let top = b.add();
+    let creature = b.add();
+    let name = "script_1234567890123456789012345";
+    b.resref(creature, "EventScript", &format!("{name}_suffix"));
+    b.list(top, "CreatureList", &[creature]);
+    let area = read(&b.bytes()).unwrap();
+    assert_eq!(area.creatures[0].placed.event_script.as_deref(), Some(name));
+}

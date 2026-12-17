@@ -165,6 +165,10 @@ fn should_resume_uncontrolled(world: &World, creature: u32) -> bool {
 /// Whether `IsControlled(target)` called by `caller` should answer `0` so vanilla `rules_core` evaluates
 /// tactics for the controlled character.
 ///
+/// Improvement over the exe, an option off by default (PROTECTED_IMPROVEMENTS A41): `ISCONTROLLED` (0x00660C90) reads
+/// the controlled id alone; with "Controlled character tactics" on, the controlled creature's own completion reads
+/// itself uncontrolled so its tactics run.
+///
 /// Scoped strictly to `caller == target` inside `EVENT_TYPE_COMMAND_COMPLETE` (excluding
 /// `COMMAND_FAILED_PATH_ACTION_REQUIRED` blocked-door handling), leaving all plot scripts, cutscenes,
 /// perception barks, command-pending handlers, and cross-creature queries untouched.

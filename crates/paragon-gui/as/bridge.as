@@ -54,37 +54,58 @@ flash.external.ExternalInterface.addCallback("daoGet", null, function(p)
 {
    return eval(p);
 });
-flash.external.ExternalInterface.addCallback("daoInvoke", null, function(o, m, a, b, c, d, e, f)
+// GuiMovie::Invoke 0x00518850 hands GFxMovieRoot::Invoke 0x00956E80 its argument count, which pushes, calls with and
+// drops exactly that many: the method is applied to the arguments given, no more (a push of one appends one).
+flash.external.ExternalInterface.addCallback("daoInvoke", null, function(o, m)
 {
-   return eval(o)[m](a, b, c, d, e, f);
+   var t = eval(o);
+   return t[m].apply(t, arguments.slice(2));
 });
 
-// An fscommand's answer: the host's if it has one, else what the script set there itself (it clears it before the call
-// and reads it right after).
+// An fscommand's answer: GuiMovie::SetFSCommandReturnValue 0x00518830 writes _root.fsc_retval (and fsc_retval2) as an
+// ordinary variable, which a read (GFxMovieRoot::GetVariable 0x00954AD0) leaves as it is. The host's answer, made while
+// the movie runs, waits in the host until the next read moves it into the variable; a write of the script's own (it
+// clears the variable before a call) drops an answer not yet read, the write being the later of the two. The host
+// answers undefined for no answer waiting, so an answer of null is one.
 _root.addProperty("fsc_retval", function()
 {
    var r = flash.external.ExternalInterface.call("daoRetval");
-   if(r == null)
+   if(r !== undefined)
    {
-      return _root.__fsc_retval;
+      _root.__fsc_retval = r;
    }
-   return r;
+   return _root.__fsc_retval;
 }, function(v)
 {
+   flash.external.ExternalInterface.call("daoRetval");
    _root.__fsc_retval = v;
 });
 _root.addProperty("fsc_retval2", function()
 {
    var r = flash.external.ExternalInterface.call("daoRetval2");
-   if(r == null)
+   if(r !== undefined)
    {
-      return _root.__fsc_retval2;
+      _root.__fsc_retval2 = r;
    }
-   return r;
+   return _root.__fsc_retval2;
 }, function(v)
 {
+   flash.external.ExternalInterface.call("daoRetval2");
    _root.__fsc_retval2 = v;
 });
+
+// Key.isDown and Key.isToggled read the movie root's keyboard state (GFxKeyboardState), which the host keeps: a loss of
+// focus resets it (OnMovieFocus 0x0094EAB0, ResetState 0x009B3C00) with no key released to the listeners, and a toggle
+// is the event's modifier byte, not a flip on each press of its key as Ruffle's is.
+ASSetPropFlags(Key, ["isDown", "isToggled"], 0, 4);
+Key.isDown = function(code)
+{
+   return flash.external.ExternalInterface.call("daoKeyDown", code);
+};
+Key.isToggled = function(code)
+{
+   return flash.external.ExternalInterface.call("daoKeyToggled", code);
+};
 
 // The movies' mouse listeners (GUI.Element's) are skipped unless these are defined, and read them as the engine's
 // button numbers. Scaleform's cursor type constants match `Mouse.setCursorType` (`Element.as`).

@@ -10,7 +10,8 @@
 //!
 //! The command is its steps on its owner's list ([`crate::game::carry_out::sub_actions`]), in order:
 //! 1. the approach (sub-action 4, `CSSubActionHandler::ApproachMelee` 0x007AA560, to the attacker's place on the
-//!    target's melee ring; or 15, `ApproachRanged` 0x007AA200, into the weapon's band): [`approach_run`];
+//!    target's melee ring; or 15, `ApproachRanged` 0x007AA200, into the weapon's band): the walks' own
+//!    (`crate::game::carry_out::step`);
 //! 2. the preparation (50, `CSSubActionHandler::AttackPrepare` 0x007A6150): the weapons drawn standing where they are
 //!    not (48 put in front), then the turn and the swing or the shot, or the side turn attack alone: [`prepare_run`];
 //! 3. the turn to face the target (39, `TurnToObject` 0x007A69E0 through `TurnToward` 0x007A51F0): [`turn_run`];
@@ -34,8 +35,7 @@ mod strike;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use approach::attack_steps;
-pub use approach::{AttackApproach, approach_run, turn_run};
+pub use approach::turn_run;
 pub(crate) use prepare::prepare_run;
 pub(crate) use strike::strike_run;
 pub use strike::{Strike, StrikeKind};
@@ -49,9 +49,6 @@ use crate::world::World;
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
 /// sub-action handler drives it, its swings' clips, and the scene its arrows are shown and heard in.
 pub trait AttackHost: CarrierHost {
-    /// The approach's arrival (`StopMovement`): the movement controller leaves its moving state, so the turn can begin
-    /// from idle. No clip is asked for; the controller's own stop plays.
-    fn stop_movement(&mut self);
     /// The row's clip played once at `speed`, faded in over `fade` seconds (none: the usual blend); the creature has
     /// it.
     fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>);

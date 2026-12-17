@@ -38,7 +38,7 @@ use crate::game::commands::{
     SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
 use crate::game::swing::AttackOrder;
-use crate::game::swing::carry_out::{AttackApproach, Strike};
+use crate::game::swing::carry_out::Strike;
 use crate::world::World;
 use crate::world::properties::TreeOrder;
 
@@ -66,8 +66,9 @@ pub enum SubAction {
     /// Sub-actions 42, 40 and 39, `CSSubActionHandler::TurnToward` 0x007A51F0 behind each: a turn where the owner
     /// stands.
     Turn(Turning),
-    /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0).
-    UseObject { target: u32 },
+    /// Sub-action 21, `CSSubActionHandler::UseObject` 0x007A78F0: the use of `target` (its object 0) with `action` (its
+    /// int 0), both of the copy of its command's data `Commands::UseObjectStart` (0x00745920) gives it.
+    UseObject { target: u32, action: i32 },
     /// Sub-action 12, `CSSubActionHandler::Talk` 0x007A3700: the dialogue event given to `target` (its object 0) a step
     /// after its first run (`waited`, its flag 0).
     Talk { target: u32, waited: bool },
@@ -101,15 +102,13 @@ pub enum SubAction {
     /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
     /// dev/SAVES.md :98). `kind` is its type.
     CountedDown { kind: u32 },
-    /// Sub-action 4 or 15 of an attack, its approach (`ApproachMelee` 0x007AA560, `ApproachRanged` 0x007AA200).
-    AttackApproach(Box<AttackApproach>),
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),
     /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
     AttackTurn { order: AttackOrder, turning: bool },
     /// Sub-action 1, 2 or 13 of an attack, its blow.
     Strike(Box<Strike>),
-    /// A step of a use of an ability (4, 15 or 14; 39 or 40; 50; 7; 8).
+    /// A step of a use of an ability after its approach (39 or 40; 50; 7; 8).
     Use(Box<UseAbility>),
     /// A use of an ability a load put back with no conjure set up: its start runs again at its first run
     /// ([`crate::game::carry_out::step`]), as the use's state (its row, its conjure's timing and effect) is not in the
@@ -168,7 +167,6 @@ impl SubAction {
             Self::SwitchWeaponSet { .. } => SUBACTION_SWITCH_WEAPON_SET,
             Self::ExecuteEffect { .. } => SUBACTION_EXECUTE_EFFECT,
             Self::Drive => SUBACTION_DRIVE,
-            Self::AttackApproach(step) => step.number(),
             Self::AttackPrepare(_) => crate::game::commands::SUBACTION_PENDING,
             Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
             Self::Strike(strike) => strike.kind.number(),
@@ -190,6 +188,9 @@ pub struct Entry {
     pub spent_ms: i32,
     /// Its length in milliseconds (+0x14); 0 is untimed, and the runner counts no time against it.
     pub length_ms: i32,
+    /// Its LastTimeIndex (field 0x415F): 0 as a sub-action is made, a save's as a load reads it, never set by a
+    /// handler; written back as it is (`SubAction::Write` 0x00743C70).
+    pub last_ms: i32,
 }
 
 impl Entry {
@@ -200,6 +201,7 @@ impl Entry {
             uninterruptible,
             spent_ms: 0,
             length_ms: 0,
+            last_ms: 0,
         }
     }
 

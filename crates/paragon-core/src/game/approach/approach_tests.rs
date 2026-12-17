@@ -5,7 +5,7 @@
 //! controller would along its path.
 
 use crate::ai::movement::{advance_along_path, grown_path_next};
-use crate::game::approach::{Approach, Ranged};
+use crate::game::approach::{Approach, Band};
 use crate::game::combat::melee_ring::Stall;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -48,30 +48,30 @@ const RANGE: f32 = 45.0;
 const SPACES: f32 = 0.8;
 
 /// Walks a ranged approach from `start` toward a target at the origin, `step` metres an update, the target seen
-/// within `seen_within`; answers where the approach answered 1 (over), or none if it never did within `updates`.
+/// within `seen_within`: the first run's band and sight (`ApproachRanged` 0x007AA200 at 0x007AA47B), then each update's
+/// band about the goal with its sight cut (the walks' end, `crate::game::carry_out::walk::Walk::ends_in_band`, over
+/// [`crate::game::combat::attack::reach::ranged_run`]); answers where the approach answered 1 (over), or none if it
+/// never did within `updates`.
 fn walk_ranged(start: Vec2, step: f32, seen_within: f32, updates: usize) -> Option<Vec2> {
     let target = Vec2::new(0.0, 0.0);
     let mut here = start;
-    let mut approach = Approach::new(0.0, None);
+    let sight = |here: Vec2| here.distance(target) <= seen_within;
+    if crate::game::combat::melee_ring::within_band(here, target, RANGE, SPACES) && sight(here) {
+        return Some(here);
+    }
+    // The goal (PlainApproachGoal 0x007A31C0): the target's place with the least distance toward the walker.
+    let toward = Vec2::new(here.x / here.distance(target), here.y / here.distance(target));
+    let mut band = Band::ranged(toward * SPACES, RANGE, SPACES);
     for _ in 0..updates {
-        let run = Ranged {
-            here,
-            target,
-            most: RANGE,
-            least: SPACES,
-            sight: here.distance(target) <= seen_within,
-            spaces: SPACES,
-            stop_left: 0.0,
-        };
-        // The goal (PlainApproachGoal 0x007A31C0): the target's place with the least distance toward the walker.
-        let toward = Vec2::new(here.x / here.distance(target), here.y / here.distance(target));
-        if approach.ranged_over(run, || toward * SPACES) {
+        let (arrived, float2, gave_up) =
+            crate::game::combat::attack::reach::ranged_run(band.holds(here), sight(here), band.float2, SPACES);
+        band.float2 = float2;
+        if arrived || gave_up {
             return Some(here);
         }
-        let goal = approach.band_goal().expect("a far target gives the walk a goal");
-        let left = here.distance(goal);
+        let left = here.distance(band.goal);
         let t = (step / left).min(1.0);
-        here = Vec2::new(here.x + (goal.x - here.x) * t, here.y + (goal.y - here.y) * t);
+        here = Vec2::new(here.x + (band.goal.x - here.x) * t, here.y + (band.goal.y - here.y) * t);
     }
     None
 }

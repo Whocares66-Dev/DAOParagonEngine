@@ -190,7 +190,6 @@ pub(crate) fn carry_out(
                 install,
                 talks,
                 ground: ground.as_ref(),
-                focus,
                 lines,
                 log,
                 clips,

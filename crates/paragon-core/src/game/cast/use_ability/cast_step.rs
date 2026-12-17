@@ -5,7 +5,7 @@ use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{CAST_SECONDS, Impacts, cast_end_row, cast_impacts, plan_aimed, sub_action_begin};
 use crate::game::combat::attack::line_of_sight;
-use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CAST, SUCCESSFUL};
+use crate::game::commands::{SUBACTION_ANIMATION, SUCCESSFUL};
 use crate::game::performing::CASTS;
 use crate::game::swing::{self, AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::world::World;
@@ -156,7 +156,6 @@ impl Casting {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
         let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
-        sub_action_begin(game.world, object, SUBACTION_CAST, 0);
         // Sub-action 8's checks before CAST_START (0x007A7440; DAOLib 5996ac5 dev/ABILITIES.md, "The instant impact
         // with CastAnim 0 and the other answers of sub-action 8"), `cast_start`'s: −8 for a disabling effect, then −1
         // for a `Range` 0 ability at another creature out of striking reach (the ring is not asked again).

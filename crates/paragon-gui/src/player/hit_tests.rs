@@ -471,3 +471,195 @@ fn the_pick_meets_a_child_hidden_by_a_name_it_shares() {
         Value::String("Button_mc".into())
     );
 }
+
+/// GuiMovie::Invoke 0x00518850 forwards numArgs to GFxMovieRoot::Invoke 0x00956E80.
+/// GASArrayProto::push 0x009B70B0 appends exactly NArgs elements and returns the new length.
+#[test]
+fn proof_bridge_invoke_passes_one_argument() {
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    movie.set_variable("_root.items", Value::List(vec![]));
+    assert_eq!(movie.get_variable("_root.items.length"), Value::Number(0.0));
+    let length = movie.invoke("_root.items", "push", &[Value::String("one".into())]);
+    assert_eq!(length, Value::Number(1.0));
+}
+
+/// GuiMovie::SetFSCommandReturnValue 0x00518830 writes an ordinary movie variable.
+/// GFxMovieRoot::GetVariable 0x00954AD0 reads it without clearing it.
+#[test]
+fn proof_bridge_fscommand_answer_survives_a_second_read() {
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    movie.set_variable("_root.fsc_retval", Value::Number(-1.0));
+    *movie.shared.retval.borrow_mut() = Some(Value::Number(3.0));
+    assert_eq!(movie.get_variable("_root.fsc_retval"), Value::Number(3.0));
+    assert_eq!(movie.get_variable("_root.fsc_retval"), Value::Number(3.0));
+}
+
+/// GuiExternal::AddTokenObserverWithID 0x0051CEA0 installs the id and delay via
+/// GuiMovie::AddTokenObserverWithID 0x0051A4A0 and answers the supplied id.
+#[test]
+fn proof_bridge_external_add_by_id_registers_a_callback() {
+    use ruffle_core::external::ExternalInterfaceProvider;
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    let external = External(movie.shared.clone());
+    let args = [
+        Value::Number(8.0),
+        Value::String("Area.Name".into()),
+        Value::Number(1.0),
+    ];
+    let answer = movie.with_player(|p| {
+        p.mutate_with_update_context(|ctx| external.call_method(ctx, "AddTokenObserverWithID", &args))
+    });
+    let observers = movie.shared.observers.borrow();
+    let entry = observers.list.first().map(|o| (o.id, o.token.path(), o.token.delay()));
+    assert_eq!((answer, entry), (Value::Number(8.0), Some((8, "Area.Name", 1.0))));
+}
+
+/// GFxMovieRoot::OnMovieFocus 0x0094EAB0 calls ResetState 0x009B3C00 on loss of focus.
+/// Only a real KeyUp in HandleEvent 0x009503F0 sends a release to listeners.
+#[test]
+fn proof_bridge_focus_loss_clears_keys_silently() {
+    use crate::keys::KeyEvent;
+    use crate::patch::{Op, Value as V, append_do_action, do_op, function, join, push};
+    // _root.onKeyUp = function() { _root.released = 1; }; Key.addListener(_root);
+    let root = join(&[push(&[V::text("_root")]), do_op(Op::GetVariable)]);
+    let actions = join(&[
+        root.clone(),
+        push(&[V::text("onKeyUp")]),
+        function(&join(&[
+            root.clone(),
+            push(&[V::text("released"), V::Integer(1)]),
+            do_op(Op::SetMember),
+        ])),
+        do_op(Op::SetMember),
+        root,
+        push(&[V::Integer(1), V::text("Key")]),
+        do_op(Op::GetVariable),
+        push(&[V::text("addListener")]),
+        do_op(Op::CallMethod),
+        do_op(Op::Pop),
+    ]);
+    let swf = append_do_action(&empty_swf(80, 60), &actions).unwrap();
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 80,
+        height: 60,
+        scale_factor: view_scale((80, 60)),
+    });
+    let mut movie = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "test",
+        (80, 60),
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    movie.tick(0.0);
+    let key = |down| KeyEvent {
+        down,
+        code: 65,
+        modifiers: 0,
+    };
+    movie.key(key(true));
+    movie.key(key(false));
+    assert_eq!(movie.get_variable("_root.released"), Value::Number(1.0));
+    movie.set_variable("_root.released", Value::Number(0.0));
+    movie.key(key(true));
+    movie.set_focus(false);
+    assert_eq!(movie.get_variable("_root.released"), Value::Number(0.0));
+}
+
+/// GuiMovie::DeliverTokens 0x00519B00 drains pending notifications only. A callback's
+/// new batch is read by Step 0x0051ADA0 via ProcessAddTokenObserverBatch 0x0051A8B0.
+#[test]
+fn proof_bridge_callback_observer_batch_waits_for_the_next_step() {
+    use crate::patch::{Op, Value as V, append_do_action, do_op, function, join, push};
+    use paragon_core::gui::tree::observer::Walk;
+    // TokenManager is the root clip. Its callback queues [8, "Area.Name", 0].
+    let root = join(&[push(&[V::text("_root")]), do_op(Op::GetVariable)]);
+    let actions = join(&[
+        push(&[V::text("_global")]),
+        do_op(Op::GetVariable),
+        push(&[V::text("TokenManager")]),
+        root.clone(),
+        do_op(Op::SetMember),
+        root.clone(),
+        push(&[V::text("PerformBatchTokenReplacements")]),
+        function(&join(&[
+            root.clone(),
+            push(&[V::text("called"), V::Integer(1)]),
+            do_op(Op::SetMember),
+            root,
+            push(&[
+                V::text("AddTokenObserverBatchData"),
+                V::Integer(0),
+                V::text("Area.Name"),
+                V::Integer(8),
+                V::Integer(3),
+            ]),
+            do_op(Op::InitArray),
+            do_op(Op::SetMember),
+        ])),
+        do_op(Op::SetMember),
+    ]);
+    let swf = append_do_action(&empty_swf(80, 60), &actions).unwrap();
+    let renderer = ruffle_render::backend::null::NullRenderer::new(ViewportDimensions {
+        width: 80,
+        height: 60,
+        scale_factor: view_scale((80, 60)),
+    });
+    let mut movie = Gui::new(
+        Box::new(renderer),
+        &swf,
+        "test",
+        (80, 60),
+        Box::new(|_| None),
+        None,
+        &[],
+    )
+    .unwrap();
+    movie.tick(0.0);
+    movie.shared.observers.borrow_mut().add(7, "Party.Name".into(), 0.0);
+    movie.pump_tokens(
+        0.0,
+        || (),
+        |_, path| Walk {
+            trail: 1,
+            text: Some(path.to_owned()),
+        },
+    );
+    assert_eq!(movie.get_variable("_root.called"), Value::Number(1.0));
+    let observers = movie.shared.observers.borrow();
+    assert_eq!(observers.list.iter().map(|o| o.id).collect::<Vec<_>>(), [7]);
+}
+
+/// `Key.isDown` and `Key.isToggled` read the movie root's keyboard state: a key down is down, a loss of focus
+/// (`ResetState` 0x009B3C00) lets it go, and a toggle is the event's modifier byte (0x00950428), not a press of its key.
+#[test]
+fn key_is_down_and_is_toggled_read_the_movie_roots_keyboard_state() {
+    use crate::keys::KeyEvent;
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    movie.set_focus(true);
+    let ask = |movie: &mut Gui, method: &str, code: u32| movie.invoke("Key", method, &[Value::Number(f64::from(code))]);
+    movie.key(KeyEvent {
+        down: true,
+        code: 65,
+        modifiers: 0,
+    });
+    assert_eq!(ask(&mut movie, "isDown", 65), Value::Bool(true));
+    movie.key(KeyEvent {
+        down: true,
+        code: crate::input::CAPS_LOCK,
+        modifiers: 0,
+    });
+    assert_eq!(
+        ask(&mut movie, "isToggled", crate::input::CAPS_LOCK),
+        Value::Bool(false)
+    );
+    movie.set_focus(false);
+    assert_eq!(ask(&mut movie, "isDown", 65), Value::Bool(false));
+}

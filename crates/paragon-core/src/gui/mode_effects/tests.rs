@@ -484,7 +484,7 @@ fn game_mode_char_gen_enter_0x00719540_pauses_the_game() {
     assert!(w.clock().animation_pause.paused());
     // The clocks are stopped: stopping them again hands nothing on.
     w.clock_mut().animation_pause.set_paused(false);
-    w.set_world_clocks_stopped(true);
+    w.clock_mut().set_world_clocks_stopped(true);
     assert!(!w.clock().animation_pause.paused());
 }
 

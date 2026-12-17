@@ -18,7 +18,7 @@ use crate::game::commands::{
 };
 use crate::game::data_arrays::Object;
 use crate::game::swing::AttackOrder;
-use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
+use crate::game::swing::carry_out::{Strike, StrikeKind};
 use crate::world::properties::TreeOrder;
 
 /// Sub-action 50's int 1 for a ranged weapon's attack, the shot (`AttackPrepare` 0x007A6150 compares it with 1 at
@@ -44,7 +44,10 @@ impl SubAction {
             Self::ApproachMelee(step) => step.write(record),
             Self::MoveToMultiLocations(walk) => *record = walk.saved(command),
             Self::Turn(turning) => turning.write(record),
-            Self::UseObject { target } => record.data.set_objects(vec![*target]),
+            Self::UseObject { target, action } => {
+                record.data.set_objects(vec![*target]);
+                record.data.set_ints(vec![*action]);
+            }
             Self::Talk { target, waited } => {
                 record.data.set_objects(vec![*target]);
                 record.data.set_flags(vec![i32::from(*waited)]);
@@ -62,16 +65,8 @@ impl SubAction {
             Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
             Self::ExecuteEffect { kept: Some(kept), .. } => *record = (**kept).clone(),
             Self::CountedDown { .. } => record.data.set_flags(vec![1]),
-            // `AttackStart` (0x00742FD0): object 0 the target on each; the ranged approach's float 0 the range and
-            // float 1 both spaces (0x00743110), the melee one's float 3 the attacker's space (0x007431B5); 50's int 1
-            // the choice, 2 the shot (read by `AttackPrepare` 0x007A6150 at 0x007A61FE).
-            Self::AttackApproach(step) => {
-                record.data.set_objects(vec![step.order.target]);
-                record.data.set_floats(match step.order.ranged {
-                    Some(range) => vec![range, step.order.spaces],
-                    None => vec![0.0, 0.0, 0.0, step.order.spaces],
-                });
-            }
+            // `AttackStart` (0x00742FD0): object 0 the target; 50's int 1 the choice, 2 the shot (read by
+            // `AttackPrepare` 0x007A6150 at 0x007A61FE).
             Self::AttackPrepare(order) => {
                 record.data.set_objects(vec![order.target]);
                 record
@@ -118,28 +113,19 @@ impl SubAction {
 
     /// An attack's step read back from a save's record (`CurrentActionQueue::Read` 0x00747100), its order from the
     /// record's own data as [`Self::write`] wrote it; a blow set up (flag 0) comes back counting down what is left of
-    /// it. The approach's countdown is armed again from the command's float 5, as its first run arms it (flag 0 written
-    /// cleared, 0x00743C9F).
-    fn read_attack(command: &CommandData, record: &Subaction) -> Option<Self> {
+    /// it. The approach is the walks' own, a ranged one with no flag 1 (`AttackStart` 0x00742FD0 sets none on 15).
+    fn read_attack(record: &Subaction) -> Option<Self> {
         use crate::game::commands::{SUBACTION_PENDING, SUBACTION_TURN_OBJECT};
         let target = record.data.get(Object::at(0));
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         let flag = record.data.is_flag_set(0);
         let order = |ranged: Option<f32>, spaces: f32| AttackOrder { target, ranged, spaces };
         Some(match record.kind {
-            SUBACTION_APPROACH_MELEE | SUBACTION_APPROACH_OBJECT => {
-                let order = if record.kind == SUBACTION_APPROACH_OBJECT {
-                    order(Some(float(0)), float(1))
-                } else {
-                    order(None, float(3))
-                };
-                Self::AttackApproach(Box::new(AttackApproach {
-                    order,
-                    approach: crate::game::approach::Approach::new(
-                        0.0,
-                        crate::game::approach::approach_timeout(command),
-                    ),
-                }))
+            SUBACTION_APPROACH_MELEE => Self::ApproachMelee(ApproachMelee::read(record)),
+            SUBACTION_APPROACH_OBJECT => {
+                let mut walk = ApproachRanged::read(record);
+                walk.walk.no_run = true;
+                Self::ApproachRanged(walk)
             }
             SUBACTION_PENDING => {
                 let ranged = record.data.ints().get(1).copied() == Some(ATTACK_SHOT_CHOICE);
@@ -174,7 +160,7 @@ impl SubAction {
     /// as saved, no start run); none for a type this list has no handler of.
     pub(super) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         if command.kind == crate::game::commands::ATTACK {
-            return Self::read_attack(command, record);
+            return Self::read_attack(record);
         }
         let object = record.data.get(Object::at(0));
         let flag = record.data.is_flag_set(0);
@@ -195,7 +181,10 @@ impl SubAction {
             crate::game::commands::SUBACTION_MOVE_POINTS => {
                 Self::MoveToMultiLocations(Box::new(PointsWalk::read(command, record)?))
             }
-            SUBACTION_USE_OBJECT => Self::UseObject { target: object },
+            SUBACTION_USE_OBJECT => Self::UseObject {
+                target: object,
+                action: int(0),
+            },
             SUBACTION_TALK => Self::Talk {
                 target: object,
                 waited: flag,
@@ -232,7 +221,7 @@ fn added_by(command: &CommandData) -> PlayAddedBy {
 
 impl Entry {
     /// The step as a save writes it (`SubAction::Write` 0x00743C70: the type, the +4 byte, the time spent, the length,
-    /// the data).
+    /// the data). Its LastTimeIndex (field 0x415F) is its own ([`Entry::last_ms`]), not the time spent.
     pub(super) fn saved(&self, command: &CommandData) -> Subaction {
         let mut record = Subaction::default();
         self.action.write(command, &mut record);
@@ -240,7 +229,7 @@ impl Entry {
             kind: self.action.number(),
             flag: self.uninterruptible,
             elapsed_ms: self.spent_ms,
-            last_ms: self.spent_ms,
+            last_ms: self.last_ms,
             length_ms: self.length_ms,
             ..record
         }
@@ -253,6 +242,7 @@ impl Entry {
             uninterruptible: record.flag,
             spent_ms: record.elapsed_ms,
             length_ms: record.length_ms,
+            last_ms: record.last_ms,
         })
     }
 }

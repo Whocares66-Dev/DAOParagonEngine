@@ -4,7 +4,7 @@ use paragon_core::gui::{system::first_prereq_of, tree::Invoke};
 use paragon_gui::player::{ExternalValue, Reply};
 
 impl Hook {
-    pub(super) fn handle_fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+    pub(super) fn handle_fscommand(&self, name: &str, args: &str) -> Option<Reply> {
         if let Some(scaleform) = &self.scaleform
             && let Some(handled) = scaleform.handle_fscommand(&self.movie, name, args)
         {
@@ -194,6 +194,10 @@ impl Hook {
                 let name = paragon_core::ai::tactics::screen::object_name_by_id(&self.tree.lock().object_names, args);
                 Some(ExternalValue::String(name).into())
             }
+            // `GuiFSCommand::GetValue` 0x0051D3B0: the attribute the argument names (`TokenManager::Find` 0x005C6E80),
+            // its text into `fsc_retval`; nothing for a path the tree lacks (the movie keeps its preset). The same
+            // reader as `GuiExternal::GetValue`'s.
+            "GetValue" => self.tree_value(name, args, |text| ExternalValue::String(text.into_owned()).into()),
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
             // sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
@@ -312,6 +316,15 @@ impl Hook {
                     .push(Invoke::new(movie, "_root", "FinishSceneFromGame"));
                 None
             }
+            // "<scene>": `GuiFSCommand::HideGuiScene` 0x0051B840 hands the name to `GUISystem::CloseScreen` 0x00523FF0,
+            // which closes the scene it names (`SceneIdByName` 0x00523ED0) and nothing for a name of none: the stack's
+            // close, whose movie the host stops and drops. No shipped movie sends it (DAOLib dev/GUI.md).
+            "HideGuiScene" => {
+                if let Some(screen) = paragon_core::gui::full_screen::Screen::named(args) {
+                    self.tree.lock().full_screens.close(screen);
+                }
+                None
+            }
             // "<scale>": the movie's playback speed (`GuiFSCommand::SetTimeScale` 0x0051BEE0, core's
             // `gui_fs_command_set_time_scale`), which its step runs at (`drive`).
             "SetTimeScale" => {
@@ -319,12 +332,14 @@ impl Hook {
                 None
             }
             // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two
-            // are each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be
-            // stepped from within its own call, so the step waits in `advances` and is taken straight after the movie's
-            // step.
+            // since its last step (`GuiMovie::Step` 0x0051ADA0 resets the count) are each a step of it by no time. The
+            // exe advances the view inside the call; Ruffle's player cannot be stepped from within its own call, so the
+            // step waits in `advances`, taken straight after the movie's step, and the ones waiting are the count.
             "AdvanceFrame" => {
-                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut self.advanced) {
-                    self.advances.lock().unwrap().push(dt);
+                let mut advances = self.advances.lock().unwrap();
+                let mut count = advances.len() as i32;
+                if let Some(dt) = paragon_core::gui::system::gui_fs_command_advance_frame(&mut count) {
+                    advances.push(dt);
                 }
                 None
             }

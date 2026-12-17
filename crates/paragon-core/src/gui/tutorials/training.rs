@@ -36,7 +36,7 @@ pub(crate) fn deliver_training_event(game: &mut Game<'_>, posted: crate::scripti
     true
 }
 
-/// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
+/// Part of `CClientExoApp::SetPaused` (0x005D6740): the call with byPlayer 1, the one that passes it
 /// (`UserTogglePauseMessage`, 0x006403C7). The exe's one function differs by the flag in one test alone (`ev !=
 /// 0x42d || byPlayer == paused` at 0x005D6780): in a training mode whose step waits for
 /// `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D), the player's unpause is let through after `SendEvent(1069, 0)`

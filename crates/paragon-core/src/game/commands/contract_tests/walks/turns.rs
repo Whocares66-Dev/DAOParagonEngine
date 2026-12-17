@@ -212,3 +212,19 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
     );
     assert_eq!(faced.turn(), Some(Vec3::from_angle(30.0)));
 }
+
+#[test]
+fn audit_ai_turn_to_object_sets_controller_target() {
+    // TurnToObject 0x007A69E0 passes the object id to TurnToward 0x007A51F0.
+    // On a turning run SetMoveTarget 0x007A3400 records it after SetDesiredFacing.
+    let mut s = Stage::new();
+    let c = s.creature(Vec3::ZERO);
+    let partner = s.creature(Vec3::X * 3.0);
+    turn(&mut s, c, QUARTER);
+    s.frame(FRAME_MS);
+    s.w.orders_mut(c).unwrap().sub_actions.entries_mut()[0].action =
+        SubAction::Turn(Turning::new(Toward::Object(partner)));
+    s.frame(FRAME_MS);
+    assert_eq!(s.current(c), TURN);
+    assert_eq!(s.bodies[&c].controller.move_target, Some(partner));
+}

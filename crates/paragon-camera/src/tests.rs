@@ -485,7 +485,11 @@ fn get_view_blend_0x0076eab0_is_one_less_the_way_from_the_end_over_the_band() {
 fn ease_tactical_height_0x00770030_takes_the_highest_member_and_the_mean() {
     let at_height = |z: f32| fixture::member_at(Vec3::new(0.0, 0.0, z), false);
     let high_in_the_middle = [at_height(1.0), at_height(9.0), at_height(4.0)];
-    assert_eq!(party_height(&high_in_the_middle), Some(9.0 - PARTY_MARGIN));
+    let vertical = paragon_math::math::angle::degrees_to_radians(TACTICAL_PITCH).cos() * FAR_RADIUS;
+    assert_eq!(
+        party_height(&high_in_the_middle),
+        Some(9.0 - (vertical - 0.75 * vertical))
+    );
     // The highest less the margin is under the mean, (0 + 0 + 3) / 3.
     let low = [at_height(0.0), at_height(0.0), at_height(3.0)];
     assert_eq!(party_height(&low), Some(1.0));
@@ -654,12 +658,7 @@ fn proof_camera_screen_margin_uses_the_once_rounded_viewport_pixel() {
     let x = 0.504_999_94_f32;
     let pixel = ((f64::from(x) * 0.5 + 0.5) * 800.0) as f32;
     assert_eq!(pixel, 602.0);
-    assert!(!on_screen(
-        &rig,
-        &stage.frame(),
-        Vec3::new(x, 1.0, 0.0),
-        [198.0, 0.0],
-    ));
+    assert!(!on_screen(&rig, &stage.frame(), Vec3::new(x, 1.0, 0.0), [198.0, 0.0],));
 }
 
 /// EaseTacticalHeight 0x00770030 computes the drop from the game's pitch conversion and far radius.

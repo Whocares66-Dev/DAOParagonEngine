@@ -3,8 +3,11 @@
 
 use crate::ui::gui::Messages;
 use crate::ui::gui::movies::Movies;
+use bevy::input::ButtonState;
+use bevy::input::mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
+use bevy::window::{PrimaryWindow, WindowEvent};
 use paragon_gui::player::{ExternalValue, Gui};
 
 /// What the remote control gives the movies in place of a person at the window (paragon/gui).
@@ -17,19 +20,13 @@ pub struct GuiInput {
     real_at: Option<Option<(f64, f64)>>,
     /// The remote control's last left press, for what the world takes of it (the party picker's scene).
     pub last_press: Option<(f64, f64)>,
-    pub(super) events: Vec<RemoteEvent>,
-    /// The remote control's buttons as they stand (left, right, middle: the engine's numbers), what `Input::IsDown`
-    /// answers of them.
+    /// A test's typing not yet given to the movies.
+    pub(super) typed: String,
+    /// The remote control's buttons as they stand (left, right, middle, as a mouse's are before `SwapMouseButtons`),
+    /// what the device's state answers of them beside the mouse's.
     pub(super) down: [bool; 3],
     /// The remote control's hands are at the window ([`GuiInput::attend`]): set by its first input and kept.
     at_window: bool,
-}
-
-#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
-pub(super) enum RemoteEvent {
-    Button(u8, bool),
-    Wheel(f32),
-    Text(String),
 }
 
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
@@ -63,34 +60,72 @@ impl GuiInput {
     /// A test's typing: the text, as keys.
     pub fn type_text(&mut self, text: &str) {
         self.attend();
-        self.events.push(RemoteEvent::Text(text.to_owned()));
+        self.typed.push_str(text);
     }
 
-    /// A test's pointer move, press, release or wheel notch.
-    pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
+    /// A test's pointer move, press, release or wheel notch, as the device's events to the `window` (the mouse's
+    /// records the game's input reads, `RawInputWin32::ReadMouse` 0x0087FF40: the swap of `SwapMouseButtons`, a double
+    /// click's 200 ms, the interface's cursor messages all come of them there).
+    pub fn push(
+        &mut self,
+        action: &str,
+        (x, y): (f64, f64),
+        button: u8,
+        amount: f32,
+        window: Entity,
+    ) -> Result<Vec<WindowEvent>, String> {
         self.point(x, y);
-        match action {
-            "move" => {}
-            "press" => {
-                if button == 0 {
+        let mouse = [MouseButton::Left, MouseButton::Right, MouseButton::Middle][usize::from(button.min(2))];
+        let press = |down: bool| {
+            WindowEvent::MouseButtonInput(MouseButtonInput {
+                button: mouse,
+                state: if down {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                },
+                window,
+            })
+        };
+        let events = match action {
+            "move" | "type" => Vec::new(),
+            "press" | "release" => {
+                let down = action == "press";
+                if down && button == 0 {
                     self.last_press = Some((x, y));
                 }
-                self.events.push(RemoteEvent::Button(button, true));
+                self.down[usize::from(button.min(2))] = down;
+                vec![press(down)]
             }
-            "release" => self.events.push(RemoteEvent::Button(button, false)),
-            "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
-            // A double click in one frame (a test's calls a frame each can be further apart than a double click's 0.4
-            // s).
-            "double" => {
-                for down in [true, false, true, false] {
-                    self.events.push(RemoteEvent::Button(button, down));
-                }
-            }
-            "type" => {}
+            "wheel" => vec![WindowEvent::MouseWheel(MouseWheel {
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: amount,
+                window,
+                phase: TouchPhase::Moved,
+            })],
+            // A double click: two presses within the game's 200 ms, in one frame.
+            "double" => [true, false, true, false].map(press).into(),
             other => return Err(format!("no gui action {other}")),
-        }
-        Ok(())
+        };
+        Ok(events)
     }
+}
+
+/// [`GuiInput::push`] on the app's, its device events sent to the primary window as the window's own are (the remote
+/// control's input and the scripted click's).
+pub fn act(world: &mut World, action: &str, at: (f64, f64), button: u8, amount: f32) -> Result<(), String> {
+    let window = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .map_err(|e| e.to_string())?;
+    for event in world
+        .resource_mut::<GuiInput>()
+        .push(action, at, button, amount, window)?
+    {
+        world.write_message(event);
+    }
+    Ok(())
 }
 
 /// The remote control's pointer given up once a person moves the window's real mouse: the first frame after it is set
@@ -210,6 +245,34 @@ mod tests {
         assert_eq!(app.world().resource::<GuiInput>().cursor, Some((5.0, 5.0)));
     }
 
+    /// The remote control's buttons are the device's: its press, release and double click are the window's button
+    /// events (the game's input makes the swap, the double click and the cursor's messages of them), its wheel a line
+    /// scroll, and its held buttons are kept for `Input::IsDown`.
+    #[test]
+    fn the_remote_controls_buttons_are_the_windows_events() {
+        let window = Entity::PLACEHOLDER;
+        let mut remote = GuiInput::default();
+        let buttons = |events: Vec<WindowEvent>| {
+            events
+                .into_iter()
+                .map(|e| match e {
+                    WindowEvent::MouseButtonInput(b) => (b.button, b.state.is_pressed()),
+                    other => panic!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let pressed = remote.push("press", (1.0, 2.0), 1, 0.0, window).unwrap();
+        assert_eq!(buttons(pressed), [(MouseButton::Right, true)]);
+        assert_eq!(remote.down, [false, true, false]);
+        let double = remote.push("double", (1.0, 2.0), 0, 0.0, window).unwrap();
+        assert_eq!(
+            buttons(double),
+            [true, false, true, false].map(|down| (MouseButton::Left, down))
+        );
+        let wheel = remote.push("wheel", (1.0, 2.0), 0, -2.0, window).unwrap();
+        assert!(matches!(&wheel[..], [WindowEvent::MouseWheel(w)] if w.y == -2.0 && w.unit == MouseScrollUnit::Line));
+    }
+
     /// The remote control is at the window from its first input of any kind (the pointer, a button, the wheel,
     /// typing), and stays: its pointer given up to the person's mouse does not take the movies' focus back, since the
     /// remote's next key or click may come at any time. A player's game, never sent any, has none.
@@ -220,8 +283,8 @@ mod tests {
             |g| g.attend(),
             |g| g.point(1.0, 2.0),
             |g| g.type_text("a"),
-            |g| g.push("press", 1.0, 2.0, 0, 1.0).unwrap(),
-            |g| g.push("wheel", 1.0, 2.0, 0, 1.0).unwrap(),
+            |g| drop(g.push("press", (1.0, 2.0), 0, 1.0, Entity::PLACEHOLDER).unwrap()),
+            |g| drop(g.push("wheel", (1.0, 2.0), 0, 1.0, Entity::PLACEHOLDER).unwrap()),
         ];
         for send in inputs {
             let mut remote = GuiInput::default();

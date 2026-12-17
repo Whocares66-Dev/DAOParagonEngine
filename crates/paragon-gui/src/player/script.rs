@@ -90,34 +90,17 @@ impl Gui {
         !matches!(self.get_variable(path), Value::Undefined | Value::Null)
     }
 
-    /// The token observers' round, as the engine does it each frame: `RemoveTokenObserverBatchData` first, then
-    /// `AddTokenObserverBatchData` ([id, token, delay] triples, emptied), then every observer whose value has changed
-    /// is delivered in `BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues`, and
-    /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `walk` is the data tree: what a path's walk reaches,
-    /// the notices on its way and the value's text, none for a path that is not there (the movie then gets an empty
-    /// string). `dt` is the frame's seconds, which an observer with a
-    /// delay waits out. Returns how many values were delivered.
-    ///
-    /// The movie's side of the engine's: `GuiMovie::ProcessAddTokenObserverBatch` 0x0051A8B0 and
-    /// `ProcessRemoveTokenObserverBatch` 0x0051AC10 read `TokenManager.AddTokenObserverBatchData` and
-    /// `RemoveTokenObserverBatchData` (triples of id, path, delay; ids); `AddTokenObserverWithID` 0x0051A4A0 makes or
-    /// updates the observer under the id (`HasTokenObserverWithID` 0x005191E0), `RemoveTokenObserver` 0x0051AB70 and
-    /// `RemoveTokenObserverByID` 0x0051ABC0 drop one, `QueueTokenValue` 0x00519AA0 keeps the pending ids and values (a
-    /// later value of a pending id overwrites it), and `DeliverTokens` 0x00519B00 sets
-    /// `TokenManager.BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues` and invokes
-    /// `TokenManager.PerformBatchTokenReplacements`. `GuiMovie::Reset` 0x0051A2F0 drops them all
-    /// (`DeleteTokenObserversByID` 0x00519230), as a closed screen's `Gui` does when it is dropped. `HasTokenObserver`
-    /// 0x00519340 is the label lookup `legacy` makes.
-    pub fn pump_tokens<T>(
-        &mut self,
-        dt: f32,
-        mut lock_tree: impl FnMut() -> T,
-        mut walk: impl FnMut(&T, &str) -> Walk,
-    ) -> usize {
+    /// The observer batches of a movie's step (`GuiMovie::Step` 0x0051ADA0, which has no one port): after the advance,
+    /// `ProcessRemoveTokenObserverBatch` 0x0051AC10 then `ProcessAddTokenObserverBatch` 0x0051A8B0 read
+    /// `TokenManager.RemoveTokenObserverBatchData` (ids) and `AddTokenObserverBatchData` (triples of id, path, delay)
+    /// and empty them; `AddTokenObserverWithID` 0x0051A4A0
+    /// makes or updates the observer under the id (`HasTokenObserverWithID` 0x005191E0) and `RemoveTokenObserverByID`
+    /// 0x0051ABC0 drops one. Only a step reads the batches: what a callback adds while its tokens are delivered waits
+    /// for the movie's next step, and a movie not stepped (hidden) reads none.
+    pub fn process_observer_batches(&mut self) {
         // A modal can hide a movie before its first frame installs daoGet.
-        // Leave observers unread until their movie can receive the first batch.
         if !self.shared.getter_registered.get() {
-            return 0;
+            return;
         }
         let removed = value_list(self.get_variable("TokenManager.RemoveTokenObserverBatchData"));
         let mut added = value_list(self.get_variable("TokenManager.AddTokenObserverBatchData"));
@@ -129,7 +112,6 @@ impl Gui {
         {
             self.set_variable("TokenManager.RemoveTokenObserverBatchData", Value::List(Vec::new()));
         }
-        // The batch's triples: id, token path, delay (0x0051A8B0).
         let ids = self
             .shared
             .observers
@@ -144,6 +126,32 @@ impl Gui {
                     traces.push(format!("observe {id} {}", observer.token.path()));
                 }
             }
+        }
+    }
+
+    /// The token observers' round, as the engine does it each frame: every observer whose value has changed is
+    /// delivered in `BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues`, and
+    /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `walk` is the data tree: what a path's walk reaches,
+    /// the notices on its way and the value's text, none for a path that is not there (the movie then gets an empty
+    /// string). `dt` is the frame's seconds, which an observer with a delay waits out. Returns how many values were
+    /// delivered.
+    ///
+    /// The movie's side of the engine's: `QueueTokenValue` 0x00519AA0 keeps the pending ids and values (a later value
+    /// of a pending id overwrites it), and `DeliverTokens` 0x00519B00 sets
+    /// `TokenManager.BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues` and invokes
+    /// `TokenManager.PerformBatchTokenReplacements`; it reads no registration of the movie's
+    /// (`process_observer_batches` is the step's). `GuiMovie::Reset` 0x0051A2F0 drops them
+    /// all (`DeleteTokenObserversByID` 0x00519230), as a closed screen's `Gui` does when it is dropped.
+    /// `HasTokenObserver` 0x00519340 is the label lookup `legacy` makes.
+    pub fn pump_tokens<T>(
+        &mut self,
+        dt: f32,
+        mut lock_tree: impl FnMut() -> T,
+        mut walk: impl FnMut(&T, &str) -> Walk,
+    ) -> usize {
+        // Leave observers unread until their movie can receive the first batch.
+        if !self.shared.getter_registered.get() {
+            return 0;
         }
         let mut pending = Pending::default();
         {
@@ -161,34 +169,12 @@ impl Gui {
                 }
             }
         }
-        tokens::deliver_tokens(&mut pending, |ids, values, pending| {
+        tokens::deliver_tokens(&mut pending, |ids, values, _| {
             let ids: Vec<Value> = ids.iter().map(|id| Value::Number(*id as f64)).collect();
             let values: Vec<Value> = values.iter().map(|v| Value::String(v.clone())).collect();
             self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
             self.set_variable("TokenManager.BatchTokenReplacementValues", Value::List(values));
             self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
-            // A movie's callbacks may add observers: each queues its first value, which the next round gives.
-            let mut more = value_list(self.get_variable("TokenManager.AddTokenObserverBatchData"));
-            let Some(ids) = self
-                .shared
-                .observers
-                .borrow_mut()
-                .process_add_token_observer_batch(&mut more)
-            else {
-                return;
-            };
-            self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
-            if !ids.is_empty() {
-                let mut observers = self.shared.observers.borrow_mut();
-                let tree = lock_tree();
-                for id in ids {
-                    if let Some(observer) = observers.list.iter_mut().find(|o| o.id == id)
-                        && observer.token.update(walk(&tree, observer.token.path()), 0.0)
-                    {
-                        pending.queue_token_value(observer.id, token_text(observer.token.told()));
-                    }
-                }
-            }
         })
     }
 
@@ -253,7 +239,8 @@ impl Gui {
         self.call_bridge(bridge::GET, [Value::String(path.into())])
     }
 
-    /// `Invoke`: `method` of the object at `object` (`TokenManager`, `_root`) is called with `args` (up to six).
+    /// `Invoke`: `method` of the object at `object` (`TokenManager`, `_root`) is called with exactly `args`
+    /// (`GuiMovie::Invoke` 0x00518850).
     pub fn invoke(&mut self, object: &str, method: &str, args: &[Value]) -> Value {
         self.dirty = true;
         self.call_bridge(

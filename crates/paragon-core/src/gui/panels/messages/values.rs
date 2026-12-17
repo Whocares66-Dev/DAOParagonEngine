@@ -120,8 +120,13 @@ pub fn from_values(values: &[Value]) -> Option<String> {
 
 /// A `SetCursorMessage` as the movies' text has it, its cursor name (`GUISystem::HandleMessage_SetCursorMessage`
 /// 0x00523940 hands the message's string, +4, to `GUISystem::SetCursor` 0x00523960): empty when the message carries
-/// none, which is the interface's own cursor. None for any other message.
+/// none, which is the interface's own cursor. None for any other message, and for one not sent to the GUI system: the
+/// movie's `SendMessage` finds its receiver by the path before the last dot (`FromCallbackText` 0x00524BE0,
+/// `BuildSendMessage` 0x00524E30: `TokenManager::Find`, no message without a token), and the GUI system's token is
+/// `GUI` (`GUISystem::Initialize` 0x00523DD0 registers `s_name`), the one receiver with the handler
+/// (`GameModeController` forwards only `GUIMessage`s, 0x006400E0, which this is not).
 pub fn set_cursor_name(message: &str) -> Option<String> {
     let (head, rest) = message.split_once(char::is_whitespace).unwrap_or((message, ""));
-    (find(head)?.name == "SetCursorMessage").then(|| rest.trim().to_owned())
+    let (receiver, name) = head.rsplit_once('.')?;
+    (receiver == "GUI" && find(name)?.name == "SetCursorMessage").then(|| rest.trim().to_owned())
 }

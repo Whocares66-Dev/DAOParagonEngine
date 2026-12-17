@@ -36,11 +36,9 @@ use paragon_core::world::state::object_table::Objects;
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CameraInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
     inputs: Res<'w, crate::input::Inputs>,
     zooms: MessageReader<'w, 's, KeyMessage>,
     orbit: ResMut<'w, crate::input::controls::Orbit>,
-    buttons: Res<'w, crate::input::controls::MouseButtons>,
     options: Res<'w, crate::input::controls::MouseOptions>,
     motion: Res<'w, AccumulatedMouseMotion>,
     pointer: crate::input::controls::Pointer<'w, 's>,
@@ -270,7 +268,7 @@ pub(super) fn update_camera(
         game.written = true;
     }
 
-    let look = explore && input.mouse.pressed(input.buttons.act);
+    let look = explore && input.inputs.is_down(NumberedInput::CameraControlMode);
     let held = input.orbit.latched && look && game.is_on();
     if game.cursor_held != held {
         hold_cursor(&mut game, held, platform.0, &mut cursor);
@@ -326,7 +324,7 @@ pub(super) fn update_camera(
         )
     };
     let mod_pan_input = explore
-        && (input.mouse.pressed(MouseButton::Middle)
+        && (input.inputs.is_down(NumberedInput::CameraPanMode)
             || input.inputs.is_down(NumberedInput::ControlCameraUp)
             || input.inputs.is_down(NumberedInput::ControlCameraDown)
             || input.inputs.is_down(NumberedInput::ControlCameraLeft)
@@ -415,7 +413,7 @@ pub(super) fn update_camera(
     let frame = Frame {
         input: Input {
             look,
-            pan: explore && input.mouse.pressed(MouseButton::Middle),
+            pan: explore && input.inputs.is_down(NumberedInput::CameraPanMode),
             latched: input.orbit.latched,
             mouse: [input.motion.delta.x.round() as i32, input.motion.delta.y.round() as i32],
             wheel,
@@ -484,7 +482,7 @@ pub(super) fn update_camera(
         if told.read_again {
             // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the
             // frame's mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
-            let both = input.mouse.pressed(MouseButton::Left) && input.mouse.pressed(MouseButton::Right);
+            let both = input.inputs.is_down(NumberedInput::LookAndRunForward);
             let delta = input.motion.delta.into();
             input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
         }

@@ -9,7 +9,7 @@ mod selection;
 
 pub use creature::creature_verdict;
 pub use cursor::{update_cursor, update_highlighted_object};
-pub use raycast::{Hit, Met, NONWALKABLE, SELECTION, classify, raycast};
+pub use raycast::{Hit, Met, NONWALKABLE, RecordKinds, SELECTION, classify, raycast};
 pub use selection::{Picked, Verdict, pick};
 
 #[cfg(test)]

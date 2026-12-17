@@ -31,9 +31,9 @@ pub(crate) use path::{
     LOOK_AHEAD_BUDGET, decides_run_or_walk, goal_far_from_camera_focus, goal_moved, look_ahead_approach, search_limit,
 };
 pub(crate) use state::approach_timeout;
-pub use state::{Approach, Band, Ranged, TIMEOUT, clamp_range};
+pub use state::{Approach, Band, TIMEOUT, clamp_range};
+pub(crate) use target::asks_away_goal;
 pub use target::target_gone;
-pub(crate) use target::{asks_away_goal, elsewhere_or_itself};
 pub use use_spot::in_melee_reach;
 pub(crate) use use_spot::{USE_SPOT_RENEW_MS, use_arrived, use_spot_due, use_spot_moved};
 

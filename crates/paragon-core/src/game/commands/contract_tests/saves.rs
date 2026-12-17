@@ -17,7 +17,7 @@ use crate::game::commands::{
 };
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::game::swing::AttackOrder;
-use crate::game::swing::carry_out::{AttackApproach, Strike, StrikeKind};
+use crate::game::swing::carry_out::{Strike, StrikeKind};
 use crate::math::Vec3;
 use crate::scripting::commands::names::{COMMAND_ATTACK, COMMAND_TURN};
 use crate::scripting::value::OBJECT_INVALID;
@@ -907,9 +907,9 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
     ));
 }
 
-/// When a load reads an attack saved mid-way, it shall give back its approach (its order from its floats), its
-/// preparation, its turn and its blow in order, the blow uninterruptible. [AttackStart 0x00742FD0, SubAction::Write
-/// 0x00743C70, CurrentActionQueue::Read 0x00747100]
+/// When a load reads an attack saved mid-way, it shall give back its approach (the walks' own: a ranged one's range,
+/// spaces and sight from its floats and flag 7, with no run), its preparation, its turn and its blow in order, the blow
+/// uninterruptible. [AttackStart 0x00742FD0, SubAction::Write 0x00743C70, CurrentActionQueue::Read 0x00747100]
 #[test]
 fn an_attack_saved_mid_way_comes_back_as_its_steps() {
     let ranged = AttackOrder {
@@ -922,16 +922,16 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
         spaces: 0.35,
         ..ranged
     };
-    let approach = |order| {
-        Entry::giving_way(SubAction::AttackApproach(Box::new(AttackApproach {
-            order,
-            approach: crate::game::approach::Approach::default(),
-        })))
+    let shot = crate::game::carry_out::ApproachRanged {
+        mode: 1,
+        sight: true,
+        ..crate::game::carry_out::ApproachRanged::new(7, (20.0, 0.8), false)
     };
+    let blow = crate::game::carry_out::ApproachMelee::new(7, None, 1);
     #[rustfmt::skip]
     let steps = vec![
-        approach(ranged),
-        approach(melee),
+        Entry::giving_way(SubAction::ApproachRanged(shot)),
+        Entry::giving_way(SubAction::ApproachMelee(blow)),
         Entry::giving_way(SubAction::AttackPrepare(ranged)),
         Entry::giving_way(SubAction::AttackTurn { order: melee, turning: true }),
         Entry::new(SubAction::Strike(Box::new(Strike { kind: StrikeKind::Swing, order: melee, swing: None })), true),
@@ -939,14 +939,9 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
     let back = saved_and_read(&of(ATTACK), steps);
     let numbers: Vec<u32> = back.iter().map(|e| e.action.number()).collect();
     assert_eq!(numbers, [15, 4, 50, 39, 1]);
-    let orders: Vec<AttackOrder> = back[..2]
-        .iter()
-        .filter_map(|e| match &e.action {
-            SubAction::AttackApproach(a) => Some(a.order),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(orders, [ranged, melee]);
+    assert!(matches!(&back[0].action, SubAction::ApproachRanged(a)
+        if a.target == 7 && a.range == (20.0, 0.8) && a.sight && a.mode == 1 && a.walk.no_run));
+    assert!(matches!(&back[1].action, SubAction::ApproachMelee(a) if a.target == 7 && a.mode == 1));
     assert!(matches!(&back[2].action, SubAction::AttackPrepare(o) if o.ranged == Some(20.0) && o.target == 7));
     assert!(matches!(back[3].action, SubAction::AttackTurn { turning: true, .. }));
     assert!(back[4].uninterruptible);
@@ -1010,57 +1005,50 @@ fn queued_ability_timeout_survives_save_restore() {
 }
 
 #[test]
-fn restored_attack_binds_area_enemy_after_spawn() {
-    use crate::game::party::membership;
-    use crate::gui::explore_target_marker::update_selected_target_marker;
-    use crate::scripting::commands::names::GET_ATTACK_TARGET;
+fn audit_ai_saved_wait_keeps_last_time_separate() {
+    // SubAction::Write 0x00743C70 writes field 415F separately from elapsed time.
+    let mut step = Entry::wait(1000);
+    step.spent_ms = 300;
+    let saved = SubActionList::of(vec![step]).saved(&of(WAIT));
+    assert_eq!((saved[0].elapsed_ms, saved[0].last_ms), (300, 0));
+}
 
+#[test]
+fn audit_ai_restoring_an_attack_does_not_run_attack_start() {
+    // CurrentActionQueue::Read 0x00747100 restores the records without AttackStart 0x00742FD0's target write.
     let (mut original, attacker, enemy) = duel();
     let attack = original.cmd(attacker, COMMAND_ATTACK, &[O(enemy), I(1)]).remove(0);
     original.give(attacker, &attack);
     original.frames(2);
     let (queue, current, steps) = original.w.saved_commands(attacker, &|_, _| None);
-    assert!(
-        steps
-            .as_ref()
-            .unwrap()
-            .iter()
-            .any(|step| step.kind == SUBACTION_APPROACH_MELEE)
-    );
-
-    for present in [false, true] {
-        let mut loaded = Stage::new();
-        let hero = loaded.w.hero();
-        crate::test_support::set_health(&mut loaded.w, hero, 10.0);
-        membership::set_follower_state(&mut loaded.w, hero, membership::ACTIVE);
-        loaded.w.load_commands(hero, current.as_ref(), &queue, steps.clone());
-        let before = loaded.w.saved_commands(hero, &|_, _| None);
-        assert_eq!(
-            loaded.w.orders(hero).unwrap().current.as_ref().unwrap().object(0),
-            enemy
-        );
-        assert_eq!(loaded.w.creature(hero).unwrap().combat.attack_target(), None);
-        loaded.w.hold_for_game_load(Vec::new(), hero);
-        let area = loaded.area;
-        if present {
-            assert_eq!(
-                loaded
-                    .w
-                    .add_as(Some(enemy), ObjectType::Creature, "enemy", "enemy", area, Vec3::X),
-                enemy
-            );
-        }
-        loaded.w.place_party_after_load(area, |w| {
+    let mut restored = Stage::new();
+    let hero = restored.w.hero();
+    crate::test_support::set_health(&mut restored.w, hero, 10.0);
+    restored.w.load_commands(hero, current.as_ref(), &queue, steps);
+    restored.w.hold_for_game_load(Vec::new(), hero);
+    let area = restored.area;
+    restored
+        .w
+        .add_as(Some(enemy), ObjectType::Creature, "enemy", "enemy", area, Vec3::X);
+    restored
+        .w
+        .place_party_after_load(area, |w| {
             crate::world::transition::place_party(w, area, crate::world::transition::PartyPlacing::Loaded);
         });
-        assert_eq!(loaded.w.saved_commands(hero, &|_, _| None), before);
-        let expected = present.then_some(enemy);
-        assert_eq!(loaded.w.creature(hero).unwrap().combat.attack_target(), expected);
-        assert_eq!(
-            loaded.cmd(hero, GET_ATTACK_TARGET, &[O(hero)]),
-            [O(expected.unwrap_or(OBJECT_INVALID))]
-        );
-        update_selected_target_marker(&mut loaded.w, &crate::game::NO_TABLES);
-        assert_eq!(loaded.w.interface().marked_target, expected);
-    }
+    assert_eq!(restored.w.creature(hero).unwrap().combat.attack_target(), None);
+}
+
+#[test]
+fn audit_ai_use_step_saves_the_asked_action() {
+    // UseObjectStart 0x00745920 copies the command data into step 21, including UseObject 0x007A78F0's
+    // integer 0. SubAction::Write 0x00743C70 serializes that copy.
+    let (s, user, target) = duel();
+    let mut command = of(USE_OBJECT);
+    command.ints = vec![2];
+    command.objects = vec![target];
+    let entries = started(&s.w, &crate::game::NoTables, user, &command);
+    let saved = SubActionList::of(entries).saved(&command);
+    let use_step = saved.last().unwrap();
+    assert_eq!(use_step.kind, 21);
+    assert_eq!(use_step.data.ints(), [2]);
 }

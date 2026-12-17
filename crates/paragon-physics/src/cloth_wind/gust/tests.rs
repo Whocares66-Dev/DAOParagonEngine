@@ -497,3 +497,10 @@ fn every_channel_advances_by_the_updates_dt() {
     // A limit of 0 keeps no last step (`ClothWindChannel::Advance` 0x005862B0); the block's limit is passed.
     assert_eq!(train.strength.last_dt, 0.0);
 }
+
+/// RandomFloatInRange 0x00586770 advances the zero-initialized ClothWindRandomSeed at 0x00C32238.
+#[test]
+fn geometry_proof_cloth_first_draw_starts_from_zero() {
+    let mut rng = ClothRandom::default();
+    assert_eq!(rng.random_float_in_range([0.0, 1.0]), 38.0 * (1.0 / 32767.0));
+}

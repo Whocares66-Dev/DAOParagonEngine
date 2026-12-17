@@ -268,3 +268,36 @@ fn is_location_safe_0x0065af40_fails_on_a_non_location() {
     let (mut w, area) = world();
     assert!(over(&mut w, IS_LOCATION_SAFE, 1, &[O(area)]).is_none());
 }
+
+/// ISLOCATIONSAFE 0x0065AF40 calls IsFree 0x00A62A90 with a pathfinding world. CircleClear 0x00A46FC0
+/// refuses an area absent from that world's grid map even when the controller ray is empty.
+#[test]
+fn geometry_proof_script_refuses_an_area_missing_from_the_grid_map() {
+    let (mut w, area) = world();
+    assert!(w.walk_grid(area).is_none());
+    let got = is_location_safe(&mut w, area, Vec3::new(5.0, 5.0, 0.0), 0.0, None);
+    assert_eq!(got, [I(BENEATH), I(0)]);
+}
+
+/// GETSAFELOCATION 0x0065B0D0 copies its zeroed out vector after GetSafeLocation 0x0073E370 exhausts
+/// the rings. Without a grid, GetCellSize 0x00A46980 gives 0.5 and CircleClear 0x00A46FC0 always fails.
+#[test]
+fn geometry_proof_script_copies_zero_when_no_grid_cell_can_pass() {
+    let (mut w, area) = world();
+    assert!(w.walk_grid(area).is_none());
+    let commands = [(GET_SAFE_LOCATION, 1), (GET_POSITION_FROM_LOCATION, 1)];
+    let got = location_then(&mut w, &[], (area, Vec3::new(5.0, 5.0, 2.0), 0.0), &commands, None);
+    assert_eq!(got, [I(BENEATH), F(0.0), F(0.0), F(0.0)]);
+}
+
+/// ISLOCATIONSAFE 0x0065AF40 must run the grid test in 0x0073DE70 before the controller ray.
+#[test]
+fn geometry_proof_script_without_a_host_still_refuses_a_wall() {
+    let (mut w, area) = world();
+    let walker = creature(&mut w, area, 0, Vec3::ZERO);
+    let grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![8; 100], 10);
+    let at = grid.centre(5, 5);
+    assert!(!grid.is_free(at.xy(), LOCATION_SAFE_RADIUS));
+    crate::test_support::give_walk_grid(&mut w, walker, grid);
+    assert_eq!(is_location_safe(&mut w, area, at, 0.0, None), [I(BENEATH), I(0)]);
+}

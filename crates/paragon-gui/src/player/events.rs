@@ -1,7 +1,7 @@
 //! Mouse, hit-testing, keyboard, focus, text input, and IME event handling for [`Gui`].
 
 use super::Gui;
-use super::key_map::{LOCKS, key_of};
+use super::key_map::key_of;
 use crate::bridge;
 use crate::ime;
 use crate::input::EventKind;
@@ -11,7 +11,7 @@ use ruffle_core::external::Value;
 
 impl Gui {
     pub fn mouse_move(&mut self, x: f64, y: f64) {
-        if !self.input.admit(EventKind::Mouse, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Mouse, 0) {
             return;
         }
         let moved = self.last_mouse != Some((x, y));
@@ -29,7 +29,7 @@ impl Gui {
 
     /// A button (0 left, 1 right, 2 middle, as the engine numbers them) pressed or released.
     pub fn mouse_button(&mut self, x: f64, y: f64, button: u8, down: bool) -> bool {
-        if !self.input.admit(EventKind::Mouse, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Mouse, 0) {
             return false;
         }
         let handled = {
@@ -59,7 +59,7 @@ impl Gui {
 
     /// The wheel, in notches (the engine gives the front movie 3.0 a notch).
     pub fn mouse_wheel(&mut self, notches: f64) {
-        if !self.input.admit(EventKind::Mouse, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Mouse, 0) {
             return;
         }
         self.dirty = true;
@@ -72,7 +72,7 @@ impl Gui {
     /// `onMouseDown` or `onMouseUp`, `button` 0 left, 1 right, 2 middle, +4 for a double click. The movies' listeners
     /// (`GUI.Element`'s) turn right and middle presses into `onPress(button)` on the topmost entity.
     pub fn mouse_event(&mut self, kind: &str, button: u8) {
-        if !self.input.admit(EventKind::Mouse, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Mouse, 0) {
             return;
         }
         self.dirty = true;
@@ -135,14 +135,18 @@ impl Gui {
     pub fn key(&mut self, event: crate::keys::KeyEvent) {
         // `HandleEvent` 0x009503F0 takes every key code, not only the editing ones (0x009505CD): the focus flag's gate
         // and the toggle keys from the event's modifier byte (0x00950407, 0x00950438), then the key's bit in the
-        // keyboard state (0x009505A1, 0x009505FD) before the movie is told.
-        if !self.input.admit(EventKind::Key, event.modifiers) {
-            return;
-        }
-        if event.down {
-            self.input.key_down(event.code);
-        } else {
-            self.input.key_up(event.code);
+        // keyboard state (0x009505A1, 0x009505FD) before the movie is told. `Key.isDown` and `Key.isToggled` read that
+        // state (`bridge.as`), so Ruffle's own (which flips a toggle on each press of its key) is never asked.
+        {
+            let mut input = self.shared.input.borrow_mut();
+            if !input.admit(EventKind::Key, event.modifiers) {
+                return;
+            }
+            if event.down {
+                input.key_down(event.code);
+            } else {
+                input.key_up(event.code);
+            }
         }
         if let Some((physical, logical, location, text)) = key_of(event.code) {
             let key = KeyDescriptor {
@@ -150,102 +154,40 @@ impl Gui {
                 logical_key: logical,
                 key_location: location,
             };
+            self.dirty = true;
+            let mut player = self.player.lock().unwrap();
             if event.down {
-                self.send(PlayerEvent::KeyDown { key }, event.code, true);
+                player.handle_event(PlayerEvent::KeyDown { key });
                 if let Some(code) = text {
-                    self.player
-                        .lock()
-                        .unwrap()
-                        .handle_event(PlayerEvent::TextControl { code });
+                    player.handle_event(PlayerEvent::TextControl { code });
                 }
             } else {
-                self.send(PlayerEvent::KeyUp { key }, event.code, false);
-            }
-        }
-        self.sync_locks();
-    }
-
-    /// A key event to the player, with what the host keeps of it: the code held down, and the toggle key Ruffle flips
-    /// on its press.
-    fn send(&mut self, event: PlayerEvent, code: u32, down: bool) {
-        self.dirty = true;
-        self.player.lock().unwrap().handle_event(event);
-        if down {
-            if let Err(at) = self.sent_down.binary_search(&code) {
-                self.sent_down.insert(at, code);
-            }
-        } else if let Ok(at) = self.sent_down.binary_search(&code) {
-            self.sent_down.remove(at);
-        }
-        if let Some(i) = LOCKS.iter().position(|&l| l == code) {
-            let (toggled, held) = &mut self.locks[i];
-            if down && !*held {
-                *toggled = !*toggled;
-            }
-            *held = down;
-        }
-    }
-
-    /// The toggle keys of the movie root's keyboard state (`FUN_009B3CD0`) put into the player's: Ruffle flips one on
-    /// each press of its key (the exe's `SetKeyDown` does not), so a toggle that differs while its key is up is pressed
-    /// and let go. Ruffle gives an embedder no way to set `Key.isToggled` (its input state is private,
-    /// `UpdateContext::input` a shared reference): the closest public way is this key event pair, which also tells a
-    /// movie's `Key` listeners of the lock key, and a lock key held is toggled for the time it is down.
-    fn sync_locks(&mut self) {
-        for (i, code) in LOCKS.into_iter().enumerate() {
-            let (toggled, held) = self.locks[i];
-            if held || toggled == self.input.toggled(code) {
-                continue;
-            }
-            if let Some((physical, logical, location, _)) = key_of(code) {
-                let key = KeyDescriptor {
-                    physical_key: physical,
-                    logical_key: logical,
-                    key_location: location,
-                };
-                self.send(PlayerEvent::KeyDown { key }, code, true);
-                self.send(PlayerEvent::KeyUp { key }, code, false);
+                player.handle_event(PlayerEvent::KeyUp { key });
             }
         }
     }
 
-    /// `OnFocus` (0x0094EAB0), what `HandleEvent` does for SetFocus (type 8, 0x0095047B) and KillFocus (type 9,
-    /// 0x009506A2): the focus flag is kept, and a loss of focus resets the keyboard state, so `Key.isDown` and
-    /// `Key.isToggled` answer false after it (the exe clears the bits and its queue of key events not yet told, without
-    /// telling the listeners; Ruffle's input state being private, each key held is let go by a key up, which the
-    /// movie's `Key` listeners are told). The player's own focus events are not sent: the exe's `OnFocus` leaves a text
-    /// field's focus as it is.
+    /// The focus events of `GFxMovieRoot::HandleEvent` 0x009503F0: SetFocus (type 8, 0x0095047B) and KillFocus (type 9,
+    /// 0x009506A2), which call `OnFocus` (0x0094EAB0, `MovieInput::on_focus`): the focus flag is kept, and a loss of
+    /// focus resets the keyboard state (`GFxKeyboardState::ResetState` 0x009B3C00), so `Key.isDown` and `Key.isToggled`
+    /// answer false after it, with no listener told: no key up is sent.
+    /// The player's own focus events are not sent: the exe's `OnFocus` leaves a text field's focus as it is.
     pub fn set_focus(&mut self, set: bool) {
         let kind = if set { EventKind::SetFocus } else { EventKind::KillFocus };
-        if !self.input.admit(kind, 0) {
-            return;
+        let mut input = self.shared.input.borrow_mut();
+        if input.admit(kind, 0) {
+            input.on_focus(set);
         }
-        self.input.on_focus(set);
-        if set {
-            return;
-        }
-        while !self.sent_down.is_empty() {
-            let code = self.sent_down.remove(0);
-            if let Some((physical, logical, location, _)) = key_of(code) {
-                let key = KeyDescriptor {
-                    physical_key: physical,
-                    logical_key: logical,
-                    key_location: location,
-                };
-                self.send(PlayerEvent::KeyUp { key }, code, false);
-            }
-        }
-        self.sync_locks();
     }
 
     /// Whether the movie takes the engine's events: the focus flag (+0xAE9).
     pub fn focused(&self) -> bool {
-        self.input.focused()
+        self.shared.input.borrow().focused()
     }
 
-    /// `Key.isDown(code)` as the movie root's keyboard state has it (the movie's own is Ruffle's).
+    /// `Key.isDown(code)` as the movie root's keyboard state has it.
     pub fn key_is_down(&self, code: u32) -> bool {
-        self.input.is_down(code)
+        self.shared.input.borrow().is_down(code)
     }
 
     /// An IME message for the movie (`HandleEvent`'s type 14, 0x00950690, no IME manager being set: `FUN_009D64C0`),
@@ -254,7 +196,7 @@ impl Gui {
     /// what the exe does, as Ruffle's `ImeEvent` takes them: a composition set or cleared (`Preedit`) and text inserted
     /// over the selection (`Commit`).
     pub fn ime(&mut self, message: ime::Message, layout: u16, result: ime::ResultString) -> u32 {
-        if !self.input.admit(EventKind::Ime, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Ime, 0) {
             return 0;
         }
         let focus = self.player.lock().unwrap().mutate_with_update_context(|context| {
@@ -298,7 +240,7 @@ impl Gui {
 
     /// A typed character, for the movie's text fields.
     pub fn text_input(&mut self, c: char) {
-        if !self.input.admit(EventKind::Char, 0) {
+        if !self.shared.input.borrow_mut().admit(EventKind::Char, 0) {
             return;
         }
         // The character messages of the editing keys (backspace, tab, enter, escape, delete) are the keys' text

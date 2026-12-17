@@ -341,9 +341,8 @@ pub(super) struct Movie {
     /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
     pub(super) advances: Arc<Mutex<Vec<f32>>>,
     pub(super) started: bool,
-    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double
-    /// click.
-    pub(super) last_press: [Option<(f32, (f64, f64))>; 3],
+    /// The buttons this movie was sent the double click of and not yet the release (the held mask's bit button + 4,
+    /// `GuiMovie::MouseDown` 0x00518970).
     pub(super) double: [bool; 3],
     /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's
     /// whatever the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
@@ -360,9 +359,6 @@ pub(super) struct Movie {
     pub(super) finished: bool,
     /// The scene is hidden (HideMovie done): frozen until shown again.
     pub(super) hid: bool,
-    /// The movie is in the manager's hit list this frame: a visible shape of it is under the pointer
-    /// (`MoviesUnderPoint`).
-    pub(super) over: bool,
     /// Cached `hit_test` answer for `(at, hit)` while the cursor is stationary and the movie's stage is unchanged.
     pub(super) last_hit: Option<((i32, i32), bool)>,
     /// Standalone mod SWF specification when this movie is registered by a mod via `ModScaleform`.
@@ -484,7 +480,6 @@ impl Movie {
             time_scale: Arc::new(Mutex::new(paragon_core::gui::system::GUI_MOVIE_TIME_SCALE)),
             advances: Arc::default(),
             started: false,
-            last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
             picture_bound: false,
@@ -493,7 +488,6 @@ impl Movie {
             outro_played: false,
             finished: false,
             hid: false,
-            over: false,
             last_hit: None,
             mod_movie,
         }
@@ -637,6 +631,30 @@ pub(crate) fn gui_movie(tree: &mut Tree, name: &str, stage: (u32, u32)) -> [(Str
     ]
 }
 
+/// A button pressed on a movie (`GuiMovie::MouseDown` 0x00518970): the down, numbered button + 4 for a double click, to
+/// the movie's listeners, and its bit in the held mask; the plain left one is also Ruffle's own press at the point, for
+/// its hit areas.
+pub(super) fn button_down(
+    gui: &mut Gui,
+    held: &mut [bool; 3],
+    double: &mut [bool; 3],
+    id: u8,
+    dbl: bool,
+    x: f64,
+    y: f64,
+) {
+    if id == 0 {
+        gui.mouse_button(x, y, 0, true);
+    }
+    gui.mouse_event("onMouseDown", if dbl { id + pointer::DOUBLE_CLICK } else { id });
+    let slot = usize::from(id);
+    if dbl {
+        double[slot] = true;
+    } else {
+        held[slot] = true;
+    }
+}
+
 /// A button released on a movie (`GuiMovie::MouseUp` 0x00518A50): the ups [`pointer::mouse_up`] gives, in its order, a
 /// double click's up as button + 4 and then the plain one. Each goes to the movie's listeners; the plain left one is
 /// also Ruffle's own release at the point, for its hit areas, so it comes after the double click's up as the exe's
@@ -708,7 +726,10 @@ mod playback {
             for call in pointer::hide_movie(true) {
                 match call {
                     HideCall::Move(to) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
-                    HideCall::Step(seconds) => gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64),
+                    HideCall::Step(seconds) => {
+                        gui.tick(std::time::Duration::from_secs_f32(seconds).as_millis() as f64);
+                        gui.process_observer_batches();
+                    }
                     HideCall::Inactive => self.hid = true,
                 }
             }
@@ -827,9 +848,7 @@ mod playback {
             self.finished = false;
             self.started = false;
             self.elapsed = 0.0;
-            // The new session has been sent no press: a press of the old one, timed on the old clock, is no first
-            // half of a double click on the new one, and it holds no button.
-            self.last_press = [None; 3];
+            // The new session has been sent no press: it holds no button.
             self.double = [false; 3];
             self.held = [false; 3];
             self.outro_played = false;
@@ -929,13 +948,7 @@ mod playback {
         let mask = pointer::held_mask(*held, *double);
         for call in pointer::sync_buttons(mask, down) {
             match call {
-                ButtonCall::Down(id) => {
-                    if id == 0 {
-                        gui.mouse_button(x, y, 0, true);
-                    }
-                    gui.mouse_event("onMouseDown", id);
-                    held[usize::from(id)] = true;
-                }
+                ButtonCall::Down(id) => button_down(gui, held, double, id, false, x, y),
                 ButtonCall::Up(id) => button_up(gui, held, double, id, x, y),
             }
         }

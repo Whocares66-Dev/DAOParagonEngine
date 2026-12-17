@@ -1,21 +1,8 @@
-use crate::world::World;
-
 /// Part of `ApproachTargetValid`: ApproachTargetValid (0x007A59C0) answering false for an existing target: dead and not
 /// allowed (flag 13), or in another area than the walker's (+0x254 differing, 0x007A59F2), or the creature itself with
 /// no away distance (float 4). The exe tests it on every update of the approach.
 pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool, away: f32) -> bool {
     (dead && !allow_dead) || other_area || (itself && away == 0.0)
-}
-
-/// `ApproachTargetValid` (0x007A59C0)'s two tests that are not of the target's life, for an approach with no away
-/// distance, as an attack's and an ability's are (`ApproachMelee` 0x007AA560 passes 0.0 itself; `AttackStart`
-/// 0x00742FD0 and `UseAbilityStart` 0x00743F50 set no float 4 on sub-action 15's data): whether the target, being
-/// there, is in another area than the walker (the area ids compared at 0x007A59F2) or is the walker itself. Either ends
-/// the approach with COMMAND_FAILED_TARGET_DESTROYED (-7), on whichever run finds it.
-pub(crate) fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
-    world
-        .place(target)
-        .is_some_and(|t| target == walker || Some(t.area) != world.place(walker).map(|o| o.area))
 }
 
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,

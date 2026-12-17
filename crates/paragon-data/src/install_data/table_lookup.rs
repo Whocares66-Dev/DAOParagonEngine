@@ -179,4 +179,20 @@ mod tests {
             assert_eq!(data.m2da_row_id(table, count, name), None);
         }
     }
+
+    /// GdaStore::FindTableByName 0x004E0590 uses only the folded UTF-16 CRC as the key.
+    #[test]
+    fn geometry_proof_script_and_store_use_the_same_worksheet_key() {
+        let install = crate::test_support::install().expect("DAO install for Toolset_DlgIcons");
+        let data = InstallData::new(&install, None);
+        let alias = "aaababaaaabbbaaabbaabbaabbabbabbaaaaaa";
+        assert_eq!(gda::hash(alias), gda::hash("Toolset_DlgIcons"));
+        let expected = super::super::module_overrides::worksheet_named(&install, alias);
+        assert_eq!(expected, Some(202));
+        let actual = match data.script_table(-1, alias) {
+            Some(ScriptTable::Worksheet(id)) => Some(id),
+            _ => None,
+        };
+        assert_eq!(actual, expected);
+    }
 }

@@ -260,9 +260,12 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         clear_commands(world, object);
     }
     if c.kind == paragon_core::game::commands::USE_ABILITY && c.player_issued {
-        // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
+        // The player's order as the explore mode gives it (`GameModeExplore::UseAbility` 0x00711680: `Orders::UseAbility`
+        // 0x007F6690, then the aim ended), on the target, else at the point.
+        let (ability, item) = (c.ints[0], paragon_core::scripting::value::OBJECT_INVALID);
+        let point = target.is_none().then(|| Vec3::from_array(to.unwrap_or_default()));
         scripts(world, |rules, install, cache, talks| {
-            crate::scripting::queue_player_order(rules, install, cache, talks, object, c)
+            crate::input::aim::use_ability(rules, install, cache, talks, ability, object, item, c.objects[0], point);
         })?;
     } else if c.kind == paragon_core::game::commands::DEATHBLOW {
         // AddCommand(attacker, CommandDeathBlow(..), TRUE, TRUE) (0x0066E0E0 to `QueueCommand` 0x0073CD10):

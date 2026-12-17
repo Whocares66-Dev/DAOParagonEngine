@@ -105,7 +105,8 @@ impl Ground {
                 creature,
                 has_model(install, object),
             );
-            // Keep the typed visibility probe above the floor even for floor-snapped body bags.
+            // Improvement over the exe: the typed visibility probe kept above the floor even for floor-snapped body
+            // bags, which the game's probe can miss by a float's epsilon.
             if object.kind == ObjectType::Placeable && model.is_some() {
                 height.max(0.25)
             } else {

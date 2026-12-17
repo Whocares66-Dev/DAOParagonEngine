@@ -33,7 +33,7 @@ use crate::game::carry_out::step::StepCx;
 use crate::game::carry_out::step::announce;
 use crate::game::carry_out::step::turn::Turning;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Walk, Walked, Walking, grow_path, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walked, Walking, grow_path, step_search};
 use crate::game::combat::attack::reach;
 use crate::game::combat::melee_ring;
 use crate::game::commands::CommandData;
@@ -55,6 +55,10 @@ const INVALID_PATH: i32 = -4;
 /// The index of sub-action 14's weapon-state mode in its data (`SetInteger(2, ..)` at 0x00745707).
 const MODE_INT: usize = 2;
 
+/// The index of the walks' sight flag in their data (flag 7, `SetFlag(7, ..)` in `UseAbilityStart` 0x00743F50 and
+/// `AttackStart` 0x00742FD0).
+pub(super) const SIGHT_FLAG: usize = 7;
+
 /// Sub-action 14's data: where it walks, within what band, with what weapon state.
 #[derive(Clone, Debug)]
 pub struct MoveToLocation {
@@ -67,6 +71,9 @@ pub struct MoveToLocation {
     /// Int 2, the weapon-state mode its start asked (`GetMovementMode` 0x00745250, CALL at 0x007456FB), which its first
     /// run hands to `SetWeaponState` (0x007A9B7E): 0 sets nothing.
     pub mode: i32,
+    /// Flag 7: the walk ends in its band only seeing its place ([`crate::game::carry_out::walk::Sight::Point`]), as a
+    /// use of a ranged ability at the ground asks it (`UseAbilityStart` 0x00743F50).
+    pub sight: bool,
     pub walk: Walk,
 }
 
@@ -77,28 +84,33 @@ impl MoveToLocation {
             place,
             range,
             mode,
+            sight: false,
             walk: Walk::default(),
         }
     }
 
-    /// The data a save writes: int 2 the mode, floats 0 and 1, vector 0 an own place; flag 0 written cleared
-    /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
+    /// The data a save writes: int 2 the mode, floats 0 and 1, vector 0 an own place, flag 7 the sight; flag 0 written
+    /// cleared (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         record.data.set_ints(vec![0; MODE_INT + 1]);
         record.data.set_int(MODE_INT, self.mode);
         record.data.set_floats(vec![self.range.0, self.range.1]);
         record.data.set_vectors(self.place.into_iter().collect());
-        record.data.set_flags(vec![0]);
+        record.data.set_flags(vec![0; SIGHT_FLAG + 1]);
+        record.data.set_flag(SIGHT_FLAG, i32::from(self.sight));
     }
 
     /// The walk a save's record holds, to be set up again from where its creature stands.
     pub(in crate::game::carry_out) fn read(record: &Subaction) -> Self {
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
-        Self::new(
-            record.data.vectors().first().copied(),
-            (float(0), float(1)),
-            record.data.ints().get(MODE_INT).copied().unwrap_or(0),
-        )
+        Self {
+            sight: record.data.is_flag_set(SIGHT_FLAG),
+            ..Self::new(
+                record.data.vectors().first().copied(),
+                (float(0), float(1)),
+                record.data.ints().get(MODE_INT).copied().unwrap_or(0),
+            )
+        }
     }
 }
 
@@ -163,7 +175,8 @@ pub(super) fn answer<N>(
 /// Sub-action 14's first run (flag 0 clear, 0x007A99B0) up to the move update: vector 0, the place, is put on the
 /// ground (`CCArea::GroundHeight` 0x00685430 at 0x007A9A6C) and written to vectors 0 and 1; floats 0 and 1 are clamped
 /// (`ClampRangeFloats` 0x007A2270 at 0x007A9A94). A creature already in their band about the place (`WithinBand`
-/// 0x007A3090 at 0x007A9B53) answers 1 (0x007A9B66) with nothing else done. Else the weapon state is set from int 2
+/// 0x007A3090 at 0x007A9B53), and with flag 7 seeing it (`Combat::LineOfSightToPoint` 0x0067C700 at 0x007A9B1B: a use of
+/// a ranged ability at the ground), answers 1 (0x007A9B66) with nothing else done. Else the weapon state is set from int 2
 /// over the legs (`SetWeaponState(creature, int 2, 1)` at 0x007A9B7E) and the search is asked: its first call switches
 /// off the auto-cancel modes (0x007A9B96), chooses the goal (`SetApproachGoal` 0x007A6CA0 at 0x007A9BA4), sets float 2
 /// to float 0 less float 1 (0x007A9AEC) and runs the move update (0x007A9BB9), as every later run does alone (the JNZ
@@ -172,10 +185,8 @@ pub(super) fn answer<N>(
 ///
 /// Left out: the -3 for a null creature, sub-action or data (0x007A99DA) and for a creature in no area (0x007A9A03),
 /// which no start passes (each adds sub-action 14 for a creature it has, with data it made) and no command's step meets
-/// (it runs for the creatures of the world's areas); flag 7's sight (`Combat::LineOfSightToPoint` at 0x007A9B1B), a
-/// flag none of the data run here has (`CommandMoveToLocation` 0x0066F080 sets flags 1 and 10, `QueueMoveToLocation`
-/// 0x0069EF30 flags 1, 6, 9 and 12, `Commands::StartConversationStart` 0x007452A0 flag 1); and vector 2, the standing
-/// count's last place (0x007A9A3D), which the move update's search block places itself ([`step_search`]).
+/// (it runs for the creatures of the world's areas); and vector 2, the standing count's last place (0x007A9A3D), which
+/// the move update's search block places itself ([`step_search`]).
 fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut MoveToLocation) -> Answer {
     let object = cx.object;
     step.walk.begun = true;
@@ -200,7 +211,10 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
         .xy()
         .extend(cx.game.tables.ground_height(place).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(step.range.0, step.range.1);
-    if melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
+    step.walk.sight = step.sight.then_some(Sight::Point(place));
+    if melee_ring::within_band(host.here().xy(), place.xy(), most, least)
+        && step.walk.sight.is_none_or(|sight| sight.seen(cx.game, object, host).0)
+    {
         return arrived(cx, host, &mut step.walk);
     }
     host.set_weapon_state(cx.game.world, object, step.mode, cx.now);
@@ -247,9 +261,11 @@ fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mu
     Some(step_search(cx, host, walk, Walking::ToGoal))
 }
 
-/// The move update of a walk under way (0x007A9130 for its sub-action, after the sub-action's own tests): its search
-/// while one is under way; its timeout; the creature in its way; the re-path; the path still growing; the walk part;
-/// the band or the path's end; the standing count. Arrived when its path is walked and the creature has stopped.
+/// `CSSubActionHandler::MoveUpdate` (0x007A9130) of a walk under way, as every walking sub-action runs it after its
+/// own tests (14, `MoveToLocation`; 15, `ApproachRanged`; 4, `ApproachMelee`, for a move, a use, an attack and a use of
+/// an ability alike): its search while one is under way ([`step_search`]); its timeout; the creature in its way; the
+/// re-path; the path still growing; the walk part; the band (with flag 7's sight, [`Walk::ends_in_band`]) or the path's
+/// end; the standing count. Arrived when its path is walked and the creature has stopped.
 pub(super) fn move_update<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
@@ -300,8 +316,7 @@ pub(super) fn move_update<N>(
     // each frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1,
     // 0x007A9770): not on the path's end, not on the speed. Slot 33's arrival of a use (0x0074D0A0) answers 1 before
     // the update on the later runs of ApproachMelee.
-    let in_band = walk.band.is_some_and(|b| b.holds(here.xy()));
-    if in_band {
+    if walk.ends_in_band(cx, host, here) {
         host.controller_mut().stop_movement(true);
     } else if met_controlled {
         walk.band = None;

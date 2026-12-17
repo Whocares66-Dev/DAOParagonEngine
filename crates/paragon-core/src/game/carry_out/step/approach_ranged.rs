@@ -24,15 +24,15 @@ use crate::game::approach::Approach;
 use crate::game::approach::Band;
 use crate::game::approach::TIMEOUT;
 use crate::game::approach::away_goal;
-use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
 use crate::game::carry_out::step::StepCx;
-use crate::game::carry_out::step::move_to_location::{answer, arrived, fail_walk, move_update};
+use crate::game::carry_out::step::move_to_location::{SIGHT_FLAG, answer, arrived, fail_walk, move_update};
 use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::carry_out::walk::{Search, Searching, Walk, Walking, step_search};
+use crate::game::carry_out::walk::{Search, Searching, Sight, Walk, Walking, step_search};
 use crate::game::combat::attack::TARGET_DESTROYED;
 use crate::game::combat::attack::reach;
+use crate::game::combat::melee_ring;
 use crate::game::commands::CommandData;
 use crate::game::commands::Subaction;
 use crate::game::data_arrays::Object;
@@ -76,6 +76,9 @@ pub struct ApproachRanged {
     pub allow_dead: bool,
     /// Flag 5 keeps the initial goal while the target remains valid.
     pub use_original_position: bool,
+    /// Flag 7: the walk ends in its band only seeing its target ([`Sight::Object`]): a ranged weapon's attack
+    /// (`AttackStart` 0x00742FD0) and a use of a ranged ability with a Projectile (`UseAbilityStart` 0x00743F50).
+    pub sight: bool,
     /// Vector 3, the target's place when the goal was last chosen; none for a walk away, which follows nothing.
     pub seen: Option<Vec2>,
     pub walk: Walk,
@@ -92,12 +95,13 @@ impl ApproachRanged {
             timeout: None,
             allow_dead,
             use_original_position: false,
+            sight: false,
             seen: None,
             walk: Walk::default(),
         }
     }
 
-    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flags 5 and 13; flag 0 written cleared
+    /// The data a save writes: object 0, int 2, floats 0, 1, 4 and 5, flags 5, 7 and 13; flag 0 written cleared
     /// (`SubAction::Write` 0x00743C70 at 0x00743C9F), so a load sets the walk up again.
     pub(in crate::game::carry_out) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.target]);
@@ -112,6 +116,7 @@ impl ApproachRanged {
         record
             .data
             .set_flag(FLAG_ORIGINAL_POSITION, i32::from(self.use_original_position));
+        record.data.set_flag(SIGHT_FLAG, i32::from(self.sight));
         record.data.set_flag(FLAG_ALLOW_DEAD, i32::from(self.allow_dead));
     }
 
@@ -120,6 +125,7 @@ impl ApproachRanged {
         let float = |i: usize| record.data.floats().get(i).copied().unwrap_or(0.0);
         Self {
             use_original_position: record.data.is_flag_set(FLAG_ORIGINAL_POSITION),
+            sight: record.data.is_flag_set(SIGHT_FLAG),
             mode: record.data.ints().get(MODE_INT).copied().unwrap_or(0),
             away: float(AWAY_FLOAT),
             timeout: Some(float(TIMEOUT_FLOAT)).filter(|t| *t > 0.0),
@@ -172,9 +178,11 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
 }
 
 /// Sub-action 15's first run (flag 0 clear, 0x007AA200): target check ([`StepCx::approach_position`], -7); floats 0 and 1
-/// clamped (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature not
-/// yet in range asks its search for a goal float 1 from the target ([`crate::ai::move_update::plain_goal`], the move
-/// update from this run, [`step_search`]); one in range is done; a walk away (float 4 set) walks straight to the point
+/// clamped (`ClampRangeFloats` 0x007A2270); the countdown armed where float 5 is above 0 (0x007AA312). A creature in
+/// range (`WithinBand` of the target's place, floats 0 and 1) and, with flag 7, seeing it (`Combat::LineOfSight`
+/// 0x0067C750) is done; one not yet asks its search for a goal float 1 from the target
+/// ([`crate::ai::move_update::plain_goal`], the move update from this run, [`step_search`]), its first call switching
+/// off the auto-cancel modes (`CheckModalAbilities(1, 0, 0)` at 0x007AA4AB); a walk away (float 4 set) walks straight to the point
 /// [`crate::game::approach::away_goal::choose_away_goal`] finds (0x007A5450: a point float 4 from the target, else no
 /// path). A walk that sets off (not the in-range return at 0x007AA47B) first sets the weapon state of its int 2
 /// (`SetWeaponState(creature, mode, 1)`, CALL at 0x007AA493, before `CheckModalAbilities` at 0x007AA4AB and the goal).
@@ -191,7 +199,11 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     host.carrying_mut().approach_timer = step.timeout.map(|t| Approach::new(now, Some(t)));
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
     let flee = approach::asks_away_goal(step.away).then(|| reach::per_space(cx.game.world, cx.game.tables, object));
-    let searches = carry_out::approach_searches(flee.is_some(), here.xy(), there, range, least);
+    step.walk.sight = step.sight.then_some(Sight::Object(step.target));
+    let in_range = flee.is_none()
+        && melee_ring::within_band(here.xy(), there, range, least)
+        && step.walk.sight.is_none_or(|sight| sight.seen(cx.game, object, host).0);
+    let searches = flee.is_none() && !in_range;
     if searches || flee.is_some() {
         host.set_weapon_state(cx.game.world, object, step.mode, now);
     }

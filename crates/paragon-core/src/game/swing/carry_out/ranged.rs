@@ -20,19 +20,15 @@ pub(super) fn advance_projectile(
     let Some(shot) = s.shot.as_mut() else {
         return;
     };
-    let mut load = |row| load_attack_projectile(f.world, f.tables, object, target, row);
     // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand,
-    // the main hand's record moved into it.
+    // the main hand's record moved into it; the one place an arrow is made.
     if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
-        shot.projectile = load(shot.row);
+        shot.projectile = load_attack_projectile(f.world, f.tables, object, target, shot.row);
     }
-    // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40): the oldest loaded projectile loosed. A
-    // shot whose clips the host gave no load event (a clip file it failed to open) makes its arrow as it fires, so
-    // the arrow still flies and lands the blow.
+    // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40, `CCObject::RaiseProjectileLaunched`
+    // 0x006985A0): the oldest loaded projectile loosed and popped, nothing where none was loaded (a shot whose clips
+    // have no load event makes no arrow and lands no blow).
     if now >= shot.launch_at {
-        if shot.projectile.is_none() {
-            load(shot.row);
-        }
         let (row, seconds) = (shot.row, shot.seconds);
         s.shot = None;
         if let Some(id) = crate::game::combat::ability::projectile_launched(f, object, None) {

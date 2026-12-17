@@ -79,7 +79,7 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
         self.music.update_ducks(track, music_gain);
     }
 
-    /// `CClientExoApp::SetPaused` (0x005D6740), what it does to the sound once the pause is let (the flag itself, the
+    /// Part of `CClientExoApp::SetPaused` (0x005D6740): what it does to the sound once the pause is let (the flag itself, the
     /// training mode's refusal and the clocks are [`crate::world::World::set_paused`]'s): given the game's flag and the
     /// mode it is in, nothing where the flag is as it was (0x005D677A). The sounds are made at the change, not held by
     /// the state:

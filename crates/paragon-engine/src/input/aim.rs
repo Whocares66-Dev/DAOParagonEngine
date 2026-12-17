@@ -221,9 +221,10 @@ fn perform_on_selected(
     }
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680), core's `input::aim::use_ability` with the install's scripts and data:
-/// the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim ended.
-fn use_ability(
+/// Part of `GameModeExplore::UseAbility` (0x00711680): core's `input::aim::use_ability` with the install's scripts and
+/// data: the order given (`Orders::UseAbility` 0x007F6690, the item with it), on `target` or at `point`, and the aim
+/// ended. The quickbar's and the aim's picks and the remote control's player orders call it.
+pub(crate) fn use_ability(
     world: &mut paragon_core::world::World,
     install: &paragon_assets::Index,
     cache: &crate::scripting::ScriptCache,

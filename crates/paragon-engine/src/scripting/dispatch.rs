@@ -203,32 +203,6 @@ pub fn event_now_with(
     Ok(log)
 }
 
-/// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal
-/// check run at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE
-/// event delivered, before this returns. What the scripts print is logged. The remote control's orders are its only
-/// caller.
-#[cfg(feature = "remote")]
-pub(crate) fn queue_player_order(
-    world: &mut World,
-    install: &paragon_assets::Index,
-    cache: &ScriptCache,
-    talks: Option<&crate::conversation::dialogue::talks::Talks>,
-    object: u32,
-    command: paragon_core::game::commands::CommandData,
-) -> bool {
-    let mut scripts = InstallScripts {
-        install,
-        cache: &cache.0,
-    };
-    let data = InstallData::new(install, talks);
-    let (queued, log) =
-        paragon_core::game::combat::modal::queue_player_command_now(world, &mut scripts, &data, object, command);
-    for line in log {
-        debug!("script: {line}");
-    }
-    queued
-}
-
 /// The script functions over the world with the install's scripts and data, for one call; what the scripts print,
 /// logged. The seam's `with_game` and `with_scripts` (scripting/rules.rs) call it, and a save's load, which runs the
 /// scripts before the app holds the world. It is the one way the player's orders reach the core (`Orders::Attack`,

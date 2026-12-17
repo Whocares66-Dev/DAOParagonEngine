@@ -55,9 +55,6 @@ pub(crate) use paragon_math::math::Vec2;
 pub(crate) use paragon_math::math::Vec3;
 pub(crate) use projection::ScreenProjector;
 
-#[cfg(test)]
-pub(crate) use constants::PARTY_MARGIN;
-
 /// A frame of the explore and combat modes' camera (`GameModeExplore::UpdateCamera` 0x0070B6C0, which combat inherits):
 /// `CameraControllerExplore::Update` (0x007714B0), then `CameraRig::Update` (0x006C4C60), whose tactical sphere test
 /// flags the controller. So the rig eases the zoom and runs the lag after the controller's whole update, on the rates

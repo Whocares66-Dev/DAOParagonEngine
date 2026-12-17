@@ -156,14 +156,14 @@ impl CursorTarget {
         });
     }
 
-    /// `EndTargeting` (0x007113F0): no aim up, and the "standard" cursor set for the interface, whether or not an aim
-    /// was.
+    /// Part of `EndTargeting` (0x007113F0): no aim up, and the "standard" cursor set for the interface, whether or not
+    /// an aim was.
     pub fn end(&mut self) {
         self.ended_cursor = Some(crate::gui::explore_targeting::end_targeting(&mut self.aim));
     }
 
-    /// `CancelAbilityTargetingMessage` (0x00711AC0): the aim ended; the interface sound it plays, as `sound_gui`'s row
-    /// and column.
+    /// Part of `CancelAbilityTargetingMessage` (0x00711AC0): the aim ended; the interface sound it plays, as
+    /// `sound_gui`'s row and column.
     pub fn cancel(&mut self) -> (i32, &'static str) {
         let cancelled = crate::gui::explore_targeting::handle_message_cancel_ability_targeting_message(&mut self.aim);
         self.ended_cursor = Some(cancelled.cursor);
@@ -223,7 +223,7 @@ pub fn check_targeting(game: &mut Game<'_>) {
     game.world.input_mut().aim.put_back(aim, ended);
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680): the order given on `target` or at `point` (`Orders::UseAbility`
+/// Part of `GameModeExplore::UseAbility` (0x00711680): the order given on `target` or at `point` (`Orders::UseAbility`
 /// 0x007F6690), then the aim ended whatever the order did (core's
 /// [`crate::gui::explore_actions::game_mode_explore_use_ability`]).
 pub fn use_ability(

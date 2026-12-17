@@ -36,7 +36,7 @@ pub fn struck_by_static_ray(bits0: u32, owner: Option<u32>, sound: i32) -> Optio
         Met::Ground { .. } => Some(Struck::Wall {
             surface: (bits0 & SILENT_SURFACE == 0).then_some(sound),
         }),
-        Met::Other(_) => None,
+        Met::Other { .. } => None,
     }
 }
 

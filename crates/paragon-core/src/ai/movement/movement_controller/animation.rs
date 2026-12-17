@@ -28,12 +28,12 @@ impl<N> MovementController<N> {
 
     /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's
     /// `SetState(1)`): the stop clip named is forgotten, the standing ask dropped, the loops' phase zeroed before the
-    /// start clip's event 26 may set it (0x00A6B710) and the start unlocked.
+    /// start clip's event 26 may set it (0x00A6B710); the start's lock is left to the clips' events
+    /// (`OnEnterStartMode` 0x00A6B710 never clears +0x6E).
     pub fn set_off(&mut self) {
         self.set_state(Motion::Moving);
         self.anim.enter_start_mode();
         self.turning = None;
-        self.anim.start_locked = false;
     }
 
     /// The start clip a creature sets off with (`EnterStart` 0x00A6AE30): its row and yaw scale

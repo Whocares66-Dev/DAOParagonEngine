@@ -352,4 +352,5 @@ mod tests {
         let (_, report) = to_swf(&movie(), &mut |_| None).unwrap();
         assert_eq!(report.missing, vec!["a.dds".to_owned()]);
     }
+
 }

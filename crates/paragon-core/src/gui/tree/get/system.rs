@@ -37,9 +37,8 @@ impl Tree {
                 _ => None,
             },
             "GameMode" => match tail {
-                // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under
-                // it), and its module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
-                Some("CloseSceneCompletely" | "ShowStartMenuContents") => Some("1".into()),
+                Some("CloseSceneCompletely") => Some(u8::from(self.gui_finished).to_string()),
+                Some("ShowStartMenuContents") => Some(u8::from(self.show_start_menu_contents).to_string()),
                 _ => None,
             },
             // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes

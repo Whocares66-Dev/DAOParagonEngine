@@ -437,9 +437,9 @@ fn pointer_over(
     // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): what the ray meets under
     // its mask, Creatures with the selection group (0x007676A4, 0x007676A6), nearest first, matched to the entries. Of
     // each clone that is its coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living
-    // creature's capsule) and its model's body shapes, of which `World::Raycast` (core's `raycast`, the
-    // selection-volume flag set by `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is
-    // a selection actor's, taken as the nearest as the cursor's pick does (controls.rs `creature_bodies`).
+    // creature's capsule) and its model's body shapes, of which `World::Raycast` (the selection-volume flag set by
+    // `PUSH 0x1` at 0x007676A4, a buffer of 0x20) keeps one for an object unless either is a selection actor's, the
+    // body's nearest shape as the cursor's pick takes it (controls.rs `creature_bodies`) ([`stage_buffer`]).
     let over = ray
         .and_then(|ray| {
             use crate::input::controls::{body_hit, body_size, selection_capsule};
@@ -468,32 +468,24 @@ fn pointer_over(
                     met.push((t, StageHit { owner, groups }));
                 }
             }
-            let hit = first_stage_hit(met)?;
-            pick_entry_under_cursor(std::slice::from_ref(hit), &picker.entries).map(|i| picker.entries[i].creature)
+            pick_entry_under_cursor(&stage_buffer(met), &picker.entries).map(|i| picker.entries[i].creature)
         })
         .filter(|o| scratch.offered.contains(o));
     Some(over)
 }
 
-/// With owned hits, raycast keeps every selection hit up to the first body. Only those hits can affect which entry
-/// wins, and ties follow the input order.
-fn first_stage_hit(hits: &[(f32, StageHit)]) -> Option<&StageHit> {
-    use crate::movement::ground::CURSOR_HITS;
-
-    let selection = |hit: &StageHit| hit.groups & SELECTION != 0;
-    let nearest = |want_selection| {
-        hits.iter()
-            .enumerate()
-            .filter(|(_, (_, hit))| selection(hit) == want_selection)
-            .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))
-    };
-    let body = nearest(false).filter(|&(body_index, (distance, _))| {
-        let selections_before = hits.iter().enumerate().filter(|(index, (at, hit))| {
-            selection(hit) && at.total_cmp(distance).then_with(|| index.cmp(&body_index)).is_lt()
-        });
-        selections_before.take(CURSOR_HITS).count() < CURSOR_HITS
-    });
-    body.or_else(|| nearest(true)).map(|(_, (_, hit))| hit)
+/// Part of `GameModePartyPicker::PickEntryUnderCursor` (0x007675B0): the buffer `World::Raycast` (0x006497A0, core's
+/// `raycast`, the selection-volume flag set) keeps of the report, its 0x20 records, sorted nearest the camera first
+/// (`_qsort` with `World::CompareHitsByCameraDistance` 0x0070B1A0; ties in report order, INFERRED).
+fn stage_buffer(hits: &[(f32, StageHit)]) -> Vec<StageHit> {
+    let mut kept = paragon_core::input::pick::raycast(
+        hits.iter().copied(),
+        crate::movement::ground::CURSOR_HITS,
+        true,
+        |(_, hit)| (hit.owner, hit.groups),
+    );
+    kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+    kept.into_iter().map(|(_, hit)| hit).collect()
 }
 
 pub(crate) mod scene {
@@ -675,13 +667,14 @@ mod scene_tests {
         };
         let mut hits = vec![(1.0, selection); CURSOR_HITS];
         hits.push((1.0, body));
-        assert_eq!(first_stage_hit(&hits), Some(&selection));
+        assert!(!stage_buffer(&hits).contains(&body), "the buffer full before the body");
 
-        // At the same distance, a body earlier in input order can take the last slot.
+        // At the same distance, a body earlier in the report takes the last slot, and a nearer one after it is dropped.
         hits.swap(CURSOR_HITS - 1, CURSOR_HITS);
-        assert_eq!(first_stage_hit(&hits), Some(&body));
+        assert!(stage_buffer(&hits).contains(&body));
         hits.push((0.5, body));
-        assert_eq!(first_stage_hit(&hits), Some(&body));
+        assert_eq!(stage_buffer(&hits).len(), CURSOR_HITS);
+        assert_ne!(stage_buffer(&hits)[0], body);
     }
 
     /// ShowPartyPickerMessage's handler 0x007183A0 files `SetGameMode(12)` (CALL 0x007183B1) and the controller's
@@ -788,5 +781,26 @@ mod scene_tests {
             assert_eq!(!t.up(Screen::Inventory), popped, "from {from:?}");
             assert!(t.picker_phase.opening, "from {from:?}: the enter ran");
         }
+    }
+
+    #[test]
+    fn proof_stage_discards_late_body_before_sorting() {
+        // PickEntryUnderCursor 0x007675B0 calls World::Raycast 0x006497A0 with capacity 32,
+        // then sorts only the returned records. The 33rd report cannot displace the first 32.
+        let mut hits: Vec<_> = (1..=32)
+            .map(|id| {
+                let selection = StageHit {
+                    owner: Some(id),
+                    groups: SELECTION,
+                };
+                (id as f32, selection)
+            })
+            .collect();
+        let body = StageHit {
+            owner: Some(33),
+            groups: crate::creature::body_shapes::BODY_MASK,
+        };
+        hits.push((0.5, body));
+        assert_eq!(stage_buffer(&hits).first(), Some(&hits[0].1));
     }
 }

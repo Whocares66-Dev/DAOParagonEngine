@@ -38,7 +38,6 @@ pub(super) struct CommandBody<'a> {
     pub(super) install: &'a paragon_assets::Index,
     pub(super) talks: Option<&'a crate::conversation::dialogue::talks::Talks>,
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
-    pub(super) focus: Option<paragon_core::math::Vec3>,
     pub(super) lines: &'a mut Vec<String>,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     pub(super) log: bool,

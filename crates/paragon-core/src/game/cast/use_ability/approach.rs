@@ -1,15 +1,13 @@
 use super::{CastPhase, Casting, PROPERTY_MANA_STAMINA, UseHost, current_of};
 use crate::game::Game;
-use crate::game::approach::{Approach, Ranged, approach_timeout};
+use crate::game::approach::approach_timeout;
 use crate::game::carrier::turn_to_face;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{sub_action_begin, sub_action_pending_done};
+use crate::game::cast::sub_action_pending_done;
 use crate::game::combat::ability;
-use crate::game::combat::attack::{line_of_sight, reach, turn_toward};
-use crate::game::combat::melee_ring;
-use crate::game::commands::{CommandData, SUBACTION_PENDING, SUCCESSFUL, USE_ABILITY};
+use crate::game::combat::attack::{reach, turn_toward};
+use crate::game::commands::{CommandData, SUCCESSFUL, USE_ABILITY};
 use crate::game::effects::{animation, engine_adds};
-use crate::game::swing::NO_SPACE;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::objects::scene;
@@ -115,18 +113,19 @@ impl Casting {
             // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
             (0.0, 0, 1.0)
         };
+        // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
+        let vector = game
+            .world
+            .object(target)
+            .and(game.world.place(target))
+            .map_or(point, |o| o.position);
         Some(Self {
             command: command.id,
             ability,
             target,
             point,
-            seen: point,
-            // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
-            vector: game
-                .world
-                .object(target)
-                .and(game.world.place(target))
-                .map_or(point, |o| o.position),
+            seen: vector,
+            vector,
             item,
             row,
             reach,
@@ -138,12 +137,9 @@ impl Casting {
             conjure,
             conjure_effect: effect,
             conjure_speed,
-            walked_off: false,
             turning: false,
-            approach_begun: false,
-            turn_begun: false,
             aim_fire: false,
-            approach: Approach::new(now, approach_timeout(command)),
+            timeout: approach_timeout(command),
             phase: CastPhase::Approach,
             load: None,
             loaded: None,
@@ -165,128 +161,6 @@ impl Casting {
             .map(|o| o.position)
     }
 
-    /// Draws or sheathes the ability's stance once when the approach starts walking (`SetWeaponState`, 0x007A9B7E /
-    /// 0x007AA48C).
-    fn begin_walk_stance(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) {
-        if !self.walked_off {
-            self.walked_off = true;
-            if let Some(drawn) = self.stance {
-                host.overlay_stance(game.world, object, drawn);
-            }
-        }
-    }
-
-    /// Whether the caster has sight to its approach target (flag 7 of `UseAbilityStart` 0x00743F50: set only when
-    /// `row.range != 0` and the row's own `Projectile` column is non-zero, 0x00744387). A ground point uses
-    /// `Combat::LineOfSightToPoint` (0x0067C700, `point_sight_ray`), an object target uses `Combat::LineOfSight`
-    /// (0x0067C750, `attack_sight_ray`).
-    fn approach_sight(&self, game: &mut Game<'_>, host: &dyn UseHost, object: u32, there: Vec3) -> bool {
-        if self.row.range == 0 || !self.row.approach_sight {
-            return true;
-        }
-        if self.target == crate::scripting::value::OBJECT_INVALID {
-            line_of_sight::point_sight_ray(game.world, object, there).is_some_and(|ray| host.point_sight(ray))
-        } else {
-            let ray = line_of_sight::attack_sight_ray(game, object, self.target);
-            host.shot_sight(ray, self.target)
-        }
-    }
-
-    /// One run of the use's approach (sub-action 4 for a melee use, 15 for another object, 14 for a point:
-    /// `UseAbilityStart` 0x00743F50): -7 for a target gone (or dead, unless the row lets its approach go to a dead
-    /// one); a melee use walks to its place on the target's melee ring, as an attack does (-5 where the ring has no
-    /// room); any other to within its reach. Done at the arrival, the caster stopped where it stands.
-    pub fn approach_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
-        let target = self.target;
-        let Some(there) = self.aim(game.world) else {
-            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
-        };
-        let ground = target == crate::scripting::value::OBJECT_INVALID;
-        // `ApproachTargetValid` (0x007A59C0), which the approaches to an object (sub-actions 4 and 15) open with on
-        // every run: a target in another area than the caster's, or the caster itself, is -7 too. The approach to a
-        // point (14) has no target to test.
-        if !ground && crate::game::approach::elsewhere_or_itself(game.world, object, target) {
-            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
-        }
-        // `CSSubActionHandler::MoveToLocation` (0x007A99B0 at 0x007A9A6C): grounds vector 0 via `CCArea::GroundHeight`
-        // before both the first-run `LineOfSightToPoint` (0x007A9B1B) and `MoveUpdate`'s sight check (0x007A9130).
-        let there = if ground {
-            there.xy().extend(game.tables.ground_height(there).unwrap_or(there.z))
-        } else {
-            there
-        };
-        self.seen = there;
-        // The approach's sub-action takes its first step (`CSSubActionHandler::Execute` 0x007A7300 begins every
-        // sub-action's progress).
-        if !self.approach_begun {
-            self.approach_begun = true;
-            let kind = crate::game::combat::ability::approach_kind(self.row.range, ground);
-            sub_action_begin(game.world, object, kind, 0);
-        }
-        let here = host.here();
-        let stop_left = host.stop_left(game.world, object);
-        if self.melee {
-            let Some(place) = melee_ring::melee_place(game.world, game.tables, object, target) else {
-                return self.end(host, object, NO_SPACE);
-            };
-            let goal = self.approach.melee_goal(here.xy(), place, stop_left);
-            let check_reach = !self.approach.begun
-                || self.approach.goal.is_none_or(|prev| prev != goal)
-                || self.approach.stall.is_stalling();
-            let arrived = melee_ring::on_place(here.xy(), goal)
-                || (check_reach && melee_ring::in_melee_reach(game.world, game.tables, object, target, place));
-            if arrived {
-                host.stand();
-                return Answer::Done;
-            }
-            self.begin_walk_stance(game, host, object);
-            // `ApproachMelee` (sub-action 4): look-ahead only toward a creature, flag 1 set so it runs on a long path.
-            let look_ahead = game
-                .world
-                .get(target)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-            return match host.walk(game, &mut self.approach, object, place, look_ahead, stop_left, true) {
-                Some(status) => self.end(host, object, status),
-                None => Answer::GoingOn,
-            };
-        }
-        let Some(reach) = self.reach else {
-            host.stand();
-            return Answer::Done;
-        };
-        // Sub-action 15 (`ApproachRanged` 0x007AA200) or 14 (`MoveToLocation` 0x007A99B0): pre-walk first-run arrival
-        // check (`WithinBand && los`), then `MoveUpdate` (0x007A9130): `RequestPath` (`host.walk`) runs before the
-        // sight-band cut/give-up check so a barred (-9) or failed (-4) search ends the approach first.
-        let sees = self.approach_sight(game, host, object, there);
-        let spaces = crate::game::combat::attack::reach::ranged_spaces(game.world, game.tables, object, target);
-        let run = Ranged {
-            here: here.xy(),
-            target: there.xy(),
-            most: reach,
-            least: 0.0,
-            sight: sees,
-            spaces,
-            stop_left,
-        };
-        if self
-            .approach
-            .ranged_prepare(&run, || host.ranged_goal(game, object, here.xy(), there, reach, 0.0))
-        {
-            host.stand();
-            return Answer::Done;
-        }
-        let goal = self.approach.band_goal().unwrap_or(there.xy());
-        self.begin_walk_stance(game, host, object);
-        if let Some(status) = host.walk(game, &mut self.approach, object, goal, false, stop_left, true) {
-            return self.end(host, object, status);
-        }
-        if self.approach.search.is_none() && self.approach.ranged_check(host.here().xy(), sees, spaces) {
-            host.stand();
-            return Answer::Done;
-        }
-        Answer::GoingOn
-    }
-
     /// One run of the use's turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward`
     /// 0x007A51F0, [`turn_to_face`], as the attack's turn): within a degree nothing to do; else `SetDesiredFacing`
     /// gives the movement controller its state 4 (out of the first 30 degrees its turn clip, 59 or 61, at 120 degrees a
@@ -300,10 +174,7 @@ impl Casting {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         };
         let ground = self.target == crate::scripting::value::OBJECT_INVALID;
-        if !self.turn_begun {
-            self.turn_begun = true;
-            sub_action_begin(game.world, object, crate::game::combat::ability::turn_kind(ground), 0);
-        }
+        self.seen = there;
         let goal = if ground {
             there
         } else {
@@ -341,9 +212,6 @@ impl Casting {
             return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
         }
         let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
-        // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or
-        // not.
-        sub_action_begin(game.world, object, SUBACTION_PENDING, 0);
         let pending =
             crate::game::combat::ability::ability_pending(game, object, ability, target, self.item, self.vector);
         if let Err(status) = pending {

@@ -201,3 +201,37 @@ fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
     w.activity_mut(a).unwrap().active = false;
     assert!(probe_discs(&w, hero, &[a, b]).is_empty(), "an inactive one is no disc");
 }
+
+/// IsSegmentClearOfCreatures 0x0073D780 starts at FindObjectIndexByX 0x0067CD00 of minX - 6.
+/// A large creature left of that index is skipped even when its radius reaches the diagonal.
+#[test]
+fn geometry_proof_disc_scan_respects_the_lower_x_bound() {
+    let mut giant = disc(1, -6.5, 0.0);
+    giant.radius = 7.0;
+    let probe = SafeProbe {
+        half: RADIUS,
+        discs: vec![giant, disc(2, 0.0, 10.0), disc(3, 7.0, 10.0)],
+        ..SafeProbe::default()
+    };
+    assert!(probe.creatures_clear(Vec2::ZERO));
+}
+
+/// IsSegmentClearExceptMover 0x0067CFA0 casts from the high corner. The mover is hit first.
+#[test]
+fn geometry_proof_nearer_mover_masks_the_other_controller() {
+    let body = |offset| Placed {
+        controller: Controller {
+            radius: 0.1,
+            height: 1.0,
+            above: 0.9,
+        },
+        feet: Vec3::new(offset, offset, 0.0),
+    };
+    let probe = SafeProbe {
+        half: 0.35,
+        mover: Some(body(0.25)),
+        others: vec![body(-0.1)],
+        ..SafeProbe::default()
+    };
+    assert!(probe.controllers_clear_of_ray(Vec3::ZERO));
+}

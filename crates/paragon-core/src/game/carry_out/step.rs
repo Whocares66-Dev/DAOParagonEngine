@@ -325,7 +325,17 @@ impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
         self.cx.game.world
     }
 
+    /// `CSSubActionHandler::Execute` (0x007A7300) for a creature: before every handler, on a step that has spent no
+    /// time, its progress record taken or held ([`crate::game::cast::sub_action_begin`]), whatever the sub-action (an
+    /// object that is no creature has no record, `CCObject::GetOrCreateSubActionProgress` answering null). The
+    /// `StoreProgress` after it is the conjure's own, the one kind that keeps a bar.
     fn run(&mut self, entry: &mut Entry) -> Answer {
+        crate::game::cast::sub_action_begin(
+            self.cx.game.world,
+            self.cx.object,
+            entry.action.number(),
+            entry.spent_ms,
+        );
         run_sub_action(self.cx, self.host, entry)
     }
 }
@@ -344,7 +354,9 @@ impl Runs for ObjectRuns<'_, '_> {
     fn run(&mut self, entry: &mut Entry) -> Answer {
         match entry.action {
             SubAction::Wait { ms } => wait::wait_answer(self.game.world, self.object, entry, ms),
-            SubAction::UseObject { target } => use_object::use_placeable::<()>(self.game, self.object, target, None),
+            SubAction::UseObject { target, action } => {
+                use_object::use_placeable::<()>(self.game, self.object, target, action, None)
+            }
             SubAction::PlayAnimation(ref mut step) => {
                 play_animation::run_object(self.game, self.object, step, entry.spent_ms, &mut entry.length_ms)
             }
@@ -451,31 +463,32 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 
 /// One step's handler by its kind (`CSSubActionHandler::Execute` 0x007A7300 calling the handler of the record's type,
 /// and `CSSubActionHandler::CommandStep` 0x007A1E40 its step table by the record's int 0), for the runner
-/// ([`run_current_command`]). An attack's blow runs for a dead owner too, whose own test fails it (a swing's -1,
-/// 0x007A8820); the other steps after the draw do nothing for a dead creature, as its body's carriers did nothing for
-/// it before the list.
+/// ([`run_current_command`]). An attack's blow and the jumps run for a dead owner too, whose own tests fail them (a
+/// swing's -1, 0x007A8820; JumpToObject's -3, JumpToLocation's -1); the other steps after the draw do nothing for a
+/// dead creature, as its body's carriers did nothing for it before the list.
 fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
     }
     let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
-    attack::resolve_melee(cx.game.world, &mut entry.action);
     match &mut entry.action {
         SubAction::DrawOrSheathe { begun, on } => {
             sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
         }
         SubAction::Strike(_) => attack::run(cx, host, entry),
+        // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
+        SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         _ if dead => Answer::GoingOn,
-        SubAction::AttackApproach(_) | SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => {
-            attack::run(cx, host, entry)
-        }
+        SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(step) => use_ability::run(cx, host, step, &mut entry.length_ms),
         SubAction::BeginAgain { .. } => use_ability::begin_again(cx, host),
         SubAction::MoveToLocation(step) => move_to_location::run(cx, host, step),
         SubAction::ApproachRanged(step) => approach_ranged::run(cx, host, step),
         SubAction::ApproachMelee(step) => use_object::approach(cx, host, step),
-        SubAction::UseObject { target } => use_object::use_placeable(cx.game, cx.object, *target, Some(host)),
+        SubAction::UseObject { target, action } => {
+            use_object::use_placeable(cx.game, cx.object, *target, *action, Some(host))
+        }
         SubAction::MoveToMultiLocations(walk) => move_to_points::run(cx, host, walk),
         SubAction::Turn(turning) => turn::run(cx, host, turning),
         SubAction::Talk { target, waited } => talk::run(cx, host, *target, waited),
@@ -484,7 +497,6 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::ApplyTree(order) => play_animation::apply_tree(cx, order),
         SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),
         SubAction::Fly => fly::run(cx, host),
-        SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),
         // The effects' poses carry sub-action 51 out and end it; the steering, the keys' drive.
         SubAction::ExecuteEffect { .. } | SubAction::Drive => Answer::GoingOn,

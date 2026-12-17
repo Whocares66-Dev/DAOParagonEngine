@@ -267,14 +267,12 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
     ) -> (f32, f32)
     + 'a,
     body: impl Fn(Entity) -> B + 'a,
-    faded: impl Fn(Entity) -> bool + 'a,
+    faded: impl Fn(u32) -> bool + 'a,
     ray: Ray3d,
     creatures: impl Iterator<Item = (Entity, &'a Draws, &'a GlobalTransform, &'a Visibility)> + 'a,
 ) -> impl Iterator<Item = (u32, f32, bool)> + 'a {
     creatures
-        // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at
-        // 0x0070EBF4).
-        .filter(move |(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
+        .filter(move |(_, _, _, v)| **v != Visibility::Hidden)
         .filter_map(move |(entity, drawn, at, _)| {
             if !crate::creature::body_shapes::ray_hits_sphere(
                 ray.origin,
@@ -285,18 +283,19 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
             ) {
                 return None;
             }
-            let c = active_creature(w, *drawn)?;
+            // The pick passes over an object the camera rig is fading (`IsFadedObject`, the call at 0x0070EBF4).
+            let c = active_creature(w, *drawn).filter(|c| !faded(c.id))?;
             let model = w
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
             let id = c.id;
             let dead = w.creature_dead(id);
             let met = |shape: PosedBodyShape| shape.ray_hit(ray.origin, *ray.direction, f32::MAX);
-            // Dead creatures lie flat on floors/slopes where thin .phy body capsules (r = 8..17 cm,
-            // some sunk below z = 0 in shipped die loops like Genlocks/dogs/bears) lose to the
-            // walkable floor hit. Pad narrow shapes to at least 22 cm and lift only shapes whose
-            // upper surface sits below `feet_y + 0.30 m` so sunken corpses clear the floor while
-            // shapes already above the ground keep their exact depth.
+            // Improvement over the exe: dead creatures lie flat on floors/slopes where thin .phy body capsules
+            // (r = 8..17 cm, some sunk below z = 0 in shipped die loops like Genlocks/dogs/bears) lose to the
+            // walkable floor hit. Pad narrow shapes to at least 22 cm and lift only shapes whose upper surface sits
+            // below `feet_y + 0.30 m` so sunken corpses clear the floor while shapes already above the ground keep
+            // their exact depth.
             let min_top = at.translation().y + 0.30;
             let pad_dead = |shape: PosedBodyShape| -> PosedBodyShape {
                 if !dead {
@@ -404,9 +403,6 @@ mod tests {
         )
     }
 
-    /// Fixture: the entity index of a creature the camera is fading.
-    const FADED_CREATURE: u32 = 99;
-
     /// #253: the pick's creature shapes are the capsules of the active, drawn creatures: a ray passing 0.7 m beside a
     /// follower meets nobody, one through it meets it, a hidden one (its +0x23C clear, 0x0070EC01) never.
     #[test]
@@ -423,13 +419,12 @@ mod tests {
         let size = |_: &paragon_core::world::state::object::Object,
                     _: &paragon_core::world::state::object::model_state::ModelState| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
-        let faded = Entity::from_raw_u32(FADED_CREATURE).unwrap();
         let pick = |ray: Ray3d, visible: Visibility| {
             creature_bodies(
                 &w,
                 size,
                 |_| Vec::new(),
-                |e| e == faded,
+                |_| false,
                 ray,
                 std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
@@ -445,9 +440,9 @@ mod tests {
             &w,
             size,
             none,
-            |e| e == faded,
+            |id| id == friend,
             ray(0.0),
-            std::iter::once((faded, &object, &place, &inherited)),
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &inherited)),
         );
         assert!(faded_one.next().is_none());
     }

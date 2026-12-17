@@ -114,7 +114,6 @@ type SteeredObject = (
 pub(crate) struct SteeringLocals {
     kept: PlayerSteering,
     turning_camera: bool,
-    was_paused: bool,
     steering_reset: bool,
 }
 
@@ -133,10 +132,14 @@ pub(crate) struct SteeringRules<'w, 's> {
 pub(crate) fn drive_leader(
     scene: Option<Steering>,
     rules: SteeringRules,
+    mut pauses: MessageReader<paragon_core::world::state::timer::PauseChanged>,
     mut commands: Commands,
     mut locals: Local<SteeringLocals>,
 ) {
     let locals = &mut *locals;
+    // `GameModeExplore::OnPausedChanged` (0x0070B950): an unpause told the explore or combat mode stops the controlled
+    // creature's steering where it has no input (`StopIfNoInput`), read every frame.
+    let unpaused = pauses.read().any(|p| !p.paused && p.mode.is_explore_or_combat());
     let (Some(mut scene), Some(clock), Some(party), Some(mode)) = (
         scene,
         rules.clock.as_deref(),
@@ -162,10 +165,9 @@ pub(crate) fn drive_leader(
         return;
     }
     if clock.paused() {
-        locals.was_paused = true;
         return;
     }
-    if std::mem::take(&mut locals.was_paused) && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
+    if unpaused && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
         walker.stop_if_no_input(locals.kept.direction);
     }
     let object = drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0);

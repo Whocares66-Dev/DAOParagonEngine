@@ -30,8 +30,8 @@ impl SubActionProgress {
         self.value = value.clamp(0.0, 1.0);
     }
 
-    /// `CSSubActionHandler::Execute` (0x007A7300) before a step, on the step that has spent no time: the bar is taken
-    /// for this kind when it has none, is empty or full, or the kind is one that keeps a bar (starting empty);
+    /// Part of `CSSubActionHandler::Execute` (0x007A7300): before a step, on the step that has spent no time, the bar
+    /// is taken for this kind when it has none, is empty or full, or the kind is one that keeps a bar (starting empty);
     /// otherwise the other kind holds it. The comparison constants 0x00B190A4 and 0x00ADDC94 are 0.0 and 1.0.
     pub fn begin(&mut self, kind: u32, time_spent: i32) {
         if time_spent != 0 {
@@ -90,9 +90,9 @@ impl World {
     }
 }
 
-/// `CSSubActionHandler::Execute` (0x007A7300) before a sub-action's step on a creature: its progress record taken or
-/// held ([`SubActionProgress::begin`]). `time_spent` is the sub-action's own (record +0xC); the host calls it as each
-/// sub-action of a cast starts, with 0. A creature that is gone has no record (the handler's
+/// Part of `CSSubActionHandler::Execute` (0x007A7300): before a sub-action's step on a creature, its progress record
+/// taken or held ([`SubActionProgress::begin`]). `time_spent` is the sub-action's own (record +0xC); the creature's
+/// runner calls it before every handler. A creature that is gone has no record (the handler's
 /// `GetOrCreateSubActionProgress` answers a creature's).
 pub(crate) fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent: i32) {
     if let Some(o) = world.progress_mut(creature) {

@@ -1125,10 +1125,6 @@ fn multi_location_stall_uses_the_creatures_update_clock() {
 
 #[test]
 fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
-    use crate::ai::move_update::{MoveCx, PathContext, Walk as Outcome, walk};
-    use crate::game::approach::Approach;
-    use crate::game::combat::melee_ring::melee_place;
-    use crate::game::creature_throttle::UpdateThrottle;
     use crate::world::objects::scene;
     const SPEEDS: Tables = Tables {
         floats: &[(
@@ -1139,58 +1135,35 @@ fn an_unlisted_melee_attacker_advances_on_its_command_updates() {
         )],
         ..Tables::NONE
     };
-    for drawn in [true, false] {
-        let (mut s, c) = walker(drawn);
-        let there = START + Vec3::X * 8.0;
-        let foe = s.creature(there);
-        into_combat(&mut s.w, c);
-        s.w.activity_mut(c).unwrap().ai_level.level = 2;
-        s.w.creature_data_mut(c).combat.set_attack_target(Some(foe));
-        assert_eq!(scene::controller_drawn(&s.w, c), drawn);
-        let listed = scene::client_listed(&s.w, c);
-        if !drawn {
-            assert!(!listed);
-            assert_eq!(
-                UpdateThrottle::default().frame_dt(0.1, false, listed, false, false, false, 0),
-                None
-            );
-        }
-        let mut approach = Approach::new(0.0, None);
-        let mut controller = MovementController::<()>::default();
-        let mut blocked = Blocked::Clear;
-        let goal = melee_place(&mut s.w, &SPEEDS, c, foe).expect("open ring");
-        for _ in 0..if drawn { 1 } else { 30 } {
-            let here = s.w.place(c).unwrap().position;
-            let mut game = crate::game::Game::bare(&mut s.w);
-            game.tables = &SPEEDS;
-            let cx = MoveCx {
-                object: c,
-                ms: 100.0,
-                here: here.xy(),
-                z: here.z,
-                game: &mut game,
-                ctx: PathContext {
-                    scene: None,
-                    focus: None,
-                    safe_spot: &nowhere,
-                },
-                walker: &mut controller,
-                strafes: false,
-                blocked: &mut blocked,
-                view: &|_, _, _| true,
-                look_ahead: true,
-                stop_left: 0.0,
-            };
-            let result = walk(&mut approach, cx, goal, true);
-            assert!(matches!(result, Outcome::Going(_)), "{result:?}");
-            assert!(controller.path.len() > 1);
-        }
-        let at = s.w.place(c).unwrap().position;
-        if drawn {
-            assert_eq!(at, START, "the client pass moves drawn creatures");
-        } else {
-            assert!((there - at).length() < 8.0);
-            assert_eq!(s.w.place(c).unwrap().orientation, controller.orientation);
-        }
+    let (mut w, area, c) = live();
+    let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+    set_health(&mut w, foe, 10.0);
+    into_combat(&mut w, c);
+    w.activity_mut(c).unwrap().ai_level.level = 2;
+    scene::set_visible(
+        &mut crate::scripting::delivery::functions(&mut w).game,
+        c,
+        false,
+        0.0,
+        0.0,
+    );
+    scene::set_visibility_immediate(&mut w, c, false);
+    assert!(!scene::controller_drawn(&w, c));
+    queue(
+        &mut w,
+        c,
+        CommandData {
+            kind: ATTACK,
+            objects: vec![foe],
+            ..CommandData::default()
+        },
+    );
+    let (mut host, mut grid) = (Bare::default(), open_ground());
+    for i in 0..30 {
+        step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), Some(&SPEEDS));
     }
+    // Not drawn, the attack's own move update steps it (0x007A94EC to 0x007A9521) toward its ring place.
+    let at = w.place(c).unwrap();
+    assert!(at.position.x > 0.5, "it walked toward its target: {:?}", at.position);
+    assert_eq!(at.orientation, host.controller.orientation);
 }

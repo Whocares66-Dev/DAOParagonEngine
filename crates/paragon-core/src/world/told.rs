@@ -71,6 +71,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::rendering::weapon_trail::TrailsEnabled>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
+    // The pause changed, with the mode it was changed in.
+    v.each::<crate::world::state::timer::PauseChanged>();
     // The band pass asked to run at the LodManager's next update.
     v.each::<crate::game::performing::BandPassAsked>();
     // The selection set anew, whose old and new first creature's music regions are left and entered.

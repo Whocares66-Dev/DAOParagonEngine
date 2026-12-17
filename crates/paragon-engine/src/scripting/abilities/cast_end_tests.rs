@@ -2,7 +2,6 @@ use super::{Caster, Host, timing::own_cast_timing};
 use crate::scripting::ScriptTrace;
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::game::approach::Approach;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
@@ -70,12 +69,9 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         conjure: 0.0,
         conjure_effect: 0,
         conjure_speed: 1.0,
-        walked_off: false,
         turning: false,
-        approach_begun: false,
-        turn_begun: false,
         aim_fire: false,
-        approach: Approach::default(),
+        timeout: None,
         load: None,
         loaded: None,
         shot: None,
@@ -111,7 +107,6 @@ fn hosted<T>(
     };
     let mut host = Host {
         ground: None,
-        focus: None,
         now: world.clock().now as f32,
         ms: 16.0,
         install,

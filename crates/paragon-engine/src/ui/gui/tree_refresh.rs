@@ -150,6 +150,7 @@ pub(super) fn refresh_tree(
         tree.area.clone_from(&area_names.1);
     }
     tree.game_mode = w.game_mode_controller().mode();
+    tree.gui_finished = tree.game_mode == paragon_core::gui::GameMode::Gui && w.mode_finished();
     tree.paused = w.paused();
     let suppress_pause = world
         .get_resource::<paragon_plugin::hooks::ModHudOverrides>()

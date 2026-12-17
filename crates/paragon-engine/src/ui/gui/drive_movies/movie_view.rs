@@ -164,7 +164,6 @@ impl CreateView<'_> {
             });
             let hook = Hook {
                 time_scale: time_scale.clone(),
-                advanced: 0,
                 advances: advances.clone(),
                 install: index.clone(),
                 talks,

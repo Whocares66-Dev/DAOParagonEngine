@@ -3,6 +3,7 @@
 use super::observers::Observers;
 use super::{Files, Host, Reply, debug_enabled};
 use crate::bridge;
+use crate::input::MovieInput;
 use ruffle_core::backend::log::LogBackend;
 use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullSpawner, OwnedFuture, Request, SuccessResponse,
@@ -23,10 +24,13 @@ use url::{ParseError, Url};
 
 pub(super) struct Shared {
     pub(super) host: RefCell<Option<Box<dyn Host>>>,
-    /// The answer to the last fscommand, read back by the script through `_root.fsc_retval` (see `bridge`).
+    /// An fscommand's answer not yet moved into the movie's `_root.fsc_retval` and `fsc_retval2` (see `bridge.as`).
     pub(super) retval: RefCell<Option<Value>>,
     pub(super) retval2: RefCell<Option<Value>>,
     pub(super) observers: RefCell<Observers>,
+    /// What the movie root keeps of the engine's input: the focus flag, the keys down, the toggle keys (`input.rs`),
+    /// which the movie's `Key.isDown` and `Key.isToggled` read (`bridge.as`).
+    pub(super) input: RefCell<MovieInput>,
     pub(super) getter_registered: Cell<bool>,
     pub(super) traces: RefCell<Vec<String>>,
     pub(super) commands: RefCell<Vec<String>>,
@@ -43,6 +47,7 @@ impl Default for Shared {
             retval: RefCell::default(),
             retval2: RefCell::default(),
             observers: RefCell::default(),
+            input: RefCell::default(),
             getter_registered: Cell::new(false),
             traces: RefCell::default(),
             commands: RefCell::default(),
@@ -162,22 +167,40 @@ impl FsCommandProvider for Fs {
         if self.0.record_commands.get() {
             self.0.commands.borrow_mut().push(format!("{command}({args})"));
         }
-        // `GuiFSCommand::RemoveTokenObserver` 0x0051B570: the movie's own, its argument the label (0x0051B59C); it
-        // answers nothing, `fsc_retval` left as it is.
-        if command == "RemoveTokenObserver" {
-            self.0.observers.borrow_mut().remove_token_observer(args);
-            return true;
+        // The movie's own observers. `GuiFSCommand::RemoveTokenObserver` 0x0051B570: its argument the label
+        // (0x0051B59C). `RemoveTokenObserverByID` 0x005207A0: the id the argument's stream reads (0 for none). Neither
+        // answers, `fsc_retval` left as it is. `AddTokenObserver` 0x0051B3E0: "<label> <extra> <path>", the path
+        // after the second space (the whole argument without one: `npos + 1` is 0), its id the answer.
+        match command {
+            "RemoveTokenObserver" => {
+                self.0.observers.borrow_mut().remove_token_observer(args);
+                return true;
+            }
+            "RemoveTokenObserverByID" => {
+                let id = paragon_core::scripting::strings::wcstoul(args);
+                self.0.observers.borrow_mut().remove_token_observer_by_id(i64::from(id));
+                return true;
+            }
+            "AddTokenObserver" => {
+                let label = args.split(' ').next().unwrap_or(args);
+                let path = args.splitn(3, ' ').nth(2).unwrap_or(args);
+                let id = self.0.observers.borrow_mut().legacy(Some(label.to_owned()), path);
+                *self.0.retval.borrow_mut() = Some(Value::Number(id as f64));
+                return true;
+            }
+            _ => {}
         }
         let answer = match self.0.host.borrow_mut().as_mut() {
             Some(host) => host.fscommand(command, args),
             None => None,
         };
-        let (first, second) = match answer {
-            Some(Reply(a, b)) => (Some(a), b),
-            None => (None, None),
-        };
-        *self.0.retval.borrow_mut() = first;
-        *self.0.retval2.borrow_mut() = second;
+        // `SetFSCommandReturnValue` 0x00518830 writes the variables the command answers, and only those.
+        if let Some(Reply(first, second)) = answer {
+            *self.0.retval.borrow_mut() = Some(first);
+            if second.is_some() {
+                *self.0.retval2.borrow_mut() = second;
+            }
+        }
         true
     }
 }
@@ -201,12 +224,22 @@ impl ExternalInterfaceProvider for External {
         if !name.starts_with("dao") && debug_enabled() {
             eprintln!("gui external {name} {args:?}");
         }
-        // The bridge's own question: the last fscommand's answer.
+        // The bridge's own question: the answer not yet moved into the movie's variable, undefined for none.
         if name == bridge::RETVAL {
-            return marked(self.0.retval.borrow_mut().take().unwrap_or(Value::Null));
+            return marked(self.0.retval.borrow_mut().take().unwrap_or(Value::Undefined));
         }
         if name == bridge::RETVAL2 {
-            return marked(self.0.retval2.borrow_mut().take().unwrap_or(Value::Null));
+            return marked(self.0.retval2.borrow_mut().take().unwrap_or(Value::Undefined));
+        }
+        // `Key.isDown` and `Key.isToggled`: the movie root's keyboard state, not Ruffle's.
+        if let (bridge::KEY_DOWN | bridge::KEY_TOGGLED, Some(Value::Number(code))) = (name, args.first()) {
+            let input = self.0.input.borrow();
+            let code = *code as u32;
+            return Value::Bool(if name == bridge::KEY_DOWN {
+                input.is_down(code)
+            } else {
+                input.toggled(code)
+            });
         }
         // The old way to observe: the engine answers an id (its own count down from 0xFFFFFFFF, a movie's up from 0,
         // and the port's from 0x40000000) and delivers through the same batch.
@@ -219,6 +252,19 @@ impl ExternalInterfaceProvider for External {
             };
             let id = self.0.observers.borrow_mut().legacy(label, path);
             self.0.traces.borrow_mut().push(format!("observe {id} {path}"));
+            return Value::Number(id as f64);
+        }
+        // `GuiExternal::AddTokenObserverWithID` 0x0051CEA0: the id (made unsigned), the path and, with a third
+        // argument, the delay (`GuiMovie::AddTokenObserverWithID` 0x0051A4A0); the id is the answer.
+        if name == "AddTokenObserverWithID"
+            && let [Value::Number(id), Value::String(path), rest @ ..] = args
+        {
+            let id = i64::from(*id as u32);
+            let delay = match rest.first() {
+                Some(Value::Number(delay)) => *delay as f32,
+                _ => 0.0,
+            };
+            self.0.observers.borrow_mut().add(id, path.clone(), delay);
             return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {

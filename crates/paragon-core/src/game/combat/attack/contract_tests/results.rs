@@ -11,7 +11,7 @@ use crate::game::combat::attack::tests_support::{fight as scripted, swing_of};
 use crate::game::combat::attack::turn_toward::TURN_DISABLED;
 use crate::game::combat::combat_data::{WeaponSet, WeaponStyle};
 use crate::game::combat::projectile::RESULT_BLOCKED;
-use crate::game::swing::{NO_LIST_ANSWER, SWING_SECONDS, SWING_TABLE};
+use crate::game::swing::{NO_LIST_ANSWER, SWING_TABLE};
 use crate::random::Randoms;
 use crate::scripting::event_types::command_pending;
 use crate::test_support::TableRows;
@@ -291,10 +291,10 @@ fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
         ("a clip shorter than the duration slowed to it", 1500, Some(0.5), 1.5, Some(0.3), 0.2 / 1.5),
         ("a clip longer than the duration sped to it", 1500, Some(4.0), 1.5, Some(0.3), 3.7 / 1.5),
         ("no clip: the duration", 1000, None, 1.0, None, 1.0),
-        ("no clip, no duration: the swing's own", 0, None, SWING_SECONDS, None, 1.0),
+        ("no clip, no duration: none", 0, None, 0.0, None, 1.0),
     ];
     for (case, duration, length, seconds, fade, speed) in CASES {
-        let t = swing_timing(duration, length, SWING_SECONDS);
+        let t = swing_timing(duration, length);
         assert!((t.seconds - seconds).abs() < TOLERANCE, "{case}: {t:?}");
         match (t.fade, fade) {
             (Some(got), Some(want)) => assert!((got - want).abs() < TOLERANCE, "{case}: {t:?}"),
@@ -344,4 +344,11 @@ fn an_attacks_end_pauses_a_ranged_attacker_unless_it_succeeded() {
     for (case, status, ranged, pauses) in CASES {
         assert_eq!(attack_end(status, ranged), pauses, "{case}");
     }
+}
+
+#[test]
+fn audit_ai_swing_without_anim_base_or_duration_has_zero_length() {
+    // PlayAttackAnimationRow 0x006A41A0 falls back to 107. With no anim base AnimationLength
+    // 0x00694E50 returns zero, as does BlendLength(0, -2) 0x00694FE0.
+    assert_eq!(swing_timing(0, None).seconds, 0.0);
 }

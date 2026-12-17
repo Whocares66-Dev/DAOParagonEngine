@@ -303,6 +303,33 @@ pub(crate) fn world_frame(world: &mut World, mut trace: Local<FrameTrace>) {
 mod tests {
     use super::*;
 
+    /// FrameUpdate (0x005D7560) passes the frame timer's step to GameModeController::Update
+    /// (0x00641F90). GameModeExplore::Update (0x00712F90) fades colour even while paused.
+    #[test]
+    fn ecs_proof_paused_explore_colour_fade_uses_frame_delta() {
+        let mut made = paragon_core::world::World::default();
+        made.set_paused(true);
+        made.frame_effects_mut().set_colour_fade(1.0);
+        made.frame_effects_mut().explore_colour_fade(2.0);
+        let mut frame = Time::<crate::frame::Frame>::default();
+        frame.advance_by(std::time::Duration::from_millis(250));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.init_resource::<Time>()
+            .insert_resource(frame)
+            .init_resource::<crate::scripting::ScriptCache>()
+            .insert_resource(crate::world::level::Install(index.into()))
+            .init_schedule(FrameSwitched)
+            .init_schedule(ClientPass)
+            .init_schedule(ClientProjectiles)
+            .add_systems(Update, world_frame);
+        app.update();
+        let world = rules::rules(app.world());
+        assert!(world.paused());
+        assert_eq!(world.frame_effects().colour_fade(), 0.875);
+    }
+
     #[test]
     fn movement_sees_released_walkers_in_the_same_pass() {
         use crate::creature::clipset::ClipSet;

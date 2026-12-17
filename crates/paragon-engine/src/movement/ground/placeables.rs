@@ -235,8 +235,9 @@ impl ParsedModel {
     fn parse(phy: &[u8], mmh: &[u8], is_corpse_bag: bool) -> Option<Self> {
         let (mut shapes, model) = Collision::parse_prop(phy, mmh)?;
         if is_corpse_bag {
-            // Shipped decayed bone piles have 3..7 mm thin boxes that sink beneath sloped terrain.
-            // Lift and thicken them in node space before either consumer composes the model pose.
+            // Improvement over the exe: shipped decayed bone piles have 3..7 mm thin boxes that sink beneath sloped
+            // terrain, so the game's own pick can miss them. Lift and thicken them in node space before either
+            // consumer composes the model pose.
             for shape in &mut shapes {
                 if shape.kind == Kind::Box && shape.dimensions[2] < 0.15 {
                     shape.dimensions[2] = 0.20;

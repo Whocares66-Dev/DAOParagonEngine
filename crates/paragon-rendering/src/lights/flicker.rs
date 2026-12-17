@@ -162,4 +162,25 @@ mod tests {
         }
         assert_eq!(seed, WaveSeed(0));
     }
+
+    /// RandomWaveController::Update 0x008156E0 zeroes the fraction until the strict rollover.
+    #[test]
+    fn geometry_proof_wave_holds_the_value_within_a_cycle() {
+        let mut seed = WaveSeed::default();
+        let mut wave = Wave::of(0.5, 1.0, 0.0, &mut seed).unwrap();
+        let start = wave.update(0.0, &mut seed);
+        assert_eq!(wave.update(0.5, &mut seed), start);
+    }
+
+    /// RandomWaveController 0x008155F0 and Update 0x008156E0 keep the authored period with zero spread.
+    #[test]
+    fn geometry_proof_short_wave_consumes_two_draws_on_rollover() {
+        let mut seed = WaveSeed::default();
+        let mut wave = Wave::of(0.5, 0.1, 0.0, &mut seed).unwrap();
+        let mut expected = seed;
+        expected.draw();
+        expected.draw();
+        wave.update(0.125, &mut seed);
+        assert_eq!(seed, expected);
+    }
 }

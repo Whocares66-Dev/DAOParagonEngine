@@ -62,7 +62,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_the_credits_the_data_holds() {
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     assert_eq!(w.interface().pregame.scene, Screen::Credits.id());
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         ..Tree::default()
     };
     t.game_mode_pregame_enter("en-us", |_| false);
@@ -82,7 +82,7 @@ fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them()
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         ..Tree::default()
     };
@@ -101,7 +101,7 @@ fn return_to_start_menu_0x005dd310_shows_dao_where_the_module_has_no_credits() {
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         ..Tree::default()
     };
@@ -119,7 +119,7 @@ fn return_to_start_menu_0x005dd310_without_credits_leaves_the_credits_name() {
     // The controller's take hands the request's data to the mode (`AcceptData` 0x0064CA30).
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         pregame_credits_module: w.interface().pregame.credits_module.clone(),
         credits_name: "earlier_en-us.cre".into(),
         ..Tree::default()
@@ -139,7 +139,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
     w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
     assert_eq!(w.interface().pregame.scene, NO_PREGAME_SCENE);
     let mut t = Tree {
-        pregame_scene: w.interface().pregame.scene,
+        pregame_scene: Screen::of_id(w.interface().pregame.scene),
         ..Tree::default()
     };
     t.game_mode_pregame_enter("en-us", |_| false);
@@ -156,7 +156,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_nothing_for_minus_one() {
 /// shown again with no new request pushes nothing, and a new request with credits pushes them again.
 #[test]
 fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
-    let credits = Screen::Credits.id();
+    let credits = Screen::Credits;
     let mut t = Tree {
         pregame_scene: credits,
         ..Tree::default()
@@ -176,7 +176,7 @@ fn game_mode_pregame_enter_0x0064cb50_pushes_the_data_scene_once() {
 fn game_mode_pregame_enter_0x0064cb50_sets_the_menu_theme() {
     for scene in [NO_PREGAME_SCENE, Screen::Credits.id()] {
         let mut t = Tree {
-            pregame_scene: scene,
+            pregame_scene: Screen::of_id(scene),
             ..Tree::default()
         };
         assert_eq!(t.game_mode_pregame_enter("en-us", |_| false), "music/_menu");
@@ -1323,7 +1323,7 @@ fn proof_camera_pregame_hides_contents_until_ready_update() {
 #[test]
 fn proof_camera_pregame_pushes_a_noncredits_initial_scene() {
     let mut t = Tree {
-        pregame_scene: Screen::Skills.id(),
+        pregame_scene: Screen::Skills,
         ..Tree::default()
     };
     t.game_mode_pregame_enter("en-us", |_| false);
@@ -1338,4 +1338,22 @@ fn proof_camera_gui_scene_is_open_until_finished() {
         ..Tree::default()
     };
     assert_eq!(t.get("GameMode.CloseSceneCompletely").as_deref(), Some("0"));
+}
+
+/// `SetValue` 0x0051BD40 sets the attribute from text as its type takes it: a number by the CRT's `wcstod` (a NaN, no
+/// digits, is 0), a string as it is (a save named NaN keeps its name, `SaveLoadProxy::HandleMessage` 0x006D1C60).
+#[test]
+fn set_value_reads_nan_as_a_number_only_for_a_number_attribute() {
+    let mut t = Tree::default();
+    t.set_attribute("Party.QuickbarExpandValue", "NaN");
+    assert_eq!(t.quickbar_expand, 0.0);
+    t.set_attribute("Player.MapZoom", "NaN");
+    assert_eq!(t.map_zoom, 0.0);
+    t.set_attribute(Tree::SAVE_NAME, "NaN");
+    assert_eq!(t.get(Tree::SAVE_NAME).as_deref(), Some("NaN"));
+    // The GUI system's int (0x00613B40, +0x258): Quickbar.as's layout sum before the layout is made.
+    t.set_attribute("GUI.QuickbarXMax", "NaN");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
+    t.set_attribute("GUI.QuickbarXMax", "1234.5");
+    assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("1234"));
 }

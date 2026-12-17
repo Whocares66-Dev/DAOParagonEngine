@@ -22,8 +22,6 @@ pub(crate) const WITHDRAW: i32 = 248;
 /// Fire 243 for 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
 pub(crate) const AIM_LOOP: i32 = 242;
 
-/// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
-pub(crate) const SWING_SECONDS: f32 = 1.5;
 /// Stand-in, for a clip with no readable event 1: the impact at this fraction of the swing.
 pub(crate) const IMPACT_AT: f32 = 0.5;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.

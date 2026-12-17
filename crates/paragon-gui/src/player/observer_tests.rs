@@ -775,3 +775,39 @@ fn tell(observer: &mut Observer, text: &str) {
     };
     observer.token.update(walk, 0.0);
 }
+
+/// GuiFSCommand::AddTokenObserver 0x0051B3E0 parses label, extra and path, then
+/// returns the id allocated by GuiMovie::AddTokenObserver 0x0051A3C0.
+#[test]
+fn proof_bridge_fscommand_add_returns_the_legacy_id() {
+    let shared = Rc::new(Shared::default());
+    Fs(shared.clone()).on_fs_command("AddTokenObserver", "area callback Area.Name");
+    let observers = shared.observers.borrow();
+    let entry = observers.list.first().map(|o| (o.label.as_deref(), o.token.path()));
+    assert_eq!(
+        (shared.retval.borrow().clone(), entry),
+        (Some(Value::Number(2147483646.0)), Some((Some("area"), "Area.Name")))
+    );
+}
+
+/// GuiFSCommand::RemoveTokenObserverByID 0x005207A0 reads the id and calls
+/// GuiMovie::RemoveTokenObserverByID 0x0051ABC0 on the same map as batch removal.
+#[test]
+fn proof_bridge_fscommand_remove_by_id_releases_the_observer() {
+    let shared = Rc::new(Shared::default());
+    shared.observers.borrow_mut().add(8, "Area.Name".into(), 0.0);
+    Fs(shared.clone()).on_fs_command("RemoveTokenObserverByID", "8");
+    assert_eq!(shared.observers.borrow().list.len(), 0);
+}
+
+/// GuiMovie::RemoveTokenObserverByID 0x0051ABC0 erases the original label even if
+/// AddTokenObserverWithID 0x0051A4A0 has since mapped it to another id.
+#[test]
+fn proof_bridge_removing_shadowed_id_erases_the_reused_label() {
+    let mut observers = Observers::default();
+    let old = observers.legacy(Some("_cb8".into()), "Area.Name");
+    observers.add(8, "Party.SelectedCount".into(), 0.0);
+    observers.remove_token_observer_by_id(old);
+    observers.remove_token_observer("_cb8");
+    assert_eq!(observers.list.first().map(|o| o.id), Some(8));
+}

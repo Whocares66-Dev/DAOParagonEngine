@@ -25,9 +25,8 @@
 //! 1. `World::add_command`, Paragon's engine path beside `queue_command`, runs a player's command's
 //!    PLAYER_COMMAND_ADDED and applies no add behaviour; the exe has the one path `CCObject::QueueCommand` 0x0073CD10.
 //!    Only the event is asked of it until the two paths are one.
-//! 2. `World::clear_all_commands` (callers in `cast/use_ability.rs`, `combat/ability.rs`) drops static commands where
-//!    the exe's `ForScript_ClearAllCommands(1, 0)` keeps them (0x0073C930: 0x0073C985, 0x0073C9BE); its callers'
-//!    requirements are the abilities' and combat's.
+//! 2. (Settled: `World::clear_all_commands` is `ForScript_ClearAllCommands(1, 1)`, which keeps queued static
+//!    commands, 0x0073C930: 0x0073C985, 0x0073C9BE.)
 //!
 //! The step and the end:
 //! 3. For a step's end, COMMAND_COMPLETE runs before the creature's stop, ring release and record resets (0x00743EFA
