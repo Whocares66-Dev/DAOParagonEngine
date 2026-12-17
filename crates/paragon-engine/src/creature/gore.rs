@@ -34,12 +34,18 @@
 
 use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
+#[cfg(feature = "gui")]
+use crate::ui::picker_stage::PickerClone;
+#[cfg(feature = "gui")]
+use bevy::ecs::query::AnyOf;
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use paragon_core::world::creature::gore::{tag, threshold};
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
+#[cfg(feature = "gui")]
+use paragon_core::world::state::object_table::Objects;
 
 /// The mesh tag that carries a creature's gore: the type tells it from the static materials' rows.
 pub fn mesh_tag(threshold: f32) -> MeshTag {
@@ -54,15 +60,21 @@ pub struct GoreTag;
 #[component(storage = "SparseSet")]
 pub struct AppliedGoreThreshold(f32);
 
+#[cfg(feature = "gui")]
+type GoreSource<'a> = AnyOf<(Ref<'a, Draws>, Ref<'a, PickerClone>)>;
+#[cfg(not(feature = "gui"))]
+type GoreSource<'a> = Ref<'a, Draws>;
+
 /// Writes each creature's gore into the tag of every mesh of its figure the character shader draws: when the creature's
 /// value changes (a script, a cutscene, a load, the option), and for a mesh that has just appeared (a figure drawn
 /// again, a weapon drawn, a level of detail changed), which the game gives the creature's level at its build
 /// (`ReapplyGoreThreshold`).
-pub fn drive_gore(
+fn drive_gore(
     mut commands: Commands,
+    #[cfg(feature = "gui")] objects: Res<Objects>,
     models: Query<(&Object, &ModelState)>,
     interface: Res<paragon_core::gui::Interface>,
-    mut creatures: Query<(Entity, Ref<Draws>, Option<&mut AppliedGoreThreshold>)>,
+    mut creatures: Query<(Entity, GoreSource, Option<&mut AppliedGoreThreshold>)>,
     fresh: Query<Entity, Added<PathMaterials>>,
     parents: Query<&ChildOf>,
     children: Query<&Children>,
@@ -78,8 +90,21 @@ pub fn drive_gore(
             dirty.insert(owner);
         }
     }
-    for (entity, object, applied) in &mut creatures {
-        let Ok((o, model)) = models.get(object.0) else {
+    for (entity, source, applied) in &mut creatures {
+        // The picker has an independent figure even for companions outside the active party.
+        // It shares the creature's appearance, but only the world drawing owns the Draws relationship.
+        #[cfg(feature = "gui")]
+        let (owner, changed) = match source {
+            (Some(drawing), _) => (drawing.0, drawing.is_changed()),
+            (_, Some(clone)) => {
+                let Some(owner) = objects.entity(clone.0) else { continue };
+                (owner, clone.is_changed())
+            }
+            _ => continue,
+        };
+        #[cfg(not(feature = "gui"))]
+        let (owner, changed) = (source.0, source.is_changed());
+        let Ok((o, model)) = models.get(owner) else {
             continue;
         };
         if o.kind != ObjectType::Creature {
@@ -88,7 +113,7 @@ pub fn drive_gore(
         let wanted = threshold(show, model.gore);
         let dirty_mesh = !dirty.is_empty() && dirty.contains(&entity);
         if let Some(mut applied) = applied {
-            if applied.0 == wanted && !dirty_mesh && !object.is_changed() {
+            if applied.0 == wanted && !dirty_mesh && !changed {
                 continue;
             }
             applied.0 = wanted;
@@ -190,6 +215,31 @@ mod tests {
         app.world_mut().get_mut::<ModelState>(owner).unwrap().gore = 0.0;
         app.update();
         assert_eq!(value(&app, fresh), tag(0.0));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn picker_clones_use_their_own_sources_without_becoming_world_drawings() {
+        let mut app = App::new();
+        app.add_systems(PostUpdate, drive_gore);
+        let w = paragon_core::world::World::install(app.world_mut());
+        let a = w.add(ObjectType::Creature, "a", "a", w.module(), default());
+        let b = w.add(ObjectType::Creature, "b", "b", w.module(), default());
+        w.set_gore(a, 0.004);
+        w.set_gore(b, 0.003);
+        let stage_a = app.world_mut().spawn(PickerClone(a)).id();
+        let stage_b = app.world_mut().spawn(PickerClone(b)).id();
+        app.update();
+        let body_a = character(app.world_mut(), stage_a);
+        let body_b = character(app.world_mut(), stage_b);
+        app.update();
+        let value = |app: &App, mesh| app.world().get::<MeshTag>(mesh).map(|t| t.value);
+        assert_eq!(value(&app, body_a), Some(tag(0.004)));
+        assert_eq!(value(&app, body_b), Some(tag(0.003)));
+        app.world_mut().resource_mut::<Interface>().show_gore = false;
+        app.update();
+        assert_eq!(value(&app, body_a), Some(tag(0.0)));
+        assert_eq!(value(&app, body_b), Some(tag(0.0)));
     }
 
     #[test]
