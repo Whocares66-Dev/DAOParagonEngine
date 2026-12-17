@@ -42,7 +42,18 @@ const fn price(
 /// A cost that shows each percentage's truncation.
 const COST: i32 = 1999;
 
-const PRICES: [Price; 10] = [
+const PRICES: [Price; 12] = [
+    price(
+        "Ostagar flasks at the movie price",
+        115,
+        25,
+        100,
+        Unmarked,
+        10,
+        1140,
+        250,
+    ),
+    price("Garin's bracelet", 130, 25, 1500, Unmarked, 1, 1950, 375),
     price("1 at 50% is free", 50, 50, 1, Unmarked, 1, 0, 0),
     price("3 at 150% is 4", 150, 150, 3, Unmarked, 1, 4, 4),
     price("cut before the count", 150, 25, SWORD_COST, Unmarked, 3, 30, 3),

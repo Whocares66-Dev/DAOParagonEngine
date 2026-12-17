@@ -61,15 +61,22 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
             // 0, include/BuyItemMessage.h:10): the handlers (0x007ED340, 0x007EC740) pass it on as it is.
             let count = numbers.next().unwrap_or(0) as i32;
             let (who, item) = (who as u32, item as u32);
+            // Another callback can trade this row before the movie refreshes. Only
+            // a source that still holds the item can trade it again (e.g. a split stack).
+            let buying = name == "Store.BuyItem";
+            let party = cx.world.party();
+            let source = if buying { store } else { party };
+            if cx.world.item(item).is_none_or(|i| i.owner != source) {
+                return true;
+            }
             let done = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-                if name == "Store.BuyItem" {
+                if buying {
                     paragon_core::game::store::trade::buy(&mut f.game, store, who, item, count)
                 } else {
                     paragon_core::game::store::trade::sell(&mut f.game, store, who, item, count)
                 }
             });
             // The purse as the movie reads it, before the send returns.
-            let party = cx.world.party();
             cx.tree.lock().money = cx.world.money(party);
             if let Some(why) = done.refused {
                 if done.count > 0 {
@@ -81,7 +88,7 @@ pub(crate) fn message(cx: &mut Cx, message: &str) -> bool {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                 }
                 // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
-                if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
+                if why == paragon_core::game::store::Refused::NoRoom && buying {
                     cx.tree
                         .lock()
                         .invokes

@@ -37,12 +37,8 @@
 //!
 //! Loot and trade:
 //!
-//! L1. The price's precision. The per-unit product is x87 arithmetic with no store to memory (`GetBuyPrice`
-//!     0x007EB740..0x007EB746), so it runs at the game thread's precision control; `store.rs` `price` states 24 bits
-//!     (an `f32` each step), the trade page leaves the control's value open. The pairs differ in about 3 of 1,000
-//!     (MarkUp 115 on a cost of 100: 115 at 24 bits, 114 at 53). The old row "115 percent of 100 at 24 bits" is taken
-//!     out of the price requirements until it is settled: by reading where the game thread sets the control word, or by
-//!     buying an item of cost 100 at a store of MarkUp 115 in the running game.
+//! L1. Prices use the store movie's precision. The installed quartermaster test checks the displayed price
+//!     against the charge for ten flasks. Native x87 arithmetic can differ from the displayed quote.
 //! L2. The store's buy and sell messages reach the rule a frame after the movie sends them (the app's `ui/store.rs`);
 //!     in the exe the handler runs inside the send (`Messages::Send` 0x004D20C0), so the movie's check of the purse
 //!     right after its buy sees the trade done. The trade's requirements are core's and immediate; the app's put-off is

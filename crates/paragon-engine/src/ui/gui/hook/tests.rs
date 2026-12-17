@@ -1,4 +1,6 @@
 use crate::ui::gui::scene_host::quit_asked;
+use crate::ui::gui::{MovieCache, Shared, movies};
+use paragon_gui::player::{Device, Gui};
 
 use super::*;
 
@@ -461,6 +463,172 @@ fn camp_outsider_tactics_count_write_and_messages_share_the_selected_creature() 
     assert_eq!(hook.tree.lock().get(path).as_deref(), Some("1"));
 }
 
+// GuiMovie::Step (0x0051ADA0) collects observers after advancing. Without this step the
+// default icon stays attached to every slot, including empty ones.
+fn tick_movie(gui: &mut Gui, tree: &SharedTree) {
+    gui.tick(16.7);
+    gui.process_observer_batches();
+    gui.pump_tokens(0.0167, || tree.lock(), |t, path| t.walk(path));
+}
+
+fn start_installed_movie(app: &mut App, hook: Hook, device: Device, shared: &Shared) -> Gui {
+    let install = hook.install.clone();
+    let tree = hook.tree.clone();
+    let cache = MovieCache::default();
+    let swf = cache.converted(&install, &format!("{}.gfx", hook.movie)).unwrap();
+    let size = (1280, 720);
+    let init = {
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.resolution = size;
+        movies::gui_movie(&mut t, &hook.movie, paragon_gui::gfx::stage_size(&swf).unwrap())
+    };
+    app.update();
+    tree.lock().file_lists();
+    let mut gui = Gui::on_device(
+        device,
+        &swf,
+        &format!("{}.swf", hook.movie),
+        size,
+        Box::new(move |url| {
+            let file = url.rsplit('/').next()?.replace(".swf", ".gfx");
+            cache.converted(&install, &file).ok().map(|swf| swf.as_ref().clone())
+        }),
+        Some(Box::new(hook)),
+        &init,
+        (shared.0.layers.clone(), 0),
+    )
+    .unwrap();
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+    gui.invoke("_root", "StartSceneFromGame", &[]);
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    for _ in 0..12 {
+        tick_movie(&mut gui, &tree);
+    }
+    gui
+}
+
+/// The quartermaster's flasks have a cost of 100 and a markup of 115. StoreItemEntry.GetCost
+/// and the split dialog both floor the unit price before multiplying by the quantity.
+#[test]
+fn installed_store_quotes_the_quartermasters_flasks() {
+    use paragon_core::game::store::{charges, load};
+    use paragon_core::world::state::object::ObjectType;
+
+    const SHOP: &str = "pre100sr_quartermaster";
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+        return;
+    };
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    hook.install = install.clone();
+    hook.talks.reload(install.clone());
+    app.insert_resource(crate::world::level::Install(install));
+    let (shop, flask) = rules::with_game(app.world_mut(), |f| {
+        let mut template = f.game.tables.store_template(SHOP).unwrap();
+        // Keep the flask in the first visible row regardless of language or sort order.
+        template.items.retain(|entry| entry.resref == "gen_im_cft_reg_flask");
+        let w = &mut f.game.world;
+        let shop = w.add(ObjectType::Store, SHOP, SHOP, w.module(), default());
+        assert!(load::load(
+            &mut f.game,
+            shop,
+            Some(&template),
+            load::Source::Area(&default())
+        ));
+        f.game.world.interface_mut().store = Some(shop);
+        (shop, f.game.world.backpack(shop)[0])
+    })
+    .unwrap();
+
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    let mut gui = start_installed_movie(&mut app, hook, device, &Shared::default());
+    let row = "Store.mcStoreItemList.m_aVisibleEntries.0";
+    assert_eq!(gui.get_variable("Store.m_nMarkUp"), ExternalValue::Number(115.0));
+    assert_eq!(gui.get_variable(&format!("{row}.Cost")), ExternalValue::Number(100.0));
+    let ExternalValue::Number(quote) = gui.invoke(row, "GetCost", &[]) else {
+        panic!("missing flask price");
+    };
+    assert_eq!(quote, 114.0);
+    assert_eq!(
+        f64::from(charges(rules::rules(app.world()), shop, flask, 10)),
+        quote * 10.0
+    );
+}
+
+// Input can deliver two double clicks before the next observer pass. For single items
+// StoreItemEntry.onPressHitArea sends the cached ObjectID immediately, without a split dialog.
+fn repeat_store_trade(buying: bool) {
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::game::store::StoreMark;
+    use paragon_core::world::state::object::ObjectType;
+
+    let (mut app, mut hook, hero, _) = party_movie();
+    hook.movie = Screen::Store.movie().into();
+    let world = rules::rules_mut(app.world_mut());
+    let party = world.party();
+    let store = world.add(ObjectType::Store, "shop", "", world.module(), default());
+    world.set_money(party, 500);
+    world.set_max_slots(party, 10);
+    world.set_max_slots(store, -1);
+    let shop = world.store_mut(store).unwrap();
+    shop.set_money(500);
+    shop.set_markup(150);
+    shop.set_markdown(25);
+    let (source, destination, view, action, mark, delta) = if buying {
+        (store, party, "StoreView", "BuyItem", StoreMark::Bought, -150)
+    } else {
+        (party, store, "PartyBackpackView", "SellItem", StoreMark::Sold, 25)
+    };
+    let money = 500 + delta;
+    let item = world.add(ObjectType::Item, "gem", "", source, default());
+    let mut data = ItemData::of(&ItemTemplate {
+        cost: 100,
+        stack: 1,
+        ..default()
+    });
+    data.owner = source;
+    world.insert_part(item, data);
+    world.holdings_mut(source).unwrap().inventory.push(item);
+    world.interface_mut().store = Some(store);
+    hook.tree.lock().full_screens.show_only(Screen::Store);
+    app.update();
+
+    let row = format!("GUIStore.{view}.0.Item.ID");
+    assert_eq!(hook.tree.lock().get(&row), Some(item.to_string()));
+    let message = format!("Store.{action} {hero} {item} 1");
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&hook.lend, app.world_mut(), &mut spare);
+        hook.send_message(&message);
+        assert_eq!(hook.tree.lock().money, 500 + delta, "first trade");
+        hook.send_message(&message);
+        assert_eq!(hook.tree.lock().money, money, "second request");
+    }
+    assert!(hook.messages.lock().unwrap().is_empty());
+    let world = rules::rules(app.world());
+    assert_eq!(world.money(hero), money);
+    assert_eq!(world.store(store).unwrap().money(), 1000 - money);
+    assert!(world.backpack(source).is_empty());
+    assert_eq!(world.backpack(destination), &[item]);
+    assert_eq!(world.item(item).unwrap().store_mark, mark);
+}
+
+#[test]
+fn a_stale_row_cannot_charge_or_pay_twice() {
+    repeat_store_trade(true);
+    repeat_store_trade(false);
+}
+
 #[test]
 fn numeric_movie_messages_skip_bad_words_and_defer_paperdoll_in_order() {
     use paragon_core::gui::tree::ItemView;
@@ -779,7 +947,7 @@ fn advance_frame_allows_two_a_step() {
 #[test]
 fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection() {
     use crate::input::KeyMessage;
-    use crate::ui::gui::{Messages, MovieCache, MovieNames, Shared, movies};
+    use crate::ui::gui::{Messages, MovieNames};
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::game::{
         combat::HEALTH,
@@ -791,16 +959,6 @@ fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection
         quickbar::QuickSlot,
     };
     use paragon_core::world::properties::PropertyValue;
-    use paragon_gui::player::Gui;
-
-    // GuiMovie::Step (0x0051ADA0) collects observers after advancing. Without this step the
-    // default icon stays attached to every slot, including empty ones.
-    fn tick_movie(gui: &mut Gui, tree: &SharedTree) {
-        gui.tick(16.7);
-        gui.process_observer_batches();
-        gui.pump_tokens(0.0167, || tree.lock(), |t, path| t.walk(path));
-    }
-
     let Some(install) = crate::test_support::install() else {
         return;
     };
@@ -811,9 +969,8 @@ fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection
     hook.install = install.clone();
     hook.talks.reload(install.clone());
     hook.movie = "quickbar".into();
-    let tree = hook.tree.clone();
     let shared = Shared::default();
-    app.insert_resource(crate::world::level::Install(install.clone()))
+    app.insert_resource(crate::world::level::Install(install))
         .insert_resource(crate::ui::hud::RealHud)
         .insert_resource(shared.clone())
         .insert_resource(Messages(hook.messages.clone()))
@@ -881,43 +1038,7 @@ fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection
         }),
     );
     hook.scaleform = Some(scaleform);
-    let cache = MovieCache::default();
-    let swf = cache.converted(&install, "quickbar.gfx").unwrap();
-    let size = (1280, 720);
-    let init = {
-        let mut t = tree.lock();
-        t.front_end = 2;
-        t.resolution = size;
-        movies::gui_movie(&mut t, &hook.movie, paragon_gui::gfx::stage_size(&swf).unwrap())
-    };
-    app.update();
-    tree.lock().file_lists();
-    let mut gui = Gui::on_device(
-        device,
-        &swf,
-        "quickbar.swf",
-        size,
-        Box::new(move |url| {
-            let file = url.rsplit('/').next()?.replace(".swf", ".gfx");
-            cache.converted(&install, &file).ok().map(|swf| swf.as_ref().clone())
-        }),
-        Some(Box::new(hook)),
-        &init,
-        (shared.0.layers.clone(), 0),
-    )
-    .unwrap();
-    for _ in 0..20 {
-        gui.tick(16.7);
-        if gui.is_ready() {
-            break;
-        }
-    }
-    assert!(gui.is_ready());
-    gui.invoke("_root", "StartSceneFromGame", &[]);
-    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
-    for _ in 0..12 {
-        tick_movie(&mut gui, &tree);
-    }
+    let mut gui = start_installed_movie(&mut app, hook, device, &shared);
     // Check that the slots are ready before testing dispatch. Outside a world loan orders
     // only reach the queue, so discard the warm-up messages before binding the movie.
     gui.invoke("Quickbar", "ActivateQuickslot", &[ExternalValue::String("2".into())]);

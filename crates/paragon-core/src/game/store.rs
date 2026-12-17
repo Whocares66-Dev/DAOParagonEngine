@@ -285,13 +285,13 @@ impl Store {
 /// same instructions). The per-unit product is truncated toward zero before the count (`_ftol2_sse` 0x008E34F0 at
 /// 0x007EB74A), so a cost of 1 at 50 percent is free and no rounding is made; the count's product is an integer one
 /// (`IMUL` 0x007EB760), a count below 1 counting as one. The per-unit product is the x87's `FILD`, `FDIV` by 100.0
-/// (0x00AED110) and `FIMUL` with no store to memory. This retains the existing 24-bit precision
-/// assumption; the game thread's precision control remains unverified (items contracts, open issue L1).
+/// (0x00AED110) and `FIMUL`. Use the store movie's double precision division and multiplication so
+/// the charge agrees with StoreItemEntry.GetCost and the quantity dialog, including at integer boundaries.
 fn price(percent: i32, cost: i32, count: i32) -> i32 {
-    let per_unit = percent as f32 / 100.0 * cost as f32;
+    let per_unit = f64::from(percent) / 100.0 * f64::from(cost);
     // CVTTSD2SI at 0x008E3505 returns integer indefinite for an out-of-range price;
     // Rust's float cast would instead saturate a positive overflow to i32::MAX.
-    let unit = if (i32::MIN as f32..2_147_483_648.0).contains(&per_unit) {
+    let unit = if (f64::from(i32::MIN)..2_147_483_648.0).contains(&per_unit) {
         per_unit as i32
     } else {
         i32::MIN
