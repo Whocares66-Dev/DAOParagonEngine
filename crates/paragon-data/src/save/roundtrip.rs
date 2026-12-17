@@ -17,6 +17,45 @@ use paragon_formats::save::{Save, SavedArea};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// Match only unique keys on both sides. A repeated id after restore must not
+/// disappear behind the first match. Stats use the property number, not list order.
+fn by_key(values: &[serde_json::Value]) -> Option<BTreeMap<String, &serde_json::Value>> {
+    let mut keyed = BTreeMap::new();
+    for value in values {
+        let object = value.as_object()?;
+        let key = ["id", "property", "name", "tag", "guid", "resref"]
+            .into_iter()
+            .find_map(|field| object.get(field).filter(|v| !v.is_null() && v.as_u64() != Some(0)))?;
+        if keyed.insert(key.to_string(), value).is_some() {
+            return None;
+        }
+    }
+    Some(keyed)
+}
+
+#[test]
+fn reordered_stats_match_by_property_and_duplicate_objects_are_visible() {
+    use serde_json::json;
+    let before = json!([{"property": 51, "base": 1}]);
+    let mut changes = BTreeMap::new();
+    model_diff(
+        &before,
+        &json!([{"property": 49, "base": -97}, {"property": 51, "base": 1}]),
+        ".stats",
+        &mut changes,
+    );
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[".stats[] only in the second"].0, 1);
+    changes.clear();
+    model_diff(
+        &json!([{"id": 3}]),
+        &json!([{"id": 3}, {"id": 3}]),
+        ".items",
+        &mut changes,
+    );
+    assert!(changes.contains_key(".items[] length 1 -> 2"));
+}
+
 /// The fields at which two models differ, by path with the list indexes taken out, counted. A list of objects with an
 /// id (or a tag, a name, a resref) is matched by it: a reordering is not a difference.
 pub fn model_diff(
@@ -36,33 +75,17 @@ pub fn model_diff(
             }
         }
         (Value::Array(x), Value::Array(y)) => {
-            let key = |v: &Value| {
-                let o = v.as_object()?;
-                ["id", "name", "tag", "guid", "resref"]
-                    .iter()
-                    .find_map(|k| o.get(*k).filter(|v| !v.is_null() && v.as_u64() != Some(0)))
-                    .map(Value::to_string)
-            };
-            let keys: Vec<Option<String>> = x.iter().map(key).collect();
-            let unique = keys.iter().all(Option::is_some) && {
-                let mut k: Vec<_> = keys.iter().flatten().collect();
-                k.sort();
-                k.dedup();
-                k.len() == keys.len()
-            };
-            if unique {
-                for (v, k) in x.iter().zip(&keys) {
-                    match y.iter().find(|w| key(w) == *k) {
+            if let (Some(before), Some(mut after)) = (by_key(x), by_key(y)) {
+                for (key, v) in before {
+                    match after.remove(&key) {
                         Some(w) => model_diff(v, w, &format!("{path}[]"), out),
                         None => out.entry(format!("{path}[] only in the first")).or_default().0 += 1,
                     }
                 }
-                let new = y.iter().filter(|w| !keys.contains(&key(w))).count();
-                if new > 0 {
+                if let Some(w) = after.values().next() {
                     let e = out.entry(format!("{path}[] only in the second")).or_default();
-                    e.0 += new;
+                    e.0 += after.len();
                     if e.1.is_empty() {
-                        let w = y.iter().find(|w| !keys.contains(&key(w))).unwrap();
                         e.1 = w.to_string().chars().take(300).collect();
                     }
                 }
@@ -70,7 +93,7 @@ pub fn model_diff(
             }
             if x.len() != y.len() {
                 let e = out
-                    .entry(format!("{path}[] length {} -> {}", x.len().min(9), y.len().min(9)))
+                    .entry(format!("{path}[] length {} -> {}", x.len(), y.len()))
                     .or_default();
                 e.0 += 1;
                 if e.1.is_empty() {
@@ -120,6 +143,10 @@ fn put_area(
     }
     savegame::area_overlay::apply_area_state(world, area, &saved.vars, &saved.effects);
     world.insert_declared_vars(area, declared);
+    if let Some(min) = saved.min_creature_importance {
+        world.set_min_importance(area, min);
+    }
+    world.restore_rooms_ever_seen(area, savegame::area_overlay::rooms_seen(saved));
     world
         .interface_mut()
         .explored
@@ -137,7 +164,20 @@ fn put_area(
             area,
             paragon_core::math::Vec3::from_array(c.position.unwrap_or_default()),
         );
-        savegame::saved_objects::apply_creature(&mut paragon_core::scripting::delivery::functions(world), id, c);
+        crate::save::test_support::with_install_data(world, install, |f| {
+            // Combatant type and inherited script names live on the UTC, not in the save.
+            let utc = paragon_core::world::area::creature_file(c.template.as_deref().unwrap_or_default());
+            if let Some(template) = f.game.tables.object_template(&utc) {
+                paragon_core::world::objects::create::load_creature_template(
+                    &mut f.game,
+                    id,
+                    &utc,
+                    template,
+                    paragon_core::game::abilities::giving::Acquisition::FromSave,
+                );
+            }
+            savegame::saved_objects::apply_creature(f, id, c);
+        });
     }
     for p in &saved.placeables {
         let p_tmpl = p.template.as_deref().unwrap_or("");
@@ -150,8 +190,8 @@ fn put_area(
             paragon_core::math::Vec3::from_array(p.position.unwrap_or_default()),
         );
         // Its template's Appearance, which names its state table (the area's load reads the template first).
-        let appearance =
-            crate::templates::template_script(install, &format!("{p_tmpl}.utp")).and_then(|t| t.appearance);
+        let utp = format!("{p_tmpl}.utp");
+        let appearance = crate::templates::template_script(install, &utp).and_then(|t| t.appearance);
         if let Some(o) = world.place_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(p.orientation.unwrap_or(IDENTITY)));
         }
@@ -160,7 +200,11 @@ fn put_area(
         }
         // With the install's tables, as the area's load restores one (area_contents.rs): the marker its state shows.
         crate::save::test_support::with_install_data(world, install, |f| {
+            f.game.tables.with_template_fields(&utp, &mut |s| {
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, id, s);
+            });
             savegame::saved_objects::apply_placeable(f, id, p, raw);
+            paragon_core::world::objects::placeables::finish_load(&mut f.game, id);
         });
     }
     for s in &saved.stores {
@@ -190,10 +234,17 @@ fn put_area(
         if let Some(o) = world.place_mut(id) {
             o.load_rotation(paragon_core::math::Quat::from_array(t.orientation.unwrap_or(IDENTITY)));
         }
+        // Use the same trigger class and saved music units as the area loader.
+        let trigger = savegame::area_overlay::saved_trigger(t);
+        let mut state = paragon_core::world::objects::trigger::Trigger::made(trigger.class);
+        if let paragon_core::world::objects::trigger::TriggerClass::MusicVolume(volume) = &mut state.class {
+            *volume = trigger.music_volume();
+        }
+        world.insert_part(id, state);
         savegame::saved_objects::apply_saved(
             &mut paragon_core::scripting::delivery::functions(world),
             id,
-            &savegame::SavedObject::Trigger(Box::new(t.clone())),
+            trigger.placed.saved.as_ref().unwrap(),
             None,
         );
     }
@@ -225,22 +276,20 @@ fn put_area(
     area
 }
 
-fn install() -> Option<(std::path::PathBuf, Arc<paragon_assets::Index>)> {
-    let game = crate::test_support::game()?;
-    let index =
-        paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-    Some((game, Arc::new(index)))
-}
-
 /// A save of the original restored into the script world and captured again (the campaign, the hero, the party and the
 /// area the party is in), with the bytes of the original file.
 fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
-    let (game, install) = install()?;
+    let game = crate::test_support::game()?;
     let loaded = savegame::open(name, |_| {}).unwrap_or_else(|err| panic!("{name}: {err}"));
-    let save = loaded.save.clone();
+    let save = loaded.save;
+    let campaign = super::campaign::normalize_index_campaign(&save.campaign.resource);
+    let cache = std::env::temp_dir().join("paragon-index");
+    let install =
+        Arc::new(paragon_assets::Index::build_for_campaign(&game, None, Some(&cache), &campaign).expect("index"));
     let (talks, _) = crate::talk_tables::Talks::new(install.clone());
     let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
+    let kept = super::capture::looping::loaded_rows(&save, Some(saved_area));
     let area = put_area(&mut world, saved_area, Some(&loaded.raw), &install);
     paragon_core::world::transition::place_party(
         &mut world,
@@ -264,6 +313,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
         &|_, _| None,
     )
     .expect("capture");
+    super::capture::looping::LoopingNow::of(world.ecs(), &kept).apply_save(&mut again);
     // Laid over a file as a write over a base is (savewrite.rs: the engine's quirks).
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(paragon_assets::save::find_save(name).expect("opened save")).expect("read");

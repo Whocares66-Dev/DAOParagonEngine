@@ -146,7 +146,10 @@ pub(in crate::save::capture) fn creature_of(
         // keeps it.
         pool_name: Some(c.pool.as_ref().map_or_default(|p| p.name.clone())),
         pool_available: c.pool.as_ref().map(|p| p.available),
-        has_stats: !own_properties.is_empty(),
+        // SaveToStruct (0x006B24E1) tests Combatant (+0xBD4). An untouched property
+        // set still needs the stats struct to carry abilities, modes and quickbars.
+        // Also retain records already present in the file, including noncombatant NPCs.
+        has_stats: c.profile.combatant == 0 || c.has_saved_stats,
         spells,
         talents,
         skills,

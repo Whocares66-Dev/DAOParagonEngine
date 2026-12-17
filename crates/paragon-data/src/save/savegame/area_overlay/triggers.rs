@@ -13,7 +13,7 @@ const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 /// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's),
 /// its outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's
 /// preset, sounds and music.
-pub(super) fn saved_trigger(s: &SavedTrigger) -> Trigger {
+pub(in crate::save) fn saved_trigger(s: &SavedTrigger) -> Trigger {
     let (template, tag) = area_rules::names(s.template.as_deref().unwrap_or(""), s.tag.as_deref().unwrap_or(""));
     let pos = s.position.unwrap_or_default();
     let [x, y, _] = pos;

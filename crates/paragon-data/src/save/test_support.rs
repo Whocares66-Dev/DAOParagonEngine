@@ -270,8 +270,8 @@ pub(super) fn with_install_data<T>(
 
 /// The install's compiled scripts, each read once; its copies share what they have read.
 #[derive(Clone)]
-pub(super) struct InstallScripts<'a> {
-    install: &'a paragon_assets::Index,
+pub(super) struct InstallScripts {
+    install: std::sync::Arc<paragon_assets::Index>,
     cache: std::sync::Arc<
         std::sync::Mutex<
             std::collections::HashMap<String, Option<std::sync::Arc<paragon_core::scripting::machine::Script>>>,
@@ -279,22 +279,22 @@ pub(super) struct InstallScripts<'a> {
     >,
 }
 
-impl<'a> InstallScripts<'a> {
-    pub(super) fn new(install: &'a paragon_assets::Index) -> Self {
+impl InstallScripts {
+    pub(super) fn new(install: &std::sync::Arc<paragon_assets::Index>) -> Self {
         Self {
-            install,
+            install: install.clone(),
             cache: Default::default(),
         }
     }
 }
 
-impl paragon_core::scripting::events::Scripts for InstallScripts<'_> {
+impl paragon_core::scripting::events::Scripts for InstallScripts {
     fn load(&mut self, name: &str) -> Option<std::sync::Arc<paragon_core::scripting::machine::Script>> {
         let key = name.to_ascii_lowercase();
         if let Some(script) = self.cache.lock().unwrap().get(&key) {
             return script.clone();
         }
-        let script = super::campaign::load_script(self.install, &key)
+        let script = super::campaign::load_script(&self.install, &key)
             .ok()
             .map(std::sync::Arc::new);
         self.cache.lock().unwrap().insert(key, script.clone());
@@ -304,9 +304,9 @@ impl paragon_core::scripting::events::Scripts for InstallScripts<'_> {
 
 /// The world's script machine over the install: its scripts and its tables, as the game installs them for the events
 /// a rule raises now.
-pub(super) struct InstallHost {
-    pub(super) scripts: InstallScripts<'static>,
-    pub(super) data: &'static crate::install_data::InstallData<'static>,
+struct InstallHost {
+    scripts: InstallScripts,
+    talks: crate::talk_tables::Talks,
 }
 
 impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
@@ -314,27 +314,39 @@ impl paragon_core::scripting::delivery::ScriptHost for InstallHost {
         &self,
         run: &mut dyn FnMut(&mut dyn paragon_core::scripting::events::Scripts, &dyn paragon_core::world::game::Data),
     ) {
-        run(&mut self.scripts.clone(), self.data);
+        let data = crate::install_data::InstallData::new(&self.scripts.install, Some(&self.talks));
+        run(&mut self.scripts.clone(), &data);
     }
 }
 
 /// The world a load of `save` makes, its scripts the install's.
 pub(super) fn world_from_save(
     game: &std::path::Path,
-    install: &paragon_assets::Index,
+    install: &std::sync::Arc<paragon_assets::Index>,
     talks: &crate::talk_tables::Talks,
     save: &Save,
 ) -> World {
     let data = crate::install_data::InstallData::new(install, None);
-    let mut world =
-        super::campaign::world_of_campaign(game, install, &super::profile::profile_file(), &data, |world| {
+    let mut world = super::campaign::world_of_module(
+        game,
+        install,
+        &super::profile::profile_file(),
+        &super::campaign::normalize_module_name(&save.campaign.resource),
+        &data,
+        |world| {
             let files = crate::plot_files::read_plot_files(install).map_or_else(|_| Vec::new(), |read| read.files);
             let mut f = paragon_core::scripting::delivery::functions(world);
             f.game.tables = &data;
             paragon_core::world::plots::saves::load_plot_resources(&mut f.game, files);
-        });
+        },
+    );
     let data = crate::install_data::InstallData::new(install, Some(talks));
     let mut scripts = InstallScripts::new(install);
+    // Synchronous events and capture's passive removal consult the installed host.
+    world.set_script_host(std::sync::Arc::new(InstallHost {
+        scripts: scripts.clone(),
+        talks: talks.clone(),
+    }));
     super::savegame::world_restore::restore_world(
         &mut world,
         install,

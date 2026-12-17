@@ -2,6 +2,21 @@ use paragon_core::game::combat::CreatureData;
 use paragon_core::world::state::object_table::Objects;
 use paragon_formats::save::{Save, SavedArea, SavedCreature};
 
+/// CCObject::LoadFromStruct (0x00698ED0) restores the next animation even for
+/// creatures without a drawing. The renderer loads area rows later, at spawn.
+/// The headless host loads the current area's objects together with the party.
+pub fn loaded_rows(save: &Save, area: Option<&SavedArea>) -> paragon_core::animation::playing::KeptRows {
+    let mut kept = paragon_core::animation::playing::KeptRows::default();
+    let party = save.party.iter().flat_map(|p| &p.pool);
+    let local = area.into_iter().flat_map(|a| &a.creatures);
+    for c in save.hero.iter().chain(party).chain(local) {
+        if let (Some(id), Some(row)) = (c.id, c.looping_animation) {
+            kept.keep(id, row as i32);
+        }
+    }
+    kept
+}
+
 /// Each live creature's looping animation as a save writes it (SavegameObjectLoopingAnimation, `CCObject::SaveToStruct`
 /// 0x00697EE0, 0x00697FB2 to 0x00697FF2: its animation base's next row, +0x140), by object, as core's
 /// [`KeptRows::saved`](paragon_core::animation::playing::KeptRows::saved) has it: its drawn body's next row (the rows

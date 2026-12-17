@@ -273,6 +273,9 @@ pub struct CreatureData {
     /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
     /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
     pub items_scaled: bool,
+    /// A loaded stats record (16209) can outlive a change to the template's combatant type.
+    /// Preserve its ability lists and quickbars even if it contains no modified properties.
+    pub has_saved_stats: bool,
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
     pub decay: crate::game::combat::decay::CorpseDecay,

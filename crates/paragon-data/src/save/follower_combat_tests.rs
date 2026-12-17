@@ -5,7 +5,7 @@
 //! COMMAND_PENDING queues a Wait on each idle member (`AI_SetPartyAllowedToAttack`, DAOLib dev/PARTY.md), whose
 //! COMMAND_COMPLETE runs `AI_DetermineCombatRound`. No event of Paragon's own wakes it.
 
-use crate::save::test_support::{InstallHost, InstallScripts, world_from_save};
+use crate::save::test_support::{InstallScripts, world_from_save};
 use paragon_core::frame::{OpenHost, update_creatures};
 use paragon_core::game::carry_out::tests::{Bare, step_in};
 use paragon_core::game::commands::queue::queue_player_command;
@@ -38,18 +38,10 @@ fn a_follower_joins_the_fight_once_the_player_attacks() {
     let Ok(file) = crate::save::savegame::open(SAVE, |_| {}) else {
         return;
     };
-    // The world's script machine lives as long as the world: the install, its talk tables and its data with it.
-    let talks: &'static crate::talk_tables::Talks =
-        Box::leak(Box::new(crate::talk_tables::Talks::new(install.clone()).0));
-    let install: &'static paragon_assets::Index = Box::leak(Box::new(install));
-    let mut world = world_from_save(&game, install, talks, &file.save);
-    let data: &'static crate::install_data::InstallData<'static> =
-        Box::leak(Box::new(crate::install_data::InstallData::new(install, Some(talks))));
-    let mut scripts = InstallScripts::new(install);
-    world.set_script_host(std::sync::Arc::new(InstallHost {
-        scripts: scripts.clone(),
-        data,
-    }));
+    let (talks, _) = crate::talk_tables::Talks::new(install.clone());
+    let mut world = world_from_save(&game, &install, &talks, &file.save);
+    let data = &crate::install_data::InstallData::new(&install, Some(&talks));
+    let mut scripts = InstallScripts::new(&install);
     let hero = world.hero();
     let area = crate::save::test_support::add_area(&mut world);
     crate::save::test_support::put_party(&mut world, area);
@@ -79,7 +71,7 @@ fn a_follower_joins_the_fight_once_the_player_attacks() {
     world.move_place(foe, Some(paragon_core::math::Vec3::new(0.0, 6.0, 0.0)), None);
 
     let mut bodies: std::collections::HashMap<u32, Bare> = std::collections::HashMap::new();
-    let mut frame = |world: &mut World, scripts: &mut InstallScripts<'static>| {
+    let mut frame = |world: &mut World, scripts: &mut InstallScripts| {
         // `update_creatures` advances the clock by the frame at its head.
         let now = (world.clock().now + FRAME_SECONDS) as f32;
         world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);

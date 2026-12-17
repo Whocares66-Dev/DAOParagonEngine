@@ -509,3 +509,74 @@ fn an_items_effect_record_round_trips() {
         }]
     );
 }
+
+#[test]
+fn combatant_type_controls_the_stats_record_even_without_property_edits() {
+    let (mut world, area) = party_area();
+    let id = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    assert!(world.properties(id).unwrap().is_empty());
+    world.creature_mut(id).unwrap().modal.push(200);
+    let save = through_das(&captured(&world));
+    let guard = &area_in(&save, PARTY_AREA).creatures[0];
+    assert!(guard.has_stats);
+    assert_eq!(guard.modal_abilities, [200]);
+
+    world.creature_mut(id).unwrap().profile.combatant = 1;
+    let level = paragon_core::world::properties::property::SavedProperty {
+        index: 15,
+        base: 3.0,
+        ..Default::default()
+    };
+    paragon_core::world::properties::save::load(&mut world, id, &[level], &[], &[]);
+    assert!(!world.properties(id).unwrap().is_empty());
+    let save = through_das(&captured(&world));
+    assert!(!area_in(&save, PARTY_AREA).creatures[0].has_stats);
+
+    // Some shipped NPC templates are noncombatants even though an earlier save
+    // contains a stats record. Keep the record without changing combat behavior.
+    let (mut loaded, area) = party_area();
+    let id = loaded.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    loaded.creature_mut(id).unwrap().profile.combatant = 1;
+    savegame::saved_objects::apply_creature(&mut functions(&mut loaded), id, guard);
+    assert_eq!(loaded.creature(id).unwrap().profile.combatant, 1);
+    let rewritten = through_das(&captured(&loaded));
+    let again = &area_in(&rewritten, PARTY_AREA).creatures[0];
+    assert!(again.has_stats);
+    assert_eq!(again.modal_abilities, [200]);
+}
+
+#[test]
+fn an_undrawn_creature_keeps_its_looping_row_through_a_save_and_world_transfer() {
+    use crate::save::capture::looping::{LoopingNow, loaded_rows};
+
+    let (mut world, area) = party_area();
+    let id = world.add(ObjectType::Creature, "guard", "guard", area, Vec3::ZERO);
+    let mut source = captured(&world);
+    source.areas.iter_mut().find(|a| a.id == area).unwrap().creatures[0].looping_animation = Some(912);
+    let source = through_das(&source);
+    let stored_area = area_in(&source, PARTY_AREA);
+    let mut kept = loaded_rows(&source, Some(stored_area));
+    savegame::saved_objects::apply_creature(&mut functions(&mut world), id, &stored_area.creatures[0]);
+    let mut ecs = bevy_ecs::world::World::new();
+    World::install(&mut ecs);
+    let world = world.move_into(&mut ecs);
+    assert!(world.playing(id).is_none());
+    let write = |world: &World, kept: &_| {
+        let mut save = captured(world);
+        LoopingNow::of(world.ecs(), kept).apply_save(&mut save);
+        through_das(&save)
+    };
+    let save = write(world, &kept);
+    assert_eq!(area_in(&save, PARTY_AREA).creatures[0].looping_animation, Some(912));
+
+    // As in leave_areas, dropping the actor releases the stored row with it.
+    world.destroy(id);
+    kept.forget(id);
+    let replacement = world.add_as(Some(id), ObjectType::Creature, "new", "new", area, Vec3::ZERO);
+    assert_eq!(id, replacement);
+    let save = write(world, &kept);
+    assert_eq!(
+        area_in(&save, PARTY_AREA).creatures[0].looping_animation,
+        Some(paragon_core::animation::playing::PAUSE as u32)
+    );
+}
