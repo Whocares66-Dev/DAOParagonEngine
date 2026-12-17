@@ -449,6 +449,9 @@ pub fn place_party(
         // `SetEquippedItemsEffectsActive(false)` (`CCCreature::RemoveFromArea` 0x006B6F44) so weapon/item VFX
         // such as Flaming Weapons and runes survive area transitions.
         world.with_installed_tables(|f| {
+            // As in creature_set_location_tail, bring the creature's attached areas into the new
+            // area before resuming equipment. RemoveFromArea left them outside every area.
+            crate::game::combat::aoe::carry_attached(f, member);
             crate::game::effects::suspend::set_equipped_items_effects_active(f, member, true);
         });
         // sf-creatures (#18): placed as a teleport, so that a member already drawn (one the area itself places, entered

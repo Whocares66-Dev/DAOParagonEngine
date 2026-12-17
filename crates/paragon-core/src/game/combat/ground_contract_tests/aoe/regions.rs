@@ -14,6 +14,36 @@ use crate::scripting::commands::names::{
 };
 use crate::world::resources::SyncRequests;
 
+#[test]
+fn party_arrival_carries_attached_areas_of_effect() {
+    use crate::world::transition::{Arrival, place_party};
+
+    let (mut w, old) = scan_world();
+    let hero = w.hero();
+    w.put_in_area(hero, old);
+    w.set_dead_for_test(hero, false);
+    let ally = creature_at(&mut w, old, 1.0);
+    crate::game::party::membership::set_follower_state(&mut w, ally, 1);
+    let aura = sphere_at(&mut w, old, 0.0, 6.0);
+    record_mut(&mut w, aura).owner = hero;
+    let stationary = sphere_at(&mut w, old, 0.0, 6.0);
+    with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, hero));
+    let new = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    w.put_in_area(hero, new);
+    let arrival = Arrival {
+        at: xyz(20.0, 10.0, 0.0),
+        right: xyz(1.0, 0.0, 0.0),
+        ahead: xyz(0.0, 1.0, 0.0),
+        facing: 0.0,
+    };
+    let placed = place_party(&mut w, arrival, |_, _, spot| Some(spot));
+    assert!(placed.contains(&hero) && placed.contains(&ally));
+    assert_eq!(w.place(aura).unwrap().area, new);
+    assert_eq!(w.place(aura).unwrap().position, w.place(hero).unwrap().position);
+    assert!(regions_at(&w, ally).contains(&aura));
+    assert_eq!(w.place(stationary).unwrap().area, old);
+}
+
 /// The world of a living creature at `at`, a sphere area effect of radius 1 at the origin and a walked square trigger,
 /// in one area: (world, area, creature, trigger, area effect).
 fn affecting(at: Vec3) -> (World, u32, u32, u32, u32) {
