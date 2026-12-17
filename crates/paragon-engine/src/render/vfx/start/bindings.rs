@@ -2,7 +2,7 @@
 use super::hooks::hook_bones;
 use super::markers::MoveMarkers;
 use crate::creature::model_parts::PhysicsPart;
-use crate::render::vfx::playing::VisualEffect;
+use crate::render::vfx::playing::{PartOf, VisualEffect};
 use crate::scripting::Draws;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
@@ -15,11 +15,15 @@ pub(crate) struct BoundShape {
     pub(crate) shape: paragon_assets::PhysicsShape,
 }
 
+/// Attached effects share the hierarchy, but their nodes belong to a different model. In particular
+/// a surviving selection ring can precede a redrawn body and has a GOB of its own.
+pub(super) type OwnerNames<'w, 's> = Query<'w, 's, &'static Name, Without<PartOf>>;
+
 /// What an effect's start reads to find its owner's shapes and the weapons drawn on it.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct OwnerParts<'w, 's> {
     parts: Query<'w, 's, &'static PhysicsPart>,
-    pub(super) names: Query<'w, 's, &'static Name>,
+    pub(super) names: OwnerNames<'w, 's>,
     pub(super) parents: Query<'w, 's, &'static ChildOf>,
     pub(super) weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::creature_spawn::Weapons>,
     pub(super) weapon_holders: Query<'w, 's, (), With<crate::creature::model_parts::WeaponHolder>>,

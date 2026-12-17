@@ -1257,13 +1257,36 @@ fn attached_to(names: &[&str], parents: &[Option<usize>]) -> (World, VisualEffec
         nodes.push(ecs.spawn((Name::new(name.to_string()), ChildOf(under))).id());
     }
     let level_root = ecs.spawn_empty().id();
-    let mut state = bevy::ecs::system::SystemState::<(Commands, Query<&Children>, Query<&Name>)>::new(&mut ecs);
-    {
-        let (mut commands, children, named) = state.get_mut(&mut ecs).expect("the queries");
-        bind_effect_root(&mut commands, &made, &children, &named, level_root);
-    }
-    state.apply(&mut ecs);
+    attach_to_owner(&mut ecs, &made, level_root);
     (ecs, made, nodes, level_root)
+}
+
+fn attach_to_owner(ecs: &mut World, made: &VisualEffect, level_root: Entity) {
+    let mut state =
+        bevy::ecs::system::SystemState::<(Commands, Query<&Children>, super::bindings::OwnerNames)>::new(ecs);
+    {
+        let (mut commands, children, named) = state.get_mut(ecs).expect("the queries");
+        bind_effect_root(&mut commands, made, &children, &named, level_root);
+    }
+    state.apply(ecs);
+}
+
+/// After a weapon swap the surviving enemy ring precedes the new body in the creature's children.
+/// Both contain a GOB. Replacing the ring must leave the creature's sustained effect on its body.
+#[test]
+fn attach_effect_object_survives_replacing_the_ring_after_a_redraw() {
+    use crate::render::vfx::playing::PartOf;
+    let (mut ecs, made, owner, _) = attach(vec![item(None, Some(HOOK))], true, &[]);
+    let level_root = ecs.spawn_empty().id();
+    let ring = ecs.spawn_empty().id();
+    let ring_root = ecs.spawn((ChildOf(owner), PartOf(ring))).id();
+    ecs.spawn((Name::new("GOB"), ChildOf(ring_root), PartOf(ring)));
+    let body = ecs.spawn(ChildOf(owner)).id();
+    let gob = ecs.spawn((Name::new("GOB"), ChildOf(body))).id();
+    attach_to_owner(&mut ecs, &made, level_root);
+    ecs.despawn(ring);
+    assert!(ecs.get_entity(made.root).is_ok(), "the ring took the crust with it");
+    assert_eq!(parent(&ecs, made.root), gob);
 }
 
 /// 0x00543C2C-0x00543C92: the effect is attached at the owner's node named "GOB" (the owner's `FindNodeByName`,
