@@ -63,6 +63,7 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         // Each as the save has it, absent apart from 0 (`CCItem::LoadFromStruct` 0x00758340 tests the fields' presence).
         material: i.material,
         ability: i.ability.unwrap_or(0),
+        has_property_lists: i.has_property_lists,
         value: i.cost.unwrap_or(0),
         base_cost: i.base_cost,
         subitems: i.subitems.clone(),

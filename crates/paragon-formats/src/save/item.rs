@@ -46,6 +46,8 @@ pub struct SavedItem {
     pub stack: Option<i32>,
     /// ItemAbilityID (1011). The property lists are read only where it is present.
     pub ability: Option<i32>,
+    /// Both list slots are declared under ItemAbilityID. Their offsets may still be null.
+    pub has_property_lists: bool,
     /// ItemProperties, their powers, the effect each added (ItemPropertyEffectID) and the visual each put on its holder
     /// (ItemPropertyVFXID), parallel lists; empty where `ability` is none.
     pub properties: Vec<i32>,
@@ -75,8 +77,9 @@ pub struct SavedItem {
 impl SavedItem {
     fn read(s: &Struct<'_>) -> Self {
         let ability = fields::int(s, l::ITEM_ABILITY_ID);
+        let has_ability = s.has(l::ITEM_ABILITY_ID);
         let property_list = |label| {
-            if s.has(l::ITEM_ABILITY_ID) {
+            if has_ability {
                 fields::ints(s, label)
             } else {
                 Vec::new()
@@ -92,6 +95,9 @@ impl SavedItem {
             base_cost: fields::int(s, l::ITEM_BASE_COST),
             stack: fields::int(s, l::ITEM_STACK_SIZE),
             ability,
+            has_property_lists: has_ability
+                && s.field(l::ITEM_PROPERTIES).is_some_and(crate::gff4::Field::is_list)
+                && s.field(l::ITEM_POWERS).is_some_and(crate::gff4::Field::is_list),
             properties: property_list(l::ITEM_PROPERTIES),
             powers: property_list(l::ITEM_POWERS),
             property_effects: property_list(l::ITEM_EFFECT_IDS),

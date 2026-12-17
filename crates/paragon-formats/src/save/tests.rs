@@ -22,6 +22,7 @@ enum V {
     Unset(Type),
     Child(Node),
     Structs(Vec<Node>),
+    NullList,
     U32s(Vec<u32>),
     U8s(Vec<u8>),
     Strs(Vec<&'static str>),
@@ -179,6 +180,10 @@ impl Writer {
                 }
                 self.word(slot, list as u32);
                 (GENERIC, LIST | REFERENCE)
+            }
+            V::NullList => {
+                self.word(slot, u32::MAX);
+                (t(Type::S32), LIST)
             }
             V::U32s(values) => {
                 let list = self.counted(values.len(), 4);
@@ -518,6 +523,13 @@ fn an_items_lists_need_its_ability_and_its_stack_and_material_are_raw() {
         (with.stack, with.material, with.infinite, with.heraldry),
         (Some(0), Some(0), None, Some(26))
     );
+    assert!(!with.has_property_lists);
+    let empty = item(vec![
+        (l::ITEM_ABILITY_ID, V::S32(0)),
+        (l::ITEM_PROPERTIES, V::NullList),
+        (l::ITEM_POWERS, V::NullList),
+    ]);
+    assert!(empty.has_property_lists && empty.properties.is_empty() && empty.powers.is_empty());
     let without = item(vec![(l::ITEM_PROPERTIES, V::U32s(vec![3, 4]))]);
     assert!(without.ability.is_none() && without.properties.is_empty());
     assert_eq!(without.material, None);

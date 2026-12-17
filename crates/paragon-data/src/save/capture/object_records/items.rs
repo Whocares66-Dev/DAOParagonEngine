@@ -25,6 +25,7 @@ pub(super) fn item_of(world: &World, id: u32, i: &ItemData, position: [f32; 3]) 
         base_cost: Some(i.base_cost),
         stack: Some(i.stack),
         ability: Some(i.ability),
+        has_property_lists: true,
         properties: i.props.properties.clone(),
         powers: i.props.powers.clone(),
         property_effects: i.props.property_effects.clone(),

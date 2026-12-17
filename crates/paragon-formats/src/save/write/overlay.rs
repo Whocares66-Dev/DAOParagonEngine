@@ -220,6 +220,7 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
         base_cost: overlay_opt(base.map(|b| b.base_cost), i.base_cost, 0),
         stack: overlay_opt(base.map(|b| b.stack), i.stack, 1),
         ability: overlay_opt(base.map(|b| b.ability), i.ability, 0),
+        has_property_lists: base.unwrap_or(i).has_property_lists,
         properties: i.properties.clone(),
         powers: i.powers.clone(),
         property_effects: i.property_effects.clone(),

@@ -48,6 +48,8 @@ pub struct SavedItem {
     /// The template's Cost as saved (`BaseCost`, field 0x3FD): none where the save has not the field.
     pub base_cost: Option<i32>,
     pub locals: Locals,
+    /// An older schema missing either list leaves the template properties intact.
+    pub has_property_lists: bool,
     pub props: ItemProps,
     /// The runes' templates in their slots, empty for an empty slot (`ItemSubitemsResRefs`, 1019).
     pub subitems: Vec<String>,
@@ -157,16 +159,15 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     if let Some(cost) = saved.base_cost {
         data.base_cost = cost;
     }
-    // The loader (`CCItem::LoadFromStruct` 0x00758340) reads the four property lists only when the property and power
-    // lists are there (an item with none writes them empty, which read as absent): it then clears the item's lists and
-    // adds each entry through `AddProperty` (0x00756800), which refuses an id the item has; with them absent the
-    // template's stand.
+    // GetStructFieldRef (0x00A5A8E0) returns a reference to the list slot even for a null offset.
+    // LoadFromStruct (0x007584DA) checks both references, clears the template properties, then adds
+    // the saved entries through AddProperty (0x00756800), which refuses a repeated id.
     let (stacking_group, crafting_recipe, infinite) = (
         list_group_of(saved.props.stacking_group),
         saved.props.crafting_recipe,
         saved.props.infinite,
     );
-    if !saved.props.properties.is_empty() && !saved.props.powers.is_empty() {
+    if saved.has_property_lists {
         data.props.properties.clear();
         data.props.powers.clear();
         data.props.property_effects.clear();

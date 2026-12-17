@@ -132,6 +132,7 @@ fn full_save_round_trips() {
         base_cost: Some(1000),
         stack: Some(1),
         ability: Some(0),
+        has_property_lists: true,
         properties: vec![1001],
         powers: vec![5],
         property_effects: vec![12],

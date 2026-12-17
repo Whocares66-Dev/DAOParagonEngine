@@ -628,6 +628,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
             property_effects: vec![5, 6, 7],
             ..ItemProps::default()
         },
+        has_property_lists: true,
         property_vfx: vec![50, 60, 70],
         current_vfx: Some(11),
         current_vfx_power: Some(2),
@@ -644,7 +645,7 @@ fn a_loaded_items_property_lists_and_visuals_are_restored_together() {
     assert_eq!(
         b.data(bare).props.properties,
         [1002],
-        "lists a save has empty leave the template's"
+        "missing list fields leave the template properties intact"
     );
     let lacking = ItemData::of(&b.data.items["ring"]);
     assert_eq!(
@@ -701,6 +702,41 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
         "no slots at material 82, then the list grows them"
     );
     assert_eq!(b.w.get(runes[1]).unwrap().resref, "gem");
+}
+
+#[test]
+fn empty_saved_lists_clear_template_properties_before_repricing() {
+    let mut b = bench();
+    b.data
+        .ints
+        .insert((crate::tables::itemprps::ID, "basecost".into(), 6113), 6000);
+    b.data.items.insert(
+        "rune".into(),
+        ItemTemplate {
+            cost: 7500,
+            on_hit: (6113, 2),
+            ..b.data.items["bare"].clone()
+        },
+    );
+    let c = b.stranger();
+    let item = SavedItem {
+        material: Some(0),
+        has_property_lists: true,
+        ..saved("rune")
+    };
+    let id = restored(&mut b, c, &item);
+    let rune = b.data(id);
+    assert!(rune.props.properties.is_empty() && rune.props.powers.is_empty());
+    assert!(rune.props.property_effects.is_empty() && rune.property_vfx.effects.is_empty());
+    assert_eq!(rune.value, 7500);
+
+    let old = SavedItem {
+        has_property_lists: false,
+        ..item
+    };
+    let id = restored(&mut b, c, &old);
+    assert_eq!(b.data(id).props.properties, [6113]);
+    assert_eq!(b.data(id).value, 19500);
 }
 
 /// When a save that holds an item's material puts the item back, the item shall count its cost again from its base
