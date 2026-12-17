@@ -130,6 +130,11 @@ mod live_atmosphere_tests {
             };
             let look = area_look_live(&layout, &[]);
             assert_eq!(look.outdoor_sun().is_some(), expected, "{area}");
+            assert_eq!(
+                look.terrain_shadow_direction().is_some(),
+                expected || (chunked && dome.is_empty() && figure > 0.),
+                "{area}"
+            );
             assert_eq!(look.sun_char.is_some_and(|(_, rgb)| rgb.x > 0.), chunked, "{area}");
         }
         assert!(super::AreaLook::default().outdoor_sun().is_none());
