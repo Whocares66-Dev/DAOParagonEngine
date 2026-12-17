@@ -586,6 +586,14 @@ def chargen_params(params, *, partial=False):
     return {**params, **choices}
 
 
+def command_params(params):
+    if "targetId" in params:
+        target = params["targetId"]
+        if type(target) is not int or not 0 <= target < 2**32:
+            raise ValueError("targetId must be an unsigned 32-bit integer")
+    return params
+
+
 def forward(method, prepare=None):
     def call(args):
         g = game(args)
@@ -695,7 +703,7 @@ TOOLS = {
         {"near": "array", "radius": "number"},
     ),
     "paragon_command": (
-        forward("paragon/command"),
+        forward("paragon/command", command_params),
         "Give a creature (tag) a command: kind move|jump with to [x, y]; turn with facing (degrees); play "
         "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
         "(the tag of the creature to swing at once, as CommandAttack) and optionally result (CommandAttack's forced "
@@ -705,6 +713,10 @@ TOOLS = {
         "(its type; 0 lets the engine choose); ability with ability (an abi_base ID, "
         "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target): a selected creature's is the "
         "player's order (the quickbar's, at the back of the queue), any other's a script's CommandUseAbility. "
+        "Talk, use and interact also take a target. A tag finds the nearest matching target in the actor's "
+        "area, including inactive objects. Use looks for a placeable and deathblow for a creature. Talk, attack "
+        "and interact accept either. Ability also searches areas of effect and includes the caster. "
+        "An explicit targetId takes precedence over the target tag for all directed commands. "
         "clear: empty its queue first. A move of the creature the player controls is the player's order (run as the "
         "party's run/walk toggle says, on by default); another creature's is a script's walk; run and player "
         "(booleans) say otherwise.",
@@ -718,8 +730,8 @@ TOOLS = {
             "animation": "number",
             "loops": "number",
             "seconds": "number",
-            "target": "string",
-            "targetId": "number",
+            "target": {"type": "string", "minLength": 1},
+            "targetId": {"type": "integer", "minimum": 0, "maximum": 2**32 - 1},
             "result": "number",
             "death": "number",
             "ability": "number",
@@ -822,7 +834,7 @@ def schema(fields):
         return fields  # A full input schema, including instance.
     # Every tool takes the game it goes to.
     fields = {"instance": "string", **fields}
-    return {"type": "object", "properties": {k: {"type": v} for k, v in fields.items()}}
+    return {"type": "object", "properties": {k: v if isinstance(v, dict) else {"type": v} for k, v in fields.items()}}
 
 
 def call(name, args):

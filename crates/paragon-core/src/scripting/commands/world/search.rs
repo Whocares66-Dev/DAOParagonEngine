@@ -21,42 +21,10 @@ impl Functions<'_> {
     // Objects.
     // UT_GetNearestObjectByTag 0x0066DB20: handler (DAOLib dev/script_commands)
     pub(crate) fn ut_get_nearest_object_by_tag(&self, m: &mut Machine) -> Result<(), String> {
-        // UT_GetNearestObjectByTag: of any type, in the object's area, inactive ones too:
-        // the exe's search filter (0x0067FEC0) leaves out an inactive object only when no
-        // tag is given (lib-agent-2, DAOLib dev/PARTY.md). bhm000pt_tranquility's
-        // MOVED_BOOKCASE finds the inactive bookcase_2 this way to show it.
         let from = m.pop_object()?;
         let tag = m.pop_string()?;
         let include_self = m.pop_int()? != 0;
-        // GetNearestObjects (0x006849C0) over the reference's area with the reference, type -1, count 1, the tag, group
-        // -1 and no hostile, living or perceived filter (0x0066DC0A): equidistant matches come in the area's x-sorted
-        // list's walk order, and a reference not in the list gives none.
-        // The reference by `GetObjectById` (0x005D5BE0 at 0x0066DBD8: an area, the module or the party is none) and its
-        // area by `CCObject::Area` (0x00695180 at 0x0066DBE5: an area id naming no area is none); either missing
-        // pushes OBJECT_INVALID, the handler's -1 (0x0066DB51), unsearched.
-        let found = self.placed_object_in_area(from).and_then(|source| {
-            let what = crate::world::creature::nearest::Nearest {
-                tag: tag.to_string(),
-                group: -1,
-                hostile: false,
-            };
-            let nearest = creature::get_nearest_objects(
-                self.game.world,
-                source.area,
-                source.position,
-                from,
-                -1,
-                1,
-                false,
-                false,
-                include_self,
-                &what,
-            ); // CALL GetNearestObjects 0x0066DC0A
-            match nearest[..] {
-                [Value::Object(id), ..] => Some(id),
-                _ => None,
-            }
-        });
+        let found = creature::nearest::by_tag(self.game.world, from, &tag, -1, include_self);
         m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }

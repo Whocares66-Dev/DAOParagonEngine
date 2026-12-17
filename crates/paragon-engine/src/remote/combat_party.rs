@@ -3,7 +3,7 @@
 use crate::remote::inspection::{object_component, object_component_mut};
 use crate::remote::{
     bad, float3, game, named_object, object_named, object_of, param, param_bool, param_f64, param_i64, param_str,
-    param_u64, scripts, tagged,
+    scripts, tagged,
 };
 use crate::scripting::rules;
 use crate::vector::ToCore;
@@ -27,6 +27,41 @@ use serde_json::{Value, json};
 /// type decides what the new command clears.
 const TABLE_DECIDES: i32 = -1;
 
+/// Search by tag and object type as GetNearestObjectByTag does. A portal and its
+/// destination waypoint can share a tag. Only abilities can target the caster by tag.
+/// Explicit targetId takes precedence over a tag, even across areas.
+fn command_target(world: &World, actor: u32, kind: &str, params: Option<&Value>) -> Result<Option<u32>, BrpError> {
+    use ObjectType::{AreaOfEffect, Creature, Placeable};
+
+    let kinds = match kind {
+        "use" => Placeable.bit(),
+        "deathblow" => Creature.bit(),
+        "talk" | "attack" | "interact" => Creature.bit() | Placeable.bit(),
+        "ability" => Creature.bit() | Placeable.bit() | AreaOfEffect.bit(),
+        _ => return Ok(None),
+    };
+    if let Some(value) = param(params, "targetId") {
+        return value
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .map(Some)
+            .ok_or_else(|| bad("targetId must be an unsigned 32-bit integer"));
+    }
+    let Some(target) = param(params, "target") else {
+        return Ok(None);
+    };
+    let tag = target
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| bad("target must be a nonempty tag or #id"))?;
+    if tag.starts_with('#') {
+        return object_of(world, tag).map(Some);
+    }
+    paragon_core::world::creature::nearest::by_tag(RulesWorld::from_ecs(world), actor, tag, kinds, kind == "ability")
+        .map(Some)
+        .ok_or_else(|| bad(format!("no target tagged {tag} in the actor's area")))
+}
+
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
 /// tagged `target` (S5: one swing, as CommandAttack; `result` is its nForcedResult), `deathblow` the creature tagged
@@ -37,15 +72,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     let object = tagged(world, params.as_ref(), "command")?;
     let kind = param_str(params.as_ref(), "kind").unwrap_or("");
     let num = |name: &str| param_f64(params.as_ref(), name);
-    // S5: the attack's target, by its id or its tag.
-    let by_id = param_u64(params.as_ref(), "targetId").map(|id| id as u32);
-    let target = match (kind, param_str(params.as_ref(), "target")) {
-        ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
-        ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
-        ("attack", None) => return Err(bad("attack wants a target (a tag)")),
-        ("ability" | "talk" | "use" | "interact", Some(t)) => Some(object_of(world, t)?),
-        _ => None,
-    };
+    let target = command_target(world, object, kind, params.as_ref())?;
     // A use as a click gives it carries the action the placeable's state offers (`interact::use_object`: a stair or
     // door transitions only with its AREA_TRANSITION action, a bare 0 runs placeable_core's use and nothing comes of
     // it); `action` says another.
@@ -184,7 +211,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         "attack" => CommandData {
             kind: paragon_core::game::commands::ATTACK,
             ints: vec![num("result").unwrap_or(0.0) as i32],
-            objects: target.into_iter().collect(),
+            objects: vec![target.ok_or_else(|| bad("attack wants a target (a tag)"))?],
             ..CommandData::default()
         },
         // A deathblow as the combat scripts queue it from an attack's COMMAND_PENDING: the attack's result 4 set
@@ -463,6 +490,90 @@ pub(super) fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_target_uses_distance_in_the_actors_area_without_changing_script_order() {
+        use paragon_core::math::Vec3;
+
+        let mut world = World::new();
+        let rules = RulesWorld::install(&mut world);
+        let street = rules.add(ObjectType::Area, "street", "", rules.module(), Vec3::ZERO);
+        let house = rules.add(ObjectType::Area, "house", "", rules.module(), Vec3::ZERO);
+        let origin = Vec3::X * 20.0;
+        let actor = rules.add(ObjectType::Creature, "actor", "", street, origin);
+        let near = rules.add(ObjectType::Creature, "father", "", street, origin + Vec3::X);
+        let far = rules.add(ObjectType::Creature, "father", "", street, origin + Vec3::Z * 5.0);
+        let other = rules.add(ObjectType::Creature, "father", "", house, origin);
+        let resolve = |args| command_target(&world, actor, "talk", Some(&args)).unwrap();
+        assert_eq!(resolve(json!({"target":"father"})), Some(near));
+        assert_eq!(resolve(json!({"target":"FATHER"})), Some(near));
+        assert_eq!(resolve(json!({"target":format!("#{other}")})), Some(other));
+        assert_eq!(resolve(json!({"target":"father", "targetId":far})), Some(far));
+        assert_eq!(resolve(json!({"targetId":other})), Some(other));
+        assert_eq!(resolve(json!({})), None);
+        assert_eq!(
+            command_target(&world, actor, "ability", Some(&json!({"target":"actor"}))).unwrap(),
+            Some(actor)
+        );
+        assert!(command_target(&world, actor, "talk", Some(&json!({"target":"actor"}))).is_err());
+        assert_eq!(object_of(&world, "father").unwrap(), other);
+    }
+
+    #[test]
+    fn command_target_rejects_distant_or_empty_tags_and_malformed_ids() {
+        use paragon_core::math::Vec3;
+
+        let mut world = World::new();
+        let rules = RulesWorld::install(&mut world);
+        let street = rules.add(ObjectType::Area, "street", "", rules.module(), Vec3::ZERO);
+        let house = rules.add(ObjectType::Area, "house", "", rules.module(), Vec3::ZERO);
+        let actor = rules.add(ObjectType::Creature, "actor", "", street, Vec3::ZERO);
+        rules.add(ObjectType::Creature, "father", "", street, Vec3::X);
+        rules.add(ObjectType::Creature, "visitor", "", house, Vec3::X);
+        for tag in [json!("visitor"), json!(""), json!("missing"), json!(null), json!(7)] {
+            assert!(
+                command_target(&world, actor, "talk", Some(&json!({"target":tag}))).is_err(),
+                "{tag}"
+            );
+        }
+        for id in [
+            json!(null),
+            json!(-1),
+            json!(1.5),
+            json!(true),
+            json!("1"),
+            json!(u64::from(u32::MAX) + 1),
+        ] {
+            let args = json!({"target":"father", "targetId":id});
+            assert!(command_target(&world, actor, "talk", Some(&args)).is_err(), "{args}");
+        }
+    }
+
+    // In cir300ar_fade the waypoint named cir300wp_spirit_1_b is at the other end
+    // of the route from the portal with that same tag. Only the portal can be used.
+    #[test]
+    fn command_target_skips_nearer_waypoints_and_triggers() {
+        use paragon_core::math::Vec3;
+
+        let mut world = World::new();
+        let rules = RulesWorld::install(&mut world);
+        let area = rules.add(ObjectType::Area, "fade", "", rules.module(), Vec3::ZERO);
+        let actor = rules.add(ObjectType::Creature, "actor", "", area, Vec3::ZERO);
+        let portal = rules.add(ObjectType::Placeable, "portal", "", area, Vec3::X * 10.0);
+        rules.add(ObjectType::Waypoint, "portal", "", area, Vec3::X);
+        let spirit = rules.add(ObjectType::Creature, "spirit", "", area, Vec3::Y * 5.0);
+        rules.add(ObjectType::Trigger, "spirit", "", area, Vec3::Y);
+        let resolve =
+            |kind: &str, tag: &str| command_target(&world, actor, kind, Some(&json!({"target":tag}))).unwrap();
+        assert_eq!(resolve("use", "portal"), Some(portal));
+        for kind in ["attack", "talk", "interact", "ability"] {
+            assert_eq!(resolve(kind, "spirit"), Some(spirit), "{kind}");
+            assert_eq!(resolve(kind, "portal"), Some(portal), "{kind}");
+        }
+        assert_eq!(resolve("deathblow", "spirit"), Some(spirit));
+        assert!(command_target(&world, actor, "deathblow", Some(&json!({"target":"portal"}))).is_err());
+        assert!(command_target(&world, actor, "use", Some(&json!({"target":"spirit"}))).is_err());
+    }
 
     #[test]
     fn remote_wait_has_the_scripts_whole_milliseconds() {

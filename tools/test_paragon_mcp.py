@@ -128,6 +128,31 @@ class Compose(unittest.TestCase):
             paragon_mcp.compose(Image.new("RGB", (160, 100)), Image.new("RGB", (160, 90)))
 
 
+class CommandTarget(unittest.TestCase):
+    def test_target_id_is_an_unsigned_object_id(self):
+        tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        command = next(tool for tool in tools if tool["name"] == "paragon_command")
+        fields = command["inputSchema"]["properties"]
+        self.assertEqual(fields["target"], {"type": "string", "minLength": 1})
+        self.assertEqual(fields["targetId"], {"type": "integer", "minimum": 0, "maximum": 2**32 - 1})
+
+    @patch.object(paragon_mcp, "game", return_value={"port": 15702})
+    @patch.object(paragon_mcp, "rpc")
+    def test_malformed_target_id_cannot_fall_back_to_a_tag(self, rpc, game):
+        command = paragon_mcp.TOOLS["paragon_command"][0]
+        args = {"tag": "player", "kind": "talk", "target": "father"}
+        for value in (None, True, "7", 1.5, -1, 2**32):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                command(dict(args, targetId=value))
+        rpc.assert_not_called()
+        command(args)
+        command(dict(args, targetId=527))
+        self.assertEqual(rpc.call_args_list, [
+            call("paragon/command", args, port=15702),
+            call("paragon/command", dict(args, targetId=527), port=15702),
+        ])
+
+
 class CharacterTool(unittest.TestCase):
     def test_list_requires_four_independent_choices(self):
         tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
