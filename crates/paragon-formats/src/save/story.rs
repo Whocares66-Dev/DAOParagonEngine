@@ -245,6 +245,21 @@ mod tests {
         assert_eq!(&written[end - 2..end], &[0, 0]);
     }
 
+    /// Gff4::FlatFile::AppendData (0x00A2B800) fills every new byte with 0xFF. The four fields
+    /// of an SSFE record occupy its first 20 bytes, leaving four padding bytes in each list element.
+    #[test]
+    fn story_event_padding_keeps_the_gff4_fill_byte() {
+        let bytes = with_story();
+        let file = File::parse(&bytes).unwrap();
+        let held = file.root().unwrap().child(l::STORY_SO_FAR).unwrap();
+        let events = held.structs(l::SSF_EVENT_LIST);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1].offset() - events[0].offset(), 24);
+        for event in events {
+            assert_eq!(&bytes[event.offset() + 20..event.offset() + 24], &[0xFF; 4]);
+        }
+    }
+
     /// ForScript_LogStoryEvent (0x00643BF0) always sets the screenshot field, even for an empty name.
     /// Block::SetString (0x00478A40) allocates one unit for its NUL. A null offset would mark it unset.
     #[test]

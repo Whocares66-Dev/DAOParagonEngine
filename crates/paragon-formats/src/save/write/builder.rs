@@ -1,7 +1,7 @@
 //! Low-level GFF4 writer over static template tables.
 
 use crate::gff4::{self, GENERIC, LIST, NULL, REFERENCE, STRUCT, Type};
-use crate::save::{NO_OBJECT, labels as l};
+use crate::save::labels as l;
 
 const HEADER_SIZE: usize = 0x1C;
 const TEMPLATE_BYTES: usize = 16;
@@ -138,14 +138,10 @@ impl Builder {
         Some((f, n.at + f.offset as usize))
     }
 
-    /// Appends `len` zeroed bytes aligned to `WORD`, returning the data-relative offset.
-    fn alloc_zero(&mut self, len: usize) -> u32 {
-        let rem = (self.bytes.len() - self.data_start) % WORD;
-        if rem != 0 {
-            self.bytes.resize(self.bytes.len() + (WORD - rem), 0);
-        }
-        let at = self.bytes.len() - self.data_start;
-        self.bytes.resize(self.bytes.len() + len, 0);
+    /// Gff4::FlatFile::AppendData fills both alignment gaps and new storage with 0xFF (0x00A2B891).
+    fn alloc(&mut self, len: usize) -> u32 {
+        let at = (self.bytes.len() - self.data_start).next_multiple_of(WORD);
+        self.bytes.resize(self.data_start + at + len, 0xFF);
         at as u32
     }
 
@@ -153,32 +149,27 @@ impl Builder {
         self.bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
 
-    /// Initializes a struct at `at` the way DAOLib's `Editor::New` / `NewBlank` does: lists, references, strings and
-    /// talk-table strrefs set to `NULL` (`0xFFFFFFFF`, with talk-table text word `0`), inline child structs blanked
-    /// recursively, and scalar object-ID fields set to `NO_OBJECT` (`0xFFFFFFFF`).
+    /// Keep padding, lists, references, string offsets and object IDs at 0xFF. Blank scalar fields
+    /// start at zero, as does the text offset after a talk-table string ID.
     fn blank_in_place(&mut self, at: usize, template: usize) {
-        let tmpl = self.templates[template];
-        for f in tmpl.fields(self.fields) {
+        for f in self.templates[template].fields(self.fields) {
+            if f.flags & (LIST | REFERENCE) != 0 {
+                continue;
+            }
             let slot = at + f.offset as usize;
-            let is_inline_struct = (f.flags & STRUCT) != 0 && (f.flags & (LIST | REFERENCE)) == 0;
-            if is_inline_struct {
-                if (f.kind as usize) < self.templates.len() {
-                    self.blank_in_place(slot, f.kind as usize);
-                }
-            } else if (f.flags & (LIST | REFERENCE)) != 0
-                || f.kind == Type::String as u16
-                || f.kind == Type::TlkString as u16
-            {
-                self.write_u32_at(slot, NULL);
-            } else if is_object_id_field(f.label) && (f.kind == Type::U32 as u16 || f.kind == Type::S32 as u16) {
-                self.write_u32_at(slot, NO_OBJECT);
+            if f.flags & STRUCT != 0 {
+                self.blank_in_place(slot, f.kind as usize);
+            } else if f.kind == Type::TlkString as u16 {
+                self.write_u32_at(slot + WORD, 0);
+            } else if f.kind != Type::String as u16 && !is_object_id_field(f.label) {
+                self.bytes[slot..slot + gff4::primitive_size(f.kind)].fill(0);
             }
         }
     }
 
     pub(super) fn new_struct(&mut self, template: usize) -> Node {
         let size = self.templates[template].size as usize;
-        let off = self.alloc_zero(size);
+        let off = self.alloc(size);
         let at = self.data_start + off as usize;
         self.blank_in_place(at, template);
         Node { template, at }
@@ -289,7 +280,7 @@ impl Builder {
     /// A string as `Gff4::Block::SetString` (0x00478A40) stores one: its count of UTF-16 units, the NUL counted, then
     /// the units; an empty string is the NUL alone, never a null offset.
     fn store_string(&mut self, text: &str) -> u32 {
-        let off = self.alloc_zero(4);
+        let off = self.alloc(4);
         let at = self.data_start + off as usize;
         for unit in text.encode_utf16() {
             self.bytes.extend_from_slice(&unit.to_le_bytes());
@@ -355,7 +346,7 @@ impl Builder {
         if field.flags & (LIST | STRUCT | REFERENCE) != LIST || !accepted.contains(&Type::of(field.kind)?) {
             return None;
         }
-        let off = self.alloc_zero(WORD + count * gff4::primitive_size(field.kind));
+        let off = self.alloc(WORD + count * gff4::primitive_size(field.kind));
         let at = self.data_start + off as usize;
         self.write_u32_at(at, count as u32);
         Some((slot, off, at + WORD))
@@ -401,7 +392,7 @@ impl Builder {
         if (f.flags & (LIST | STRUCT)) != LIST || f.kind != Type::String as u16 {
             return;
         }
-        let off = self.alloc_zero(4 + values.len() * 4);
+        let off = self.alloc(4 + values.len() * 4);
         let at = self.data_start + off as usize;
         self.write_u32_at(at, values.len() as u32);
         for (i, s) in values.iter().enumerate() {
@@ -441,7 +432,7 @@ impl Builder {
             .map(|(f, slot)| {
                 let template = f.kind as usize;
                 let stride = self.templates[template].size as usize;
-                let off = self.alloc_zero(4 + count * stride);
+                let off = self.alloc(4 + count * stride);
                 let at = self.data_start + off as usize;
                 self.write_u32_at(at, count as u32);
                 self.write_u32_at(slot, off);
@@ -479,7 +470,7 @@ impl Builder {
         let templates = self.templates;
         let stride = |template: usize| (templates[template].size as usize).next_multiple_of(WORD);
         let struct_bytes: usize = values.iter().map(|value| stride(template_of(value))).sum();
-        let off = self.alloc_zero(struct_bytes + 4 + values.len() * 8);
+        let off = self.alloc(struct_bytes + 4 + values.len() * 8);
         let mut at = self.data_start + off as usize;
         let table = at + struct_bytes;
         self.write_u32_at(slot, (table - self.data_start) as u32);
@@ -579,7 +570,7 @@ mod tests {
         let [x, y, z] = [1.0, -0.0, 2.0].map(f32::to_bits);
         let mut words = vec![x, y, z, 0x1234_5678];
         words.extend([40, 48, 68, NULL, NULL, NULL]);
-        words.extend([3, 0x0003_ff01]); // Three bytes and an alignment byte.
+        words.extend([3, 0xff03_ff01]); // Three bytes and AppendData’s 0xFF alignment byte (0x00A2B891).
         words.extend([1, x, y, z, 0]); // Vector3 list elements include positive-zero padding.
         words.extend([1, 42]);
         let expected: Vec<_> = words.into_iter().flat_map(u32::to_le_bytes).collect();
