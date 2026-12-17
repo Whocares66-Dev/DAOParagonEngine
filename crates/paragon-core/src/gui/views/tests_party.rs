@@ -1,6 +1,6 @@
 use super::super::{
-    COMMANDS_TABLE, CommandDisplayStrings, EffectIcon, command_strings, effect_icons, race_name,
-    refresh_command_display_strings,
+    COMMANDS_TABLE, CommandDisplayStrings, EffectIcon, command_strings, race_name, refresh_command_display_strings,
+    refresh_effect_icons,
 };
 use crate::game::effects::EffectData;
 use std::collections::HashMap;
@@ -30,7 +30,8 @@ fn refresh_effect_list_0x006b9470_lists_only_the_collected_ability_effects() {
         invalid,
         effect(12, 2, 1058),
     ];
-    let icons = effect_icons(&list, |kind| kind == 1058);
+    let mut icons = Vec::new();
+    refresh_effect_icons(&mut icons, &list, |kind| kind == 1058);
     assert_eq!(
         icons,
         vec![
@@ -80,7 +81,8 @@ fn refresh_effect_list_0x006b9470_lists_one_icon_per_ability_in_the_effects_orde
         ),
     ];
     for (case, effects, abilities) in rows {
-        let icons = effect_icons(&effects, |_| false);
+        let mut icons = Vec::new();
+        refresh_effect_icons(&mut icons, &effects, |_| false);
         assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), abilities, "{case}");
     }
 }
@@ -93,7 +95,8 @@ fn refresh_effect_list_0x006b9470_fills_the_icon_from_the_abilitys_first_effect(
     first.kind = 1058;
     let mut later = permanent_effect(5);
     later.kind = 1012;
-    let icons = effect_icons(&[first, later], |kind| kind == 1058);
+    let mut icons = Vec::new();
+    refresh_effect_icons(&mut icons, &[first, later], |kind| kind == 1058);
     assert_eq!(icons.len(), 1);
     assert!(icons[0].hostile);
     assert_eq!(icons[0].remaining_percent, 0.25);
@@ -110,7 +113,10 @@ fn refresh_effect_list_0x006b9470_lets_an_uncollected_effect_claim_no_ability() 
     invalid.invalid = true;
     let mut lasting = timed_effect(5, 20.0, 5.0);
     lasting.kind = 1058;
-    let icons = effect_icons(&[instant, invalid, lasting, permanent_effect(6)], |kind| kind == 1058);
+    let mut icons = Vec::new();
+    refresh_effect_icons(&mut icons, &[instant, invalid, lasting, permanent_effect(6)], |kind| {
+        kind == 1058
+    });
     assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
     assert!(icons[0].hostile);
     assert_eq!(icons[0].remaining_ms, 5000);
@@ -165,7 +171,8 @@ fn sync_from_effect_0x006a4360_reads_the_ability_and_what_is_left() {
         ("past the end", timed_effect(100, 20.0, 0.0), 100, 0.0, 0),
     ];
     for (case, effect, ability, percent, ms) in rows {
-        let icons = effect_icons(&[effect], |_| false);
+        let mut icons = Vec::new();
+        refresh_effect_icons(&mut icons, &[effect], |_| false);
         assert_eq!(icons[0].ability, ability, "{case}");
         assert_eq!(icons[0].remaining_percent, percent, "{case}");
         assert_eq!(icons[0].remaining_ms, ms, "{case}");
@@ -180,7 +187,8 @@ fn sync_from_effect_0x006a4360_asks_hostility_of_the_effects_type() {
     hostile.kind = 1058;
     let mut friendly = timed_effect(101, 20.0, 5.0);
     friendly.kind = 1012;
-    let icons = effect_icons(&[hostile, friendly], |kind| kind == 1058);
+    let mut icons = Vec::new();
+    refresh_effect_icons(&mut icons, &[hostile, friendly], |kind| kind == 1058);
     assert!(icons[0].hostile);
     assert!(!icons[1].hostile);
 }

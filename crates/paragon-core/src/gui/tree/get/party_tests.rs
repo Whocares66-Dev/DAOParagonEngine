@@ -321,11 +321,11 @@ fn refresh_effect_list_0x006b9470_notices_an_icon_that_goes() {
         ..Default::default()
     };
     let mut t = tree();
-    t.members[0].effects = crate::gui::views::effect_icons(&[effect(704), effect(705)], |_| false);
+    crate::gui::views::refresh_effect_icons(&mut t.members[0].effects, &[effect(704), effect(705)], |_| false);
     t.file_lists();
     let both = t.walk("GUI.SelectedChar.EffectList");
     assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
-    t.members[0].effects = crate::gui::views::effect_icons(&[effect(705)], |_| false);
+    crate::gui::views::refresh_effect_icons(&mut t.members[0].effects, &[effect(705)], |_| false);
     t.file_lists();
     assert_ne!(t.walk("GUI.SelectedChar.EffectList"), both);
     assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);

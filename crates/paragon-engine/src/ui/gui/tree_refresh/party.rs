@@ -3,7 +3,7 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::portrait::PortraitNames;
 use bevy::prelude::*;
 use paragon_core::game::abilities::gate::{CURRENT_CLASS, uses_mana as class_uses_mana};
-use paragon_core::gui::tree::{Member, Tree, effect_icons};
+use paragon_core::gui::tree::{Member, Tree, refresh_effect_icons};
 use paragon_data::item_views::{ItemCache, item_view};
 use paragon_data::tables::{Cell, Tables};
 use std::collections::HashMap;
@@ -147,12 +147,11 @@ pub(super) fn refresh(
         if member.tactics.as_ref() != tactics {
             member.tactics = tactics.cloned();
         }
-        for effect in effects.valid() {
-            effect_hostile
-                .entry(effect.kind)
-                .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, effect.kind));
-        }
-        member.effects = effect_icons(effects.valid(), |kind| effect_hostile[&kind]);
+        refresh_effect_icons(&mut member.effects, effects.with_invalid(), |kind| {
+            *effect_hostile
+                .entry(kind)
+                .or_insert_with(|| paragon_core::game::effects::queries::considers_hostile(&data, kind))
+        });
         member.quickbar_locked = w.interface().quickbars.get(&id).is_some_and(|b| b.locked);
         member.id = id;
         replace_text(&mut member.name, names.resolve(&o.name));

@@ -29,7 +29,7 @@ pub(crate) mod tests_support;
 pub use super::views::{
     BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, ExternalDrag, GroupView,
     HeroEntry, Hud, Invoke, ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView,
-    Slot, StoreView, effect_icons, number,
+    Slot, StoreView, number, refresh_effect_icons,
 };
 
 /// `GUI.SelectedBookPage` with no book page open: `DragonAgeGUISystem`'s constructor (0x00613B40) makes the attribute
