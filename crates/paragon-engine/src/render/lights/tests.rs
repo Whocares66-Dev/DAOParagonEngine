@@ -186,6 +186,34 @@ fn a_figure_is_chosen_only_while_a_camera_draws_it() {
     assert_eq!(character_params(&app, never).misc.z, 1.0, "lit the frame it is seen");
 }
 
+#[test]
+fn figure_lighting_reuses_slots_across_serial_and_parallel_frames() {
+    bevy::tasks::ComputeTaskPool::get_or_init(Default::default);
+    let mut app = level();
+    let actors: [Entity; 9] = std::array::from_fn(|_| figure(&mut app, ViewVisibility::VISIBLE));
+    // Start with one body, run two uneven batches with the actors moving in and out of reach,
+    // then leave only the last actor visible so it inherits the first actor's scratch slot.
+    for (step, visible) in [0..1, 0..9, 0..9, 8..9].into_iter().enumerate() {
+        for (i, actor) in actors.iter().copied().enumerate() {
+            let seen = if visible.contains(&i) {
+                ViewVisibility::VISIBLE
+            } else {
+                ViewVisibility::HIDDEN
+            };
+            *app.world_mut().get_mut::<ViewVisibility>(actor).unwrap() = seen;
+            let x = if (i + step).is_multiple_of(2) { 0.0 } else { 20.0 };
+            app.world_mut().get_mut::<Transform>(actor).unwrap().translation.x = x;
+        }
+        frame(&mut app, 0.0);
+        for i in visible {
+            let actor = actors[i];
+            let count = if (i + step).is_multiple_of(2) { 1.0 } else { 0.0 };
+            assert_eq!(character_params(&app, actor).misc.z, count, "frame {step}, actor {i}");
+            assert!(app.world().get::<FigureLit>(actor).is_some());
+        }
+    }
+}
+
 /// `ObjectBlueprint::Instantiate` (0x00568590), `BoundsOf` (0x00462520): each Object of a figure (its body, a
 /// weapon it holds) shall have one light state, chosen once for all its meshes, and the figure none of its own.
 #[test]

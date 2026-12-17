@@ -385,6 +385,7 @@ pub(super) fn light_figures(
     Arc::clone(&scratch)
 }
 
+#[derive(Default)]
 pub(super) struct ComputedFigureLight {
     state: FigureLit,
     needs_state: bool,
@@ -404,14 +405,12 @@ fn compute_figure_light(
     room_occluders: Option<&super::RoomSunOccluders>,
     to_sun_game: Option<Vec3>,
     figure: &FigureBody,
-    mut state: FigureLit,
-    needs_state: bool,
+    slot: &mut ComputedFigureLight,
     dt: f32,
     sun_authored: Vec4,
     sun_direction: Vec4,
     root: &GlobalTransform,
-    points: &mut Vec<CharacterLightData>,
-) -> (FigureLit, bool, Vec4, Vec4, Option<usize>, [Vec4; 12], u32) {
+) {
     let scene = &lights.scene;
     let body = &figure.body;
     let subset = figure.subset.map(|i| scene.manager.subset(i));
@@ -435,30 +434,31 @@ fn compute_figure_light(
     } else {
         1.0
     };
-    state.update(scene, body, subset, target_canopy_sun, dt);
-    let (sun_colour, sun_direction) = match scene.low_detail_figure_sun(body, subset) {
+    slot.state.update(scene, body, subset, target_canopy_sun, dt);
+    (slot.sun_colour, slot.sun_direction) = match scene.low_detail_figure_sun(body, subset) {
         Some(fallback) => (
             light_colour(Vec4::from_array(fallback.colour), 1.0),
             crate::coords::to_bevy(fallback.direction.glam())
                 .normalize_or_zero()
                 .extend(1.0),
         ),
-        None => (light_colour(sun_authored, state.sun_share), sun_direction),
+        None => (light_colour(sun_authored, slot.state.sun_share), sun_direction),
     };
-    let probe = state.probe.and_then(|id| scene.probe_index(id));
-    let raw_irr = probe
+    slot.probe = slot.state.probe.and_then(|id| scene.probe_index(id));
+    let raw_irr = slot
+        .probe
         .and_then(|i| lights.probes.get(i))
         .map_or(&NO_IRRADIANCE, |p| &p.irradiance);
     let (rows, _) = raw_irr.as_chunks::<4>();
     let base_irradiance = std::array::from_fn(|i| Vec4::from_array(rows[i]));
-    let mut irradiance = probe_grid.map_or(base_irradiance, |grid| {
+    slot.irradiance = probe_grid.map_or(base_irradiance, |grid| {
         grid.sample_irradiance(body.centre.glam(), &base_irradiance)
     });
-    let canopy_sun = state.canopy_sun.clamp(0.0, 1.0);
+    let canopy_sun = slot.state.canopy_sun.clamp(0.0, 1.0);
     let inv_gamma = crate::render::frame_space::WORKING_GAMMA.recip();
     if canopy_sun < 0.999 {
         let sh_scale = (CANOPY_SHADOW_SH_FLOOR + (1.0 - CANOPY_SHADOW_SH_FLOOR) * canopy_sun).powf(inv_gamma);
-        for row in &mut irradiance {
+        for row in &mut slot.irradiance {
             *row *= sh_scale;
         }
     }
@@ -467,6 +467,7 @@ fn compute_figure_light(
     } else {
         1.0
     };
+    let points = &mut slot.points;
     points.clear();
     let mut static_count = 0;
     points.extend(scene.figure_points_ranked(body, subset).filter_map(|(_, light, role)| {
@@ -483,15 +484,7 @@ fn compute_figure_light(
             color: figure_light_colour(Vec4::from_array(light.colour()).truncate(), factor, role),
         })
     }));
-    (
-        state,
-        needs_state,
-        sun_colour,
-        sun_direction,
-        probe,
-        irradiance,
-        static_count,
-    )
+    slot.static_count = static_count;
 }
 
 /// Choose once for each visible light state, from the owner's sphere or the mesh's own bounds.
@@ -552,16 +545,7 @@ pub(super) fn fill_figures(
 
     // Prepare reusable per-body output slots carrying each body's starting `FigureLit` state.
     if computed.len() < visible.bodies.len() {
-        computed.resize_with(visible.bodies.len(), || ComputedFigureLight {
-            state: FigureLit::default(),
-            needs_state: false,
-            sun_colour: Vec4::ZERO,
-            sun_direction: Vec4::ZERO,
-            probe: None,
-            irradiance: [Vec4::ZERO; 12],
-            points: Vec::new(),
-            static_count: 0,
-        });
+        computed.resize_with(visible.bodies.len(), ComputedFigureLight::default);
     }
     let slots = &mut computed[..visible.bodies.len()];
     for (figure, slot) in visible.bodies.iter().zip(slots.iter_mut()) {
@@ -574,6 +558,23 @@ pub(super) fn fill_figures(
         }
     }
 
+    let compute_chunk = |bodies: &[FigureBody], slots: &mut [ComputedFigureLight]| {
+        for (figure, slot) in bodies.iter().zip(slots) {
+            compute_figure_light(
+                lights_ref,
+                probe_grid_ref,
+                canopies_ref,
+                room_occluders_ref,
+                to_sun_game,
+                figure,
+                slot,
+                dt,
+                sun_authored,
+                sun_direction,
+                root,
+            );
+        }
+    };
     // Parallelise per-figure spatial light selection across ComputeTaskPool when enough figures are visible.
     if let Some(pool) = bevy::tasks::ComputeTaskPool::try_get()
         && visible.bodies.len() >= PARALLEL_MIN_BODIES
@@ -582,62 +583,11 @@ pub(super) fn fill_figures(
         let chunk_size = visible.bodies.len().div_ceil(threads).max(4);
         pool.scope(|scope| {
             for (body_chunk, slot_chunk) in visible.bodies.chunks(chunk_size).zip(slots.chunks_mut(chunk_size)) {
-                scope.spawn(async move {
-                    for (figure, slot) in body_chunk.iter().zip(slot_chunk.iter_mut()) {
-                        let initial = std::mem::take(&mut slot.state);
-                        let (state, needs_state, sun_colour, sun_dir, probe, irradiance, static_count) =
-                            compute_figure_light(
-                                lights_ref,
-                                probe_grid_ref,
-                                canopies_ref,
-                                room_occluders_ref,
-                                to_sun_game,
-                                figure,
-                                initial,
-                                slot.needs_state,
-                                dt,
-                                sun_authored,
-                                sun_direction,
-                                root,
-                                &mut slot.points,
-                            );
-                        slot.state = state;
-                        slot.needs_state = needs_state;
-                        slot.sun_colour = sun_colour;
-                        slot.sun_direction = sun_dir;
-                        slot.probe = probe;
-                        slot.irradiance = irradiance;
-                        slot.static_count = static_count;
-                    }
-                });
+                scope.spawn(async move { compute_chunk(body_chunk, slot_chunk) });
             }
         });
     } else {
-        for (figure, slot) in visible.bodies.iter().zip(slots.iter_mut()) {
-            let initial = std::mem::take(&mut slot.state);
-            let (state, needs_state, sun_colour, sun_dir, probe, irradiance, static_count) = compute_figure_light(
-                lights_ref,
-                probe_grid_ref,
-                canopies_ref,
-                room_occluders_ref,
-                to_sun_game,
-                figure,
-                initial,
-                slot.needs_state,
-                dt,
-                sun_authored,
-                sun_direction,
-                root,
-                &mut slot.points,
-            );
-            slot.state = state;
-            slot.needs_state = needs_state;
-            slot.sun_colour = sun_colour;
-            slot.sun_direction = sun_dir;
-            slot.probe = probe;
-            slot.irradiance = irradiance;
-            slot.static_count = static_count;
-        }
+        compute_chunk(&visible.bodies, slots);
     }
 
     for (figure, slot) in visible.bodies.iter().zip(slots.iter()) {
@@ -646,7 +596,7 @@ pub(super) fn fill_figures(
         } else if let Ok(mut existing) = states.get_mut(figure.object) {
             *existing = slot.state;
         }
-        let irradiance = slot.irradiance;
+        let irradiance = &slot.irradiance;
         let cube = slot
             .probe
             .and_then(|i| lights.probe_cubes.get(i))
@@ -668,7 +618,7 @@ pub(super) fn fill_figures(
                             points,
                             slot.sun_colour,
                             slot.sun_direction,
-                            &irradiance,
+                            irradiance,
                             cube,
                         );
                     }
@@ -684,7 +634,7 @@ pub(super) fn fill_figures(
                         }));
                         (offset, count)
                     });
-                    instances.set_object_lighting(tag, slice, static_count, &irradiance);
+                    instances.set_object_lighting(tag, slice, static_count, irradiance);
                     for handle in material_handles(handle, static_draw) {
                         if statics.get(handle).is_some_and(|material| {
                             material.reflection != *cube
