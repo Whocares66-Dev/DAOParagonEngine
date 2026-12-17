@@ -101,6 +101,42 @@ fn a_search_answers_call_by_call_as_the_whole_search_does() {
     assert!(call == 1 && matches!(&answer, Answer::Path { points, done: true } if points.len() == 2));
 }
 
+/// Both ShouldMove (0x00760A1E) and MoveToPoint (0x007640AF) read the stored goal while
+/// a search is still growing its waypoints.
+#[test]
+fn a_partial_route_keeps_the_goal_for_party_follow_and_clicks() {
+    use crate::game::party::follow::{self, group_move};
+    let mut grid = walled(Some((8, 20)));
+    let (start, goal) = ends(&grid);
+    let mut w = World::default();
+    let leader = w.hero();
+    let mut walker = MovementController::<()>::default();
+    assert_eq!(
+        grid_call(&mut grid, &mut walker.search, leader, 0, start, goal),
+        Answer::Searching
+    );
+    let pending = follow::Motion::of(&walker, start.extend(0.0)).unwrap();
+    assert_eq!((pending.destination, pending.path_goal), (None, goal.extend(0.0)));
+    let Answer::Path { points, done: false } = grid_call(&mut grid, &mut walker.search, leader, 0, start, goal) else {
+        panic!("expected the first leg of the detour");
+    };
+    assert!(points.len() > 1);
+    let leg = *points.last().unwrap();
+    let goal = goal.extend(0.0);
+    assert!(leg.distance(goal) > 1.0);
+    walker.path = points;
+    walker.set_moving(true);
+    let movement = follow::Motion::of(&walker, start.extend(0.0)).unwrap();
+    w.party_state_mut().motion.insert(leader, movement);
+    on_game(&mut w, None, |f| group_move(&mut f.game, goal, true));
+    assert_eq!(
+        (movement.destination, w.orders(leader).unwrap().commands.len()),
+        (Some(goal), 0)
+    );
+    on_game(&mut w, None, |f| group_move(&mut f.game, leg, true));
+    assert!(!w.orders(leader).unwrap().commands.is_empty());
+}
+
 /// If a shut door is on the way, then the path request shall answer 6 at the call whose leg ends on it, never a path
 /// through it; a door opened before the second call is walked through at that call. [Pathfinder::Step 0x00A4E1B0;
 /// RunLeg 0x00A4D1F0; #263]

@@ -39,7 +39,7 @@ pub(crate) fn leader_perceives(world: &World, leader: u32, follower: u32) -> boo
 /// animation or on a move not the player's, out of a fight; or else out of the leader's
 /// perception with neither in combat (then jumped).
 ///
-/// The start distance is measured on the ground from the leader's path's end while it walks a path of more than one
+/// The start distance is measured on the ground from the leader's stored goal while it walks a path of more than one
 /// point, undriven, its state neither idle nor turning (0x00760A06-0x00760A2F: the host's `Motion`), else from where it
 /// stands; it is the follower's personal space, the slot's length and 2 m, and 2 m more while the leader's state is
 /// idle or turning (0x00760A8A-0x00760AA7, no moving destination). Exactly at the distance

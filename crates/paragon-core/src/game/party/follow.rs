@@ -85,8 +85,41 @@ pub struct LastOrder {
 /// Only a moving leader has a destination for ShouldMove (0x00760A06).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
+    /// Reference for the formation distance, absent when standing.
     pub destination: Option<Vec3>,
+    /// MovementPath +0x30, used by MoveToPoint even before the first waypoint is ready.
+    pub path_goal: Vec3,
     pub direction: Vec2,
+}
+
+impl Motion {
+    /// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation`
+    /// 0x00760810): it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves,
+    /// and the start distance is measured from the stored goal (`MovementPath` +0x30) only when the path has more than
+    /// one waypoint and the creature is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33).
+    /// WouldBeLocation reads the heading stored by FollowPath (0x00A64484) or Drive even after SetState(0)
+    /// (0x00A6383F) clears the drive. It uses the leader's facing when no such heading exists.
+    pub fn of<N>(walker: &crate::ai::movement::movement_controller::MovementController<N>, at: Vec3) -> Option<Self> {
+        use crate::ai::movement::Motion as State;
+        let direction = walker.move_dir;
+        let follows_path = !walker.driven && walker.path.len() > 1;
+        let path_goal = match &walker.search {
+            Some(search) => search.goal(),
+            // A complete route supplied directly by the host has no incremental search.
+            None if follows_path => walker.path[walker.path.len() - 1],
+            None => Vec3::ZERO,
+        };
+        let destination = match walker.motion {
+            State::Idle | State::Turning if direction == Vec2::ZERO && path_goal == Vec3::ZERO => return None,
+            State::Idle | State::Turning => None,
+            State::Moving | State::Stopping => Some(if follows_path { path_goal } else { at }),
+        };
+        Some(Self {
+            destination,
+            path_goal,
+            direction,
+        })
+    }
 }
 
 /// The walking formation (0x00C0D240): each slot's offset from the leader, metres, x to its right

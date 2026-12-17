@@ -380,6 +380,11 @@ impl PathSearch {
         self.driver.active || !self.driver.supers.is_empty()
     }
 
+    /// The goal stored by MovementPath::SetGoal (0x00A629C0), including while only a first leg is available.
+    pub fn goal(&self) -> Vec3 {
+        self.goal
+    }
+
     /// Whether the search has answered 1: every later call answers 1 and changes nothing.
     pub fn found(&self) -> bool {
         self.found

@@ -138,18 +138,14 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool) {
     } else {
         game.world.insert_part(leader, LastMoveOrder(order));
     }
-    // The walk's own goal (the path object B's +0x30, `[[creature+0xA40]+0x30]`, which every stop zeroes, 0x00A62F30;
-    // DAOLib dev/PATHFINDING.md): a click strictly within 0.1 m of it, in three dimensions (`007640af FLD [EAX+0x30]`
-    // .. `00764108 FCOMP double ptr [0x00ae7d70] / TEST AH,0x1 / JNZ 0x00764131`), orders nothing. Not the creature's
-    // own place: a click where an idle creature stands is a move all the same. B's goal is the host's mover's path end
-    // (`PartyData::motion`, kept while the creature walks a path, as `MovementPath::SetGoal` 0x00A629C0 writes +0x30 at
-    // `00a629d2 MOVAPS [ECX+0x30],XMM0`); a creature standing has none, B+0x30 zeroed by `MovementPath::Clear`
-    // (`00a62f30 FLDZ / ... / FST float ptr [ESI+0x30]`), so the click is measured from the origin.
+    // MoveToPoint compares the click with MovementPath +0x30 in 3D (0x007640AF..0x00764108).
+    // Clear (0x00A62F30) zeroes it. A partial path and a drive can have a different formation reference.
     let goal = game
         .world
         .party_state()
-        .moving_destination(leader)
-        .unwrap_or(Vec3::ZERO);
+        .motion
+        .get(&leader)
+        .map_or(Vec3::ZERO, |m| m.path_goal);
     if goal.distance(point) < SAME_DESTINATION {
         return;
     }

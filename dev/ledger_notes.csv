@@ -15124,8 +15124,6 @@ gog,decision,note
 0x00a62830,not-needed,MovementParameters::MovementParameters: Constructor: fields start as the Rust type's defaults.
 0x00a62880,replaced,MovementPath::Free: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 0x00a62960,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
-0x00a62990,not-needed,"MovementPath::SetStart: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter (ECX = MovementPath, 3 stack args, RET 0xC, no branches, no calls)."
-0x00a629c0,not-needed,"MovementPath::SetGoal: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter with 3 stack args (callee cleans 0xC)."
 0x00a62b20,not-needed,MovementPath::MovementPath: Constructor: fields start as the Rust type's defaults.
 0x00a62b90,replaced,MovementPath::AddWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 0x00a62c30,not-needed,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."

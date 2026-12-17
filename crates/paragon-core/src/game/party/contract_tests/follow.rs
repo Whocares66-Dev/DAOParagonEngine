@@ -169,6 +169,7 @@ fn walk_to(w: &mut World, o: u32, destination: Vec3, direction: Vec2) {
         o,
         Motion {
             destination: Some(destination),
+            path_goal: destination,
             direction,
         },
     );

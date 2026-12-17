@@ -391,8 +391,8 @@ AI,0x00a62830,33566,MovementParameters::MovementParameters,not-needed,crates/par
 AI,0x00a62880,33567,MovementPath::Free,ported,crates/paragon-core/src/ai/multi_move.rs,yes,MovementPath::Free: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
 AI,0x00a62890,33568,MovementPath::Reset,ported,crates/paragon-core/src/ai/multi_move.rs,,
 AI,0x00a62960,33569,MovementPath::Cancel,ported,crates/paragon-core/src/ai/movement/path_follow.rs,,"MovementPath::Cancel and FinishDirectPath: Cancel acts only on path state +0x18 = 2, which only FinishDirectPath sets, and that acts only on state 1, which nothing sets (a scan of the image finds no write of 1 or 2 to +0x18 but FinishDirectPath's): both are never run."
-AI,0x00a62990,33570,MovementPath::SetStart,ported,crates/paragon-core/src/game/performing/movement.rs,,"MovementPath::SetStart: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter (ECX = MovementPath, 3 stack args, RET 0xC, no branches, no calls)."
-AI,0x00a629c0,33571,MovementPath::SetGoal,ported,crates/paragon-core/src/game/party/follow/player_orders.rs,,"MovementPath::SetGoal: not-needed by the sweep-ai-save-modes comparison (no Paragon counterpart a player, script or save meets): Thiscall setter with 3 stack args (callee cleans 0xC)."
+AI,0x00a62990,33570,MovementPath::SetStart,ported,crates/paragon-core/src/game/performing/movement.rs,,
+AI,0x00a629c0,33571,MovementPath::SetGoal,ported,crates/paragon-core/src/game/performing/movement.rs,,
 AI,0x00a629f0,33572,MovementPath::SetObstacle,ported,crates/paragon-core/src/ai/pathfinding/stamps.rs,yes,
 AI,0x00a62a90,33573,MovementPath::IsFree,ported,crates/paragon-core/src/ai/pathfinding/placeable_patch.rs,,
 AI,0x00a62ae0,33574,MovementPath::RandomWaitMs,ported,crates/paragon-math/src/random/lcg.rs,,
