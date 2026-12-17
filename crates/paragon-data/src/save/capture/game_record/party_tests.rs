@@ -333,10 +333,14 @@ fn only_active_journal_entries_save_updated_and_the_offer() {
 #[test]
 fn the_journal_saves_its_marked_quest_and_story_text() {
     let (mut world, _) = party_world(&[]);
-    for (quest, text) in [("", 4242), ("q1", 4243)] {
+    let mut base = paragon_formats::save::blank();
+    for (quest, text) in [("", 4242), ("q1", 4243), ("", paragon_formats::save::NO_STRREF)] {
         world.plots_mut().journal.active_quest = quest.into();
         world.plots_mut().journal.story_text = text;
-        let campaign = captured(&world).campaign;
+        let save = captured(&world);
+        assert_eq!(save.campaign.journal_story_text, Some(text));
+        base = save.write_original(&base).expect("write over previous journal").bytes;
+        let campaign = crate::savegame::parse(&base).expect("read journal").campaign;
         assert_eq!(campaign.journal_marked, quest);
         assert_eq!(campaign.journal_story_text, Some(text));
     }

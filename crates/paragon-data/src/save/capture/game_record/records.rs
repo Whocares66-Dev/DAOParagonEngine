@@ -86,7 +86,7 @@ pub(super) fn campaign_of(
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA
         // EAX,[ESI+0x1a4] / PUSH 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the
         // marked resref (0x407E, 0x006EE2B6).
-        journal_story_text: (journal.story_text != u32::MAX).then_some(journal.story_text),
+        journal_story_text: Some(journal.story_text),
         journal_conversations: journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),

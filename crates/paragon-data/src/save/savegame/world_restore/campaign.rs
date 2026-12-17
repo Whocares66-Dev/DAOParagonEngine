@@ -123,11 +123,7 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         orphans: save.campaign.journal_bare.iter().map(entry).collect(),
         destinations: save.campaign.plot_destinations.clone(),
         conversations: save.campaign.journal_conversations.clone(),
-        story_text: save
-            .campaign
-            .journal_story_text
-            .filter(|&s| s != NO_STRREF)
-            .unwrap_or(u32::MAX),
+        story_text: save.campaign.journal_story_text.unwrap_or(NO_STRREF),
         active_quest: save.campaign.journal_marked.clone(),
     };
     {
