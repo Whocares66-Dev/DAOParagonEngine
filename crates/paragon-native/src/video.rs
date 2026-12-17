@@ -1,4 +1,4 @@
-//! Bink movies (native/video.cpp: FFmpeg's Bink demuxer and decoders): a movie opened from a path or bytes and read on
+//! Bink movies (native/video.cpp: FFmpeg's Bink demuxer and decoders): a movie opened from a path and read on
 //! as frames of RGBA and blocks of interleaved float samples, each with its time.
 
 use std::ffi::{CStr, CString, c_char};
@@ -23,7 +23,6 @@ struct Raw {
 unsafe extern "C" {
     fn dl_video_last_error() -> *const c_char;
     fn dl_video_open_path(utf8: *const c_char) -> *mut Raw;
-    fn dl_video_open_bytes(data: *const u8, len: usize) -> *mut Raw;
     fn dl_video_free(video: *mut Raw);
     fn dl_video_info(video: *const Raw, out: *mut RawInfo) -> i32;
     fn dl_video_step(video: *mut Raw) -> i32;
@@ -80,7 +79,9 @@ fn error() -> String {
 }
 
 impl Video {
-    fn wrap(raw: *mut Raw) -> Result<Self, String> {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let name = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+        let raw = unsafe { dl_video_open_path(name.as_ptr()) };
         if raw.is_null() {
             return Err(error());
         }
@@ -97,15 +98,6 @@ impl Video {
                 audio_channels: info.audio_channels,
             },
         })
-    }
-
-    pub fn open(path: &Path) -> Result<Self, String> {
-        let name = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
-        Self::wrap(unsafe { dl_video_open_path(name.as_ptr()) })
-    }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Self::wrap(unsafe { dl_video_open_bytes(bytes.as_ptr(), bytes.len()) })
     }
 
     pub fn info(&self) -> VideoInfo {

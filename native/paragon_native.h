@@ -280,7 +280,6 @@ extern "C"
 
     const char *dl_video_last_error(void);
     dl_video *dl_video_open_path(const char *utf8);
-    dl_video *dl_video_open_bytes(const uint8_t *data, size_t len); // copied
     void dl_video_free(dl_video *video);
     int dl_video_info(const dl_video *video, dl_video_info_t *out);
     int dl_video_step(dl_video *video);

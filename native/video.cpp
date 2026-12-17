@@ -12,7 +12,6 @@ extern "C"
 #include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/log.h>
-#include <libavutil/mem.h>
 }
 
 #include <algorithm>
@@ -83,52 +82,6 @@ void VideoGuard(F &&body) noexcept
     {
         Fail("an unknown C++ exception");
     }
-}
-
-// A memory source for avformat.
-struct Memory
-{
-    std::vector<uint8_t> bytes;
-    size_t at = 0;
-};
-
-int ReadMemory(void *opaque, uint8_t *buffer, int size)
-{
-    auto *memory = static_cast<Memory *>(opaque);
-    const size_t left = memory->bytes.size() - memory->at;
-    if (left == 0)
-        return AVERROR_EOF;
-    const size_t n = std::min(left, static_cast<size_t>(size));
-    std::memcpy(buffer, memory->bytes.data() + memory->at, n);
-    memory->at += n;
-    return static_cast<int>(n);
-}
-
-int64_t SeekMemory(void *opaque, int64_t offset, int whence)
-{
-    auto *memory = static_cast<Memory *>(opaque);
-    const int64_t size = static_cast<int64_t>(memory->bytes.size());
-    if (whence == AVSEEK_SIZE)
-        return size;
-    int64_t to;
-    switch (whence & ~AVSEEK_FORCE)
-    {
-    case SEEK_SET:
-        to = offset;
-        break;
-    case SEEK_CUR:
-        to = static_cast<int64_t>(memory->at) + offset;
-        break;
-    case SEEK_END:
-        to = size + offset;
-        break;
-    default:
-        return -1;
-    }
-    if (to < 0 || to > size)
-        return -1;
-    memory->at = static_cast<size_t>(to);
-    return to;
 }
 
 struct Item
@@ -267,9 +220,7 @@ bool Interleaved(const AVFrame *f, std::vector<float> &out)
 
 struct dl_video
 {
-    Memory memory;
     AVFormatContext *format = nullptr;
-    AVIOContext *io = nullptr;
     AVCodecContext *video = nullptr;
     AVCodecContext *audio = nullptr;
     int videoStream = -1;
@@ -298,11 +249,6 @@ struct dl_video
         avcodec_free_context(&video);
         avcodec_free_context(&audio);
         avformat_close_input(&format);
-        if (io)
-        {
-            av_freep(&io->buffer);
-            avio_context_free(&io);
-        }
         av_packet_free(&packet);
         av_frame_free(&frame);
     }
@@ -468,31 +414,15 @@ struct dl_video
 namespace
 {
 
-dl_video *Opened(std::unique_ptr<dl_video> v, const char *path)
+dl_video *Opened(const char *path)
 {
+    auto v = std::make_unique<dl_video>();
     av_log_set_level(AV_LOG_ERROR);
     v->format = avformat_alloc_context();
     if (!v->format)
     {
         Fail("cannot allocate movie format context");
         return nullptr;
-    }
-    if (!path)
-    {
-        unsigned char *buffer = static_cast<unsigned char *>(av_malloc(1 << 16));
-        if (!buffer)
-        {
-            Fail("cannot allocate movie I/O buffer");
-            return nullptr;
-        }
-        v->io = avio_alloc_context(buffer, 1 << 16, 0, &v->memory, ReadMemory, nullptr, SeekMemory);
-        if (!v->io)
-        {
-            av_freep(&buffer);
-            Fail("cannot allocate movie I/O context");
-            return nullptr;
-        }
-        v->format->pb = v->io;
     }
     const int r = avformat_open_input(&v->format, path, nullptr, nullptr);
     if (r < 0)
@@ -522,24 +452,7 @@ extern "C"
                     Fail("no movie named");
                     return nullptr;
                 }
-                return Opened(std::make_unique<dl_video>(), utf8);
-            },
-            static_cast<dl_video *>(nullptr));
-    }
-
-    dl_video *dl_video_open_bytes(const uint8_t *data, size_t len)
-    {
-        return VideoGuard(
-            [&]() -> dl_video * {
-                if (len > 0 && !data)
-                {
-                    Fail("null movie data");
-                    return nullptr;
-                }
-                auto v = std::make_unique<dl_video>();
-                if (len > 0)
-                    v->memory.bytes.assign(data, data + len);
-                return Opened(std::move(v), nullptr);
+                return Opened(utf8);
             },
             static_cast<dl_video *>(nullptr));
     }
