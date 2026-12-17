@@ -91,7 +91,7 @@ pub(crate) fn fade_placeables(
     } = fade;
     for (entity, drawn, mut applied) in &mut placeables {
         let Ok(model) = models.get(drawn.0) else { continue };
-        let alpha = model.map_or(1.0, |c| c.scene.alpha() * c.fade_scale);
+        let alpha = model.map_or(1.0, ModelState::draw_alpha);
         if applied.0 == alpha && (alpha == 1.0 || !applied.is_changed()) {
             continue;
         }

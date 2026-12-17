@@ -178,5 +178,5 @@ pub fn set_fade(world: &mut World, o: u32, alpha: f32) {
 /// (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94, which the exe's open-door alpha also writes through slot 0x5C;
 /// the effects manager's apply and remove).
 pub fn draw_alpha(world: &World, o: u32) -> f32 {
-    world.model_state(o).map_or(1.0, |c| c.scene.alpha * c.fade_scale)
+    world.model_state(o).map_or(1.0, ModelState::draw_alpha)
 }

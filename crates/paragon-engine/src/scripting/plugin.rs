@@ -36,11 +36,7 @@ pub(crate) struct ShowActiveSet;
 
 /// Flush corpse restoration and cache invalidation before the scene applies its alpha.
 pub(super) fn model_fades() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
-    (
-        corpse_fades.pipe(fade_corpses),
-        scene_model::scene_states.pipe(scene_model::scene_model),
-    )
-        .chain()
+    (corpse_fades.pipe(fade_corpses), scene_model::scene_model).chain()
 }
 
 pub struct ScriptPlugin;

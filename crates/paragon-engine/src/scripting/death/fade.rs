@@ -263,6 +263,85 @@ mod tests {
         (app, id, drawing, mesh)
     }
 
+    #[test]
+    fn out_of_scene_creatures_do_not_clone_materials_and_release_fade_overrides() {
+        let (mut app, id, drawing, mesh) = creature();
+        let original = handle(app.world(), mesh);
+        rules_mut(app.world_mut()).model_state_mut(id).unwrap().scene = scene::Scene::gone();
+        let check = |app: &App, faded| {
+            let world = app.world();
+            assert_eq!(world.get::<SceneFaded>(drawing).is_some(), faded);
+            assert_eq!(world.get::<CameraFaded>(mesh).is_some(), faded);
+            assert_eq!(world.get::<FadeoutObject>(mesh).is_some(), faded);
+        };
+        app.update();
+        check(&app, false);
+        assert_eq!(app.world().resource::<Assets<DaoCharacter>>().len(), 1);
+
+        scene::set_fade(rules_mut(app.world_mut()), id, 0.5);
+        app.update();
+        check(&app, true);
+        assert_eq!(app.world().resource::<Assets<DaoCharacter>>().len(), 2);
+
+        scene::set_fade(rules_mut(app.world_mut()), id, 0.0);
+        app.update();
+        check(&app, false);
+        assert_eq!(handle(app.world(), mesh), original);
+    }
+
+    /// Binding a hidden actor lets the cutscene drive its clips until it unbinds,
+    /// including after subsequent model-fade passes.
+    #[test]
+    fn scene_fades_leave_hidden_cutscene_actors_awake_until_release() {
+        use crate::conversation::cutscene::Acting;
+        use crate::creature::{clipset::ClipSet, pose_gate};
+        use bevy::animation::{AnimationPlayer, graph::AnimationNodeIndex};
+
+        let (mut app, id, drawing, _) = creature();
+        pose_gate::register(&mut app);
+        rules_mut(app.world_mut()).model_state_mut(id).unwrap().scene = scene::Scene::gone();
+        let mut player = AnimationPlayer::default();
+        let node = AnimationNodeIndex::new(1);
+        player.play(node).seek_to(0.5);
+        app.world_mut().entity_mut(drawing).insert((player, ClipSet::new()));
+        let paused = |app: &App| {
+            app.world()
+                .get::<AnimationPlayer>(drawing)
+                .unwrap()
+                .animation(node)
+                .unwrap()
+                .is_paused()
+        };
+        app.update();
+        assert!(paused(&app));
+        // Clips started while hidden must also wait for the scene or cutscene.
+        let other = AnimationNodeIndex::new(2);
+        app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap().play(other);
+        app.update();
+        assert!(
+            app.world()
+                .get::<AnimationPlayer>(drawing)
+                .unwrap()
+                .animation(other)
+                .unwrap()
+                .is_paused()
+        );
+        app.world_mut().entity_mut(drawing).insert(Acting);
+        app.update();
+        let player = app.world().get::<AnimationPlayer>(drawing).unwrap();
+        assert_eq!(player.animation(node).unwrap().seek_time(), 0.5);
+        assert!(!player.animation(other).unwrap().is_paused());
+        assert!(!paused(&app));
+        app.update();
+        assert!(
+            !paused(&app),
+            "the next fade pass paused an actor still bound to a cutscene"
+        );
+        app.world_mut().entity_mut(drawing).remove::<Acting>();
+        app.update();
+        assert!(paused(&app));
+    }
+
     fn decay(app: &mut App, id: u32, alpha: f32) {
         rules_mut(app.world_mut()).creature_mut(id).unwrap().decay.fade = Some(alpha);
         app.update();

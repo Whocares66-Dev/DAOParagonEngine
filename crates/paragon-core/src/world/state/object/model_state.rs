@@ -99,6 +99,11 @@ impl Default for ModelState {
 }
 
 impl ModelState {
+    /// The scene fade scaled by the object's alpha effects.
+    pub fn draw_alpha(&self) -> f32 {
+        self.scene.alpha() * self.fade_scale
+    }
+
     /// Its records, each by its name and as its fields' view ([`record::view`]): what the remote control prints beside
     /// the object's own ([`Object::records`](crate::world::state::object::Object::records)).
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {

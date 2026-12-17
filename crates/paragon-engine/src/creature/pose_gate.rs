@@ -102,7 +102,7 @@ fn sync_dormant_animations(
             Has<crate::scripting::performer::play_rows::Statue>,
             Has<DormantAnimation>,
         ),
-        With<ClipSet>,
+        Or<(With<Draws>, With<DormantAnimation>)>,
     >,
 ) {
     for (entity, mut player, draws, acting, statue, dormant) in &mut players {
