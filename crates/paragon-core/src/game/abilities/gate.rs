@@ -107,12 +107,13 @@ impl Orders {
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
-/// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
+/// item's tag for an item ability. An empty tag allows any stack. None means the interface lost
+/// the bound item. Ok is the line a pass leaves written (the conditions' stray one, or none).
 pub(crate) fn can_use_ability(
     game: &mut Game<'_>,
     caster: u32,
     ability: i32,
-    tag: &str,
+    tag: Option<&str>,
 ) -> Result<Option<i32>, Refusal> {
     let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
     if ability == 0 {
@@ -127,7 +128,7 @@ pub(crate) fn can_use_ability(
     if ability_type == ITEM_TYPE {
         let has_party_data = quickbar::has_party_data(game.world, caster);
         let item = if has_party_data {
-            item_abilities::instance_of(game.world, caster, ability, tag)
+            tag.and_then(|tag| item_abilities::instance_of(game.world, caster, ability, tag))
                 .map(|i| i.item)
                 .filter(|&item| item != OBJECT_INVALID)
         } else {
@@ -182,7 +183,11 @@ pub(crate) fn can_use_ability(
     }
     // The timer looked under is the function's own tag, which takes the asked tag only for an item ability
     // (0x0071CF08).
-    let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
+    let cooldown_tag = if ability_type == ITEM_TYPE {
+        tag.unwrap_or_default()
+    } else {
+        ""
+    };
     let left = abilities.cooldowns().remaining(ability, cooldown_tag);
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));

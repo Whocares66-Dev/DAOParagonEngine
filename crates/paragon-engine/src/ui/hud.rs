@@ -252,11 +252,6 @@ pub(crate) fn quickbar_key(world: &mut World, key: crate::input::KeyMessage) {
             return;
         };
         let (ability, item) = (entry.ability, entry.item(w, caster));
-        // The movie disables a depleted slot. Sending a tagless request here would
-        // instead let the command pick a different item that grants the same ability.
-        if entry.is_item() && item == paragon_core::scripting::value::OBJECT_INVALID {
-            return;
-        }
         let selected = w.input().explore.selected_target;
         crate::input::aim::perform_ability(
             w,

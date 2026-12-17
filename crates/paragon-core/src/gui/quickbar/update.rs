@@ -83,7 +83,7 @@ pub fn quickslot_usable(f: &mut Game<'_>, o: u32, slot: i32) -> Result<(), Optio
     }
     let mut tag = SlotTag::new();
     let (ability, tag) = (s.ability, tag.copy(&s.tag));
-    crate::game::abilities::gate::can_use_ability(f, o, ability, tag)
+    crate::game::abilities::gate::can_use_ability(f, o, ability, Some(tag))
         .map(|_| ())
         .map_err(|r| r.reason)
 }
@@ -289,7 +289,7 @@ fn refresh_slot_reason(f: &mut Game<'_>, o: u32, key: (i32, i32), tag: &mut Slot
         -1
     } else {
         let tag = tag.copy(&slot.tag);
-        crate::game::abilities::gate::can_use_ability(f, o, ability, tag)
+        crate::game::abilities::gate::can_use_ability(f, o, ability, Some(tag))
             .unwrap_or_else(|refusal| refusal.reason)
             .unwrap_or(-1)
     };

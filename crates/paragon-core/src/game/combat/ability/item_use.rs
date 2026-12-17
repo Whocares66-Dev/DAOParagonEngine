@@ -59,7 +59,7 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
 /// `CanUseAbility(ability, 0, 0)` as the aim's check asks it (`GameModeExplore::CheckTargeting` 0x00711E80): no reason
 /// kept and no tag ([`gate::can_use_ability`]). Err is the −1 of a refusal.
 pub fn usable(game: &mut Game<'_>, caster: u32, ability: i32) -> Result<(), i32> {
-    gate::can_use_ability(game, caster, ability, "")
+    gate::can_use_ability(game, caster, ability, Some(""))
         .map(|_| ())
         .map_err(|r| r.status)
 }
@@ -110,7 +110,7 @@ pub fn check_use_why(
     } else {
         (OBJECT_INVALID, Cow::Borrowed(""))
     };
-    gate::can_use_ability(game, caster, ability, &item_tag).map_err(|r| (r.status, r.why))?;
+    gate::can_use_ability(game, caster, ability, Some(&item_tag)).map_err(|r| (r.status, r.why))?;
     Ok((row, item))
 }
 

@@ -946,6 +946,7 @@ fn advance_frame_allows_two_a_step() {
 /// well as the resulting aim so the no-movie fallback cannot make this test pass.
 #[test]
 fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection() {
+    const TOME: i32 = 200260;
     use crate::input::KeyMessage;
     use crate::ui::gui::{Messages, MovieNames};
     use bevy::ecs::system::RunSystemOnce;
@@ -1141,4 +1142,40 @@ fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection
         let aim = w.input().aim.aim().expect("aim during input dispatch");
         assert_eq!((aim.caster, aim.ability), (caster, ability));
     }
+
+    // The follower's first button is still enabled when F1 and 1 arrive together. Both
+    // tomes grant the same ability, but the hero's first slot has no source item left.
+    let item = rules::with_game(app.world_mut(), |f| {
+        use paragon_core::game::items::inventory::create_items;
+        use paragon_core::gui::quickbar::{handle_message_set_quickslot_message, quickslot_usable};
+        let game = &mut f.game;
+        game.world.input_mut().aim.end();
+        let spent = "gen_im_qck_book_attribute";
+        let live = "gen_im_qck_book_attribute2";
+        let item = create_items(game, live, hero, 1, "", true);
+        handle_message_set_quickslot_message(game, hero, 0, TOME, spent, spent);
+        handle_message_set_quickslot_message(game, hero, 1, TOME, live, live);
+        assert_eq!(quickslot_usable(game, hero, 0), Err(Some(244342)));
+        assert_eq!(quickslot_usable(game, hero, 1), Ok(()));
+        item
+    })
+    .unwrap();
+    sent.lock().unwrap().clear();
+    app.world_mut().write_message(KeyMessage::SelectPartyMember {
+        index: 0,
+        inclusive: false,
+    });
+    app.world_mut().write_message(press);
+    app.update();
+    let w = rules::rules(app.world());
+    assert_eq!(selection::controlled(w.party_state()), hero);
+    assert!(
+        w.orders(hero).unwrap().commands.is_empty(),
+        "spent slot queued an order after {:?}",
+        sent.lock().unwrap()
+    );
+    app.world_mut().write_message(second);
+    app.update();
+    let order = rules::rules(app.world()).orders(hero).unwrap().commands.back().unwrap();
+    assert_eq!((order.int(0), order.object(1)), (TOME, item));
 }
