@@ -56,10 +56,20 @@ pub fn saved_look(install: &Index, utc: &str, saved: &paragon_formats::save::Sav
                 !matches!(pos[0] as i32, 0..=2) || pos[1] as i32 == active_set
             })
             .map(|item| {
-                let pos = item.position.unwrap_or([0.0; 3]);
+                let slot = item.position.unwrap_or_default()[0] as i32;
+                // LoadFromStruct applies the appearance's slot list after the equips.
+                let appearance_slot = paragon_core::animation::character::slot_of_inventory_slot(slot);
+                let heraldry = saved
+                    .appearance
+                    .heraldry
+                    .as_ref()
+                    .and_then(|list| list.get(usize::from(appearance_slot)))
+                    .copied()
+                    .or(item.heraldry);
                 LookItem {
                     material: item.material.unwrap_or(0),
-                    ..LookItem::of_template(pos[0] as i32, item.template.clone().unwrap_or_default())
+                    heraldry: heraldry.map_or(-1, |row| i32::from(row as u8)),
+                    ..LookItem::of_template(slot, item.template.clone().unwrap_or_default())
                 }
             }),
     );

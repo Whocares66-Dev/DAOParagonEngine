@@ -477,6 +477,31 @@ fn lelianas_song_default_player_assembles_leliana_head_morph() {
 /// Alistair's template, which starts him in his armour and sword.
 const ALISTAIR: &str = "gen00fl_alistair";
 
+/// An area is drawn from the save before its creature is restored. Its shield
+/// should show the same heraldry that SetItemHeraldry put on it before saving.
+#[test]
+fn a_saved_shield_keeps_its_heraldry_when_the_area_is_drawn() {
+    use paragon_formats::save::{SavedCreature, SavedItem};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut saved = SavedCreature {
+        equipment: Some(vec![SavedItem {
+            template: Some("gen_im_arm_shd_sml_wdn".into()),
+            position: Some([1.0, 0.0, 0.0]),
+            heraldry: Some(2),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(saved_look(&install, ALISTAIR, &saved).unwrap().equipment[0].heraldry, 2);
+    saved.equipment.as_mut().unwrap()[0].heraldry = Some(1);
+    saved.appearance.heraldry = Some(vec![255, 255, 255, 255, 2, 255, 255]);
+    let look = saved_look(&install, ALISTAIR, &saved).unwrap();
+    let parts = assemble_look(&install, &look, None).unwrap();
+    assert_eq!(parts.weapons[0].heraldry.as_deref(), Some("H_TOGWARENa_0.dds"));
+}
+
 /// A creature made has its template's items already (`CCCreature::ReadFields` 0x006C06F0, `LoadEquipItemList`
 /// 0x006BCC30), and its appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0). So one that holds
 /// nothing equipped, its gear taken off by a script, shall be drawn in nothing, as a save that keeps it so shall draw
