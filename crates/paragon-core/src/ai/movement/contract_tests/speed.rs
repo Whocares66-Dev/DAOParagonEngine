@@ -303,14 +303,14 @@ fn a_speed_whose_cell_is_absent_is_5() {
             |w: &World, tables: &dyn crate::world::game::Data| crate::ai::movement::get_speed(w, tables, c, column);
         assert_eq!(wanted(&w, &crate::test_support::Tables::NONE), 5.0, "{case}: no table");
         assert_eq!(wanted(&w, &FOUR_SPEEDS), 5.0, "{case}: only another row's cell");
-        w.party_state_mut().catch_up.insert(c, 1.0);
+        w.creature_data_mut(c).catch_up = 1.0;
         w.creature_mut(c).unwrap().speed_multiplier = Some(0.5);
         assert_eq!(
             wanted(&w, &FOUR_SPEEDS),
             3.0,
             "{case}: (5 + the catch-up) times the multiplier"
         );
-        w.party_state_mut().catch_up.remove(&c);
+        w.creature_data_mut(c).catch_up = 0.0;
         w.creature_mut(c).unwrap().speed_multiplier = None;
     }
 }

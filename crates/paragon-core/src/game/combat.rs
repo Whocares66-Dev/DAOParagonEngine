@@ -259,6 +259,9 @@ pub struct CreatureData {
     /// controller wants (`MovementController::GetSpeed` 0x00A63120, at 0x00A6319D; `crate::ai::movement::get_speed`).
     /// None until an effect writes it: the controller's own 1.0 ([`crate::ai::movement::SPEED_MULTIPLIER_INITIAL`]).
     pub speed_multiplier: Option<f32>,
+    /// Extra m/s for a follower off screen. The movement controller starts at zero
+    /// (+0xDC, 0x00A633C1) and PartyFollow writes it at creature +0xB0C (0x0076050A).
+    pub catch_up: f32,
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0
     /// kind 0, `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,

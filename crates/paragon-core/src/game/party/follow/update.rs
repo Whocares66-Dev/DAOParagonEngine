@@ -25,7 +25,7 @@ const NEAR: f32 = 1.0;
 /// catch-up reset, and in explore or combat each active member, then each non-party follower, other than the controlled
 /// creature is looked at on the slot it counts behind it. One that follows, with the party not holding, that should
 /// move ([`should_move`]), on a slot under 11 and more than 1 m on the ground from its walking slot is sent there:
-/// perceived by the leader, its catch-up set and its move under way retargeted in place (the two vectors, flags 3 and 1
+/// perceived by the leader, its catch-up set and a changed slot retargeted in place (the two vectors, flags 3 and 1
 /// set, flag 6 cleared, nothing else written), a finished move left alone, anything else replaced by a new running
 /// move; not perceived, its commands cleared, turned as the leader and jumped to its arrival slot.
 ///
@@ -35,7 +35,7 @@ const NEAR: f32 = 1.0;
 /// - 0x00760FB5, the signed slot test, which lets a negative slot through: `GetFollowerSlot` counts one only for the
 ///   head member behind a controlled creature outside the active party, which the game does not make (`ShouldMove`
 ///   would read its slot lengths out of range at 0x00760A87); [`slot_of`] gives none and the follower is passed over.
-pub(crate) fn follow_update(game: &mut Game<'_>) {
+pub(crate) fn follow_update(game: &mut Game<'_>, on_screen: &mut super::OnScreen<'_>) {
     let leader = controlled(game.world.party_state());
     let Some(l) = game.world.place(leader) else { return };
     let (area, leader_orientation) = (l.area, l.orientation);
@@ -49,22 +49,22 @@ pub(crate) fn follow_update(game: &mut Game<'_>) {
     }
     // Follow orders and jumps queue their events, so the membership lists stay in place during this pass.
     // Borrow each id briefly so issuing its order can mutate the world.
-    let membership = &game.world.party_state().membership;
-    let (active, non_party) = (membership.active().len(), membership.non_party().len());
-    for index in 0..active {
-        let follower = game.world.party_state().membership.active()[index];
-        follow_member(game, leader, follower, area, leader_orientation);
-    }
-    for index in 0..non_party {
-        let membership = &game.world.party_state().membership;
-        let follower = membership.non_party()[index];
-        if !membership.active().contains(&follower) {
-            follow_member(game, leader, follower, area, leader_orientation);
-        }
+    for index in 0.. {
+        let Some(follower) = game.world.party_state().membership.follow_order().nth(index) else {
+            break;
+        };
+        follow_member(game, leader, follower, area, leader_orientation, on_screen);
     }
 }
 
-fn follow_member(game: &mut Game<'_>, leader: u32, follower: u32, area: u32, leader_orientation: Vec3) {
+fn follow_member(
+    game: &mut Game<'_>,
+    leader: u32,
+    follower: u32,
+    area: u32,
+    leader_orientation: Vec3,
+    on_screen: &mut super::OnScreen<'_>,
+) {
     // A creature with its appearance record (0x00760F32, 0x00760F3F: +0x7B0 not null), the leader left out
     // (0x00760F53). The record lives as long as the creature does (`per_space`'s +0x7B0), so the test is the kind's
     // alone: whether the member is active is not asked.
@@ -91,7 +91,7 @@ fn follow_member(game: &mut Game<'_>, leader: u32, follower: u32, area: u32, lea
     }
     if leader_perceives(game.world, leader, follower) {
         // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
-        set_catch_up(game.world, leader, follower);
+        set_catch_up(game.world, leader, follower, on_screen);
         let at = Location {
             area,
             position: spot,

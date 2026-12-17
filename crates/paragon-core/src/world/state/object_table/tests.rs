@@ -307,7 +307,7 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
         approval: 25,
         description: None,
     });
-    w.party_state_mut().on_screen.insert(old_hero);
+    w.creature_data_mut(old_hero).catch_up = 1.5;
     w.party_state_mut().money_changed.insert(old_hero);
     w.party_state_mut().stored_items.insert(
         999,
@@ -322,7 +322,7 @@ fn rekey_updates_scene_creatures_area_waiting_and_party_state() {
     assert!(w.scene_creatures().of(OBJECT_INVALID).contains(&saved_hero));
     assert!(!w.scene_creatures().of(OBJECT_INVALID).contains(&old_hero));
     assert_eq!(w.party_state().approval[0].follower, saved_hero);
-    assert!(w.party_state().on_screen.contains(&saved_hero));
+    assert_eq!(w.creature_data(saved_hero).catch_up, 1.5);
     assert!(w.party_state().money_changed.contains(&saved_hero));
     assert_eq!(w.party_state().stored_items[&999].owner, saved_hero);
 

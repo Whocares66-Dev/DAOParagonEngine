@@ -8,7 +8,6 @@ use crate::game::commands::MOVE_TO_LOCATION;
 use crate::game::commands::{CommandData, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, PLAY_ANIMATION};
 use crate::game::party::follow::MOVE_DELAY;
 use crate::game::party::follow::Motion;
-use crate::game::party::follow::follow_update;
 use crate::game::party::follow::get_follower_would_be_location;
 use crate::game::party::follow::group_move;
 use crate::game::party::follow::should_move;
@@ -71,6 +70,10 @@ fn non_party(w: &mut World, tag: &str, at: Vec3) -> u32 {
     o
 }
 
+fn follow_update(game: &mut crate::game::Game<'_>) {
+    crate::game::party::follow::follow_update(game, &mut |_, _| false);
+}
+
 /// The script functions over `w` reading `tables`.
 fn functions_with<'a>(w: &'a mut World, tables: &'a dyn crate::world::game::Data) -> Functions<'a> {
     let mut f = functions(w);
@@ -89,12 +92,12 @@ fn follow(w: &mut World, seconds: f32) {
     if !crate::frame::turn_of(w, leader).is_some_and(|t| t.party_update()) {
         return;
     }
-    party_follow(&mut commands(w).game, seconds);
+    party_follow(&mut commands(w).game, seconds, &mut |_, _| false);
 }
 
 /// [`follow`] over a walk grid of the test's own.
 fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
-    party_follow(&mut functions_with(w, grid).game, 0.6);
+    party_follow(&mut functions_with(w, grid).game, 0.6, &mut |_, _| false);
 }
 
 /// What a creature is doing or is to do first: its kind, its place, whether it runs.

@@ -366,9 +366,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let party = world.resource::<PartyData>();
     let controlled = controlled(party);
     let observer = object_component::<CreatureData>(world, controlled);
-    let active = party.membership.active();
-    let outside = party.membership.non_party().iter().filter(|m| !active.contains(m));
-    let members: Vec<Value> = active.iter().chain(outside).copied()
+    let members: Vec<Value> = party.membership.follow_order()
         .filter_map(|m| {
             let o = object_component::<Object>(world, m)?;
             let place = object_component::<Place>(world, m)?;

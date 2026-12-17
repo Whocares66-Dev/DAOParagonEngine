@@ -15,7 +15,7 @@ fn party_update(w: &mut World, seconds: f32) {
     let mut scripts = crate::scripting::delivery::NoScripts;
     let mut f = functions(w);
     f.game.scripts = Some(&mut scripts);
-    party_follow(&mut f.game, seconds);
+    party_follow(&mut f.game, seconds, &mut |_, _| false);
 }
 
 /// A lone hero, controlled, its catch-up set, so a run of the follow update (its `ResetCatchUp`) shows.
@@ -23,7 +23,7 @@ fn lone_hero() -> (World, u32) {
     let (mut w, _) = party(0, Vec3::ZERO);
     let hero = w.hero();
     set_selection(&mut w, hero, false);
-    w.party_state_mut().catch_up.insert(hero, 2.0);
+    w.creature_data_mut(hero).catch_up = 2.0;
     (w, hero)
 }
 
@@ -231,7 +231,7 @@ fn the_follow_runs_only_with_someone_to_follow() {
                 let hero = w.hero();
                 set_selection(&mut w, hero, false);
                 w.party_state_mut().hold = true;
-                w.party_state_mut().catch_up.insert(f[0], 2.0);
+                w.creature_data_mut(f[0]).catch_up = 2.0;
                 (w, f[0])
             },
             true,
@@ -240,6 +240,6 @@ fn the_follow_runs_only_with_someone_to_follow() {
     for (case, make, ran) in cases {
         let (mut w, o) = make();
         party_update(&mut w, 1.0);
-        assert_eq!(!w.party_state().catch_up.contains_key(&o), ran, "{case}");
+        assert_eq!(w.creature_data(o).catch_up == 0.0, ran, "{case}");
     }
 }

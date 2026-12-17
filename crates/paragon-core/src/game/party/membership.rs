@@ -82,6 +82,12 @@ impl Membership {
         &self.non_party
     }
 
+    /// PartyFollow visits active members first, then non-party followers. Add (0x006375AB)
+    /// and AddNonPartyFollower (0x006342E0) keep the lists disjoint.
+    pub fn follow_order(&self) -> impl Iterator<Item = u32> + '_ {
+        self.active.iter().chain(&self.non_party).copied()
+    }
+
     /// A pool member's follower record.
     pub fn record(&self, o: u32) -> Option<&FollowerInfo> {
         self.records.get(&o)

@@ -156,6 +156,9 @@ pub(crate) const ARRIVAL: [(f32, f32); 11] = [
 /// How many slots follow.
 pub const SLOTS: usize = 11;
 
+/// The host projects a game position only when SetCatchUp needs it.
+pub type OnScreen<'a> = dyn FnMut(&crate::world::World, Vec3) -> bool + 'a;
+
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every
 /// 0.5 s while the party has another member or a non-party follower.
 ///
@@ -163,7 +166,7 @@ pub const SLOTS: usize = 11;
 /// the statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the
 /// creature's turn in the time slice (`World_Update` 0x0064B010): the host calls it at that turn, between the rings and
 /// the heartbeat.
-pub fn party_follow(game: &mut Game<'_>, seconds: f32) {
+pub fn party_follow(game: &mut Game<'_>, seconds: f32, on_screen: &mut OnScreen<'_>) {
     // Called from the controlled creature's statue block, which its turn runs (`Turn::party_update`).
     let leader = controlled(game.world.party_state());
     // The update's seconds are its `ObjectTimer` milliseconds times the double at 0x00AE7118 (0x006BE5B8,
@@ -183,7 +186,7 @@ pub fn party_follow(game: &mut Game<'_>, seconds: f32) {
     // or a gone creature still plans the follow, which then finds no one to move.
     let membership = &game.world.party_state().membership;
     if membership.active().len() > 1 || !membership.non_party().is_empty() {
-        follow_update(game);
+        follow_update(game, on_screen);
     }
     inventory_full(game);
 }

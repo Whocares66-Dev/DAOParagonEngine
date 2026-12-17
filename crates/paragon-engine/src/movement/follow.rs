@@ -20,8 +20,8 @@ use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
 use crate::scripting::ObjectDrawings;
 use crate::scripting::rules;
+use crate::vector::ToGlam;
 use crate::world::level::hero::Walker;
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::{PartyData, follow::Motion as FollowMotion};
 use paragon_core::world::World as ScriptWorld;
@@ -210,72 +210,34 @@ pub(crate) fn live_motion(world: &ScriptWorld, id: u32) -> Option<FollowMotion> 
     Some(motion)
 }
 
-/// What the party's update reads of the app: the clock, the walkers as they stand and the camera that shows them.
-#[derive(SystemParam)]
-struct FollowScene<'w, 's> {
-    time: Res<'w, Time>,
-    drawings: ObjectDrawings<'w, 's>,
-    walkers: Query<'w, 's, (&'static Transform, Has<ChildOf>), (With<Walker>, With<GlobalTransform>)>,
-    /// Each walker's place as it stands at its turn, its transforms brought up to date
-    /// ([`crate::transforms::world_transform`]): the world pass runs before the frame's propagation.
-    transforms: bevy::transform::helper::TransformHelper<'w, 's>,
-    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
+type FollowCamera =
+    QueryState<(&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>;
+
+/// IsObjectOnScreen projects the object's place (+0x120, 0x007C4D39) against the last drawn camera.
+/// The drawing can still be at the previous position or not exist yet.
+fn on_screen(cameras: &mut FollowCamera, world: &ScriptWorld, at: paragon_core::math::Vec3) -> bool {
+    let Some((camera, eye)) = cameras.iter(world.ecs()).find(|(c, _)| c.is_active) else {
+        return false;
+    };
+    camera.physical_viewport_size().is_some_and(|size| {
+        crate::camera::projection::is_object_on_screen(
+            camera,
+            eye,
+            size.as_vec2(),
+            crate::coords::to_bevy(at.glam()),
+            [0.0; 2],
+        )
+    })
 }
 
-/// The party's update runs at the controlled creature's turn, with the walkers as they stand then.
-fn follow_party(
-    scene: Option<FollowScene>,
-    party: Option<ResMut<PartyData>>,
-    scripts: Option<(Res<crate::world::level::Install>, Res<crate::scripting::ScriptCache>)>,
-    mut scratch_on_screen: Local<std::collections::HashSet<u32>>,
-    mut commands: Commands,
-) {
-    let (Some(scene), Some(mut party)) = (scene, party) else {
+/// The controlled creature's turn. Only a follow plan that needs a catch-up speed queries the camera.
+fn follow_party(world: &mut World, cameras: &mut FollowCamera) {
+    let Some(seconds) = world.get_resource::<Time>().map(Time::delta_secs) else {
         return;
     };
-    // IsObjectOnScreen checks the object's own place against the camera last drawn.
-    let view = scene
-        .camera
-        .iter()
-        .find(|(c, _)| c.is_active)
-        .and_then(|(c, eye)| Some((c, eye, c.physical_viewport_size()?.as_vec2())));
-    scratch_on_screen.clear();
-    // Only the controlled creature and its potential followers participate. Read their newest
-    // drawings directly: a previous area's walker can outlive its replacement's first frame.
-    let leader = paragon_core::game::party::selection::controlled(&party);
-    let active = party.membership.active();
-    let followers = party.membership.non_party().iter().filter(|id| !active.contains(id));
-    let members = active.iter().chain(followers).copied().filter(|&id| id != leader);
-    for id in std::iter::once(leader).chain(members) {
-        let Some(entity) = scene.drawings.live(id) else {
-            continue;
-        };
-        let Ok((at, parented)) = scene.walkers.get(entity) else {
-            continue;
-        };
-        if view.is_some_and(|(camera, eye, size)| {
-            let position = if parented {
-                crate::transforms::world_transform(&scene.transforms, entity).map(|place| place.translation())
-            } else {
-                Some(at.translation)
-            };
-            position.is_some_and(|position| {
-                crate::camera::projection::is_object_on_screen(camera, eye, size, position, [0.0; 2])
-            })
-        }) {
-            scratch_on_screen.insert(id);
-        }
-    }
-    if *scratch_on_screen != party.on_screen {
-        std::mem::swap(&mut party.on_screen, &mut *scratch_on_screen);
-    }
-    if scripts.is_none() {
-        return;
-    }
-    let seconds = scene.time.delta_secs();
-    commands.queue(move |world: &mut World| {
-        rules::with_game(world, |f| {
-            paragon_core::game::party::follow::party_follow(&mut f.game, seconds);
+    rules::with_game(world, |f| {
+        paragon_core::game::party::follow::party_follow(&mut f.game, seconds, &mut |world, at| {
+            on_screen(cameras, world, at)
         });
     });
 }
@@ -334,32 +296,17 @@ mod tests {
         );
     }
 
-    /// A stale drawing can still have a path when its replacement is already idle. Its direction
-    /// must not survive the area transition or set the next formation's destination.
     #[test]
-    fn party_follow_ignores_a_replaced_walker() {
-        use paragon_core::game::party::membership;
-
+    fn follow_projects_the_live_position_even_before_the_drawing_catches_up() {
         let mut app = App::new();
-        ScriptWorld::install(app.world_mut());
-        app.init_resource::<Time>().add_systems(Update, follow_party);
-        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
-        let rules = rules::rules_mut(app.world_mut());
-        let area = rules.module();
-        let [member, follower, stranger] = ["member", "follower", "stranger"].map(|name| {
-            rules.add(
-                paragon_core::world::state::object::ObjectType::Creature,
-                name,
-                name,
-                area,
-                CoreVec3::ZERO,
-            )
-        });
-        membership::set_follower_state(rules, member, 1);
-        assert!(membership::add_non_party_follower(
-            &mut paragon_core::game::Game::bare(rules),
-            follower
-        ));
+        let rules = ScriptWorld::install(app.world_mut());
+        let id = rules.add(
+            paragon_core::world::state::object::ObjectType::Creature,
+            "follower",
+            "",
+            rules.module(),
+            CoreVec3::Y * 12.0,
+        );
         let mut camera = Camera::default();
         camera.computed.target_info = Some(bevy::camera::RenderTargetInfo {
             physical_size: UVec2::new(800, 600),
@@ -372,34 +319,45 @@ mod tests {
             camera,
             GlobalTransform::IDENTITY,
         ));
-        for id in [hero, member, follower, stranger] {
-            let walker = Walker {
-                controller: paragon_core::ai::movement::movement_controller::MovementController {
-                    motion: paragon_core::ai::movement::Motion::Moving,
-                    move_dir: Vec2::X.core(),
-                    ..Default::default()
-                },
+        let mut cameras = FollowCamera::new(app.world_mut());
+        let visible = |app: &App, cameras: &mut FollowCamera| {
+            let world = rules::rules(app.world());
+            on_screen(cameras, world, world.place(id).unwrap().position)
+        };
+        assert!(visible(&app, &mut cameras), "visible before the drawing spawns");
+        spawn_drawing(
+            app.world_mut(),
+            id,
+            (Walker::default(), Transform::from_xyz(0.0, 0.0, -5.0)),
+        );
+        rules::rules_mut(app.world_mut()).place_mut(id).unwrap().position = CoreVec3::Y * -12.0;
+        assert!(
+            !visible(&app, &mut cameras),
+            "behind the camera despite a stale drawing in front"
+        );
+    }
+
+    /// A stale drawing can still have a path when its replacement is already idle.
+    #[test]
+    fn party_follow_ignores_a_replaced_walker() {
+        let mut app = App::new();
+        let hero = ScriptWorld::install(app.world_mut()).hero();
+        let walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                motion: paragon_core::ai::movement::Motion::Moving,
+                move_dir: Vec2::X.core(),
                 ..Default::default()
-            };
-            spawn_drawing(app.world_mut(), id, (walker, Transform::from_xyz(0.0, 0.0, -5.0)));
-        }
-        app.update();
-        let visible = &app.world().resource::<PartyData>().on_screen;
-        assert!([hero, member, follower].into_iter().all(|id| visible.contains(&id)));
-        assert!(!visible.contains(&stranger));
+            },
+            ..Default::default()
+        };
+        spawn_drawing(app.world_mut(), hero, (walker, Transform::from_xyz(0.0, 0.0, -5.0)));
         assert!(
             live_motion(rules::rules(app.world()), hero)
                 .unwrap()
                 .destination
                 .is_some()
         );
-        spawn_drawing(
-            app.world_mut(),
-            hero,
-            (Walker::default(), Transform::from_xyz(0.0, 0.0, 5.0)),
-        );
-        app.update();
-        assert!(!app.world().resource::<PartyData>().on_screen.contains(&hero));
+        spawn_drawing(app.world_mut(), hero, (Walker::default(), Transform::default()));
         assert!(live_motion(rules::rules(app.world()), hero).is_none());
     }
 

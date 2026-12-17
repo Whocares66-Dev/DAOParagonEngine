@@ -316,10 +316,7 @@ pub(in crate::movement::walk) fn walk(
             // A standing turn can begin later. Placement probes the surface then if needed.
             let (pace, ground_normal) = if let Some(column) = walker_ro.speed_column(in_combat) {
                 let pace = match entry.object {
-                    Some(o) => {
-                        let offset = party.and_then(|p| p.catch_up.get(&o).copied()).unwrap_or(0.0);
-                        speed_of(tables, column, model, creature, offset)
-                    }
+                    Some(_) => speed_of(tables, column, model, creature),
                     None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
                         column.table_speed(tables, p.appearance_row)
                     }),

@@ -26,6 +26,16 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
             let SubAction::MoveToLocation(walk) = &mut entry.action else {
                 continue;
             };
+            // Vanilla reissues even an unchanged slot (0x00761081). At a navigation block
+            // boundary this can alternate between two routes forever. Keep walking the
+            // current detour. Blocked::Repath still handles obstacles in MoveUpdate.
+            if !player
+                && c.flag(crate::ai::in_way::FLAG_FOLLOW)
+                && walk.walk.moving
+                && c.vectors.first() == Some(&spot.position)
+            {
+                return;
+            }
             // A redirect during the delay changes the walk but keeps the running wait.
             put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
             c.set_flag(FLAG_RUN, run);

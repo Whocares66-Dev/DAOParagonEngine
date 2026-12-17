@@ -461,7 +461,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
 #[test]
 fn a_click_on_the_whole_selection_changes_nothing() {
     let (mut w, hero, a, _) = three();
-    w.party_state_mut().catch_up.insert(a, 1.0);
+    w.creature_data_mut(a).catch_up = 1.0;
     take_input_group_refreshes(&mut w);
     told(&mut w);
     clicks(&mut w);
@@ -474,7 +474,7 @@ fn a_click_on_the_whole_selection_changes_nothing() {
     assert!(!told(&mut w));
     assert!(take_input_group_refreshes(&mut w).is_empty());
     assert_eq!(sets(&mut w), 0);
-    assert_eq!(w.party_state().catch_up.get(&a), Some(&1.0));
+    assert_eq!(w.creature_data(a).catch_up, 1.0);
     restore_selected(&mut w, hero, hero);
     assert_eq!(sets(&mut w), 0, "a load's restore of the same");
     assert_eq!(selection(&w), [hero]);
@@ -605,7 +605,7 @@ fn making_the_selection_one_creature() {
         let all = [hero, a, b];
         let ids: Vec<u32> = before.iter().map(|&i| all[i]).collect();
         assert!(set_selection_list(&mut w, &ids, true));
-        w.party_state_mut().catch_up.insert(a, 1.0);
+        w.creature_data_mut(a).catch_up = 1.0;
         take_input_group_refreshes(&mut w);
         told(&mut w);
         clicks(&mut w);
@@ -619,7 +619,7 @@ fn making_the_selection_one_creature() {
         assert_eq!(clicks(&mut w), played, "{case}");
         assert!(told(&mut w), "{case}");
         assert_eq!(sets(&mut w), 1, "{case}");
-        assert!(w.party_state().catch_up.is_empty(), "{case}");
+        assert!(w.creature_data(a).catch_up == 0.0, "{case}");
     }
     let (mut w, hero) = hero_alone();
     let chest = w.add(
@@ -928,12 +928,12 @@ fn an_uncontrollable_creature_is_deselected() {
     let hero = w.hero();
     nobody_ever_controlled(&mut w);
     told(&mut w);
-    w.party_state_mut().catch_up.insert(hero, 1.0);
+    w.creature_data_mut(hero).catch_up = 1.0;
     clicks(&mut w);
     call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
     assert!(w.party_state().selection.ids().is_empty(), "no member to take it");
     assert!(!told(&mut w));
-    assert!(w.party_state().catch_up.contains_key(&hero));
+    assert!(w.creature_data(hero).catch_up != 0.0);
     assert_eq!(clicks(&mut w), 0);
 }
 
