@@ -44,17 +44,25 @@ pub fn covering_visual(
     top.filter(|e| e.visual.is_made()).map(|e| e.id)
 }
 
-/// The pictures an object's effects make when its graphics are placed, when it is made active or when a weapon of it
-/// is wielded: for each lasting effect that shows a visual ([`EffectData::shown_row`]), its id and the row. An
-/// instant effect's visual is played once from its apply and is not among them.
-pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
-    world.effects(object).map_or_else(Vec::new, |o| {
-        o.list
+impl EffectList {
+    /// Pictures to restore on placement, activation or wielding, in holder order. Instant visuals play only on
+    /// apply. [`EffectData::shown_row`] excludes invalid effects and visuals that have stopped or have yet to start.
+    pub fn held_pictures(&self) -> impl Iterator<Item = (i32, i32)> {
+        self.list
             .iter()
             .filter(|e| e.duration_type != DURATION_INSTANT)
-            .filter_map(|e| e.shown_row().map(|row| (e.id, i64::from(row))))
-            .collect()
-    })
+            .filter_map(|e| e.shown_row().map(|row| (e.id, row)))
+    }
+}
+
+/// Collect [`EffectList::held_pictures`] for an object, with the rows as table keys.
+pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
+    world
+        .effects(object)
+        .into_iter()
+        .flat_map(EffectList::held_pictures)
+        .map(|(id, row)| (id, i64::from(row)))
+        .collect()
 }
 
 /// Whether an object's effect makes its picture on the object (`CCObject::SEffectsHolder_CreateVisual` 0x00697830):

@@ -3,7 +3,7 @@
 
 use crate::game::effects::paperdoll::{
     FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, PAPER_COPY_FLAGS, PAPER_PRESIMULATE, PaperEmitter, paper_copy_flags,
-    paper_emitter, paperdoll_effect_rows,
+    paper_emitter, paperdoll_effect_rows, shown_effects,
 };
 
 /// When the interface dresses the paperdoll, the paperdoll shall immediately give the figure the hero's visual rows
@@ -43,7 +43,12 @@ fn the_paperdoll_figure_wears_the_heros_marked_visuals_and_the_crust_for_its_app
     } in cases
     {
         let marked = |r: i64| all_marked || r == 1087 || r == 7;
-        assert_eq!(paperdoll_effect_rows(hero_rows, marked, appearance), figure, "{case}");
+        let effects = shown_effects(hero_rows);
+        assert_eq!(
+            paperdoll_effect_rows(Some(&effects), marked, appearance),
+            figure,
+            "{case}"
+        );
     }
 }
 

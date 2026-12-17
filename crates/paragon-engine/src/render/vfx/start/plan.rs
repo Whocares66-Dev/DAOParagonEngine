@@ -644,13 +644,8 @@ pub(crate) fn plan_effects(
         let Some(effects) = holders.effects(object) else {
             continue;
         };
-        for effect in effects
-            .valid()
-            .filter(|effect| effect.duration_type != DURATION_INSTANT)
-        {
-            if let Some(row) = effect.shown_row() {
-                want(&mut starts, have, object, effect.id, Picture::held(row));
-            }
+        for (id, row) in effects.held_pictures() {
+            want(&mut starts, have, object, id, Picture::held(row));
         }
     }
     // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places

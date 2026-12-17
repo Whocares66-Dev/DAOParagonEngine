@@ -5,7 +5,6 @@ use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-use paragon_core::game::effects::DURATION_INSTANT;
 use paragon_core::world::state::{
     effects_holder::Effects,
     object::{Object, ObjectType, model_state::ModelState},
@@ -101,19 +100,12 @@ pub(super) fn clone_looks(
         // The source's looks (the hero's own head for the hero: the load runs with the source's player byte,
         // 0x007663DA) and its visual effects where it has a model (0x007664B7).
         let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, world, id, None);
-        let held: Option<Vec<i64>> = drawings.entity(id).is_some_and(|e| sources.contains(e)).then(|| {
-            effects
-                .into_iter()
-                .flat_map(|effects| effects.valid())
-                .filter(|effect| effect.duration_type != DURATION_INSTANT)
-                .filter_map(|effect| effect.shown_row().map(i64::from))
-                .collect()
-        });
+        let held = effects.filter(|_| drawings.entity(id).is_some_and(|e| sources.contains(e)));
         let worn = look.as_mut().map_or_default(|l| std::mem::take(&mut l.equipment));
         let made = create_stage_clone(
             worn,
             |item: &paragon_assets::LookItem| item.slot,
-            held.as_deref(),
+            held.map(|effects| &effects.0),
             |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
             look.as_ref()
                 .map_or_else(|| model.map_or(0, |m| m.appearance), |l| l.appearance),

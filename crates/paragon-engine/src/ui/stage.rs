@@ -48,7 +48,6 @@ use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
 use paragon_core::animation::playing::PlayingRows;
-use paragon_core::game::effects::DURATION_INSTANT;
 use paragon_core::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use paragon_core::gui::views::CHARGEN_MOVIE;
 use paragon_core::random::Randoms;
@@ -335,16 +334,9 @@ fn keep_figure(
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
     // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature
     // 0x007B8950).
-    let held: Vec<i64> = table
-        .entity(hero.0)
-        .and_then(|entity| effects.get(entity).ok())
-        .into_iter()
-        .flat_map(|effects| effects.valid())
-        .filter(|effect| effect.duration_type != DURATION_INSTANT)
-        .filter_map(|effect| effect.shown_row().map(i64::from))
-        .collect();
+    let held = table.entity(hero.0).and_then(|entity| effects.get(entity).ok());
     let rows = paragon_core::game::effects::paperdoll::paperdoll_effect_rows(
-        &held,
+        held.map(|effects| &effects.0),
         |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
         appearance,
     );
