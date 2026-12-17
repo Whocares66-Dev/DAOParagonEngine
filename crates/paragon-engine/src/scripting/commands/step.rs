@@ -216,8 +216,16 @@ pub(crate) fn carry_out(
             }
         });
         write_trace(world, lines);
-    } else if paragon_core::game::effects::animation::executing_effect(rules::rules(world), pass_id) {
-        // The creature lost its drawing. A running effect still gets the owner's step.
+    } else if rules::rules(world).orders(pass_id).is_some_and(|orders| {
+        // Wait (0x007A20C0) uses only the owner's timer. Never jump over a
+        // body-dependent command to get to a later wait.
+        paragon_core::game::effects::animation::effect_command_running(orders)
+            || orders
+                .current
+                .as_ref()
+                .or_else(|| orders.commands.front())
+                .is_some_and(|c| c.kind == paragon_core::game::commands::WAIT)
+    }) {
         let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
         rules::with_tables(world, |game| {
             paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);

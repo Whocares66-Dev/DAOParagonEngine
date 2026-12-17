@@ -124,6 +124,7 @@ impl Default for CastRecord {
 
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+#[require(crate::game::cast::SubActionProgress, crate::world::creature::minimap::MapIcon)]
 pub struct CreatureData {
     /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon
     /// set, the scripts' swing times and the kept impact effects (combat_data.rs).

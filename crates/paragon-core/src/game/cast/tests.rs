@@ -350,21 +350,18 @@ fn a_conjure_fills_the_casters_bar_only() {
     assert_eq!(*w.progress(b).unwrap(), SubActionProgress::default());
 }
 
-/// When an object is made its sub-action progress shall be zeroed; a value it is given shall be found by the
+/// Only a creature owns progress. A value it is given shall be found by the
 /// object's id, on the object's own entity and in a world the object is moved into; once the object is destroyed
 /// its id shall find none.
 #[test]
-fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
+fn only_creatures_have_progress_and_keep_it_when_moved_into_another_world() {
     /// Fixture: the progress an object is given.
     const GIVEN: f32 = 0.5;
     let mut made = World::default();
-    let p = made.add(
-        ObjectType::Placeable,
-        "p",
-        "",
-        crate::scripting::value::OBJECT_INVALID,
-        Vec3::ZERO,
-    );
+    let area = made.add(ObjectType::Area, "a", "", made.module(), Vec3::ZERO);
+    let door = made.add(ObjectType::Placeable, "door", "", area, Vec3::ZERO);
+    assert!(made.progress(door).is_none());
+    let p = made.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
     assert!(
         made.progress(p).is_some_and(|x| *x == SubActionProgress::default()),
         "made without it"
@@ -380,6 +377,7 @@ fn an_objects_sub_action_progress_is_found_by_its_id_until_it_is_gone() {
     let mut ecs = bevy_ecs::world::World::new();
     World::install(&mut ecs);
     let w = made.move_into(&mut ecs);
+    assert!(w.progress(door).is_none());
     assert!(
         w.progress(p).is_some_and(|x| x.value == GIVEN),
         "moved in with the object"

@@ -258,10 +258,10 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     }
 }
 
-/// The step of the commands of an object that is no creature, at the end of its update (`CCPlaceable::Update`
+/// The command step without a body, at the end of the object's update (`CCPlaceable::Update`
 /// 0x0074DA40, `CCItem::Update` 0x00752B40, `CCTrigger::Update` 0x00798DB0, the area of effect's 0x007E4AF0, each
 /// calling `StepCommands` 0x0073D320 last): for an active object, the queue's head started when nothing is under way,
-/// then the list run for the object's timer step. Wait, UseObject and PlayAnimation need no creature body.
+/// then the list run for the object's timer step. Also runs a creature's timer or ongoing effect while it has no drawing.
 pub fn step_object_commands(game: &mut Game<'_>, object: u32, update_ms: f32) {
     if !game.world.activity(object).is_some_and(|o| o.active) {
         return;
@@ -286,17 +286,7 @@ impl<N> Runs for CreatureRuns<'_, '_, '_, N> {
         self.cx.game.world
     }
 
-    /// `CSSubActionHandler::Execute` (0x007A7300) for a creature: before every handler, on a step that has spent no
-    /// time, its progress record taken or held ([`crate::game::cast::sub_action_begin`]), whatever the sub-action (an
-    /// object that is no creature has no record, `CCObject::GetOrCreateSubActionProgress` answering null). The
-    /// `StoreProgress` after it is the conjure's own, the one kind that keeps a bar.
     fn run(&mut self, entry: &mut Entry) -> Answer {
-        crate::game::cast::sub_action_begin(
-            self.cx.game.world,
-            self.cx.object,
-            entry.action.number(),
-            entry.spent_ms,
-        );
         run_sub_action(self.cx, self.host, entry)
     }
 }

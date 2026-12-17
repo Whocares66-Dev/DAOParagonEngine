@@ -279,6 +279,16 @@ pub enum Answer {
 pub(crate) trait Runs {
     fn world(&mut self) -> &mut World;
     fn run(&mut self, entry: &mut Entry) -> Answer;
+
+    /// `CSSubActionHandler::Execute` (0x007A7300) begins progress on the owner
+    /// before dispatching the sub-action, even when a creature has no drawing.
+    /// A non-creature has no progress record. Only conjure stores a bar afterward.
+    fn execute(&mut self, object: u32, entry: &mut Entry) -> Answer {
+        if entry.spent_ms == 0 {
+            crate::game::cast::sub_action_begin(self.world(), object, entry.action.number(), 0);
+        }
+        self.run(entry)
+    }
 }
 
 /// The list of `object`'s command under way run for a step of `step_ms` milliseconds (`CCObject::RunCurrentCommand`
@@ -307,7 +317,7 @@ pub(crate) fn run_current_command(runs: &mut dyn Runs, object: u32, step_ms: i32
         };
         entry.write_payload = true;
         let counted = entry.count(used, step_ms);
-        let ran = runs.run(&mut entry);
+        let ran = runs.execute(object, &mut entry);
         let released = runs.world().orders_mut(object).is_none_or(|o| o.sub_actions.end_run());
         if current(runs.world()) != Some(command) {
             return Answer::GoingOn;

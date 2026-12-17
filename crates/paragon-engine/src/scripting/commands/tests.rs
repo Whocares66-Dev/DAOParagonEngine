@@ -178,22 +178,13 @@ fn sync_step_facing_preserves_synchronous_script_facing_and_applies_controller_t
     assert!(!changed);
 }
 
-#[test]
-fn carry_out_moves_controller_without_spurious_walker_change_detection() {
-    #[derive(Resource, Default)]
-    struct WalkerChangedCount(Vec<usize>);
-
+fn waiting_creature(seconds: f32) -> (App, u32, CoreVec3) {
     let mut made = paragon_core::world::World::default();
     let area = made.add(ObjectType::Area, "a", "a", made.module(), CoreVec3::ZERO);
     let id = made.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
     let north = CoreVec3::new(0.0, 1.0, 0.0);
     made.move_place(id, None, Some(north));
-    let mut wait = paragon_core::game::commands::CommandData {
-        kind: paragon_core::game::commands::WAIT,
-        ..Default::default()
-    };
-    wait.ints.push(5000);
-    made.add_command(id, wait);
+    made.add_command(id, paragon_core::game::commands::command_wait(seconds));
 
     let index =
         paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-step-install"), None, None).unwrap();
@@ -209,6 +200,54 @@ fn carry_out_moves_controller_without_spurious_walker_change_detection() {
         .init_resource::<crate::creature::anim::ClipCache>()
         .add_message::<crate::audio::creature_sound::ProjectileSound>();
 
+    (app, id, north)
+}
+
+#[test]
+fn a_creatures_wait_runs_on_its_timer_without_a_drawing() {
+    use crate::scripting::rules::{rules, rules_mut};
+    use paragon_core::game::commands::{SUBACTION_WAIT, WAIT, command_turn};
+
+    let (mut app, id, _) = waiting_creature(0.016);
+    let world = rules_mut(app.world_mut());
+    let turn = command_turn(0.5);
+    let turn_kind = turn.kind;
+    world.add_command(id, turn);
+    app.insert_resource(PassCreature {
+        id,
+        entity: None,
+        ..default()
+    })
+    .add_systems(Update, carry_out);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+
+    app.update();
+    let world = rules(app.world());
+    let orders = world.orders(id).unwrap();
+    assert_eq!(orders.current.as_ref().map(|c| c.kind), Some(WAIT));
+    let entry = &orders.sub_actions.entries()[0];
+    assert_eq!((entry.spent_ms, entry.length_ms), (0, 16));
+    assert_eq!(world.progress(id).unwrap().kind, SUBACTION_WAIT);
+
+    app.update();
+    let world = rules_mut(app.world_mut());
+    assert!(world.orders(id).unwrap().sub_actions.is_empty());
+    paragon_core::scripting::events::end_finished_command(world, &paragon_core::game::NoTables, id);
+    app.update();
+    let orders = rules(app.world()).orders(id).unwrap();
+    assert_eq!(orders.previous.as_ref().map(|c| c.kind), Some(WAIT));
+    assert!(orders.current.is_none(), "turn needs a movement controller");
+    assert_eq!(orders.commands.front().unwrap().kind, turn_kind);
+}
+
+#[test]
+fn carry_out_moves_controller_without_spurious_walker_change_detection() {
+    #[derive(Resource, Default)]
+    struct WalkerChangedCount(Vec<usize>);
+
+    let (mut app, id, north) = waiting_creature(5.0);
     let saved_path = vec![CoreVec3::new(1.0, 2.0, 0.0), CoreVec3::new(3.0, 4.0, 0.0)];
     let walker = crate::world::level::Walker {
         controller: MovementController {

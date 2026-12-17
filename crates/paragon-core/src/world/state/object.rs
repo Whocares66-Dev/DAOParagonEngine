@@ -111,7 +111,7 @@ impl ObjectType {
 /// ([`Holdings`](crate::game::items::list_item_location::Holdings)), its standing
 /// ([`Standing`](crate::world::state::standing::Standing)), its abilities
 /// ([`Abilities`](crate::game::abilities::held::Abilities)), its properties
-/// ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), its sub-action progress
+/// ([`CreatureProperties`](crate::world::properties::set::CreatureProperties)), a creature's sub-action progress
 /// ([`SubActionProgress`](crate::game::cast::SubActionProgress)) and its loaded shots
 /// ([`LoadedShots`](crate::game::end_shared::LoadedShots)).
 #[derive(Clone, Debug, bevy_ecs::component::Component)]
