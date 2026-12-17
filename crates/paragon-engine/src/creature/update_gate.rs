@@ -132,7 +132,6 @@ pub(crate) struct GateScratch {
 pub(crate) fn gate(
     mut commands: Commands,
     frame: Option<GateFrame>,
-    stores: Stores,
     ticks: SystemChangeTick,
     mut previous: Local<Option<Tick>>,
     mut scratch: Local<GateScratch>,
@@ -152,13 +151,7 @@ pub(crate) fn gate(
     scratch.flags.clear();
     scratch.pass.clear();
     for (entity, draws, gate, figure, drawn, ring) in &mut f.creatures {
-        let Ok(&ObjectId(object)) = f.ids.get(draws.0) else {
-            continue;
-        };
-        let Some(obj_entity) = f.objects.entity(object) else {
-            continue;
-        };
-        let Ok((obj, model)) = f.object_state.get(obj_entity) else {
+        let Ok((&ObjectId(object), obj, model, store)) = f.object_state.get(draws.0) else {
             continue;
         };
         if obj.kind != ObjectType::Creature {
@@ -184,7 +177,7 @@ pub(crate) fn gate(
         if flagged {
             scratch.flags.push(object);
         }
-        let store = stores.get(draws.0).ok().and_then(|(_, store)| {
+        let store = store.and_then(|store| {
             store
                 .last_changed()
                 .is_newer_than(last_run, ticks.this_run())
@@ -260,10 +253,6 @@ fn run_client_updates(world: &mut World) {
     }
 }
 
-/// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose
-/// entity holds it: the gate's own reading, whose changes are those since its last pass.
-pub(crate) type Stores<'w, 's> = Query<'w, 's, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
-
 /// What the gate reads and writes of the app: its own timer, core's world resources, and each creature's gate, drawing
 /// and object components.
 #[derive(SystemParam)]
@@ -271,7 +260,8 @@ pub(crate) struct GateFrame<'w, 's> {
     client: ResMut<'w, ClientAiMaster>,
     clock: Res<'w, WorldClock>,
     party: Res<'w, PartyData>,
-    objects: Res<'w, Objects>,
+    // The queued client updates need the rules world installed, including the object table.
+    _objects: Res<'w, Objects>,
     listed: Res<'w, paragon_core::world::resources::VisibleOrder>,
     slice: ResMut<'w, SliceState>,
     creatures: Query<
@@ -286,8 +276,16 @@ pub(crate) struct GateFrame<'w, 's> {
             Option<&'static crate::render::vfx::rings::Ring>,
         ),
     >,
-    ids: Query<'w, 's, &'static ObjectId>,
-    object_state: Query<'w, 's, (&'static Object, Option<&'static ModelState>)>,
+    object_state: Query<
+        'w,
+        's,
+        (
+            &'static ObjectId,
+            &'static Object,
+            Option<&'static ModelState>,
+            Option<Ref<'static, ThrottleStore>>,
+        ),
+    >,
     figures: Query<'w, 's, &'static ModelLods>,
     views: Query<'w, 's, &'static ViewVisibility>,
     children: Query<'w, 's, &'static Children>,
@@ -424,6 +422,27 @@ mod tests {
         assert!(RulesWorld::from_ecs(app.world()).visible_order().contains(&id));
         app.update();
         assert_eq!(app.world().resource::<ClientAiMaster>().turns.len(), 1);
+    }
+
+    #[test]
+    fn client_turns_follow_a_drawings_rekeyed_object_until_it_is_destroyed() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let (old, drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "saved", 0, false);
+        let saved = old + 100;
+        RulesWorld::from_ecs_mut(app.world_mut()).rekey(old, saved);
+        app.update();
+        let turns = &app.world().resource::<ClientAiMaster>().turns;
+        assert_eq!(turns.len(), 1);
+        assert_eq!((turns[0].0, turns[0].1), (drawing, saved));
+
+        RulesWorld::from_ecs_mut(app.world_mut()).destroy(saved).unwrap();
+        app.update();
+        assert!(app.world().get_entity(drawing).is_ok());
+        assert!(app.world().resource::<ClientAiMaster>().turns.is_empty());
     }
 
     /// ClientAIMaster::Update (0x0064A2D0) follows AddObject (0x00649BE0) order,
