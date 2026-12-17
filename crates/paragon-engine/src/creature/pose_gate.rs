@@ -39,9 +39,8 @@ use std::collections::VecDeque;
 /// off-screen or around-the-corner shadow casters stay animated cleanly.
 const OCCLUDED_POSE_NEAR_DIST_SQ: f32 = 20.0 * 20.0;
 
-/// Marks a creature drawing whose script object is inactive and out of the scene while hidden and
-/// not acting in a cutscene: its [`AnimationPlayer`] is paused and [`ClipSet`] / LOD visual work
-/// skips it until it is activated or bound by a cutscene.
+/// An out-of-scene model has no animation task until it returns. Cutscenes drive
+/// their own actors independently of the gameplay scene.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub(crate) struct DormantAnimation;
 
@@ -88,9 +87,9 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-/// Pauses [`AnimationPlayer`] and marks [`DormantAnimation`] on creatures whose script object is
-/// inactive and out of the scene while hidden and not acting in a cutscene, and immediately resumes
-/// them when activated (`SetObjectActive(c, TRUE)`) or bound by a cutscene (`Acting`).
+/// ResetVisualState removes the animation task once a hide finishes fading
+/// (0x00696F50, 0x00810E27). An active creature can still be out of the scene.
+/// Camera occlusion alone only gates the pose, leaving the event clock running.
 fn sync_dormant_animations(
     mut commands: Commands,
     scene: Query<(Option<&Activity>, Option<&ModelState>)>,
@@ -109,11 +108,11 @@ fn sync_dormant_animations(
 ) {
     for (entity, mut player, visibility, draws, acting, statue, dormant) in &mut players {
         let should_be_dormant = !acting
-            && visibility == Some(&Visibility::Hidden)
             && draws
                 .and_then(|d| scene.get(d.0).ok())
-                .is_some_and(|(activity, model)| {
-                    !activity.is_some_and(|a| a.active) && !model.is_some_and(|m| m.scene.listed())
+                .is_some_and(|(activity, model)| match model {
+                    Some(model) => !model.scene.in_scene(),
+                    None => visibility == Some(&Visibility::Hidden) && !activity.is_some_and(|a| a.active),
                 });
         if should_be_dormant {
             if !dormant {
@@ -615,7 +614,7 @@ mod tests {
         app.world_mut().resource_mut::<Assets<AnimationClip>>().add(c)
     }
 
-    fn spawn_inactive_script_object(app: &mut App, drawing: Entity, active: bool) -> Entity {
+    fn spawn_script_object(app: &mut App, drawing: Entity, active: bool) -> Entity {
         let activity = Activity {
             active,
             ..Default::default()
@@ -640,6 +639,35 @@ mod tests {
         obj
     }
 
+    /// At the end of a distance fade, ResetVisualState (0x00696F50) removes the model from
+    /// the scene even though its creature stays active. Its clip can reach the mark only on return.
+    #[test]
+    fn active_creature_defers_clip_event_until_back_in_scene() {
+        use paragon_core::world::objects::scene::Scene;
+
+        let mut app = app();
+        let c = clip(&mut app, 0.75);
+        let (creature, nodes, _) = creature(&mut app, &[c], true);
+        let obj = spawn_script_object(&mut app, creature, true);
+        frames(&mut app, 5);
+        let before = seek(&app, creature, nodes[0]);
+        assert!(before > 0.0 && before < 0.75);
+
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::gone();
+        app.world_mut().entity_mut(creature).insert(Visibility::Hidden);
+        frames(&mut app, 6);
+        assert!(
+            app.world().get::<Fired>(creature).is_none(),
+            "mark lost off the client list"
+        );
+        assert_eq!(seek(&app, creature, nodes[0]), before);
+
+        app.world_mut().get_mut::<ModelState>(obj).unwrap().scene = Scene::default();
+        app.world_mut().entity_mut(creature).insert(Visibility::Inherited);
+        frames(&mut app, 6);
+        assert_eq!(app.world().get::<Fired>(creature).map(|f| f.0), Some(1));
+    }
+
     /// Inactive hidden creatures (`active = false`, out of scene) are paused and pose-gated
     /// immediately on frame 1 so neither `advance_animations` nor `animate_targets` runs on them,
     /// and dynamically activating them (`active: false -> true`) wakes and poses them on that exact frame.
@@ -648,7 +676,7 @@ mod tests {
         let mut app = app();
         let c = animated_clip(&mut app);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        let obj = spawn_inactive_script_object(&mut app, creature, false);
+        let obj = spawn_script_object(&mut app, creature, false);
 
         // Frame 1: immediately marked dormant, AnimationPlayer paused, AnimatedBy stripped on frame 1.
         app.update();
@@ -695,7 +723,7 @@ mod tests {
         let mut app = app();
         let c = animated_clip(&mut app);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        spawn_inactive_script_object(&mut app, creature, false);
+        spawn_script_object(&mut app, creature, false);
 
         frames(&mut app, 3);
         assert!(app.world().get::<DormantAnimation>(creature).is_some());
@@ -719,7 +747,7 @@ mod tests {
         let mut app = app();
         let c = clip(&mut app, 9.0);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        let obj = spawn_inactive_script_object(&mut app, creature, false);
+        let obj = spawn_script_object(&mut app, creature, false);
         app.world_mut()
             .entity_mut(creature)
             .insert(crate::scripting::performer::play_rows::Statue);
