@@ -252,7 +252,9 @@ pub fn map_view(
         let t = tree.lock();
         let plot_assist = t.options.get(&["GameOptions", "PlotAssist"]);
         (
-            t.up(Screen::Map) || t.up(Screen::WorldMap),
+            // FadeMap.StartScene reads its pins from FadeMap, but places the player marker
+            // from WorldMap.PrimaryMap.PlayerLocation.AreaTag on that same frame.
+            t.up(Screen::Map) || t.up(Screen::WorldMap) || t.up(Screen::FadeMap),
             t.up(Screen::Map),
             t.front_end,
             plot_assist.as_deref() != Some("0"),
