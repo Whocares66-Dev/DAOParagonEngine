@@ -39,11 +39,9 @@ pub(super) fn start_pose(
     }
     // A replacement pose keeps the current command's cast counter. Native paralysis has no cast.
     if kind != TYPE_PARALYZE
-        && ability != 0
         && let Ok(mut creature) = access.p3().creatures.get_mut(holder)
     {
-        creature.cast.ability = ability;
-        creature.cast.target = partner;
+        paragon_core::game::combat::ability::effect_shown(&mut creature.cast, ability, partner);
     }
     {
         let mut p = access.p1();
