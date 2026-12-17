@@ -22,6 +22,7 @@ use paragon_gui::player::{ExternalValue, Gui};
 
 mod input;
 mod movie_view;
+mod quickbar;
 mod updates;
 
 /// The most a frame steps the interface, in seconds: `IGraphicsInternal::UpdateFrame` (0x0052A470) gives `UpdateGUI`
@@ -148,6 +149,7 @@ pub(super) struct Raw {
 #[derive(Default)]
 pub(super) struct Kept {
     pointer: Pointer,
+    quickbar: quickbar::Hover,
     /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
     /// window has a size.
     viewport: Option<ViewportCache>,
@@ -817,6 +819,9 @@ fn drive_movies(
             if runs {
                 let _span = bevy::log::info_span!("gui pump_tokens").entered();
                 gui.pump_tokens(delta, || tree.lock(), |t, path| t.walk(path));
+                if movie.name == "quickbar" {
+                    keep.quickbar.refresh(&tree, gui, keep.pointer.front() == Some(i));
+                }
                 if just_started && is_loading_cover_movie(&movie.name) {
                     for _ in 0..LOAD_INTRO_WARMUP_STEPS {
                         gui.tick(LOAD_INTRO_STEP_MS);
