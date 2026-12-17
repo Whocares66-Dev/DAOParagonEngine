@@ -1131,11 +1131,8 @@ mod tests {
         movie
     }
 
-    #[test]
-    fn a_live_player_hides_once_per_close_and_reopens_without_restarting() {
-        let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
-            return;
-        };
+    fn live_hud_movie(name: &str) -> Option<(Movie, crate::ui::gui::SharedTree, crate::ui::gui::Shared)> {
+        let device = crate::ui::gui::frame::tests::movie_device()?;
         let shared = crate::ui::gui::Shared::default();
         shared.0.frames.lock().unwrap().push(None);
         let tree = crate::ui::gui::SharedTree::default();
@@ -1145,7 +1142,7 @@ mod tests {
             rgba: vec![255; 4],
         };
         let swf = paragon_gui::smooth::image_as_swf(&image, 32, 32);
-        let mut movie = test_movie("floatylayer", true);
+        let mut movie = test_movie(name, true);
         movie.gui = Some(
             Gui::on_device(
                 device,
@@ -1159,6 +1156,14 @@ mod tests {
             )
             .unwrap(),
         );
+        Some((movie, tree, shared))
+    }
+
+    #[test]
+    fn a_live_player_hides_once_per_close_and_reopens_without_restarting() {
+        let Some((mut movie, tree, shared)) = live_hud_movie("floatylayer") else {
+            return;
+        };
         let scene = |movie: &mut Movie, visible| {
             movie.scene(&[], &tree, &shared, 0, (0, 0), false, false, 0.016, visible, false)
         };
@@ -1176,6 +1181,30 @@ mod tests {
             assert_eq!(scene(&mut movie, Some(true)), Scene::Open);
             assert!(movie.started && !movie.hid && movie.gui.is_some());
         }
+    }
+
+    #[test]
+    fn area_travel_drops_the_army_players_observers_while_opening_the_map_keeps_them() {
+        use paragon_core::gui::{GameMode, Interface};
+
+        let Some((mut movie, tree, shared)) = live_hud_movie("armycontrol") else {
+            return;
+        };
+        tree.lock().front_end = 2;
+        let mut ui = Interface::default();
+        ui.full_screen_panel = true;
+        ui.on_game_mode_changed(GameMode::Gui);
+        tree.lock().hud = ui.hud;
+        let scene = movie.scene(&[], &tree, &shared, 0, (0, 0), ui.hud_closed, false, 0.016, None, false);
+        assert_eq!(scene, Scene::Open);
+        assert!(movie.gui.is_some() && movie.started);
+
+        ui.loading_kind = 7;
+        ui.on_game_mode_changed(GameMode::Loading);
+        tree.lock().hud = ui.hud;
+        let scene = movie.scene(&[], &tree, &shared, 0, (0, 0), ui.hud_closed, true, 0.016, None, false);
+        assert_eq!(scene, Scene::Removed);
+        assert!(movie.gui.is_none() && !movie.started);
     }
 
     /// Root Cause 1: when `CloseHud` removes `floatylayer`, `Tree` must clear `floaty_ready`,

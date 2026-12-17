@@ -170,9 +170,6 @@ pub(super) struct Kept {
     records: Vec<RawKey>,
     focus_events: Vec<bool>,
     ime_messages: Vec<(Message, ResultString)>,
-    /// Whether the current `GameMode::Loading` session started as an area transition, in which case the 7 HUD Ruffle
-    /// players are hidden rather than closed and rebuilt (DAOLib `src/perf/fastload/Hud.cpp`).
-    hud_kept_across_transition: bool,
     invokes: Vec<Invoke>,
     advances: Vec<f32>,
     portraits: PortraitTargets,
@@ -284,24 +281,6 @@ pub(super) fn drive(
     *world.non_send_mut::<Movies>() = movies;
 }
 
-fn update_hud_kept_across_transition(
-    kept: &mut bool,
-    mode: Option<paragon_core::gui::GameMode>,
-    load_kind: Option<paragon_core::gui::mode_effects::LoadKind>,
-) {
-    use paragon_core::gui::GameMode;
-    use paragon_core::gui::mode_effects::LoadKind;
-    if mode != Some(GameMode::Loading) {
-        *kept = false;
-        return;
-    }
-    match load_kind {
-        Some(LoadKind::AreaTransition | LoadKind::AreaListSwap | LoadKind::LightLoading) => *kept = true,
-        Some(LoadKind::GameLoad | LoadKind::NewGame) => *kept = false,
-        Some(LoadKind::AreaLoadSteps | LoadKind::Save) | None => {}
-    }
-}
-
 /// The movie `i` if it takes input this frame: open, its player ready.
 fn takes_input<'a>(movies: &'a mut Movies, open: &[bool], i: usize) -> Option<&'a mut crate::ui::gui::movies::Movie> {
     let movie = movies.list.get_mut(i).filter(|_| open.get(i) == Some(&true))?;
@@ -316,12 +295,9 @@ fn drive_movies(
     movies: &mut Movies,
 ) {
     let trace_mouse = crate::settings::Settings::in_world(world).gui.trace_mouse;
-    let mode = world
-        .get_resource::<paragon_core::game_modes::game_mode_controller::GameModeController>()
-        .map(paragon_core::game_modes::game_mode_controller::GameModeController::mode);
-    let ui = world.resource::<paragon_core::gui::Interface>();
-    update_hud_kept_across_transition(&mut keep.hud_kept_across_transition, mode, ui.load_kind());
-    let hud_was_closed = ui.hud_closed && !keep.hud_kept_across_transition;
+    // Respect CloseHud even during area transitions. Retaining a hidden player also keeps its token observers:
+    // the previous area's ArmyId callbacks then run on the new buttons before their counters are initialized.
+    let hud_was_closed = world.resource::<paragon_core::gui::Interface>().hud_closed;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
     {
@@ -964,10 +940,8 @@ fn update_movie_layouts(movie_name: &str, gui: &mut paragon_gui::player::Gui, tr
 mod tests {
     use super::{
         LOAD_INTRO_STEP_MS, LOAD_OUTRO_TIME_SCALE, OUTRO_STEP_SLICE_MS, drawn_in_loading, is_loading_cover_movie,
-        movie_step_dt, should_clear_conversation_line_outro, tick_until_stopped, update_hud_kept_across_transition,
+        movie_step_dt, should_clear_conversation_line_outro, tick_until_stopped,
     };
-    use paragon_core::gui::GameMode;
-    use paragon_core::gui::mode_effects::LoadKind;
     use paragon_core::gui::views::ConversationView;
 
     #[test]
@@ -1052,35 +1026,5 @@ mod tests {
         assert!(!drawn_in_loading("tooltips", true, true));
         assert!(!drawn_in_loading("bookback", true, true));
         assert!(drawn_in_loading("load_town", true, true));
-    }
-
-    #[test]
-    fn hud_is_kept_across_area_transition_phases_and_closed_for_game_loads() {
-        let mut kept = false;
-        // Explore -> AreaTransition -> LightLoading -> AreaLoadSteps -> finishing (None) -> Explore.
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaTransition));
-        assert!(kept);
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::LightLoading));
-        assert!(kept);
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaLoadSteps));
-        assert!(kept);
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), None);
-        assert!(kept);
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Explore), None);
-        assert!(!kept);
-
-        // Save load and new game still close and rebuild the HUD cleanly.
-        for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
-            update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(kind));
-            assert!(!kept, "{kind:?}");
-            update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaLoadSteps));
-            assert!(!kept, "{kind:?} load steps");
-        }
-
-        // A failed transition going to Pregame clears the flag so the HUD closes.
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Loading), Some(LoadKind::AreaListSwap));
-        assert!(kept);
-        update_hud_kept_across_transition(&mut kept, Some(GameMode::Pregame), None);
-        assert!(!kept);
     }
 }
