@@ -31,6 +31,8 @@ pub struct VoiceSpec {
     pub start: f32,
     pub lead: f32,
     pub spatial: Option<Spatial>,
+    /// The event's authored FEV speaker levels, before folding to the output layout.
+    pub speakers: [f32; voice::MAX_SPEAKERS],
     /// A music voice: the music volume's, not the effects'.
     pub music: bool,
     /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
@@ -58,6 +60,7 @@ impl VoiceSpec {
             start: 0.0,
             lead: 0.0,
             spatial: None,
+            speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             music: false,
             category: String::new(),
             fade_out: paragon_core::audio::event::fade_out_seconds(0),
@@ -316,7 +319,8 @@ impl Entry {
             wet_right *= stereo[1];
             dry_lp = voice::dry_lowpass_hz(occ, d);
         } else {
-            live.controls.set(gain, gain);
+            let dry = live.controls.speakers.event_gains(spec.speakers);
+            live.controls.set_speakers(dry.map(|g| g * gain));
         }
         live.controls.set_dry_lowpass(dry_lp);
         let send = groups.map_or(NO_SEND, |g| {

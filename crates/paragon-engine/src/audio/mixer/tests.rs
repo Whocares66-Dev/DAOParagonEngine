@@ -339,7 +339,7 @@ pub(crate) fn event_named(path: &str, names: &[&str]) -> EventRef {
         min_distance: 1.0,
         max_distance: 10.0,
         flags2: 0,
-        speakers: [0.0; 8],
+        speakers: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         cone_inside: 360.0,
         cone_outside: 360.0,
         cone_outside_volume: 1.0,

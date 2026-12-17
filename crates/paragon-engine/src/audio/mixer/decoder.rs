@@ -106,7 +106,7 @@ impl Controls {
         (load_pair(&self.wet), self.send.load(Ordering::Relaxed))
     }
 
-    /// The gains of the front left and right speakers alone: a 2-D voice's.
+    /// Set only the front pair, clearing every other speaker.
     pub(super) fn set(&self, left: f32, right: f32) {
         let mut gains = [0.0; MAX_SPEAKERS];
         (gains[0], gains[1]) = (left, right);

@@ -75,7 +75,9 @@ impl Timeline {
     fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, mut voice: VoiceSpec, start: bool) -> VoiceId {
         let modulation = modulation(&part, &self.parameters, voice.spatial.is_some());
         voice.music = self.owner == EventOwner::Music;
-        voice.priority = part.event.event().priority;
+        let event = part.event.event();
+        voice.priority = event.priority;
+        voice.speakers = event.speakers;
         let id = mixer.reserve(voice, start);
         mixer.voices.get_mut(&id).expect("reserved voice").modulation = modulation;
         self.slots.push(Slot {
@@ -426,6 +428,28 @@ impl Mixer {
             }
             keep
         });
+    }
+}
+
+/// The armour equip cue has reduced fronts and a full centre. Party picker clips have
+/// only reduced fronts, while the music projects use full fronts.
+#[test]
+fn stereo_events_deliver_their_speaker_levels_to_the_decoder() {
+    use super::tests::{front_gains_for_voice, test_mixer, test_spec};
+    for (front, centre, expected) in [
+        (0.501_187, 1.0, 0.866_711),
+        (0.398_107, 0.0, 0.398_107),
+        (1.0, 0.0, 1.0),
+    ] {
+        let mut mixer = test_mixer();
+        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        let mut event = mixer.bank.event("fixture/loop").unwrap();
+        let design = &mut Arc::make_mut(&mut event.fev).events[0].event;
+        design.speakers = [front, front, centre, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let id = mixer.play_fev(&event, &[], EventOwner::Caller, false, |_, _| test_spec())[0];
+        for gain in front_gains_for_voice(mixer, id) {
+            assert!((gain - expected).abs() < 1e-6);
+        }
     }
 }
 

@@ -202,6 +202,25 @@ pub enum SpeakerMode {
 pub const MAX_SPEAKERS: usize = 8;
 
 impl SpeakerMode {
+    /// Measured at FMOD Ex 4.24.24's master output by varying the eight FEV speaker levels
+    /// independently. Surround uses each available speaker. Stereo adds half the centre
+    /// power and a quarter of the corresponding rear's power to each front channel.
+    pub fn event_gains(self, mut levels: [f32; MAX_SPEAKERS]) -> [f32; MAX_SPEAKERS] {
+        match self {
+            Self::Stereo => {
+                let [l, r, c, _, back_l, back_r, _, _] = levels;
+                let centre = 0.5 * c * c;
+                let side = |front: f32, rear: f32| (front * front + centre + 0.25 * rear * rear).sqrt();
+                [side(l, back_l), side(r, back_r), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            }
+            Self::Surround51 => {
+                levels[6..].fill(0.0);
+                levels
+            }
+            Self::Surround71 => levels,
+        }
+    }
+
     /// The layout's speakers in the device's channel order (WAVEFORMATEXTENSIBLE's, which cpal and Core Audio follow:
     /// front left, front right, centre, LFE, then the back or surround pair, then 7.1's side pair): each one's azimuth
     /// in degrees, right positive, at ITU-R BS.775's places; none for the LFE, which no 3-D sound feeds.
@@ -431,6 +450,31 @@ pub fn fade_step(fade: f32, target: f32, rate: f32, dt: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Output ratios from FMOD `System_GetWaveData`, speaker mode 2, against full left and right.
+    #[test]
+    fn stereo_output_folds_the_authored_speakers_by_power() {
+        for (speakers, expected) in [
+            ([1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [1.0, 1.0]),
+            ([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0], [0.0, 0.0]),
+            ([1.0; 8], [1.322_876; 2]),
+            ([0.4, 0.8, 0.9, 1.0, 0.2, 0.6, 0.5, 0.9], [0.758_288, 1.065_364]),
+        ] {
+            for (got, want) in SpeakerMode::Stereo.event_gains(speakers).into_iter().zip(expected) {
+                assert!((got - want).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn surround_preserves_the_authored_speaker_levels_including_lfe() {
+        let levels = [0.75, 0.2, 0.0, 0.3, 0.8, 0.4, 0.6, 0.2];
+        assert_eq!(
+            SpeakerMode::Surround51.event_gains(levels),
+            [0.75, 0.2, 0.0, 0.3, 0.8, 0.4, 0.0, 0.0]
+        );
+        assert_eq!(SpeakerMode::Surround71.event_gains(levels), levels);
+    }
 
     /// `ApplyMaxDistanceScale` 0x005B6AF0 widens a custom rolloff alone; a head-relative position is the offset itself
     /// (0x005B7273).
