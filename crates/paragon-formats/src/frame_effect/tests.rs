@@ -14,7 +14,7 @@ fn reads_escaped_attributes_and_filter_lines_with_mixed_line_endings() {
     assert_eq!(effects.len(), 1);
     let effect = &effects[0];
     assert_eq!(effect.id, "A&B");
-    assert_eq!(effect.resources[0].attributes[0].value, "\"rgba\"");
+    assert_eq!(effect.resources[0].attribute("FORMAT"), Some("\"rgba\""));
     let filter = &effect.stages[0].filters[0];
     assert_eq!(filter.material, "m'a");
     assert_eq!(
