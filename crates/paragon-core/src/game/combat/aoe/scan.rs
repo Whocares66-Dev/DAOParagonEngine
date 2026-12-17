@@ -126,5 +126,7 @@ fn mark_membership(world: &mut World, aoe: u32, creature: u32, enter: bool, queu
     list_in(world, creature, aoe, enter);
     if queue {
         queue_region_event(world, aoe, enter, creature);
+    } else if enter {
+        super::regions::withhold(world, creature, aoe);
     }
 }

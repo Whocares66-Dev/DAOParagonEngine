@@ -203,6 +203,10 @@ fn a_scan_lists_a_creature_in_conversation_without_its_enter() {
     scan_area_of_effect(&mut w, aoe, None, None);
     assert!(listed(&w, c, aoe));
     assert!(scanned(&mut w).is_empty(), "in the conversation: no ENTER");
+    w.remove_frozen(c);
+    assert_eq!(scanned(&mut w), [(ENTER, c)], "the withheld entry resumes once");
+    scan_area_of_effect(&mut w, aoe, None, None);
+    assert!(scanned(&mut w).is_empty());
 
     let (mut w, area) = scan_world();
     let c = creature_at(&mut w, area, 0.5);

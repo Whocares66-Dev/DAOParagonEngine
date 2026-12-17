@@ -150,6 +150,31 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(trigger, ENTER)], vec![trigger]));
 }
 
+#[test]
+fn a_trigger_crossed_during_dialogue_does_not_swallow_the_auras_enter() {
+    for leave_first in [false, true] {
+        let (mut w, _, c, trigger, aoe) = affecting(Vec3::ZERO);
+        in_conversation(&mut w, &[c]);
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        enter_regions(&mut w, c, vec![trigger, aoe]);
+        assert_eq!(told(&mut w), [(trigger, ENTER)]);
+        assert_eq!(regions(&w, c), [trigger, aoe]);
+        if leave_first {
+            enter_regions(&mut w, c, vec![trigger]);
+            assert_eq!(told(&mut w), [(aoe, EXIT)]);
+        }
+        w.remove_frozen(c);
+        w.remove_frozen(c);
+        if leave_first {
+            assert!(told(&mut w).is_empty());
+        } else {
+            assert_eq!(told(&mut w), [(aoe, ENTER)]);
+            enter_regions(&mut w, c, vec![trigger, aoe]);
+            assert!(told(&mut w).is_empty());
+        }
+    }
+}
+
 /// When a region's ENTER or EXIT is raised, the region's script shall get it with the creature as target, the region as
 /// object 0, and the region's creator and ability. [RaiseEnterOrExitEvent 0x00698850; the area effect's 0x007E4A30, the
 /// trigger's 0x00799850; the gate 0x00698490]

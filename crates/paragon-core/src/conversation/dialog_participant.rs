@@ -37,7 +37,11 @@ impl World {
 
     /// The object of id `id` no longer frozen: true where it was.
     pub fn remove_frozen(&mut self, id: u32) -> bool {
-        self.remove_part::<Frozen>(id).is_some()
+        let removed = self.remove_part::<Frozen>(id).is_some();
+        if removed {
+            crate::game::combat::aoe::resume_enters(self, id);
+        }
+        removed
     }
 
     /// Every frozen object, in ascending id order.
@@ -74,6 +78,7 @@ impl World {
         for (entity, id) in held {
             if !bound.contains(&id) {
                 self.ecs_mut().entity_mut(entity).remove::<SceneBound>();
+                crate::game::combat::aoe::resume_enters(self, id);
             }
         }
         for &id in bound {
