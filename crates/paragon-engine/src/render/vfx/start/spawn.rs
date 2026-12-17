@@ -10,6 +10,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use paragon_core::game::effects::paperdoll::{PaperEmitter, paper_emitter};
 use paragon_core::rendering::lights::effect::LightSim;
 use std::sync::Arc;
 
@@ -44,6 +45,13 @@ fn spawn_hidden_mesh(
     }
 }
 
+/// Suppress the emitter before allocating either its particle mesh or its optional splat mesh.
+#[derive(Clone, Copy)]
+pub(crate) enum EmitterFilter {
+    Paperdoll,
+    HooklessWeapon,
+}
+
 /// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
 /// the owner's GOB, [`super::hooks::bind_effect_root`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
 /// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
@@ -58,7 +66,7 @@ pub(crate) fn spawn_effect(
     owner: Entity,
     owner_hooks: &[(u8, Entity)],
     level_root: Entity,
-    key: Option<(u32, i32)>,
+    filter: Option<EmitterFilter>,
     scale: f32,
     settings: Option<&crate::settings::Settings>,
 ) -> VisualEffect {
@@ -175,6 +183,11 @@ pub(crate) fn spawn_effect(
         let Some(Some(material)) = asset.materials.get(i) else {
             continue;
         };
+        match filter {
+            Some(EmitterFilter::HooklessWeapon) => break,
+            Some(EmitterFilter::Paperdoll) if paper_emitter(emitter.kind) == PaperEmitter::Hidden => continue,
+            _ => {}
+        }
         if skip_emitters.iter().any(|name| name.eq_ignore_ascii_case(&item.name)) {
             continue;
         }
@@ -230,7 +243,6 @@ pub(crate) fn spawn_effect(
     }
     let life = life_of(&asset, false);
     VisualEffect {
-        key,
         nodes,
         extra_nodes,
         rest,

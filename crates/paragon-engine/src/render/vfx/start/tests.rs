@@ -1240,6 +1240,53 @@ fn attach_scaled(
     (ecs, made, owner, hooks)
 }
 
+#[test]
+fn suppressed_emitters_create_neither_particles_nor_splat_meshes() {
+    use super::spawn::EmitterFilter;
+    use crate::render::vfx::materials::VfxMaterial;
+    use paragon_core::rendering::visual_effect::clip::BURST_EMIT_TYPE;
+
+    let mut asset = EffectAsset::default();
+    for kind in [BURST_EMIT_TYPE, 0] {
+        asset.effect.items.push(EffectItem {
+            emitter: Some(paragon_assets::Emitter {
+                kind,
+                is_physics_emitter: true,
+                ..default()
+            }),
+            ..default()
+        });
+        asset.materials.push(Some(VfxMaterial::Sprite(default())));
+        asset.splat_materials.push(Some(default()));
+    }
+    let asset = Arc::new(asset);
+    for (filter, expected) in [
+        (None, &[0, 1][..]),
+        (Some(EmitterFilter::Paperdoll), &[1][..]),
+        (Some(EmitterFilter::HooklessWeapon), &[][..]),
+    ] {
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let level = world.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let effect = spawn_effect(
+            &mut world.commands(),
+            &mut meshes,
+            asset.clone(),
+            owner,
+            &[],
+            level,
+            filter,
+            1.0,
+            None,
+        );
+        world.flush();
+        assert!(effect.emitters.iter().map(|e| e.item()).eq(expected.iter().copied()));
+        assert_eq!(meshes.len(), expected.len() * 2);
+        assert_eq!(world.query::<&Mesh3d>().iter(&world).count(), expected.len() * 2);
+    }
+}
+
 fn parent(ecs: &World, e: Entity) -> Entity {
     ecs.get::<ChildOf>(e).expect("a parent").parent()
 }
