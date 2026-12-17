@@ -25,7 +25,7 @@ use paragon_core::world::state::{
     effects_holder::Effects,
     movement_controller::MovementOff,
     object::{Object, ObjectType, model_state::ModelState, place::Place},
-    object_table::Objects,
+    object_table::{ObjectId, Objects},
     script_variables::ScriptState,
     timer::WorldClock,
 };
@@ -71,14 +71,17 @@ pub(super) struct CapsuleReaders<'w, 's> {
     party: Res<'w, PartyData>,
     active_party: Res<'w, ActiveParty>,
     area_grids: Res<'w, AreaGrids>,
-    parts: Query<
+    headers: Query<'w, 's, &'static Object>,
+    creatures: Query<
         'w,
         's,
         (
+            Entity,
+            &'static ObjectId,
             &'static Object,
             Option<&'static Place>,
             Option<&'static ModelState>,
-            Option<&'static CreatureData>,
+            &'static CreatureData,
             Option<&'static CreatureProperties>,
             Option<&'static Activity>,
             Option<&'static Effects>,
@@ -109,7 +112,7 @@ pub(super) fn read_capsules(
     }
     active_areas.clear();
     for (c, ..) in &stepped.creatures {
-        if let Ok((_, Some(place), ..)) = readers.parts.get(c.held)
+        if let Ok((_, _, _, Some(place), ..)) = readers.creatures.get(c.held)
             && !active_areas.contains(&place.area)
         {
             active_areas.push(place.area);
@@ -130,16 +133,24 @@ pub(super) fn read_capsules(
     let has_party = readers
         .objects
         .entity(readers.active_party.0)
-        .is_some_and(|e| readers.parts.contains(e));
-    for (id, entity) in readers.objects.iter() {
-        let Ok((object, place, model, creature, properties, activity, effects, script_state, movement_off, dying)) =
-            readers.parts.get(entity)
-        else {
-            continue;
-        };
-        if object.kind != ObjectType::Creature {
-            continue;
-        }
+        .is_some_and(|e| readers.headers.contains(e));
+    // A creature may have changed areas since the last spatial tree rebuild.
+    // Query its live Place directly, skipping items and other non-creature objects.
+    for (
+        entity,
+        &ObjectId(id),
+        object,
+        place,
+        model,
+        creature,
+        properties,
+        activity,
+        effects,
+        script_state,
+        movement_off,
+        dying,
+    ) in &readers.creatures
+    {
         if !active_areas.is_empty() && !place.is_some_and(|p| active_areas.contains(&p.area)) {
             continue;
         }
@@ -147,14 +158,14 @@ pub(super) fn read_capsules(
             readers
                 .objects
                 .entity(a)
-                .and_then(|e| readers.parts.get(e).ok())
-                .is_some_and(|(o, ..)| o.kind == ObjectType::Area)
+                .and_then(|e| readers.headers.get(e).ok())
+                .is_some_and(|o| o.kind == ObjectType::Area)
         });
         let state = ControllerState {
             object: Some(object),
             place,
             model,
-            creature,
+            creature: Some(creature),
             properties,
             activity,
             effects: effects.map(|e| &e.0),
@@ -170,11 +181,11 @@ pub(super) fn read_capsules(
             capsule: state.controller(tables),
             has_controller,
             stands: state.controller_stands(tables),
-            included: creature.is_some_and(|c| capsule_included(&c.controller, model)),
+            included: capsule_included(&creature.controller, model),
             area: area.filter(|_| model.is_some()),
             clearance: area.map_or(0.0, |area| readers.area_grids.clearance(area)),
             radius: paragon_core::game::combat::attack::reach::per_space_of(tables, model.map_or(0, |m| m.appearance)),
-            lift: paragon_core::world::objects::object_height(tables, object, place, model, creature, None, true),
+            lift: paragon_core::world::objects::object_height(tables, object, place, model, Some(creature), None, true),
             dead: is_dead_creature(object, properties),
             spawn_dead: script_state.is_some_and(|o| {
                 o.locals
@@ -187,6 +198,8 @@ pub(super) fn read_capsules(
         bodies.by_id.insert(id, body);
         bodies.in_order.push(id);
     }
+    // Snapping considers obstacles in object ID order, independent of ECS storage order.
+    bodies.in_order.sort_unstable();
 }
 
 #[derive(SystemParam)]
@@ -380,4 +393,25 @@ pub(super) fn turn_walker(walker: Option<&mut Mut<'_, Walker>>, orientation: Cor
     {
         walker.orientation = orientation;
     }
+}
+
+#[test]
+fn capsule_snapshot_uses_live_areas_and_object_order() {
+    let (mut world, _, moving) = super::tests::moving_creature();
+    let rules = crate::scripting::rules::rules_mut(&mut world);
+    let area = rules.add(ObjectType::Area, "arena", "", rules.module(), CoreVec3::ZERO);
+    // Spawn in reverse ID order so an unordered ECS traversal cannot decide sweep order.
+    let later = rules.add_as(Some(500), ObjectType::Creature, "later", "", area, CoreVec3::ZERO);
+    let earlier = rules.add_as(Some(400), ObjectType::Creature, "earlier", "", area, CoreVec3::ZERO);
+    assert!(moving < earlier && earlier < later);
+    rules.add(ObjectType::Item, "item", "", area, CoreVec3::ZERO);
+    rules.put_in_area(moving, area);
+    world.init_resource::<CapsuleBodies>();
+    world.run_system_cached(super::frame::step_records).unwrap();
+    world.run_system_cached(read_capsules).unwrap();
+    assert_eq!(world.resource::<CapsuleBodies>().in_order, [moving, earlier, later]);
+    let rules = crate::scripting::rules::rules_mut(&mut world);
+    rules.put_in_area(earlier, rules.module());
+    world.run_system_cached(read_capsules).unwrap();
+    assert_eq!(world.resource::<CapsuleBodies>().in_order, [moving, later]);
 }

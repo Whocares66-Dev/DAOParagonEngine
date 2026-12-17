@@ -35,7 +35,7 @@ impl GobClip for MovingClip {
 }
 
 /// A drawn creature playing the fixture clip.
-fn moving_creature() -> (World, Entity, u32) {
+pub(super) fn moving_creature() -> (World, Entity, u32) {
     let mut core = paragon_core::world::World::default();
     let id = core.add(
         paragon_core::world::state::object::ObjectType::Creature,
