@@ -154,8 +154,7 @@ const SPLITS: [Split; 11] = [
 
 /// When n is split off a held stack, the item shall immediately make a new item of n and leave the stack less n, an
 /// infinite one losing none; for n outside the stack of a finite item it makes none. [`CCItem::SplitOff` 0x00759740 at
-/// 0x0075976D, 0x007597DA, 0x007597EB, 0x0075982C] Where the copy stands until it is moved is open item N4 (the head's
-/// open list): Paragon puts it in the original's holder, and the test asserts only the original's place.
+/// 0x0075976D, 0x007597DA, 0x007597EB, 0x0075982C] The copy starts unattached, ready to be moved or destroyed.
 #[test]
 fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
     for Split {
@@ -173,7 +172,10 @@ fn a_split_makes_an_item_of_n_and_takes_n_from_a_finite_stack() {
         assert_eq!(made.map(|c| g.stack(c)), copy, "{case}");
         assert!(made != Some(item), "{case}: a new item");
         assert_eq!(g.stack(item), left, "{case}");
-        assert!(held(&g, chest).contains(&item), "{case}");
+        assert_eq!(held(&g, chest), [item], "{case}");
+        if let Some(copy) = made {
+            assert_eq!(g.data(copy).owner, OBJECT_INVALID, "{case}");
+        }
     }
 }
 

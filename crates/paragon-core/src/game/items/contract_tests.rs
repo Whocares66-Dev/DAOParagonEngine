@@ -73,12 +73,6 @@
 //!     departure, 0x007633D0 before 0x007633D8). The area's recorder ("rec") prints the event's numbers and the active
 //!     set, not a count of items held, so "the handler counts the item gone" is not asserted. A recorder extension in
 //!     contract_tests.rs's head (the coordinating worker's) would give it.
-//! N4. `CCItem::SplitOff` 0x00759740: Paragon's `Functions::split_off` puts the copy in the original's holder,
-//!     silently, for the caller to move on (its doc comment). The exe's copy is made by `CopyFrom` with no holder (the
-//!     copy tests assert "held by no one"). The requirement on the split asserts only the copy's stack and the
-//!     original's; where the copy stands between the split and the removal that takes it is not asserted: the exe's own
-//!     place for it, between `SplitOff` and the take, is the reading still to make. The split's test cites this number
-//!     in its doc.
 //! N5. The interactive marker after StorePartyInventory, StoreFollowerInventory and CreateItemOnObject on a placeable
 //!     (`SetObjectInteractive` 0x0069BA70 asking the placeable's slot 0x94): the three old tests were mapped
 //!     `elsewhere` (placeables). The requirements here assert the interactive byte only.

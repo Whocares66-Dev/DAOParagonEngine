@@ -206,13 +206,13 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
 }
 
 /// `n` of an item as an item of its own (0x00759740, the split of `ItemLocation::Remove` 0x00761AAE): a copy of the
-/// item ([`copy_from`](crate::game::items::inventory::copy_from)) holding `n`, put where the item is, silently, for the
-/// caller to move on. The item's stack falls by `n`, unless it is infinite (+0x650), which keeps its count and gives
+/// item ([`copy_from`](crate::game::items::inventory::copy_from)) holding `n`, with no holder.
+/// The item's stack falls by `n`, unless it is infinite (+0x650), which keeps its count and gives
 /// any `n`, neither clamped to StackSize nor cut into stacks. None for a count that is no part of the stack
 /// ([`Removal::of`]): the caller takes the whole item.
 pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
     let data = game.world.item(item)?;
-    let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);
+    let (infinite, stack) = (data.props.infinite, data.stack);
     if Removal::of(stack, infinite, n) == Removal::Whole {
         return None;
     }
@@ -222,9 +222,6 @@ pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
     }
     if !infinite && let Some(i) = game.world.item_mut(item) {
         i.stack -= n;
-    }
-    if game.world.get(holder).is_some() {
-        inventory::put_in(game, holder, id);
     }
     Some(id)
 }

@@ -560,25 +560,39 @@ fn a_shot_spends_one_real_arrow_from_a_stack() {
     }
 }
 
-/// When a shot spends one arrow from a stack, the creature shall tell INVENTORY_REMOVED of the copy split off and not
-/// of the stack that stays worn. [`CCCreature::ConsumeAmmunition` 0x006A6740, `CCItem::SplitOff` in
-/// `ItemLocation::Remove` 0x007619E0]
+/// The removal belongs to the archer's equipment, even when the player controls someone else.
+/// ItemLocation::Remove (0x007619E0) notifies its own possessor after splitting off a single arrow.
 #[test]
-fn a_shots_removal_names_the_split_copy() {
+fn an_unselected_archer_gets_the_split_arrow_removal() {
+    use crate::game::party::{membership, selection};
+    use crate::scripting::commands::names::SET_FOLLOWER_STATE;
+    use crate::scripting::value::Value::Int;
+
     let mut b = Bench::new();
-    let hero = b.w.hero();
-    let arrows = b.loose("arrows");
-    b.data(arrows).stack = 5;
-    assert!(b.equip(hero, arrows, AMMO, ACTIVE));
+    let (hero, archer) = (b.w.hero(), b.stranger());
+    b.call(hero, SET_FOLLOWER_STATE, &[O(archer), Int(membership::ACTIVE)]);
+    assert!(membership::in_party(&b.w, archer));
+    assert_eq!(selection::controlled(b.w.party_state()), hero);
+    let bow = b.loose("bow");
+    let arrows = b.give(hero, "arrows", 5);
+    assert!(b.equip(archer, bow, MAIN, ACTIVE));
+    assert!(b.equip(archer, arrows, AMMO, ACTIVE));
     crate::test_support::events(&mut b.w);
-    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, hero));
-    let removed: Vec<u32> = crate::test_support::events(&mut b.w)
+
+    b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, archer));
+    let removed: Vec<_> = crate::test_support::events(&mut b.w)
         .into_iter()
         .filter(|e| e.1 == crate::game::items::EVENT_INVENTORY_REMOVED)
-        .map(|e| e.2)
+        .map(|e| (e.0, e.2))
         .collect();
-    assert!(!removed.is_empty() && !removed.contains(&arrows));
-    assert!(removed.iter().all(|&i| b.w.get(i).is_none()), "the copy is deleted");
+    assert_eq!(b.slot(archer, AMMO), Some(arrows));
+    assert_eq!(b.data(arrows).stack, 4);
+    let &[(recipient, copy)] = removed.as_slice() else {
+        panic!("expected a single arrow removal, got {removed:?}");
+    };
+    assert_eq!(recipient, archer);
+    assert_ne!(copy, arrows);
+    assert!(b.w.get(copy).is_none(), "the spent arrow is deleted");
 }
 
 /// When a shot spends the last of a stack, the creature shall immediately delete it from the slot and, where the main
