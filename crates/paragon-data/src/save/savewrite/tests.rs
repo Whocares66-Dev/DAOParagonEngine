@@ -134,51 +134,88 @@ fn bodahn_and_party_keep_every_item_after_bulk_sales_and_a_disk_reload() {
         for rank in 1..=4 {
             sell(&format!("gen_im_qck_health_{rank}01"), 20, 13);
         }
+        for i in 0..260 {
+            let item = create_items(game, "gen_im_acc_amu_am6", hero, 1, &format!("sale_{i}"), true);
+            let sale = trade::sell(game, merchant, hero, item, 1);
+            assert_eq!((sale.count, sale.refused), (1, None));
+        }
         visit::close(game);
     });
 
-    let before = captured(&world);
-    assert!(world.party_backpack().len() > 15);
     let dir = scratch("bodahn");
-    let target = Target {
-        characters: Some(&dir),
-        hero_folder: Some("Hero"),
-        ..Target::default()
-    };
-    let made = write_slot(
-        before.clone(),
-        None,
-        Some("Slot_1"),
-        "Bulk sale",
-        &|_| false,
-        Meta::default(),
-        &target,
-    )
-    .unwrap();
-    let save = crate::savegame::parse(&std::fs::read(made.das).unwrap()).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
-    let (mut loaded, area) = party_area();
-    let party = loaded.party();
-    let shop = loaded.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
-    let record = SavedObject::Store(Box::new(area_in(&save, PARTY_AREA).stores[0].clone()));
-    with_install_data(&mut loaded, &install, |f| {
-        world_restore::restore_inventory(f, party, save.party.as_ref().unwrap());
-        saved_objects::apply_saved(f, shop, &record, None);
-    });
-    let after = captured(&loaded);
-    let (a, b) = (before.party.as_ref().unwrap(), after.party.as_ref().unwrap());
-    assert_eq!(a.money, b.money);
-    assert_eq!(a.backpack, b.backpack);
-    assert_eq!(a.plot_items, b.plot_items);
-    let (a, b) = (
-        &area_in(&before, PARTY_AREA).stores[0],
-        &area_in(&after, PARTY_AREA).stores[0],
-    );
-    assert_eq!(a.gold, b.gold);
-    assert_eq!(a.items.len(), b.items.len());
-    for (expected, actual) in a.items.iter().zip(&b.items) {
-        assert_eq!(expected, actual, "merchant item {:?}", expected.template);
+    let mut previous = None;
+    for slot in ["Slot_1", "Slot_2"] {
+        if previous.is_some() {
+            // Change a large stock between saves. The second write must match the
+            // old records by ID even when items move or share a template.
+            with_install_data(&mut world, &install, |f| {
+                let game = &mut f.game;
+                assert!(visit::open(game.world, merchant));
+                let stack = game
+                    .world
+                    .party_backpack()
+                    .into_iter()
+                    .find(|&id| game.world.item(id).is_some_and(|item| item.stack > 2))
+                    .unwrap();
+                assert_eq!(trade::sell(game, merchant, hero, stack, 2).count, 2);
+                visit::close(game);
+            });
+        }
+        let before = captured(&world);
+        assert!(world.party_backpack().len() > 15);
+        let target = Target {
+            characters: Some(&dir),
+            base_bytes: previous.as_deref(),
+            hero_folder: Some("Hero"),
+            ..Target::default()
+        };
+        let made = write_slot(
+            before.clone(),
+            None,
+            Some(slot),
+            "Bulk sale",
+            &|_| false,
+            Meta::default(),
+            &target,
+        )
+        .unwrap();
+        let bytes = std::fs::read(made.das).unwrap();
+        let save = crate::savegame::parse(&bytes).unwrap();
+        previous = Some(bytes);
+        let (mut loaded, area) = party_area();
+        loaded.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
+        let party = loaded.party();
+        let shop = loaded.add(ObjectType::Store, SHOP, SHOP, area, Default::default());
+        assert_eq!((shop, loaded.hero()), (merchant, hero));
+        let record = SavedObject::Store(Box::new(area_in(&save, PARTY_AREA).stores[0].clone()));
+        with_install_data(&mut loaded, &install, |f| {
+            world_restore::restore_inventory(f, party, save.party.as_ref().unwrap());
+            saved_objects::apply_saved(f, shop, &record, None);
+        });
+        let after = captured(&loaded);
+        let (a, b) = (before.party.as_ref().unwrap(), after.party.as_ref().unwrap());
+        assert_eq!(a.money, b.money);
+        assert_eq!(a.backpack, b.backpack);
+        assert_eq!(a.plot_items, b.plot_items);
+        let (a, b) = (
+            &area_in(&before, PARTY_AREA).stores[0],
+            &area_in(&after, PARTY_AREA).stores[0],
+        );
+        assert_eq!(a.gold, b.gold);
+        assert_eq!(a.items.len(), b.items.len());
+        for (expected, actual) in a.items.iter().zip(&b.items) {
+            assert_eq!(expected, actual, "merchant item {:?}", expected.template);
+        }
+        assert_eq!(
+            b.items
+                .iter()
+                .filter(|i| i.tag.as_deref().is_some_and(|t| t.starts_with("sale_")))
+                .count(),
+            260
+        );
+        world = loaded;
     }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it

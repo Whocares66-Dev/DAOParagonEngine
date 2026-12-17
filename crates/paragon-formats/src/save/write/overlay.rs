@@ -2,7 +2,7 @@
 //! allocating fresh object ids for newly created objects (`id == Some(0)`), and returning the original bytes verbatim
 //! whenever the overlaid save equals the parsed base.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{DEFAULT_BUILD_NUMBER, DEFAULT_SAVE_VERSION, write_metadata, write_save};
 use crate::save::area::{SavedAoe, SavedArea, SavedMapNote, SavedStore, SavedWaypoint};
@@ -175,14 +175,35 @@ fn overlay_item(i: &SavedItem, base: Option<&SavedItem>, alloc: &mut IdAlloc) ->
     }
 }
 
+/// Match live objects to their first record in the previous save, in live order.
+/// Missing IDs and zero (new objects) never inherit fields. Use an index only
+/// for large lists, such as merchant stock or a populated area's placeables.
+fn with_prior<'a, T>(
+    live: &'a [T],
+    base: &'a [T],
+    id: impl Fn(&T) -> Option<u32> + 'a,
+) -> impl Iterator<Item = (&'a T, Option<&'a T>)> {
+    let index = (live.len().min(base.len()) >= 128).then(|| {
+        let mut by_id = HashMap::with_capacity(base.len());
+        for entry in base {
+            if let Some(key) = id(entry) {
+                by_id.entry(key).or_insert(entry);
+            }
+        }
+        by_id
+    });
+    live.iter().map(move |entry| {
+        let prior = id(entry).filter(|&key| key != 0).and_then(|key| match &index {
+            Some(index) => index.get(&key).copied(),
+            None => base.iter().find(|old| id(old) == Some(key)),
+        });
+        (entry, prior)
+    })
+}
+
 fn overlay_items(list: &[SavedItem], base: &[SavedItem], alloc: &mut IdAlloc) -> Vec<SavedItem> {
-    list.iter()
-        .map(|i| {
-            let b =
-                i.id.filter(|&id| id != 0)
-                    .and_then(|id| base.iter().find(|x| x.id == Some(id)));
-            overlay_item(i, b, alloc)
-        })
+    with_prior(list, base, |item| item.id)
+        .map(|(item, old)| overlay_item(item, old, alloc))
         .collect()
 }
 
@@ -425,15 +446,8 @@ fn overlay_party(p: &SavedParty, base: Option<&SavedParty>, alloc: &mut IdAlloc)
     }
     SavedParty {
         id: p.id,
-        pool: p
-            .pool
-            .iter()
-            .map(|c| {
-                let b =
-                    c.id.filter(|&id| id != 0)
-                        .and_then(|id| base_pool.iter().find(|x| x.id == Some(id)));
-                overlay_creature(c, b, alloc, false)
-            })
+        pool: with_prior(&p.pool, base_pool, |c| c.id)
+            .map(|(c, old)| overlay_creature(c, old, alloc, false))
             .collect(),
         backpack: overlay_opt_items(hb, base.and_then(|b| b.backpack.as_ref()), p.backpack.as_ref(), alloc),
         plot_items: overlay_opt_items(
@@ -642,81 +656,43 @@ fn overlay_area(s: &SavedArea, base: Option<&SavedArea>, alloc: &mut IdAlloc) ->
     let aoe_objects = if !s.whole && s.aoe_objects.is_empty() {
         base.map_or_default(|b| b.aoe_objects.clone())
     } else {
-        s.aoe_objects
-            .iter()
-            .map(|e| {
-                let b =
-                    e.id.filter(|&id| id != 0 && id != NO_OBJECT)
-                        .and_then(|id| base_aoes.iter().find(|x| x.id == Some(id)));
-                overlay_aoe(e, b, alloc)
-            })
+        with_prior(&s.aoe_objects, base_aoes, |e| e.id.filter(|&id| id != NO_OBJECT))
+            .map(|(e, old)| overlay_aoe(e, old, alloc))
             .collect()
     };
 
     SavedArea {
         tag: s.tag.clone(),
         id: s.id,
-        placeables: s
-            .placeables
-            .iter()
-            .map(|p| {
-                let b =
-                    p.id.filter(|&id| id != 0)
-                        .and_then(|id| base_placeables.iter().find(|x| x.id == Some(id)));
-                overlay_placeable(p, b, alloc)
-            })
+        placeables: with_prior(&s.placeables, base_placeables, |p| p.id)
+            .map(|(p, old)| overlay_placeable(p, old, alloc))
             .collect(),
-        creatures: s
-            .creatures
-            .iter()
-            .map(|c| {
-                let b =
-                    c.id.filter(|&id| id != 0)
-                        .and_then(|id| base_creatures.iter().find(|x| x.id == Some(id)));
-                overlay_creature(c, b, alloc, false)
-            })
+        creatures: with_prior(&s.creatures, base_creatures, |c| c.id)
+            .map(|(c, old)| overlay_creature(c, old, alloc, false))
             .collect(),
-        triggers: s
-            .triggers
-            .iter()
+        triggers: with_prior(&s.triggers, base_triggers, |t| t.id)
             .enumerate()
-            .map(|(idx, t)| {
-                let b =
-                    t.id.filter(|&id| id != 0)
-                        .and_then(|id| base_triggers.iter().find(|x| x.id == Some(id)))
-                        .or_else(|| base_triggers.get(idx).filter(|x| x.tag == t.tag));
+            .map(|(idx, (t, old))| {
+                let b = old.or_else(|| base_triggers.get(idx).filter(|x| x.tag == t.tag));
                 overlay_trigger(t, b, s.whole, alloc)
             })
             .collect(),
-        waypoints: s
-            .waypoints
-            .iter()
-            .map(|w| {
-                let b =
-                    w.id.filter(|&id| id != 0)
-                        .and_then(|id| base_waypoints.iter().find(|x| x.id == Some(id)));
-                overlay_waypoint(w, b)
-            })
+        waypoints: with_prior(&s.waypoints, base_waypoints, |w| w.id)
+            .map(|(w, old)| overlay_waypoint(w, old))
             .collect(),
         rooms_viewed: s.rooms_viewed.clone(),
         effects: overlay_effects(&s.effects, base.map_or(&[], |b| b.effects.as_slice())),
         vars: s.vars.clone(),
         aoe_objects,
         sound_objects,
-        stores: s
-            .stores
-            .iter()
+        stores: with_prior(&s.stores, base_stores, |st| st.id)
             .enumerate()
-            .map(|(idx, st)| {
-                let b = st
-                    .id
-                    .filter(|&id| id != 0)
-                    .and_then(|id| base_stores.iter().find(|x| x.id == Some(id)))
-                    .or_else(|| {
-                        base_stores
-                            .get(idx)
-                            .filter(|x| x.tag == st.tag && x.template == st.template)
-                    });
+            .map(|(idx, (st, old))| {
+                let b = old.or_else(|| {
+                    base_stores
+                        .get(idx)
+                        .filter(|x| x.tag == st.tag && x.template == st.template)
+                });
                 overlay_store(st, b, alloc)
             })
             .collect(),
@@ -1012,6 +988,39 @@ mod tests {
 
     fn make_save(hero: SavedCreature, areas: Vec<SavedArea>) -> Save {
         Save::from_parts(SavedCampaign::default(), hero, SavedParty::default(), areas, 0, 0)
+    }
+
+    #[test]
+    fn item_overlay_keeps_live_order_and_the_first_old_match_at_any_size() {
+        let item = |id, cost| SavedItem {
+            id,
+            cost,
+            ..Default::default()
+        };
+        for count in [5, 300] {
+            let mut base: Vec<_> = (1..=count).map(|id| item(Some(id), Some(id as i32))).collect();
+            base.extend([item(Some(2), Some(-1)), item(Some(0), Some(-2)), item(None, Some(-3))]);
+            let mut live: Vec<_> = (2..=count).rev().map(|id| item(Some(id), None)).collect();
+            live.extend([
+                item(Some(0), None),
+                item(None, None),
+                item(Some(2), None),
+                item(Some(900), None),
+            ]);
+            let mut alloc = IdAlloc {
+                last_id: 900,
+                allocated: 0,
+            };
+            let actual = overlay_items(&live, &base, &mut alloc);
+            let mut expected: Vec<_> = base[1..count as usize].iter().rev().cloned().collect();
+            expected.extend([
+                item(Some(901), None),
+                item(None, None),
+                item(Some(2), Some(2)),
+                item(Some(900), None),
+            ]);
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]
