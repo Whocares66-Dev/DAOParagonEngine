@@ -186,6 +186,27 @@ pub(super) fn apply_opaque_no_discard(
     }
 }
 
+/// Identifies shadow maps among prepass pipelines. Bevy keys a shadow view with
+/// its light's projection (`check_views_lights_need_specialization`, bevy_pbr render/light.rs: orthographic for a
+/// directional light, perspective for a point or spot light), while the camera's prepass key holds only its MSAA and
+/// prepass bits (`check_prepass_views_need_specialization`, bevy_pbr prepass/mod.rs), whose projection reads as
+/// `VIEW_PROJECTION_NONSTANDARD`.
+fn is_shadow_pass(
+    descriptor: &bevy::render::render_resource::RenderPipelineDescriptor,
+    mesh_key: bevy::pbr::MeshPipelineKey,
+) -> bool {
+    use bevy::pbr::MeshPipelineKey;
+
+    let is_prepass = descriptor
+        .vertex
+        .shader_defs
+        .iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(name, true) if name == "PREPASS_PIPELINE"));
+    is_prepass
+        && mesh_key.intersection(MeshPipelineKey::VIEW_PROJECTION_RESERVED_BITS)
+            != MeshPipelineKey::VIEW_PROJECTION_NONSTANDARD
+}
+
 pub(crate) mod character;
 pub(crate) mod distortion;
 pub(crate) mod effects;
