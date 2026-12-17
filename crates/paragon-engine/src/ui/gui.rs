@@ -18,6 +18,7 @@
 use crate::ui::gui::chargen_messages::{CharGenState, appearance_head};
 use crate::ui::gui::dispatch::actions;
 use crate::ui::gui::drive_movies::drive;
+pub(super) use crate::ui::gui::drive_movies::quickbar_key;
 use crate::ui::gui::frame::{
     copy_frames, extract_layers, finish_layers, interface_over_frame, over_frame, share_device, sync_blank_frame,
 };

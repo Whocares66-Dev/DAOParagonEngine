@@ -465,6 +465,14 @@ fn text_input_and_popup_bar_other_texts_but_not_inputs() {
         modes.activate(Slot::GameMode, Group::GameModeExplore);
         modes.push(g);
         assert!(!modes.allows_text("SaveGameMessage -1 2"), "{g:?}");
+        assert!(
+            !modes.allows_text("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"),
+            "{g:?}"
+        );
+        assert!(
+            !modes.allows_text("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot 1"),
+            "{g:?}"
+        );
         assert!(modes.allows_text("CursorMovedMessage"), "{g:?}");
         assert!(modes.allows_text("OpenConsoleMessage"), "{g:?}");
         assert!(modes.allows_input(input(0)), "{g:?}");

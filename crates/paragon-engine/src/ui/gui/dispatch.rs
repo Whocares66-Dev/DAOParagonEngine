@@ -39,7 +39,7 @@ pub(crate) fn numeric_args(args: &str) -> impl Iterator<Item = i64> {
 
 /// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as
 /// the movie sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages
-/// (`actions`). What needs the Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is
+/// (`actions`). What needs the Bevy side (the paperdoll's stage, the dialogue's input) is not here and is
 /// queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     // The movie counts the seeded characters on the very next line. Only the stage's
@@ -117,7 +117,58 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         }
         return true;
     }
-    if let Some(id) = message
+    if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
+        && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
+    {
+        // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
+        let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
+        let force_self = world
+            .ecs()
+            .get_resource::<crate::input::Inputs>()
+            .is_some_and(|inputs| inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget));
+        let caster = word(1)
+            .map(|c| c as u32)
+            .filter(|c| world.get(*c).is_some())
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
+        let item = word(2)
+            .map(|i| i as u32)
+            .filter(|i| world.item(*i).is_some())
+            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
+        let selected = world.input().explore.selected_target;
+        crate::input::aim::perform_ability(
+            world,
+            install,
+            cache,
+            Some(talks),
+            ability,
+            caster,
+            item,
+            force_self,
+            selected,
+        );
+        // In the GUI mode the order has gone to the base mode (above); core's
+        // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot
+        // 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects
+        // the screens' character and has the screens hidden.
+        if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
+            let selected_char = tree.lock().selected_char;
+            let aiming = world.input().aim.is_in_targeting_mode();
+            let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
+                &mut paragon_core::scripting::delivery::functions(world).game,
+                aiming,
+                selected_char,
+            );
+            if hide {
+                world
+                    .ecs()
+                    .resource::<Messages>()
+                    .0
+                    .lock()
+                    .unwrap()
+                    .push("GUI.HideFullScreenGUI".into());
+            }
+        }
+    } else if let Some(id) = message
         .strip_prefix("GUI.SelectedChar.AcquireAllItems ")
         .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
         .and_then(|n| n.trim().parse::<u32>().ok())
@@ -263,45 +314,7 @@ fn deliver_actions(world: &mut World, mut logged: Local<std::collections::HashSe
         if handled {
             continue;
         }
-        if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
-            && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
-        {
-            // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
-            let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
-            let force_self = world
-                .get_resource::<crate::input::Inputs>()
-                .is_some_and(|inputs| inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget));
-            rules::with_scripts(world, |world, install, cache, talks| {
-                let caster = word(1)
-                    .map(|c| c as u32)
-                    .filter(|c| world.get(*c).is_some())
-                    .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
-                let item = word(2)
-                    .map(|i| i as u32)
-                    .filter(|i| world.item(*i).is_some())
-                    .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-                let selected = world.input().explore.selected_target;
-                crate::input::aim::perform_ability(
-                    world, install, cache, talks, ability, caster, item, force_self, selected,
-                );
-                // In the GUI mode the order has gone to the base mode (above); core's
-                // `handle_message_perform_ability_message_gui` (0x00718110) asks that mode's `IsInTargetingMode` (slot
-                // 0x64 of the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects
-                // the screens' character and has the screens hidden.
-                if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
-                    let selected_char = tree.lock().selected_char;
-                    let aiming = world.input().aim.is_in_targeting_mode();
-                    let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
-                        &mut paragon_core::scripting::delivery::functions(world).game,
-                        aiming,
-                        selected_char,
-                    );
-                    if hide {
-                        messages.0.lock().unwrap().push("GUI.HideFullScreenGUI".into());
-                    }
-                }
-            });
-        } else if let Some(args) = message.strip_prefix("GameModeController.PerformUseObject ") {
+        if let Some(args) = message.strip_prefix("GameModeController.PerformUseObject ") {
             // `PerformUseObjectMessage` (0x0070BC60): `Orders::UseObject(user, object, action)` as sent (the loot
             // panel's Close sends action 2), the core's `perform_use_object`.
             let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());

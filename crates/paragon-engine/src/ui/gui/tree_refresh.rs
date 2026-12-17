@@ -36,6 +36,24 @@ pub(super) fn selection_changed(world: &mut World) {
     tree.lock().take_selection_changes(rules::rules_mut(world));
 }
 
+/// Selection and slot bindings may have changed since the last frame. Only the pressed slot is
+/// read by ActivateQuickslot, so leave the rest of the party and inventory to the normal refresh.
+pub(super) fn pressed_slot(world: &World, n: u8) {
+    let mut tree = world.resource::<SharedTree>().lock();
+    let Some(selected) = tree.screens_creature() else {
+        return;
+    };
+    quickbar::refresh(
+        &mut tree,
+        rules::rules(world),
+        &world.resource::<Install>().0,
+        world.resource::<Talks>(),
+        selected,
+        (&mut HashMap::new(), &mut ItemCache::default()),
+        Some(usize::from(n.saturating_sub(1))),
+    );
+}
+
 /// What [`refresh_tree`], which reads the rules, leaves for [`refreshed`] to write, in the same system (piped: the read
 /// and the writes run as one, in this frame).
 pub(super) struct Refreshed {
@@ -215,7 +233,7 @@ pub(super) fn refresh_tree(
 
     let selected = party::refresh(&mut tree, w, &install.0, &talks, &portraits, party, text, items);
     tree.gui_highlights = w.interface().gui_highlights;
-    quickbar::refresh(&mut tree, w, &install.0, &talks, selected, slots, items);
+    quickbar::refresh(&mut tree, w, &install.0, &talks, selected, (slots, items), None);
     Refreshed {
         world_map,
         loading_closed,

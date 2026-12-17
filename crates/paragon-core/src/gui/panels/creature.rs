@@ -11,9 +11,16 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{Member, Slot, number};
 
 impl Tree {
-    /// The member the screens read under `GUI.SelectedChar`.
+    /// `OnSelectionChanged` (0x0063743A) can select a summon before the next party refresh.
+    /// Its portrait lives in `Party.Summons`, outside the numbered member slots.
     pub(crate) fn screens_member(&self) -> Option<&Member> {
-        self.members.get(self.selected).or(self.outsider.as_ref())
+        self.members
+            .get(self.selected)
+            .or_else(|| {
+                let id = self.selected_char.unwrap_or(self.last_controlled);
+                self.summons.iter().flatten().find(|m| m.id == id)
+            })
+            .or(self.outsider.as_ref())
     }
 
     /// The Character Record checkbox changes only a live creature's existing party data.

@@ -32,19 +32,13 @@ pub(crate) fn register(app: &mut App) {
     // its turn in the world pass (`CreatureStatue`, the host's part of its statue block), before the commands it
     // gives are carried out. What a conversation's end asks of the party is the dialogue mode's leave's
     // (`GameModeDialog::Leave` 0x006910D0, at 0x006911B2), inside the frame's switch (0x00641F9A): right after it,
-    // before the client pass (0x00641FC0). The keys' messages are handled as the input is dispatched, before the
-    // world's frame (0x00412EB0).
-    app.add_systems(
-        Update,
-        (party_keys, mark_controlled)
-            .chain()
-            .in_set(crate::frame::InputDispatchSet),
-    )
-    .add_systems(
-        crate::scripting::world_pass::FrameSwitched,
-        party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
-    )
-    .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
+    // before the client pass (0x00641FC0). Input dispatch has already applied the party keys and clicks in order.
+    app.add_systems(Update, mark_controlled.in_set(crate::frame::InputDispatchSet))
+        .add_systems(
+            crate::scripting::world_pass::FrameSwitched,
+            party_after_talk.before(crate::conversation::dialogue::DialogueEntry),
+        )
+        .add_systems(crate::scripting::world_pass::CreatureStatue, follow_party);
 }
 
 /// The party's keys, as keymap.gda binds them by default (DAOLib dev/GUI.md, the table of bindings; #34):
@@ -62,39 +56,33 @@ pub(crate) fn register(app: &mut App) {
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
 /// let through by the modes that take them (Input::RegisterInputMessages 0x006DC900).
-fn party_keys(input: Option<(Res<Objects>, ResMut<PartyData>, MessageReader<KeyMessage>)>, mut commands: Commands) {
+pub(crate) fn queue_party_message(message: KeyMessage, commands: &mut Commands) -> bool {
     use paragon_core::game::party::{options, selection};
-    let Some((_, mut party, mut messages)) = input else {
-        return;
-    };
-    for &message in messages.read() {
-        match message {
-            KeyMessage::SelectPartyMember { index, inclusive } => commands.queue(move |world: &mut World| {
-                let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
-                selection::handle_message_select_party_member_index_message(&mut f.game, u16::from(index), inclusive);
-            }),
-            KeyMessage::ToggleFullPartySelect => commands.queue(|world: &mut World| {
-                selection::select_all(ScriptWorld::from_ecs_mut(world));
-            }),
-            KeyMessage::SelectAdjacentCharacter(next) => commands.queue(move |world: &mut World| {
-                selection::select_next(
-                    ScriptWorld::from_ecs_mut(world),
-                    if next {
-                        selection::CYCLE_NEXT
-                    } else {
-                        selection::CYCLE_PREVIOUS
-                    },
-                );
-            }),
-            KeyMessage::ToggleHoldParty => {
-                options::handle_message_toggle_hold_party_message(&mut party);
-            }
-            KeyMessage::ToggleRunWalk => {
-                options::handle_message_toggle_run_walk_message(&mut party);
-            }
-            _ => {}
-        }
+    match message {
+        KeyMessage::SelectPartyMember { index, inclusive } => commands.queue(move |world: &mut World| {
+            let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
+            selection::handle_message_select_party_member_index_message(&mut f.game, u16::from(index), inclusive);
+        }),
+        KeyMessage::ToggleFullPartySelect => commands.queue(|world: &mut World| {
+            selection::select_all(ScriptWorld::from_ecs_mut(world));
+        }),
+        KeyMessage::SelectAdjacentCharacter(next) => commands.queue(move |world: &mut World| {
+            let direction = if next {
+                selection::CYCLE_NEXT
+            } else {
+                selection::CYCLE_PREVIOUS
+            };
+            selection::select_next(ScriptWorld::from_ecs_mut(world), direction);
+        }),
+        KeyMessage::ToggleHoldParty => commands.queue(|world: &mut World| {
+            options::handle_message_toggle_hold_party_message(&mut world.resource_mut::<PartyData>());
+        }),
+        KeyMessage::ToggleRunWalk => commands.queue(|world: &mut World| {
+            options::handle_message_toggle_run_walk_message(&mut world.resource_mut::<PartyData>());
+        }),
+        _ => return false,
     }
+    true
 }
 
 /// The creature the player controls: what the camera follows and the player's orders move. The script world's
@@ -105,7 +93,7 @@ pub struct Controlled;
 
 pub(crate) fn mark_controlled(
     mut commands: Commands,
-    party: Res<paragon_core::game::party::PartyData>,
+    party: Res<PartyData>,
     mut targets: MessageWriter<CameraTarget>,
     mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
     objects: ObjectDrawings,

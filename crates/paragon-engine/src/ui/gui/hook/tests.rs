@@ -773,3 +773,251 @@ fn advance_frame_allows_two_a_step() {
     hook.fscommand("AdvanceFrame", "");
     assert_eq!(hook.advances.lock().unwrap().len(), 1);
 }
+
+/// 0x0060ED40 invokes the movie during input dispatch. Capture the actual ActionScript send as
+/// well as the resulting aim so the no-movie fallback cannot make this test pass.
+#[test]
+fn installed_quickbar_dispatches_the_pressed_characters_ability_before_selection() {
+    use crate::input::KeyMessage;
+    use crate::ui::gui::{Messages, MovieCache, MovieNames, Shared, movies};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::game::{
+        combat::HEALTH,
+        party::{membership, selection},
+    };
+    use paragon_core::gui::{
+        GameMode,
+        explore_targeting::{Order, PerformAbility, handle_message_perform_ability_message},
+        quickbar::QuickSlot,
+    };
+    use paragon_core::world::properties::PropertyValue;
+    use paragon_gui::player::Gui;
+
+    // GuiMovie::Step (0x0051ADA0) collects observers after advancing. Without this step the
+    // default icon stays attached to every slot, including empty ones.
+    fn tick_movie(gui: &mut Gui, tree: &SharedTree) {
+        gui.tick(16.7);
+        gui.process_observer_batches();
+        gui.pump_tokens(0.0167, || tree.lock(), |t, path| t.walk(path));
+    }
+
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let Some(device) = crate::ui::gui::frame::tests::movie_device() else {
+        return;
+    };
+    let (mut app, mut hook, hero, follower) = party_movie();
+    hook.install = install.clone();
+    hook.talks.reload(install.clone());
+    hook.movie = "quickbar".into();
+    let tree = hook.tree.clone();
+    let shared = Shared::default();
+    app.insert_resource(crate::world::level::Install(install.clone()))
+        .insert_resource(crate::ui::hud::RealHud)
+        .insert_resource(shared.clone())
+        .insert_resource(Messages(hook.messages.clone()))
+        .init_resource::<Assets<Image>>()
+        .init_resource::<crate::input::Inputs>()
+        .init_non_send::<Lend>()
+        .init_non_send::<movies::Movies>()
+        .insert_resource(MovieNames(vec![hook.movie.clone()]))
+        .add_message::<KeyMessage>()
+        .add_systems(PreUpdate, crate::input::clicks::handle);
+    app.world_mut().run_system_once(movies::spawn_nodes).unwrap();
+    hook.lend = app.world().non_send::<Lend>().clone();
+    let w = rules::rules_mut(app.world_mut());
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+    w.interface_mut().target_required = false;
+    membership::set_follower_state(w, follower, membership::ACTIVE);
+    for id in [hero, follower] {
+        let gear = &mut w.creature_mut(id).unwrap().gear;
+        gear.can_change_equipment = true;
+        gear.active_weapon_set = 0;
+        w.store_property(id, HEALTH, PropertyValue::Current, 5.0);
+    }
+    let abilities = rules::with_game(app.world_mut(), |f| {
+        let tables = f.game.tables;
+        paragon_core::tables::abi_base::ordered_ids(tables)
+            .filter(|&id| {
+                matches!(
+                    handle_message_perform_ability_message(&mut f.game, id, hero, u32::MAX, false, None),
+                    PerformAbility::Allowed {
+                        order: Order::Begin,
+                        ..
+                    }
+                )
+            })
+            .take(2)
+            .collect::<Vec<_>>()
+    })
+    .unwrap();
+    assert_eq!(abilities.len(), 2);
+    for (id, &ability) in [hero, follower].into_iter().zip(&abilities) {
+        let bar = rules::rules_mut(app.world_mut())
+            .interface_mut()
+            .quickbars
+            .entry(id)
+            .or_default();
+        bar.slots.insert((bar.current, 0), QuickSlot::ability(ability));
+        if id == follower {
+            bar.slots.insert((bar.current, 1), QuickSlot::ability(ability));
+        }
+    }
+
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let log = sent.clone();
+    let scaleform = ModScaleform::default();
+    scaleform.add_fscommand_handler(
+        "quickbar test",
+        0,
+        Arc::new(move |_, command, args| {
+            if command == "SendMessage"
+                && let Some(order) = args.strip_prefix("GameModeController.PerformAbility ")
+            {
+                log.lock().unwrap().push(order.to_owned());
+            }
+            None
+        }),
+    );
+    hook.scaleform = Some(scaleform);
+    let cache = MovieCache::default();
+    let swf = cache.converted(&install, "quickbar.gfx").unwrap();
+    let size = (1280, 720);
+    let init = {
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.resolution = size;
+        movies::gui_movie(&mut t, &hook.movie, paragon_gui::gfx::stage_size(&swf).unwrap())
+    };
+    app.update();
+    tree.lock().file_lists();
+    let mut gui = Gui::on_device(
+        device,
+        &swf,
+        "quickbar.swf",
+        size,
+        Box::new(move |url| {
+            let file = url.rsplit('/').next()?.replace(".swf", ".gfx");
+            cache.converted(&install, &file).ok().map(|swf| swf.as_ref().clone())
+        }),
+        Some(Box::new(hook)),
+        &init,
+        (shared.0.layers.clone(), 0),
+    )
+    .unwrap();
+    for _ in 0..20 {
+        gui.tick(16.7);
+        if gui.is_ready() {
+            break;
+        }
+    }
+    assert!(gui.is_ready());
+    gui.invoke("_root", "StartSceneFromGame", &[]);
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    for _ in 0..12 {
+        tick_movie(&mut gui, &tree);
+    }
+    // Check that the slots are ready before testing dispatch. Outside a world loan orders
+    // only reach the queue, so discard the warm-up messages before binding the movie.
+    gui.invoke("Quickbar", "ActivateQuickslot", &[ExternalValue::String("2".into())]);
+    {
+        let orders = sent.lock().unwrap();
+        assert!(orders.is_empty(), "empty hero slot sent {orders:?}");
+    }
+    gui.invoke("Quickbar", "ActivateQuickslot", &[ExternalValue::String("1".into())]);
+    {
+        let orders = sent.lock().unwrap();
+        assert_eq!(orders.len(), 1, "direct movie invocation sent {orders:?}");
+        assert!(
+            orders[0].starts_with(&format!("{} {hero} ", abilities[0])),
+            "{orders:?}"
+        );
+    }
+    app.world().resource::<Messages>().0.lock().unwrap().clear();
+    {
+        let mut movies = app.world_mut().non_send_mut::<movies::Movies>();
+        movies.list[0].gui = Some(gui);
+        movies.list[0].started = true;
+    }
+
+    // GUISystem::Update (0x00523BE6) delivers the movie's observer changes after input.
+    app.add_systems(
+        PostUpdate,
+        |tree: Res<SharedTree>, mut movies: NonSendMut<movies::Movies>| {
+            tree.lock().file_lists();
+            tick_movie(movies.list[0].gui.as_mut().unwrap(), &tree);
+        },
+    );
+
+    let press = KeyMessage::ActivateQuickslot(1);
+    let second = KeyMessage::ActivateQuickslot(2);
+    let select = KeyMessage::SelectPartyMember {
+        index: 1,
+        inclusive: false,
+    };
+    // InputMapper::Dispatch (0x0087D690) sends the collected messages in order.
+    // InvokeCallbackMessage (0x0060ED40) calls Quickbar.SwitchWeaponSet immediately.
+    // The selected creature at that point receives SwitchWeaponSet (0x006AB380).
+    let swap = KeyMessage::SwitchWeaponSet;
+    for (keys, expected) in [([swap, select], [1, 0]), ([select, swap], [1, 1])] {
+        selection::set_selection(rules::rules_mut(app.world_mut()), hero, false);
+        app.update();
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        let w = rules::rules(app.world());
+        assert_eq!(selection::controlled(w.party_state()), follower);
+        let sets = [hero, follower].map(|id| w.creature(id).unwrap().gear.active_weapon_set);
+        assert_eq!(sets, expected, "active weapon sets after {keys:?}");
+    }
+
+    let remove_hero = KeyMessage::SelectPartyMember {
+        index: 0,
+        inclusive: true,
+    };
+    for (keys, caster, ability) in [
+        ([press, select], hero, abilities[0]),
+        ([select, press], follower, abilities[1]),
+        ([select, second], follower, abilities[1]),
+        ([remove_hero, press], follower, abilities[1]),
+    ] {
+        let w = rules::rules_mut(app.world_mut());
+        w.input_mut().aim.end();
+        selection::set_selection(w, hero, false);
+        if keys[0] == remove_hero {
+            // Shift-F1 removes the hero (0x00639EE0). The remaining summon takes control,
+            // even though RebuildBar (0x00635B60) gives it a summon portrait and no F-key.
+            w.creature_mut(hero).unwrap().summon_link.summoned_creature = Some(follower);
+            w.creature_mut(follower).unwrap().summon_link.is_summoned = true;
+            selection::select_all(w);
+            assert_eq!(selection::selection(w), [hero, follower]);
+        }
+        app.update();
+        sent.lock().unwrap().clear();
+        for key in keys {
+            app.world_mut().write_message(key);
+        }
+        app.update();
+        if keys[1] == second {
+            // The hero's empty slot has no button until the movie receives the new slot token.
+            let orders = sent.lock().unwrap();
+            assert!(orders.is_empty(), "same-poll second slot sent {orders:?}");
+            drop(orders);
+            assert!(rules::rules(app.world()).input().aim.aim().is_none());
+            app.world_mut().write_message(second);
+            app.update();
+        }
+        let w = rules::rules(app.world());
+        assert_eq!(selection::controlled(w.party_state()), follower);
+        let orders = sent.lock().unwrap();
+        assert_eq!(orders.len(), 1, "{keys:?} sent {orders:?}");
+        assert!(
+            orders[0].starts_with(&format!("{ability} {caster} ")),
+            "{keys:?} sent {orders:?}"
+        );
+        let aim = w.input().aim.aim().expect("aim during input dispatch");
+        assert_eq!((aim.caster, aim.ability), (caster, ability));
+    }
+}

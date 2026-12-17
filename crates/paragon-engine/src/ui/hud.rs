@@ -53,10 +53,6 @@ pub(crate) fn register(app: &mut App) {
         .add_systems(
             Update,
             (
-                // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                quickbar_keys
-                    .run_if(not(resource_exists::<RealHud>))
-                    .in_set(crate::frame::InputDispatchSet),
                 center_on_party,
                 hud_view
                     .pipe(update)
@@ -216,49 +212,59 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
     crate::camera::CameraTarget::Snap
 }
 
-/// `ActivateQuickslot1..10` (1 to 0 by default) with no Quickbar movie played: the quickbar's abilities used. The key
-/// sends `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose
-/// movie function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends
-/// `PerformAbilityMessage` as a click on the slot does: aim.rs `perform_ability`. With the movie played the key goes to
-/// it (screen_messages/keys.rs); here, with none, the slot is used as the movie would. Let through by the explore and combat modes (`RegisterInputMessages`
-/// 0x006DC900). Each order resolves its own caster, bar and target
-/// when it runs, after any scripts from earlier activations in the same dispatch.
-fn quickbar_keys(
-    mut messages: MessageReader<crate::input::KeyMessage>,
-    inputs: Res<crate::input::Inputs>,
-    mut commands: Commands,
-) {
-    let force_self = inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
-    for &message in messages.read() {
-        if let crate::input::KeyMessage::ActivateQuickslot(n) = message {
-            let slot = i32::from(n.saturating_sub(1));
-            commands.queue(move |world: &mut World| {
-                rules::with_scripts(world, |w, install, cache, talks| {
-                    let Some(talks) = talks else { return };
-                    let caster = controlled(w.party_state());
-                    let Some(bar) = w.interface().quickbars.get(&caster) else {
-                        return;
-                    };
-                    let Some(entry) = bar.slots.get(&(bar.current, slot)).filter(|e| e.ability != 0) else {
-                        return;
-                    };
-                    let (ability, item) = (entry.ability, entry.item(w, caster));
-                    let selected = w.input().explore.selected_target;
-                    crate::input::aim::perform_ability(
-                        w,
-                        install,
-                        cache,
-                        Some(talks),
-                        ability,
-                        caster,
-                        item,
-                        force_self,
-                        selected,
-                    );
-                });
-            });
-        }
+/// Invoke the Quickbar movie in input order (0x006E30D0, 0x0060EDF8).
+/// An earlier party key or script may have changed the caster, bar, inventory or target.
+pub(crate) fn quickbar_key(world: &mut World, key: crate::input::KeyMessage) {
+    use crate::input::KeyMessage;
+    if world.contains_resource::<RealHud>() {
+        #[cfg(feature = "gui")]
+        world
+            .run_system_cached_with(crate::ui::gui::quickbar_key, key)
+            .expect("Quickbar activation");
+        return;
     }
+    if key == KeyMessage::SwitchWeaponSet {
+        // EffectBar.UpdateWeaponSetToggleButton checks both attributes before the press.
+        rules::with_game(world, |f| {
+            let w = &f.game.world;
+            let caster = controlled(w.party_state());
+            if w.creature(caster).is_some_and(|c| c.gear.can_change_equipment)
+                && let Some(o) = w.get(caster)
+                && paragon_core::game::items::can_use::equipment_layout(f.game.tables, &o.tag).can_switch_weapon_sets
+            {
+                paragon_core::gui::quickbar::handle_message_switch_weapon_set_message(&mut f.game, caster);
+            }
+        });
+        return;
+    }
+    let KeyMessage::ActivateQuickslot(n) = key else { return };
+    let force_self = world
+        .resource::<crate::input::Inputs>()
+        .is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget);
+    let slot = i32::from(n.saturating_sub(1));
+    rules::with_scripts(world, |w, install, cache, talks| {
+        let Some(talks) = talks else { return };
+        let caster = controlled(w.party_state());
+        let Some(bar) = w.interface().quickbars.get(&caster) else {
+            return;
+        };
+        let Some(entry) = bar.slots.get(&(bar.current, slot)).filter(|e| e.ability != 0) else {
+            return;
+        };
+        let (ability, item) = (entry.ability, entry.item(w, caster));
+        let selected = w.input().explore.selected_target;
+        crate::input::aim::perform_ability(
+            w,
+            install,
+            cache,
+            Some(talks),
+            ability,
+            caster,
+            item,
+            force_self,
+            selected,
+        );
+    });
 }
 
 /// Names are rebuilt when the displayed slots, install or talk tables change. The table identity also follows
@@ -456,14 +462,11 @@ mod selection_tests {
     }
 }
 
-#[test]
-fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
+#[cfg(test)]
+fn quickslot_app() -> Option<(App, u32, Vec<i32>)> {
     use crate::input::KeyMessage;
     use paragon_core::gui::explore_targeting::{Order, PerformAbility, handle_message_perform_ability_message};
-    use paragon_core::gui::quickbar::QuickSlot as Entry;
-    let Some(install) = crate::test_support::install() else {
-        return;
-    };
+    let install = crate::test_support::install()?;
     let mut app = App::new();
     let mut w = paragon_core::world::World::default();
     let hero = w.hero();
@@ -477,7 +480,7 @@ fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
         .init_resource::<crate::conversation::dialogue::talks::Talks>()
         .init_resource::<crate::input::Inputs>()
         .add_message::<KeyMessage>()
-        .add_systems(Update, quickbar_keys);
+        .add_systems(PreUpdate, crate::input::clicks::handle);
     let abilities = rules::with_game(app.world_mut(), |f| {
         let tables = f.game.tables;
         paragon_core::tables::abi_base::ordered_ids(tables)
@@ -495,6 +498,63 @@ fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
     })
     .unwrap();
     assert_eq!(abilities.len(), 2);
+    Some((app, hero, abilities))
+}
+
+#[test]
+fn native_hud_swaps_weapon_sets_on_the_bound_key_unless_equipment_is_locked() {
+    use crate::input::KeyMessage;
+    use paragon_core::input::bindings::{ActionKeys, Event, Mapper};
+    use paragon_core::input::modes::{InputModes, Slot};
+    use paragon_core::input::tables::{Action, Group, Trigger};
+
+    let Some((mut app, hero, _)) = quickslot_app() else {
+        return;
+    };
+    let keys = ActionKeys::load(Vec::new(), None);
+    let mut modes = InputModes::default();
+    modes.activate(Slot::GameMode, Group::GameModeExplore);
+    let press = Event {
+        word: keys.get(Action::SwapWeaponSets, 0),
+        trigger: Trigger::Press,
+    };
+    let swap = Mapper::build(&keys)
+        .collect_messages(press, &modes)
+        .find_map(KeyMessage::from_text)
+        .unwrap();
+    assert_eq!(swap, KeyMessage::SwitchWeaponSet);
+    for (allowed, expected) in [(false, 0), (true, 1), (false, 1)] {
+        rules::rules_mut(app.world_mut())
+            .creature_mut(hero)
+            .unwrap()
+            .gear
+            .can_change_equipment = allowed;
+        app.world_mut().write_message(swap);
+        app.update();
+        assert_eq!(
+            rules::rules(app.world()).creature(hero).unwrap().gear.active_weapon_set,
+            expected
+        );
+    }
+    // Dog's equipmentlayout row disables weapon sets even with equipment changes unlocked.
+    let w = rules::rules_mut(app.world_mut());
+    w.retag(hero, "gen00fl_dog");
+    w.creature_mut(hero).unwrap().gear.can_change_equipment = true;
+    app.world_mut().write_message(swap);
+    app.update();
+    assert_eq!(
+        rules::rules(app.world()).creature(hero).unwrap().gear.active_weapon_set,
+        1
+    );
+}
+
+#[test]
+fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
+    use crate::input::KeyMessage;
+    use paragon_core::gui::quickbar::QuickSlot as Entry;
+    let Some((mut app, hero, abilities)) = quickslot_app() else {
+        return;
+    };
     let bar = rules::rules_mut(app.world_mut())
         .interface_mut()
         .quickbars
@@ -517,5 +577,86 @@ fn quickslot_burst_skips_empty_slots_and_activates_the_third_in_frame() {
                 .expect("aim in dispatch frame");
             assert_eq!((aim.ability, aim.generation), (abilities[0], generation));
         }
+    }
+    // With the movie present only its callback may use the slot.
+    app.insert_resource(RealHud);
+    rules::rules_mut(app.world_mut()).input_mut().aim.end();
+    app.world_mut().write_message(KeyMessage::ActivateQuickslot(3));
+    app.update();
+    assert!(rules::rules(app.world()).input().aim.aim().is_none());
+}
+
+/// InputMapper::Dispatch (0x0087D690) invokes the Quickbar movie (0x0060ED40) in message order.
+/// The slot reads SelectedChar.ID, AbilityTemplate.ID and SourceItem.ID when pressed.
+#[test]
+fn quickslot_uses_the_character_selected_at_the_press_in_either_key_order() {
+    use crate::input::KeyMessage;
+    use paragon_core::game::{
+        combat::HEALTH,
+        items::{ItemData, ItemTemplate},
+        party::{membership, selection},
+    };
+    use paragon_core::gui::{explore_targeting::check_targeting, quickbar::QuickSlot};
+    use paragon_core::math::Vec3 as Position;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
+
+    let Some((mut app, hero, abilities)) = quickslot_app() else {
+        return;
+    };
+    let w = rules::rules_mut(app.world_mut());
+    let area = w.place(hero).unwrap().area;
+    let member = w.add(ObjectType::Creature, "member", "", area, Position::ZERO);
+    for id in [hero, member] {
+        w.store_property(id, HEALTH, PropertyValue::Current, 5.0);
+    }
+    membership::set_follower_state(w, member, membership::ACTIVE);
+    let [first, second] =
+        [(hero, abilities[0], "first"), (member, abilities[1], "second")].map(|(caster, ability, tag)| {
+            let item = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Position::ZERO);
+            let pack = w.pack_of(caster);
+            let mut data = ItemData::of(&ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            });
+            data.owner = pack;
+            data.ability = ability;
+            w.insert_part(item, data);
+            w.holdings_mut(pack).unwrap().inventory.push(item);
+            let bar = w.interface_mut().quickbars.entry(caster).or_default();
+            bar.slots.insert(
+                (bar.current, 0),
+                QuickSlot {
+                    tag: tag.into(),
+                    template: tag.into(),
+                    ..QuickSlot::ability(ability)
+                },
+            );
+            (caster, ability, item)
+        });
+
+    let activate = KeyMessage::ActivateQuickslot(1);
+    let select = KeyMessage::SelectPartyMember {
+        index: 1,
+        inclusive: false,
+    };
+    for (messages, expected) in [([select, activate], second), ([activate, select], first)] {
+        let w = rules::rules_mut(app.world_mut());
+        w.input_mut().aim.end();
+        selection::set_selection(w, hero, false);
+        for message in messages {
+            app.world_mut().write_message(message);
+        }
+        app.update();
+        let w = rules::rules(app.world());
+        assert_eq!(controlled(w.party_state()), member);
+        let aim = w.input().aim.aim().expect("aim in dispatch frame");
+        assert_eq!((aim.caster, aim.ability, aim.item), expected, "{messages:?}");
+        // CheckTargeting (0x00711E80) drops an aim when its caster has lost control.
+        rules::with_game(app.world_mut(), |f| check_targeting(&mut f.game)).unwrap();
+        assert_eq!(
+            rules::rules(app.world()).input().aim.aim().is_some(),
+            expected.0 == member
+        );
     }
 }

@@ -6,7 +6,7 @@
 
 use crate::movement::transition::{ClipMotions, MovementAnimEvent};
 use crate::movement::walk::grid_overlay::{
-    Route, click_route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
+    Route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
 };
 use crate::movement::walk::start_stop::hear_anim_events;
 use crate::movement::walk::walk_system::{route_to_walker, step_move_weights, walk};
@@ -50,14 +50,6 @@ impl Plugin for WalkPlugin {
                     (toggle_overlay, overlay_cells.pipe(refresh_overlay))
                         .chain()
                         .after(crate::frame::WorldPassSet),
-                    // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 ->
-                    // `GameModeExplore::MoveTo` 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in
-                    // `DispatchInput` (0x00412EB0: `Messages::Send` 0x004D20C0 calls the handler at once, the input
-                    // mapper's own call), before `FrameUpdate`, so the command it queues is stepped in this same
-                    // frame's world pass and the movement controller moves the creature in the next. The steering
-                    // (`UpdatePlayerSteering`, `drive_leader`) gives its orders in the mode's update, after the world
-                    // pass.
-                    click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
                     crate::movement::ground::placeable_shapes
                         .in_set(crate::frame::WorldLiveSet)
@@ -229,33 +221,6 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
 #[cfg(test)]
 mod order_tests {
     use super::*;
-    use bevy::ecs::schedule::Schedules;
-
-    /// The click's move order is sent in `DispatchInput` (0x00412EB0, `Messages::Send` 0x004D20C0 calling
-    /// `HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 at once), before the world pass: the command it queues
-    /// is stepped in the same frame's world pass and the controller moves the creature in the next, one frame, as the
-    /// exe's. The order is in the input dispatch set, before the world pass's.
-    #[test]
-    fn the_click_route_is_sent_in_the_input_dispatch_before_the_world_pass() {
-        let mut app = App::new();
-        app.add_plugins(crate::frame::FrameOrderPlugin).add_plugins(WalkPlugin);
-        let world = app.world_mut();
-        let mut schedules = world.remove_resource::<Schedules>().unwrap();
-        let update = schedules.get_mut(Update).unwrap();
-        update.initialize(world).unwrap();
-        let keys = update
-            .graph()
-            .systems_in_set(crate::frame::InputDispatchSet.intern())
-            .unwrap();
-        // The walk plugin's one system of the set is the click's; the schedule hides names without Bevy's debug
-        // feature.
-        assert_eq!(
-            keys.len(),
-            1,
-            "click_route is the walk plugin's system in the input dispatch set"
-        );
-    }
-
     /// The one system of `system`'s own set in the built `pass`.
     fn only_system<M>(pass: &Schedule, system: impl IntoSystemSet<M>) -> bevy::ecs::schedule::SystemKey {
         let mut keys = pass

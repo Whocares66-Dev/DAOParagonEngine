@@ -159,7 +159,7 @@ impl Hook {
                 &mut Cx {
                     tree,
                     world: &mut lent.world,
-                    install: &self.install,
+                    install: &self.current_install(),
                     cache: &mut lent.cache,
                     talks: &self.talks,
                     job: &mut lent.job,

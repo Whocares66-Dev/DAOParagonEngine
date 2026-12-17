@@ -323,63 +323,44 @@ pub(super) fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query
     }
 }
 
-/// What the click's route reads of the app and the controlled creature's walker.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct ClickScene<'w, 's> {
-    ground_click: Res<'w, crate::input::controls::GroundClick>,
-    area_grids: Option<Res<'w, paragon_core::ai::pathfinding::area_grids::AreaGrids>>,
-    shown: Option<Res<'w, crate::world::level::ShownArea>>,
-    walkers: Query<
-        'w,
-        's,
-        (
-            &'static Transform,
-            Option<&'static crate::scripting::Draws>,
-            &'static mut Walker,
-        ),
-        With<crate::movement::follow::Controlled>,
-    >,
-    ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+/// MoveToPoint calls MoveGroupTo (0x0076412C) before the next input message can change
+/// the selection. The camera's Controlled marker may still be on the previous creature.
+pub(crate) fn click_route(world: &mut World, at: Vec3) {
+    // CreateObject and SetFollowerState can give control to a creature before draw_made
+    // supplies its Walker. The order belongs to the creature and waits for its body.
+    let scripted = !crate::settings::Settings::in_world(world).no_character
+        && rules::with_game(world, |f| {
+            paragon_core::game::party::follow::move_click(&mut f.game, at.core());
+        })
+        .is_some();
+    if scripted {
+        if let Some(mut route) = world.get_resource_mut::<Route>() {
+            route.start = None;
+        }
+    } else if world.contains_resource::<Route>() {
+        world.run_system_cached_with(preview_route, at).expect("walk preview");
+    }
 }
 
-/// A click on the ground issues a group move, or computes the route directly for an unscripted level.
-pub(crate) fn click_route(
-    scene: Option<ClickScene>,
-    random: Option<ResMut<paragon_core::random::Randoms>>,
+type LocalWalker = (
+    With<crate::movement::follow::Controlled>,
+    Without<crate::scripting::Draws>,
+);
+
+/// An unscripted walker takes the path directly. With no walker, pairs of clicks preview a route.
+fn preview_route(
+    In(at): In<Vec3>,
+    grids: Option<Res<AreaGrids>>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
+    mut walkers: Query<(&Transform, &mut Walker), LocalWalker>,
+    mut random: ResMut<paragon_core::random::Randoms>,
     mut route: ResMut<Route>,
-    mut commands: Commands,
 ) {
-    let (Some(mut scene), Some(mut random)) = (scene, random) else {
-        return;
-    };
-    let Some(at) = scene.ground_click.0 else { return };
-    let Some(grid) = crate::movement::walk::grid_for_area_opt(scene.area_grids.as_deref(), scene.shown.as_deref())
-    else {
+    let Some(grid) = crate::movement::walk::grid_for_area_opt(grids.as_deref(), shown.as_deref()) else {
         return;
     };
     let hit = at.truncate();
-    if let Ok((place, drawn, mut walker)) = scene.walkers.single_mut() {
-        if let Some(object) = drawn.and_then(|o| o.id_in(&scene.ids)) {
-            commands.queue(move |world: &mut World| {
-                let script = paragon_core::world::World::from_ecs(world);
-                if script.creature_dead(object) {
-                    return;
-                }
-                // The click's repeat/goal filters and group move run with the script host's tables and events.
-                let order = |game: &mut paragon_core::game::Game<'_>| {
-                    paragon_core::game::party::follow::move_click(game, at.core());
-                };
-                if world.contains_resource::<Install>() {
-                    rules::with_game(world, |f| order(&mut f.game));
-                } else {
-                    paragon_core::world::World::from_ecs_mut(world).with_installed_tables(order);
-                }
-                if world.resource::<Route>().start.is_some() {
-                    world.resource_mut::<Route>().start = None;
-                }
-            });
-            return;
-        }
+    if let Ok((place, mut walker)) = walkers.single_mut() {
         let ground = current();
         if let Some(path) = grid.find_path(
             place.translation.truncate().core(),
@@ -472,6 +453,53 @@ mod tests {
             sounds: vec![0; 4],
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn a_level_without_a_scripted_walker_previews_routes_and_walks_a_local_character() {
+        use crate::movement::follow::Controlled;
+        use crate::world::level::ShownArea;
+
+        let mut world = World::new();
+        let grid = crate::movement::walkgrid::tests::test_grid(vec![1; 16 * 16], 16);
+        let (from, to) = (grid.centre(5, 4).glam(), grid.centre(5, 11).glam());
+        paragon_core::world::World::install(&mut world).set_walk_grid(1, grid, Arc::new(NoTypes));
+        world.insert_resource(ShownArea(Some(1)));
+        world.init_resource::<Route>();
+        click_route(&mut world, from);
+        assert_eq!(world.resource::<Route>().start, Some(from.truncate()));
+        click_route(&mut world, to);
+        let route = world.resource::<Route>();
+        assert!(route.start.is_none() && route.path.len() >= 2);
+
+        let local = world
+            .spawn((Controlled, Walker::default(), Transform::from_translation(from)))
+            .id();
+        click_route(&mut world, to);
+        let walker = world.get::<Walker>(local).unwrap();
+        assert_eq!(walker.next, 1);
+        assert_eq!(walker.path.last(), Some(&to.core()));
+    }
+
+    #[test]
+    fn no_character_previews_the_route_even_with_campaign_scripts_installed() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = World::new();
+        paragon_core::world::World::install(&mut world).set_walk_grid(1, tiny_grid([true; 4]), Arc::new(NoTypes));
+        world.insert_resource(crate::world::level::ShownArea(Some(1)));
+        world.init_resource::<Route>();
+        world.insert_resource(Install(install));
+        world.init_resource::<crate::scripting::ScriptCache>();
+        crate::scripting::refresh_script_host_now(&mut world);
+        world.insert_resource(crate::settings::Settings {
+            no_character: true,
+            ..default()
+        });
+        let from = Vec3::new(0.5, 0.5, 0.0);
+        click_route(&mut world, from);
+        assert_eq!(world.resource::<Route>().start, Some(from.truncate()));
     }
 
     #[test]

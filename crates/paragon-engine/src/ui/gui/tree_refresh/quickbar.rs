@@ -75,11 +75,9 @@ pub(super) fn refresh(
     install: &paragon_assets::Index,
     talks: &Talks,
     selected_id: u32,
-    cache: &mut HashMap<i32, Slot>,
-    item_names: &mut ItemCache,
+    (cache, item_names): (&mut HashMap<i32, Slot>, &mut ItemCache),
+    pressed: Option<usize>,
 ) {
-    let data = InstallData::new(install, Some(talks));
-
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but
     // for the screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the bar
     // (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
@@ -101,7 +99,9 @@ pub(super) fn refresh(
 
     tree.slots
         .resize_with(paragon_core::gui::quickbar::QUICKSLOTS as usize, Slot::default);
-    for (n, slot) in tree.slots.iter_mut().enumerate() {
+    let range = pressed.map_or(0..tree.slots.len(), |i| i..i + 1);
+    for n in range {
+        let Some(slot) = tree.slots.get_mut(n) else { continue };
         let record = quickbar.and_then(|bar| bar.slots.get(&(bar.current, n as i32)));
         let tag = record.map_or("", |record| record.tag.as_str());
         if let Some(record) = record.filter(|record| record.ability != 0) {
@@ -138,6 +138,10 @@ pub(super) fn refresh(
             .map_or(0, |c| c.ability_status(slot.ability));
     }
 
+    if pressed.is_some() {
+        return;
+    }
+    let data = InstallData::new(install, Some(talks));
     // GUIInventory's entries resolve their ability instances by ability and tag (0x007FB9CB, 0x00719A70).
     tree.backpack_instances.resize_with(tree.backpack_items.len(), || None);
     for (entry, instance) in tree.backpack_items.iter().zip(&mut tree.backpack_instances) {

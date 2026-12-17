@@ -163,6 +163,15 @@ fn publish_input(
         .and_then(paragon_core::gui::system::targeted_player);
 }
 
+/// InvokeCallbackMessage can reach a loaded movie even when hidden. The callback may move
+/// its controls before the next hit test, including when the pointer has not moved.
+pub(super) fn callback_target<'a>(movies: &'a mut Movies, name: &str) -> Option<&'a mut Gui> {
+    let movie = movies.list.iter_mut().find(|m| m.name == name)?;
+    let gui = movie.gui.as_mut()?;
+    movie.last_hit = None;
+    Some(gui)
+}
+
 pub(super) fn deliver_callbacks(
     tree: &SharedTree,
     movies: &mut Movies,
@@ -173,12 +182,9 @@ pub(super) fn deliver_callbacks(
     // comes to nothing with none loaded: what the loop above has left of the callbacks.
     invokes.extend(tree.lock().invokes.extract_if(.., |call| call.argument.is_some()));
     for call in invokes.drain(..) {
-        if let Some(movie) = movies.list.iter_mut().find(|m| m.name == call.movie)
-            && let Some(gui) = movie.gui.as_mut()
-        {
+        if let Some(gui) = callback_target(movies, &call.movie) {
             let args = call.argument.map(ExternalValue::String);
             gui.invoke(&call.object, &call.method, args.as_slice());
-            movie.last_hit = None;
         } else {
             debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method);
         }

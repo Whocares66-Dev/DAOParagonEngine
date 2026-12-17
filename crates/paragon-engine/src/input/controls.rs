@@ -38,12 +38,6 @@ pub use picking::{PickFrom, pick_at};
 
 use bevy::prelude::*;
 
-/// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`): the point the
-/// cursor's pick met, in the game's axes. `UpdateCursor` (0x0070F270) keeps the pick's ground record (explore +0xD0)
-/// and the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80; DAOLib dev/GUI.md).
-#[derive(Resource, Default)]
-pub struct GroundClick(pub Option<Vec3>);
-
 pub(crate) fn register(app: &mut App) {
     let settings = crate::settings::Settings::in_world(app.world());
     let options = crate::ui::options::load_from(settings.options_file.as_deref());
@@ -54,7 +48,6 @@ pub(crate) fn register(app: &mut App) {
         app.insert_resource(MouseOptions::from_options(&options));
     }
     app.init_resource::<Orbit>()
-        .init_resource::<GroundClick>()
         .init_resource::<DragBox>()
         .init_resource::<UnderCursor>()
         .init_resource::<LastPick>()
