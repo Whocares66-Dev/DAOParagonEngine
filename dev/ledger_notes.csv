@@ -2003,7 +2003,7 @@ gog,decision,note
 0x004e47f0,replaced,"TlkFile::FindString: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 0x004e4990,replaced,"CTlkTable::GetString: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e4b10,replaced,"CTlkTable::EraseVectorElementAt<CTlkTable::TlkEntry>: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
-0x004e4bd0,replaced,"CTlkTable::UnloadFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
+0x004e4bd0,replaced,"CTlkTable::UnloadFile is handled by paragon-data Talks::reload. Campaign changes replace the shared index and table set with Strings::load_with_errors for the newly mounted campaign and add-ins."
 0x004e4ca0,not-needed,CTlkTable::~CTlkTable: destructor or thunk; Rust drops it.
 0x004e4d90,replaced,"CTlkTable::GetClassInfo: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004e4dd0,not-needed,CTlkTable::`scalar deleting destructor': destructor or thunk; Rust drops it.
