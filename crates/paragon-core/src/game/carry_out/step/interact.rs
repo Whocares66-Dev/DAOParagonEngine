@@ -7,8 +7,7 @@
 //! row.
 //!
 //! What this holds: nothing of its own. The command's steps are on its list: the walk, the turn, and the sync animation
-//! (sub-action 53), whose data ([`Interacting`]) is the partner, whether its first run took the controller out of the
-//! others' way, the phase playing and when that phase is over.
+//! (sub-action 53), which keeps the partner and phase in its data and times phases on the step clock.
 //!
 //! What happens, in order:
 //! 1. **The start** ([`interact_start`]) chooses where the creature must stand: the placeable's spot, with a walk there
@@ -43,9 +42,9 @@ use crate::game::commands::CommandData;
 use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::animation::Blend;
 use crate::game::commands::interact;
-pub use crate::game::commands::interact::Interacting;
 use crate::game::commands::interact::Step;
 use crate::game::commands::interact::Turn;
+use crate::game::data_arrays::Object;
 use crate::game::effects::animation::object_animation_loops;
 use crate::game::sync::ClipRequest;
 use crate::game::sync::compute_clip_placement;
@@ -64,12 +63,13 @@ pub(in crate::game::carry_out) fn interact_start(
     object: u32,
     command: &CommandData,
 ) -> Vec<Entry> {
-    let animation = |partner| Entry::giving_way(SubAction::InteractWithObject(Interacting::new(partner)));
+    let mut animation = Entry::giving_way(SubAction::InteractWithObject);
+    animation.record.data = command.to_saved().data;
     let (partner, walk) = match interact::begin(world, tables, object, command) {
         Ok(start) => start,
         Err(SUCCESSFUL) => return Vec::new(),
         Err(_) => {
-            return vec![animation(command.object(0))];
+            return vec![animation];
         }
     };
     let range = (interact::REPOSITION_RANGE, 0.0);
@@ -84,34 +84,48 @@ pub(in crate::game::carry_out) fn interact_start(
             Entry::giving_way(SubAction::Turn(Turning::new(Toward::Object(partner)))),
         ],
     };
-    steps.push(animation(partner));
+    steps.push(animation);
     steps
 }
 
 /// `CSSubActionHandler::InteractWithObject` (0x007A6EA0), sub-action 53. The partner is
 /// looked up on every run: gone, the command fails with TARGET_DESTROYED (0x007A6EED). The first run takes the
 /// controller out of the way (interaction count 0, +0x778; +0x420, manual placement: [`interact::controller_off`]).
-/// Then the phase sequence says what this run does ([`interact::Interaction::step`], on the interaction, pose, loops
+/// Then the phase sequence says what this run does ([`interact::step`], on the interaction, pose, loops
 /// and exit the command holds now): wait for the phase playing, play the next phase ([`play_phase`]), or end the
 /// command. An end as COMMAND_LOOPING leaves the pose playing; any other end goes back to the pause.
-pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st: &mut Interacting) -> Answer {
+pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     let (object, now) = (cx.object, cx.now);
     let Some(command) = cx.current() else {
         return Answer::GoingOn;
     };
     let (id, pose, loops, play_exit) = interact::asks(command);
-    let initiator = command.flag(interact::FLAG_INITIATOR);
-    let Some(partner) = cx.game.world.get(st.partner) else {
+    let finished = entry.remaining_ms() <= 0;
+    let data = &mut entry.record.data;
+    let initiator = data.is_flag_set(interact::FLAG_INITIATOR);
+    let partner_id = data.get(Object::at(0));
+    let Some(partner) = cx.game.world.get(partner_id) else {
         return Answer::Failed(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let partner_is_creature = partner.kind == crate::world::state::object::ObjectType::Creature;
-    if !std::mem::replace(&mut st.playing, true) {
+    // Manual placement is local to the world, even for a restored phase.
+    if !data.is_flag_set(0) || cx.game.world.place(object).is_some_and(|p| !p.placement.manual) {
         interact::controller_off(cx.game.world, object);
     }
-    match st.sequence.step(id, pose, loops, play_exit, now >= st.ends) {
+    match interact::step(data, id, pose, loops, play_exit, finished) {
         Step::Wait => Answer::GoingOn,
-        Step::Play(phase) => match play_phase(cx, host, st, (id, pose, loops, initiator), partner_is_creature, phase) {
-            Ok(()) => Answer::GoingOn,
+        Step::Play(phase) => match play_phase(
+            cx,
+            host,
+            partner_id,
+            (id, pose, loops, initiator),
+            partner_is_creature,
+            phase,
+        ) {
+            Ok(ms) => {
+                entry.length_ms = entry.spent_ms.wrapping_add(ms);
+                Answer::GoingOn
+            }
             Err(status) => {
                 host.say(format!(
                     "{now:.2} s: object {object} has no clip for its interaction {id}"
@@ -142,11 +156,11 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, st:
 fn play_phase<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
-    st: &mut Interacting,
+    partner: u32,
     (id, pose, loops, initiator): (i32, i32, i32, bool),
     partner_is_creature: bool,
     phase: u8,
-) -> Result<(), i32> {
+) -> Result<i32, i32> {
     let (object, now) = (cx.object, cx.now);
     let data = cx.game.tables;
     let table = interact::table_of(partner_is_creature);
@@ -162,23 +176,23 @@ fn play_phase<N>(
     let row = clips.row;
     // InteractWithObject (0x007A6EA0) times a loop by AnimationLength, even before the drawing has loaded it.
     // Its visual replacement, if any, cannot set the duration of the command.
-    let seconds = if object_animation_loops(cx.game.world, data, object, row) {
-        host.clip_seconds(cx.game.world, row).unwrap_or(0.0) * loops as f32
+    let millis = |seconds| (crate::ai::ai_slice::ms_of(seconds)).round() as i32;
+    let ms = if object_animation_loops(cx.game.world, data, object, row) {
+        millis(host.clip_seconds(cx.game.world, row).unwrap_or(0.0)).wrapping_mul(loops)
     } else {
-        host.step_seconds(cx.game.world, object, row)
+        millis(host.step_seconds(cx.game.world, object, row))
     };
-    st.ends = now + seconds.max(0.0);
     if let Some(own) = clips.own {
-        play_clip_with_placement(cx.game.world, data, object, st.partner, table, id, own);
+        play_clip_with_placement(cx.game.world, data, object, partner, table, id, own);
     }
     if let Some(other) = clips.partner {
-        play_clip_with_placement(cx.game.world, data, st.partner, object, table, id, other);
+        play_clip_with_placement(cx.game.world, data, partner, object, table, id, other);
     }
     host.say(format!(
         "{now:.2} s: object {object} interacts: phase {phase}, animation {row}, {:.2} s",
-        st.ends - now
+        crate::ai::movement::ms_seconds(ms)
     ));
-    Ok(())
+    Ok(ms)
 }
 
 /// CSSubActionHandler::PlayClipWithPlacement (0x007A6C10). Each side uses its own step length, including when

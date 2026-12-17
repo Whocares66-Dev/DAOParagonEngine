@@ -27,7 +27,6 @@ pub use list::SubActionList;
 pub use start::{queue_temporary_trees_removal, started};
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
-use crate::game::carry_out::step::interact::Interacting;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
 use crate::game::carry_out::step::play_animation::PlayAnimationStep;
@@ -74,7 +73,7 @@ pub enum SubAction {
     /// after its first run (`waited`, its flag 0).
     Talk { target: u32, waited: bool },
     /// Sub-action 53, `CSSubActionHandler::InteractWithObject` 0x007A6EA0: an interaction's sync animation.
-    InteractWithObject(Interacting),
+    InteractWithObject,
     /// Sub-action 37, `CSSubActionHandler::PlayAnimation` 0x007A4390: a clip shown for its time (a PlayAnimation's, a
     /// deathblow's cast, a flight's clip).
     PlayAnimation(Box<PlayAnimationStep>),
@@ -162,7 +161,7 @@ impl SubAction {
             Self::Turn(turning) => turning.number(),
             Self::UseObject { .. } => SUBACTION_USE_OBJECT,
             Self::Talk { .. } => SUBACTION_TALK,
-            Self::InteractWithObject(_) => SUBACTION_INTERACT,
+            Self::InteractWithObject => SUBACTION_INTERACT,
             Self::PlayAnimation(_) => SUBACTION_ANIMATION,
             Self::ApplyTree(_) | Self::RemoveTemporaryTrees => SUBACTION_APPLY_TREE,
             Self::Fly => SUBACTION_FLY,

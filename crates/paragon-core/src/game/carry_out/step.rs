@@ -419,7 +419,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::MoveToMultiLocations(walk) => move_to_points::run(cx, host, walk),
         SubAction::Turn(turning) => turn::run(cx, host, turning),
         SubAction::Talk { target, waited } => talk::run(cx, host, *target, waited),
-        SubAction::InteractWithObject(st) => interact::run(cx, host, st),
+        SubAction::InteractWithObject => interact::run(cx, host, entry),
         SubAction::PlayAnimation(step) => play_animation::run(cx, host, step, spent_ms, &mut entry.length_ms),
         SubAction::ApplyTree(order) => play_animation::apply_tree(cx, order),
         SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),

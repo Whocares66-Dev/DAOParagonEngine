@@ -6,7 +6,6 @@ use super::{
     SUBACTION_USE_OBJECT, SubAction,
 };
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
-use crate::game::carry_out::step::interact::Interacting;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
 use crate::game::carry_out::step::move_to_points::PointsWalk;
 use crate::game::carry_out::step::play_animation::{PlayAddedBy, PlayAnimationStep};
@@ -62,7 +61,6 @@ impl SubAction {
                 data.set_object(0, *target);
                 data.set_flag(0, i32::from(*waited));
             }
-            Self::InteractWithObject(st) => data.set_object(0, st.partner),
             Self::PlayAnimation(step) => step.playing.encode_play(data),
             Self::ApplyTree(TreeOrder::Apply { kind, name }) => {
                 data.set_int(1, *kind);
@@ -136,6 +134,7 @@ impl SubAction {
             | Self::JumpToLocation
             | Self::ExecuteEffect { kept: None, .. }
             | Self::Drive
+            | Self::InteractWithObject
             | Self::Unsupported { .. }
             | Self::Resume { .. } => {}
         }
@@ -242,7 +241,7 @@ impl SubAction {
                 target: object,
                 waited: flag,
             },
-            SUBACTION_INTERACT => Self::InteractWithObject(Interacting::new(object)),
+            SUBACTION_INTERACT => Self::InteractWithObject,
             SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::new(
                 PlayingAnimation::decode_play(&record.data),
                 added_by(command),
@@ -405,6 +404,10 @@ impl Entry {
     /// `SubAction::Read` (0x00744FC0). Keep the full record and decode its handler with
     /// [`SubAction::decode_payload`]. A missing handler fails at dispatch (0x007A7300).
     fn read(command: &CommandData, mut record: Subaction) -> Self {
+        // Earlier Paragon saves kept only the partner on step 53.
+        if record.kind == SUBACTION_INTERACT && record.data.ints().is_empty() {
+            record.data = command.to_saved().data;
+        }
         // Earlier Paragon saves put Drive's weapon mode and live input on the order
         // and left sub-action 16 empty. Migrate that layout once, at load.
         if record.kind == SUBACTION_DRIVE
