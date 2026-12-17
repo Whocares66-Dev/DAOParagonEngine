@@ -355,23 +355,10 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) -> bo
             place.insert_item(&mut o.inventory, item);
         }
     }
-    let mut group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
-    // If an existing entry in the list had StackingGroupID 0 (e.g., from a legacy save), repair both entries to a
-    // fresh non-zero group so the inventory view can fold them together.
-    if group == 0.0
-        && let ListPlace::Before { entry, .. } = place
-    {
-        let fresh = world
-            .backpack(to)
-            .iter()
-            .filter_map(|&id| world.item(id).map(|i| i.props.stacking_group.trunc()))
-            .fold(0.0_f32, f32::max)
-            + 1.0;
-        if let Some(existing) = world.item_mut(entry) {
-            existing.props.stacking_group = fresh;
-        }
-        group = fresh;
-    }
+    // FindLocationFor (0x007CA674..0x007CA683) copies a match's group, even zero.
+    // Assigning max + 1 in the middle can collide with the next group's tail + 1,
+    // and store messages select every item with that group regardless of its tag.
+    let group = place.group(|e| world.item(e).map_or(0.0, |i| i.props.stacking_group));
     if let Some(i) = world.item_mut(item) {
         i.props.stacking_group = group;
     }
