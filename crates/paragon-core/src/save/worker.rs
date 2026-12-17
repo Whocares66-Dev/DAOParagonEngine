@@ -3,7 +3,7 @@
 //! back.
 //!
 //! In order:
-//! 0. the save asked for as a request for the loading mode ([`World::ask_save`]), which the controller's next update
+//! 0. the save asked for as a request for the loading mode ([`crate::world::World::ask_save`]), which the controller's next update
 //!    takes or drops (`GameModeLoading::AcceptData` 0x006C6D90: refused while other requests wait on the controller's
 //!    stack, unless it is the post-campaign save, or where the controller's base mode does not allow saving;
 //!    [`crate::gui::mode_effects::accepts_load_request`]); taken, the mode is entered with the save's kind (3), which
@@ -19,10 +19,9 @@
 //! 9. the slot's folder emptied and the files written (`SaveGame::Write` 0x00646280): the host's;
 //! 10. the frame's picture as `screen.dds`, but for a post-campaign save
 //!     ([`crate::save::ask::SaveKind::takes_picture`]);
-//! 11. the profile written; unpaused; the mode finished, the controller back to its base mode ([`SaveWorker::finish`]).
+//! 11. the profile written; unpaused; the mode finished, the controller back to its base mode ([`crate::world::World::finish_save_with`]).
 
 use crate::save::ask::SaveAsked;
-use crate::world::World;
 
 /// The seconds the save waits after the saving screen's key frame (`KeyFrameTimer` 0x006CB330's 0.5).
 pub const KEY_FRAME_WAIT: f32 = 0.5;
@@ -48,12 +47,12 @@ pub struct SaveWorker {
 enum Step {
     /// Step 1: the frames' seconds summed since the mode's start or the key frame (the proxy's +0x16C).
     WaitingForKeyFrame { seconds: f32 },
-    /// Steps 2 to 10 handed to the host: the save is written.
-    Written,
+    /// The wait has elapsed. The host may still be awaiting the screenshot.
+    ReadyToWrite,
 }
 
 impl SaveWorker {
-    /// The worker of a save the loading mode has taken (step 0, [`World::accept_loading`]): at its wait.
+    /// The worker of a save the loading mode has taken (step 0, [`crate::world::World::accept_loading`]): at its wait.
     pub(crate) fn new(asked: SaveAsked) -> Self {
         Self {
             asked,
@@ -66,8 +65,13 @@ impl SaveWorker {
         &self.asked
     }
 
+    /// Once the worker leaves step 1, later key frames cannot restart its timer.
+    pub fn ready_to_write(&self) -> bool {
+        self.step == Step::ReadyToWrite
+    }
+
     /// One frame of the wait (step 1): `seconds` the frame's, `key_frame` whether the saving screen's movie sent its
-    /// key frame this frame. Answers true once, on the frame the host writes the save (steps 2 to 10): the sum past
+    /// key frame this frame. Answers true once, when the host can start writing (steps 2 to 10): the sum past
     /// [`KEY_FRAME_WAIT`], a key frame zeroing it first, so exactly the wait is not past it and a frame's overshoot is
     /// dropped.
     pub fn update(&mut self, seconds: f32, key_frame: bool) -> bool {
@@ -79,20 +83,9 @@ impl SaveWorker {
         }
         *waited += seconds;
         if *waited > KEY_FRAME_WAIT {
-            self.step = Step::Written;
+            self.step = Step::ReadyToWrite;
             return true;
         }
         false
-    }
-
-    /// Step 11, once the host has written the save: no save is being written any more and the loading mode is finished
-    /// (`SetLoadKind(1)`, which clears the state's `begun`, 0x006C63F0, so `IsFinished` 0x006C51E0 answers true).
-    /// Nothing is filed: the controller's next update takes a request queued meanwhile, else its standing base request,
-    /// the mode the save was asked from (`TakeRequest` 0x00640C60). The game's unpause (`SetPaused(0, 0)`, whatever the
-    /// pause was before) comes before it ([`World::finish_save`]). The worker's `default` case alone (a step of 0 or
-    /// past 11, which no save reaches) files the mode the request came from (`SetGameMode` at 0x006C6520's end).
-    pub fn finish(self, world: &mut World) {
-        world.save_marks_mut().save_written();
-        world.mark_loading_finished();
     }
 }
