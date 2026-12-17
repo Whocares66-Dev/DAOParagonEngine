@@ -8,6 +8,7 @@ use crate::scripting::performer::clips::tree_file;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::RowPlay;
+use paragon_core::animation::playing::PlayingRows;
 use paragon_core::animation::trees::{WieldModel, WieldTrees};
 use paragon_core::game::abilities::held::Abilities;
 use paragon_core::game::combat::CreatureData;
@@ -71,7 +72,7 @@ pub(super) fn stop_tree(commands: &mut Commands, entity: Entity, name: String, n
 pub(in crate::scripting) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     table: Option<Res<Objects>>,
-    objects: Query<(&Object, Option<&Holdings>, Option<&Abilities>)>,
+    objects: Query<(&ObjectId, Option<&Holdings>, Option<&Abilities>), With<Object>>,
     items: Query<&ItemData>,
     mut trees: ModeTrees,
     mut commands: Commands,
@@ -80,26 +81,18 @@ pub(in crate::scripting) fn apply_mode_trees(
     let Some(table) = table else { return };
     let install = install.as_ref().map(|install| install.0.as_ref());
     let data = InstallData::of(install);
-    let ModeTreeScratch { figures, drawn, orders } = &mut *scratch;
-    figures.clear();
+    let ModeTreeScratch { drawn, orders } = &mut *scratch;
     drawn.clear();
-    for (entity, draws, mut performer, ..) in &mut trees.creatures {
-        let Ok(&ObjectId(id)) = trees.ids.get(draws.0) else {
+    for (entity, draws, mut performer, tree, set) in &mut trees.creatures {
+        let object = draws.0;
+        let Ok((&ObjectId(id), holdings, abilities)) = objects.get(object) else {
             continue;
         };
-        let built = performer.trees_built;
-        if built {
+        drawn.insert(id);
+        let new_figure = performer.trees_built;
+        if new_figure {
             performer.trees_built = false;
         }
-        drawn.insert(id);
-        figures.push((entity, id, built));
-    }
-
-    for &(entity, id, new_figure) in figures.iter() {
-        let Some(object) = table.entity(id) else { continue };
-        let Ok((_, holdings, abilities)) = objects.get(object) else {
-            continue;
-        };
         let mut weapon_set = None;
         if let Ok((_, mut creature)) = trees.data.get_mut(object) {
             weapon_set = Some(creature.combat.weapon_set());
@@ -133,13 +126,9 @@ pub(in crate::scripting) fn apply_mode_trees(
                     .map(|item| WieldModel::of(data, item.base_item));
                 WieldTrees::of(weapon_set.unwrap_or_default(), main_hand.as_ref())
             });
-        let Ok((_, _, mut performer, tree, set)) = trees.creatures.get_mut(entity) else {
-            orders.clear();
-            continue;
-        };
         // The body's rows: the playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order
         // replays, and the trees' list (+0x64) the orders change. A creature with no body has no list to change.
-        let Some(mut body) = set.and_then(|_| trees.bodies.of_mut(entity)) else {
+        let Some(mut body) = set.and_then(|_| trees.bodies.get_mut(object).ok()) else {
             orders.clear();
             continue;
         };
@@ -198,43 +187,11 @@ pub(in crate::scripting) fn apply_mode_trees(
         }
     }
 
-    for (&ObjectId(id), mut creature) in &mut trees.data {
-        if drawn.contains(&id) {
-            continue;
-        }
-        // Inspect via `Deref` first so undrawn creatures with nothing to trim (including a lone kept
-        // `WeaponTrees` entry) do not trigger `Changed<CreatureData>` (`performing::drop_undrawn_blend_trees`).
-        let ro = &*creature;
-        let has_blend_changes = !ro.blend_tree_changes.is_empty();
-        let needs_order_trim = !matches!(ro.tree_orders.as_slice(), [] | [TreeOrder::WeaponTrees { .. }]);
-        if !has_blend_changes && !needs_order_trim {
-            continue;
-        }
-        if has_blend_changes {
-            creature.blend_tree_changes.clear();
-        }
-        if needs_order_trim {
-            // A new figure rebuilds its ability and wield trees. Keep only the last asked draw or sheathe.
-            let last = creature
-                .tree_orders
-                .iter()
-                .rposition(|order| matches!(order, TreeOrder::WeaponTrees { .. }));
-            match last {
-                Some(at) => {
-                    if at != 0 {
-                        creature.tree_orders.swap(0, at);
-                    }
-                    creature.tree_orders.truncate(1);
-                }
-                None => creature.tree_orders.clear(),
-            }
-        }
-    }
+    paragon_core::game::performing::trim_undrawn_trees(&mut trees.data, drawn);
 }
 
 #[derive(Default)]
 pub(in crate::scripting) struct ModeTreeScratch {
-    figures: Vec<(Entity, u32, bool)>,
     drawn: HashSet<u32>,
     orders: Vec<TreeOrder>,
 }
@@ -255,10 +212,8 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
             Option<&'static ClipSet>,
         ),
     >,
-    /// The ids of the objects the creatures draw.
-    ids: Query<'w, 's, &'static ObjectId>,
-    /// The bodies' rows and trees ([`crate::creature::clipset::RowsMut`]).
-    bodies: crate::creature::clipset::RowsMut<'w, 's>,
+    /// Every performer in this query has a Draws relationship, so the object holds its body rows.
+    bodies: Query<'w, 's, &'static mut PlayingRows>,
     figures: Query<
         'w,
         's,
@@ -271,12 +226,7 @@ pub(in crate::scripting) struct ModeTrees<'w, 's> {
 
 /// `ApplyAnimationTree`'s kind and name applied to the body's list (`body`'s trees, the base's +0x64), the row to play
 /// again. With no install the list changes and nothing is played.
-fn apply_tree(
-    install: Option<&paragon_assets::Index>,
-    body: &mut paragon_core::animation::playing::PlayingRows,
-    kind: i32,
-    name: &str,
-) -> Option<i32> {
+fn apply_tree(install: Option<&paragon_assets::Index>, body: &mut PlayingRows, kind: i32, name: &str) -> Option<i32> {
     let Some(install) = install else {
         body.trees_mut().apply(kind, name, None);
         return None;
@@ -450,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn undrawn_creature_holding_lone_weapon_trees_does_not_trigger_change_detection() {
+    fn idle_drawings_and_undrawn_creatures_with_lone_weapon_trees_do_not_trigger_change_detection() {
         #[derive(Resource, Default)]
         struct ChangedCount(Vec<usize>);
 
@@ -466,13 +416,15 @@ mod tests {
         ];
         let mut app = App::new();
         world.move_into(app.world_mut());
+        crate::scripting::performer::tests_support::creature(&mut app);
         app.add_message::<RowPlay>()
             .init_resource::<ChangedCount>()
             .add_systems(
                 Update,
                 (
                     apply_mode_trees,
-                    |changed: Query<(), Changed<CreatureData>>, mut seen: ResMut<ChangedCount>| {
+                    |changed: Query<(), Or<(Changed<CreatureData>, Changed<Performer>, Changed<PlayingRows>)>>,
+                     mut seen: ResMut<ChangedCount>| {
                         seen.0.push(changed.iter().count());
                     },
                 )
@@ -485,12 +437,12 @@ mod tests {
             app.world().get::<CreatureData>(entity).unwrap().tree_orders,
             vec![TreeOrder::WeaponTrees { equip: true }]
         );
-        // Frame 2 must not mutate CreatureData when only the lone WeaponTrees entry remains.
+        // Neither the idle performer nor the undrawn creature needs a write on frame 2.
         app.update();
         assert_eq!(
             app.world().resource::<ChangedCount>().0.last(),
             Some(&0),
-            "undrawn creature with lone WeaponTrees must not poison Changed<CreatureData>"
+            "the idle pass dirtied animation components"
         );
     }
 }
