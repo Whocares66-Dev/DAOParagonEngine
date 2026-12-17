@@ -952,6 +952,100 @@ fn enhanced_casters_distance_cull_by_tier_and_aabb_with_hysteresis() {
 }
 
 #[test]
+fn ultrawide_shadow_casters_follow_the_viewport_even_without_camera_motion() {
+    use crate::render::enhancements::LodDistanceMode;
+    use bevy::camera::CameraProjection;
+    use paragon_core::rendering::tree_lod::{lod_distances, lod_factor};
+
+    let mut app = outdoor_app();
+    app.add_systems(
+        Update,
+        (sync_enhanced_casters, sync_near_grass_casters, sync_fadeout_casters).chain(),
+    );
+    let sun = app.world_mut().spawn(vanilla_sun(Vec3::NEG_Z)).id();
+    let lod = LodDistanceMode::X2;
+    let bounds = lod.shadow_cascade_bounds();
+    app.world_mut().get_mut::<CascadeShadowConfig>(sun).unwrap().bounds = bounds.to_vec();
+    let projection = |aspect_ratio| PerspectiveProjection {
+        aspect_ratio,
+        fov: paragon_core::camera::FOV_CLOSE.to_radians(),
+        ..default()
+    };
+    let narrow = projection(16.0 / 9.0);
+    let wide = projection(32.0 / 9.0);
+    // brc000d's tre_f_droopa and gra_f_gtall, measured scaled PTRE half-diagonals and
+    // EnvTreeDrawDistance. Both still draw geometry here at detail 2, before billboard handoff.
+    let tree = Vec3::new(206.0, 0.0, -108.0);
+    let grass = Vec3::new(93.0, 0.0, -48.0);
+    for (point, depth, size, draw_distance) in [(tree, bounds[2], 29.6284, 2), (grass, bounds[1], 1.5703, 1)] {
+        let (_, far) = lod_distances(size, draw_distance);
+        assert!(point.length() < far * lod_factor(2) * lod.multiplier().unwrap());
+        assert!(-point.z < depth);
+        assert!(point.length() > depth);
+        assert!(narrow.get_clip_from_view().project_point3(point).x > 1.0);
+        assert!(wide.get_clip_from_view().project_point3(point).x < 1.0);
+    }
+    let camera = app
+        .world_mut()
+        .spawn((
+            PathCamera,
+            GlobalTransform::IDENTITY,
+            Projection::Perspective(narrow.clone()),
+        ))
+        .id();
+    let tree = app
+        .world_mut()
+        .spawn((
+            Sorted,
+            EnhancedShadowCaster::FULL,
+            NotShadowCaster,
+            GlobalTransform::from_translation(tree),
+            Aabb::from_min_max(Vec3::new(-1.92, 0.0, -1.91), Vec3::new(1.94, 55.78, 1.87)),
+        ))
+        .id();
+    let grass = app
+        .world_mut()
+        .spawn((
+            Sorted,
+            NearGrassShadowCaster,
+            NotShadowCaster,
+            GlobalTransform::from_translation(grass),
+            Aabb::from_min_max(Vec3::new(-1.03, -0.02, -1.04), Vec3::new(0.94, 1.08, 1.15)),
+        ))
+        .id();
+    let check = |app: &mut App, casts: bool| {
+        app.update();
+        for mesh in [tree, grass] {
+            assert_eq!(app.world().get::<NotShadowCaster>(mesh).is_none(), casts, "{mesh:?}");
+        }
+    };
+    check(&mut app, false);
+    app.world_mut().entity_mut(camera).insert(Projection::Perspective(wide));
+    check(&mut app, true);
+    // Same radius, but no contribution from the opposite side of the camera.
+    app.world_mut()
+        .entity_mut(camera)
+        .insert(GlobalTransform::from_rotation(Quat::from_rotation_y(
+            std::f32::consts::PI,
+        )));
+    check(&mut app, false);
+    app.world_mut().entity_mut(camera).insert(GlobalTransform::IDENTITY);
+    check(&mut app, true);
+    for mesh in [tree, grass] {
+        app.world_mut().entity_mut(mesh).insert(FadeoutObject);
+    }
+    check(&mut app, false);
+    for mesh in [tree, grass] {
+        app.world_mut().entity_mut(mesh).remove::<FadeoutObject>();
+    }
+    check(&mut app, true);
+    app.world_mut()
+        .entity_mut(camera)
+        .insert(Projection::Perspective(narrow));
+    check(&mut app, false);
+}
+
+#[test]
 fn late_grass_aabb_enables_shadow_without_camera_motion() {
     let mut app = outdoor_app();
     app.insert_resource(Quality(ShadowMaps::default()))
