@@ -162,7 +162,7 @@ impl Plugin for ScriptPlugin {
             // begins in the frame the state turns would otherwise start under the exploring trees, with a start clip
             // that sets the speed at once (a hurlock's approach, #375).
             // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade`
-            // before its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; and last the projectiles'
+            // before its slot 0x160 (0x0064A44C), removals deferred until the gate takes its turns, then the projectiles'
             // flight (`CProjectileManager::Update` 0x00679D20). The blocked tick, the head of slot 0x160's
             // `UpdateMovement` (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
             .add_systems(

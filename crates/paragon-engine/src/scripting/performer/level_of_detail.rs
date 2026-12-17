@@ -324,7 +324,8 @@ pub(in crate::scripting) fn scene_fades(
     existing: Query<(), With<Object>>,
     mut models: Query<(&ObjectId, Option<&Object>, &mut ModelState)>,
     visible: Option<ResMut<VisibleOrder>>,
-    mut unlisted: Local<Vec<u32>>,
+    mut client: Option<ResMut<crate::creature::update_gate::ClientAiMaster>>,
+    mut standalone: Local<Vec<u32>>,
 ) {
     let (Some(party), Some(objects), Some(time), Some(real), Some(mut visible)) = (party, objects, time, real, visible)
     else {
@@ -332,15 +333,18 @@ pub(in crate::scripting) fn scene_fades(
     };
     let controlled = paragon_core::game::party::selection::controlled(&party);
     let nobody_controlled = objects.entity(controlled).is_none_or(|e| !existing.contains(e));
+    // The client pass takes this frame's turns in the original order, then flushes the removals.
+    let defer = client.is_some();
+    let unlisted = client.as_deref_mut().map_or(&mut *standalone, |c| &mut c.removals);
     paragon_core::world::objects::scene::step_scene_fades(
         models.iter_mut(),
         nobody_controlled,
         real.delta_secs(),
         time.delta_secs(),
-        &mut unlisted,
+        unlisted,
     );
-    if !unlisted.is_empty() {
-        paragon_core::world::objects::scene::apply_visible_changes(&mut visible, &mut unlisted);
+    if !defer && !unlisted.is_empty() {
+        paragon_core::world::objects::scene::apply_visible_changes(&mut visible, unlisted);
     }
 }
 
@@ -424,6 +428,50 @@ mod tests {
         let world = rules::rules(app.world());
         assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
         assert_eq!(draw_alpha(world, id), 1.0);
+    }
+
+    #[test]
+    fn a_creature_gets_its_last_client_turn_when_the_fade_unregisters_it() {
+        use crate::creature::update_gate::{ClientAiMaster, gate};
+        use paragon_core::game::{Game, party::selection::set_selection};
+        use paragon_core::math::Vec3;
+        use paragon_core::world::objects::scene::set_visible;
+
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
+        let hero = made.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        set_selection(&mut made, hero, false);
+        let id = made.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        made.model_state_mut(id).unwrap().shown_automatic = false;
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        let drawing = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+        let mut real = Time::<Real>::default();
+        real.advance_by(Duration::from_millis(250));
+        app.init_resource::<ClientAiMaster>()
+            .init_resource::<Time>()
+            .insert_resource(real)
+            .add_systems(Update, (scene_fades, gate).chain());
+        app.update();
+
+        // SetVisible takes the first fade step. The next reaches zero but leaves the walker listed.
+        let world = rules::rules_mut(app.world_mut());
+        set_visible(&mut Game::bare(world), id, false, 0.25, 0.25);
+        world.clock_mut().now += 0.25;
+        app.update();
+        let world = rules::rules(app.world());
+        assert_eq!(draw_alpha(world, id), 0.0);
+        assert!(world.visible_order().contains(&id));
+        assert!(app.world().resource::<ClientAiMaster>().turns.is_empty());
+
+        // The throttle reaches its half-second gap on the very turn that takes the walker off the list.
+        rules::rules_mut(app.world_mut()).clock_mut().now += 0.25;
+        app.update();
+        assert!(!rules::rules(app.world()).visible_order().contains(&id));
+        assert_eq!(app.world().resource::<ClientAiMaster>().turns, [(drawing, id, 0.5)]);
+        rules::rules_mut(app.world_mut()).clock_mut().now += 0.5;
+        app.update();
+        assert!(app.world().resource::<ClientAiMaster>().turns.is_empty());
     }
 
     #[test]

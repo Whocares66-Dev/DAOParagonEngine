@@ -41,15 +41,16 @@
 //! - The commands' walks (game/carry_out: `MoveToLocation`, the approaches as the commands run them) are the commands'
 //!   (game/commands/contract_tests/walks.rs).
 //!
+//! - M3. A hidden walker can advance twice in a frame. `SetVisible` clears +0xAA4 (0x006AA8E2), so a due
+//!   `MoveUpdate` steps the controller (0x007A94EC–0x007A952A). The client pass can still run `UpdateMovement`
+//!   (0x006BB890) if the throttle passes, including on the turn that unregisters it (0x0064A44C–0x0064A463).
+//!   The engine tests this final turn in `scripting/performer/level_of_detail.rs`.
+//!
 //! # Open list
 //!
 //! Behaviours that cannot yet be put as an exact requirement, or where Paragon departs from the exe, with the evidence;
 //! none of them is a test until it is settled. Items are numbered by mechanism: M the mover's, W the walks'.
 //!
-//! - M3. A creature hidden in Explore or Combat stays on the client master's list until its fade-out ends (0x00695A90)
-//!   with its drawn byte already 0, so a walking one would be stepped by both the client pass and its sub-action in a
-//!   frame (`UpdateMovement` 0x006BB890 and `MoveUpdate` 0x007A9130 at 0x007A950A): read from the code, not run, not
-//!   yet decided whether a player or a script can tell; on the running-game list.
 //! - W3. Drawn movement updates the grid after client root motion, before the event drain and command
 //!   steps. The exe places each walker during its individual update. Host-only stops without access to the
 //!   grid still leave a pending request for the next client sync.

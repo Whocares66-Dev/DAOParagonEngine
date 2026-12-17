@@ -107,7 +107,7 @@ pub(super) fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
 }
 
 /// Step one frame of fades across `models`, collecting into `unlisted` the objects whose fade's end took them off the
-/// client master's list (`UnregisterObject`, 0x00695A90's end branch); a fade never puts one on it.
+/// client master's list (`UnregisterObject`, 0x00695A90's end branch), sorted for lookup during the client pass.
 pub fn step_scene_fades<'a>(
     models: impl IntoIterator<Item = (&'a ObjectId, Option<&'a Object>, Mut<'a, ModelState>)>,
     nobody_controlled: bool,
@@ -141,12 +141,12 @@ pub fn step_scene_fades<'a>(
         }
         unregistered.then_some(id.0)
     }));
+    unlisted.sort_unstable();
 }
 
-/// The objects a frame's fades unregistered taken off `visible`, the others kept in their order
+/// Remove the sorted IDs from [`step_scene_fades`] from `visible`, keeping the others in their order
 /// (`ClientAIMaster::FlushDeferredRemovals` 0x00649C80 after the walk).
 pub fn apply_visible_changes(visible: &mut VisibleOrder, unlisted: &mut Vec<u32>) {
-    unlisted.sort_unstable();
     visible.0.retain(|id| unlisted.binary_search(id).is_err());
     unlisted.clear();
 }

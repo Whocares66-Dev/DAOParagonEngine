@@ -87,6 +87,8 @@ pub struct ClientAiMaster {
     /// object and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the
     /// movement sounds, audio/creature_sound.rs) walk it in that order.
     pub(crate) turns: Vec<(Entity, u32, f32)>,
+    /// Sorted IDs unregistered by this pass's UpdateFade, still due a turn before FlushDeferredRemovals.
+    pub(crate) removals: Vec<u32>,
 }
 
 /// A creature's `+0xD00` and this frame's answer.
@@ -192,7 +194,8 @@ pub(crate) fn gate(
         next.dt = next.throttle.frame_dt(
             dt,
             held,
-            listed,
+            // UpdateFade (0x0064A44C) can unregister the object, but its slot 0x160 (0x0064A463) still runs.
+            listed || f.client.removals.binary_search(&object).is_ok(),
             was_listed,
             flagged,
             party.contains(&object),
@@ -215,6 +218,9 @@ pub(crate) fn gate(
             _ => None,
         });
         f.client.turns.extend(turns);
+    }
+    if !f.client.removals.is_empty() {
+        paragon_core::world::objects::scene::apply_visible_changes(&mut f.listed, &mut f.client.removals);
     }
     f.slice.set_flagged(scratch.flags.drain(..));
     f.slice
@@ -262,7 +268,7 @@ pub(crate) struct GateFrame<'w, 's> {
     party: Res<'w, PartyData>,
     // The queued client updates need the rules world installed, including the object table.
     _objects: Res<'w, Objects>,
-    listed: Res<'w, paragon_core::world::resources::VisibleOrder>,
+    listed: ResMut<'w, paragon_core::world::resources::VisibleOrder>,
     slice: ResMut<'w, SliceState>,
     creatures: Query<
         'w,
