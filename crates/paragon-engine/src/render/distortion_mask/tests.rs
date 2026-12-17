@@ -179,8 +179,12 @@ fn prepared_masks_follow_view_targets_and_release_after_120_empty_frames() {
     assert!(prepared(&app, a).is_none());
 
     app.world_mut().entity_mut(part).remove::<DistortionDraw>();
-    for _ in 0..119 {
-        app.update();
+    // Extract the first empty frame, then advance only the mask system until frame 119.
+    // Rendering two offscreen views unthrottled can exhaust Metal's queue before submission.
+    app.update();
+    let render = app.sub_app_mut(RenderApp).world_mut();
+    for _ in 1..119 {
+        render.run_system_once(super::prepare_masks).unwrap();
     }
     let idle = prepared(&app, b).unwrap();
     assert_eq!(idle.copy.id(), other);

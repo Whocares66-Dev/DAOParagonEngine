@@ -1117,7 +1117,7 @@ mod growth_tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::{
         MainWorld,
-        render_resource::{BufferDescriptor, BufferUsages, CommandEncoderDescriptor, MapMode, PollType},
+        render_resource::{BufferDescriptor, BufferUsages},
         renderer::RenderDevice,
     };
 
@@ -1195,29 +1195,8 @@ mod growth_tests {
         let slices = &buffers.get(CHARACTER_LIGHT_SLICES.id()).unwrap().buffer;
         let size = slices.size();
         let queue = render.world().resource::<RenderQueue>();
-        let readback = device.create_buffer(&BufferDescriptor {
-            label: None,
-            size,
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(slices, 0, &readback, 0, size);
-        let submission = queue.submit([encoder.finish()]);
-        let slice = readback.slice(..);
-        let (send, receive) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |result| send.send(result).unwrap());
-        device
-            .poll(PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .unwrap();
-        receive.recv().unwrap().unwrap();
         let capacity = rows.buffer.size() as usize / CharacterLightData::BYTES;
-        slice
-            .get_mapped_range()
-            .unwrap()
+        crate::render::test_gpu::buffer_bytes(device, queue, slices, 0, size)
             .as_chunks::<SLOT_BYTES>()
             .0
             .iter()

@@ -1,6 +1,5 @@
 use super::super::{VfxComputePlugin, mesh::mesh_room, tests::empty_mesh};
 use super::*;
-use bevy::render::RenderApp;
 
 #[test]
 fn extraction_recycles_inputs_without_replaying_a_frame() {
@@ -49,14 +48,9 @@ fn gpu_expands_billboards_and_copies_packed_vertices_into_bevy_mesh() {
         mesh_room(&mut meshes, mesh.id(), 1).unwrap();
         mesh
     };
-    for _ in 0..30 {
-        app.update();
-        if app.world().resource::<GpuVfx>().ready.0.load(Ordering::Acquire) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    assert!(app.world().resource::<GpuVfx>().ready.0.load(Ordering::Acquire));
+    crate::render::test_gpu::warm_up(&mut app, |app| {
+        app.world().resource::<GpuVfx>().ready.0.load(Ordering::Acquire)
+    });
 
     let mesh = mesh.id();
     let view = Quat::from_rotation_x(0.6) * Quat::from_rotation_y(0.2);
@@ -100,32 +94,7 @@ fn gpu_expands_billboards_and_copies_packed_vertices_into_bevy_mesh() {
     mesh_room(&mut app.world_mut().resource_mut::<Assets<Mesh>>(), mesh, 2).unwrap();
     draw(&mut app, input);
 
-    let render = app.sub_app(RenderApp).world();
-    let device = render.resource::<RenderDevice>();
-    let queue = render.resource::<RenderQueue>();
-    let allocator = render.resource::<MeshAllocator>();
-    let slab = allocator.mesh_vertex_slice(&mesh).unwrap();
-    let (offset, size) = (u64::from(slab.range.start) * STRIDE, 8 * STRIDE);
-    let readback = device.create_buffer(&BufferDescriptor {
-        label: None,
-        size,
-        usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor::default());
-    encoder.copy_buffer_to_buffer(slab.buffer, offset, &readback, 0, size);
-    let submission_index = queue.submit([encoder.finish()]);
-    let slice = readback.slice(..);
-    let (send, receive) = std::sync::mpsc::channel();
-    slice.map_async(MapMode::Read, move |result| send.send(result).unwrap());
-    device
-        .poll(PollType::Wait {
-            submission_index: Some(submission_index),
-            timeout: None,
-        })
-        .unwrap();
-    receive.recv().unwrap().unwrap();
-    let bytes = slice.get_mapped_range().unwrap();
+    let bytes = crate::render::test_gpu::mesh_bytes(&app, mesh, STRIDE, 8 * STRIDE);
     for (vertex, (u, v)) in
         bytes
             .as_chunks::<{ STRIDE as usize }>()
