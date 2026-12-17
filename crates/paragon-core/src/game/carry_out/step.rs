@@ -195,7 +195,7 @@ pub trait CommandHost<N> {
     fn fetch_clips(&mut self, world: &mut World, row: i32);
     /// What a deathblow's start reads of this creature's figure and of its `target`'s
     /// ([`deathblow::DeathblowFigures`]).
-    fn deathblow_figures(&self, world: &World, target: u32) -> deathblow::DeathblowFigures;
+    fn deathblow_figures(&self, target: u32) -> deathblow::DeathblowFigures;
     /// Sub-action 48 (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) reads its own request.
     /// Returns the clip's duration in seconds or none when the step finishes immediately.
     fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32>;

@@ -109,7 +109,7 @@ fn deathblow_merge_counts_off_chain_row() {
         Game,
         combat::{
             combat_data::WeaponSet,
-            deathblow::{DeathblowHost, deathblow_start},
+            deathblow::{DeathblowFigures, deathblow_start},
         },
     };
     use paragon_core::world::state::object::ObjectType;
@@ -196,9 +196,8 @@ fn deathblow_merge_counts_off_chain_row() {
         attacker,
         victim,
         19,
-        DeathblowHost {
+        DeathblowFigures {
             gore: true,
-            standin: None,
             attacker_look: None,
             target_look: None,
             target_playing: Some(PAUSE_ROW),

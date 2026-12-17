@@ -13,13 +13,17 @@ use crate::game::combat::attack::deathblow_start::{
     DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, combat_humanoid, deathblow_choice, script_placement,
 };
 use crate::game::combat::attack::deathblow_sync_position::{SyncRow, deathblow_position};
+use crate::game::combat::attack::tests_support::weapon;
+use crate::game::combat::combat_data::WeaponSet;
 use crate::game::combat::deathblow::{
-    COLUMN_DWARF_OFFSET, DWARF_APPEARANCE, DeathblowHost, DeathblowStarted, END_SAFE_REACH, FLAG_FOLLOWED,
+    COLUMN_DWARF_OFFSET, DWARF_APPEARANCE, DeathblowFigures, DeathblowStarted, END_SAFE_REACH, FLAG_FOLLOWED,
     deathblow_bind, deathblow_start,
 };
 use crate::game::commands::{ATTACK, CLEARED, CommandData, DEATHBLOW, EXECUTE_EFFECT, SUCCESSFUL};
+use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::math::Quat;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::tables::bitm_base;
 use crate::test_support::{Tables, creature, world};
 use crate::world::game::Data;
 use crate::world::properties::TreeOrder;
@@ -308,6 +312,7 @@ struct Rows;
 impl crate::world::game::Data for Rows {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         match (table, column, row) {
+            (bitm_base::ID, "PiercingType", base) => return Some(base),
             (0, "State", 99) => return Some(1),
             (0, "State", 98) => return Some(2),
             _ => {}
@@ -335,24 +340,32 @@ enum Busy {
     Queued(i32, bool),
 }
 
-/// The choice of an automatic or a script's blow (`kind`) at a target of apr_base row 1 busy with `busy`, playing
-/// `playing`, the attacker's main hand `main` or none.
-fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_item: bool) -> DeathblowChoice {
+/// The fixture's base item IDs equal their PiercingType.
+const BLADE: (i32, WeaponSet) = (1, WeaponSet::OneWeapon);
+const NO_CLASS: (i32, WeaponSet) = (3, WeaponSet::OneWeapon);
+
+fn arm(w: &mut World, a: u32, (base, set): (i32, WeaponSet)) {
+    let main = weapon(w, base);
+    w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, main);
+    if set == WeaponSet::DualWield {
+        let off = weapon(w, base);
+        w.holdings_mut(a).unwrap().equipped.insert(SLOT_OFFHAND, off);
+    }
+    w.creature_data_mut(a).combat.set_weapon_set(set);
+}
+
+/// The choice of an automatic or a script's blow at a target of apr_base row 1.
+fn choose(
+    busy: Busy,
+    kind: i32,
+    playing: Option<i32>,
+    no_target: bool,
+    hand: Option<(i32, WeaponSet)>,
+) -> DeathblowChoice {
     let mut w = World::default();
     let a = attacker(&mut w);
-    if main_item {
-        let sword = w.add(ObjectType::Item, "sword", "sword", 0, Vec3::ZERO);
-        w.insert_part(
-            sword,
-            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
-                base_item: 3,
-                ..crate::game::items::ItemTemplate::default()
-            }),
-        );
-        w.holdings_mut(a)
-            .unwrap()
-            .equipped
-            .insert(crate::game::items::SLOT_MAIN, sword);
+    if let Some(hand) = hand {
+        arm(&mut w, a, hand);
     }
     let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
     w.model_state_mut(t).unwrap().appearance = 1;
@@ -374,7 +387,7 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     let target = if no_target { OBJECT_INVALID } else { t };
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = &Rows;
-    deathblow_choice(&mut f.game, a, target, kind, true, Some((1, 1)), None, playing)
+    deathblow_choice(&mut f.game, a, target, kind, true, None, playing)
 }
 
 /// When an automatic deathblow chooses its row, the deathblow command shall immediately take row 0 for a target busy
@@ -398,30 +411,26 @@ fn an_automatic_blow_gives_a_busy_or_fallen_target_the_plain_death() {
         ("a script's row skips the animation test", Busy::Idle, SCRIPT_ROW, Some(99), SCRIPT_ROW),
     ];
     for (case, busy, kind, playing, row) in cases {
-        let choice = choose(busy, kind, playing, false, false);
+        let choice = choose(busy, kind, playing, false, Some(BLADE));
         assert_eq!((choice.row, choice.victim.is_some()), (row, true), "{case}");
     }
 }
 
-/// If an automatic deathblow's attacker holds a main-hand item of PiercingType 0, then the deathblow command shall
-/// immediately refuse the blow, whatever weapon the host reports for an empty hand. [DeathblowStart
-/// 0x00745F11..0x00745F3D, 0x00746456; GetPiercingType 0x007532A0]
+/// DeathblowStart (0x00745F11..0x00745F3D) requires an eligible main hand only for automatic blows.
 #[test]
 fn a_main_hand_of_piercing_type_zero_refuses_the_blow() {
-    let refused = choose(Busy::Idle, 0, None, false, true);
-    assert_eq!((refused.row, refused.victim), (DEATHBLOW_REFUSED, None));
-    assert_eq!(
-        choose(Busy::Idle, 0, None, false, false).row,
-        1,
-        "an empty hand takes the host's piercing"
-    );
+    for hand in [None, Some((0, WeaponSet::OneWeapon))] {
+        let refused = choose(Busy::Idle, 0, None, false, hand);
+        assert_eq!((refused.row, refused.victim), (DEATHBLOW_REFUSED, None));
+        assert_eq!(choose(Busy::Idle, SCRIPT_ROW, None, false, hand).row, SCRIPT_ROW);
+    }
 }
 
 /// When a deathblow has no target creature, the deathblow command shall immediately look its row up with the target's
 /// columns 0 and played, killing nobody. [DeathblowStart 0x00745EDB, 0x00745F4E]
 #[test]
 fn a_blow_with_no_target_still_has_its_row_and_kills_nobody() {
-    let c = choose(Busy::Idle, 0, None, true, false);
+    let c = choose(Busy::Idle, 0, None, true, Some(BLADE));
     assert_eq!((c.row, c.placement, c.victim), (1, 0, None));
 }
 
@@ -439,10 +448,6 @@ const SPOT_ROW: i32 = 19;
 const SECOND_SPOT_ROW: i32 = 20;
 /// Fixture: `SPOT_ROW`'s CastAnim in table 102.
 const SPOT_CAST: i32 = 400;
-/// Fixture: a main hand of a blade, one weapon (PiercingType 1, WeaponWield 1), and one of PiercingType neither 1 nor
-/// 2.
-const BLADE: (i32, i32) = (1, 1);
-const NO_CLASS: (i32, i32) = (3, 1);
 /// Fixture: the `DwarfOffset` of `OGRE`'s row in the default table (0x76) and in the second spot's.
 const DEFAULT_OFFSET: f32 = 1.5;
 const SPOT_OFFSET: f32 = 1.75;
@@ -453,7 +458,11 @@ const HELD: f32 = 2.0;
 
 /// The tables of the start's cases.
 const KIT: Tables = Tables {
-    ints: &[(TABLE_SYNC_DEATH, "CastAnim", SPOT_ROW, SPOT_CAST)],
+    ints: &[
+        (TABLE_SYNC_DEATH, "CastAnim", SPOT_ROW, SPOT_CAST),
+        (bitm_base::ID, "PiercingType", 1, 1),
+        (bitm_base::ID, "PiercingType", 3, 3),
+    ],
     floats: &[
         (
             crate::game::sync::TABLE_DEATHBLOW_DEFAULT,
@@ -487,12 +496,12 @@ fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
 }
 
 /// The start of `a`'s blow of type `kind` at `t` over [`KIT`], a main hand of `hand`.
-fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
+fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, WeaponSet)) -> DeathblowStarted {
+    arm(w, a, hand);
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = &KIT;
-    let host = DeathblowHost {
+    let host = DeathblowFigures {
         gore: true,
-        standin: Some(hand),
         attacker_look: None,
         target_look: None,
         target_playing: None,
@@ -954,6 +963,9 @@ struct Table102 {
 
 impl Data for Table102 {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table == bitm_base::ID && column == "PiercingType" {
+            return Some(row);
+        }
         (table == TABLE_SYNC_DEATH).then_some(())?;
         let column = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"]
             .iter()
@@ -967,7 +979,7 @@ impl Data for Table102 {
 
 /// A row of table 102 of a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0.
 fn blade_row(id: i32) -> (i32, [Option<i32>; 5]) {
-    weapon_row(id, BLADE.0, BLADE.1)
+    weapon_row(id, 1, 1)
 }
 
 /// A row of table 102 of `piercing` and `wield`, every other column 0.
@@ -976,14 +988,15 @@ fn weapon_row(id: i32, piercing: i32, wield: i32) -> (i32, [Option<i32>; 5]) {
 }
 
 /// The selected row and the number of draws from the real CRT stream.
-fn picked_from(table: &dyn Data, weapon: (i32, i32), seed: u32) -> (i32, u32) {
+fn picked_from(table: &dyn Data, hand: (i32, WeaponSet), seed: u32) -> (i32, u32) {
     let mut w = World::default();
     let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+    arm(&mut w, a, hand);
     w.random_mut().crt_srand(seed);
     let mut expected = *w.random();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = table;
-    let choice = deathblow_choice(&mut f.game, a, OBJECT_INVALID, 0, false, Some(weapon), None, None);
+    let choice = deathblow_choice(&mut f.game, a, OBJECT_INVALID, 0, false, None, None);
     let drawn = u32::from(*w.random() != expected);
     if drawn != 0 {
         expected.crt_rand();
@@ -1120,11 +1133,11 @@ fn a_deathblows_key_matches_its_rows_column_by_column() {
 #[test]
 fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
     // (case, the item's piercing and wield, the CRT seed, (the row, the draws))
-    const CASES: [(&str, (i32, i32), u32, (i32, u32)); 4] = [
-        ("a blade in one weapon, rolled 38: the blunt row", (1, 1), 0, (2, 1)),
-        ("a blade in one weapon, rolled 41: its own", (1, 1), 1, (4, 1)),
-        ("a blunt weapon (the item's 2): the blunt row alone", (2, 1), 1, (2, 0)),
-        ("a blade in WeaponWield 2: that row alone", (1, 2), 1, (6, 0)),
+    let cases = [
+        ("a blade in one weapon, rolled 38: the blunt row", BLADE, 0, (2, 1)),
+        ("a blade in one weapon, rolled 41: its own", BLADE, 1, (4, 1)),
+        ("blunt weapon, blunt row only", (2, WeaponSet::OneWeapon), 1, (2, 0)),
+        ("dual blades, WeaponWield 2", (1, WeaponSet::DualWield), 1, (6, 0)),
     ];
 
     // Rows 2 blunt (PiercingType 0) in one weapon, 4 a blade in one weapon, 6 a blade in WeaponWield 2.
@@ -1132,7 +1145,7 @@ fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
         count: 8,
         rows: vec![weapon_row(2, 0, 1), weapon_row(4, 1, 1), weapon_row(6, 1, 2)],
     };
-    for (case, weapon, seed, expected) in CASES {
+    for (case, weapon, seed, expected) in cases {
         assert_eq!(picked_from(&table, weapon, seed), expected, "{case}");
     }
 }
@@ -1228,6 +1241,7 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
     /// 118's spot 1.5 m out, 119's 2.0 and so on by 0.5: the attacker 2 m out is 0.5 m from the first.
     const LARGE_TABLES: Tables = Tables {
         ints: &[
+            (bitm_base::ID, "PiercingType", 1, 1),
             (TABLE_APPEARANCE, "ValidDeathBlows", LARGE, 2),
             (TABLE_APPEARANCE, "ValidDeathBlows", OTHER, 2),
         ],
@@ -1263,13 +1277,14 @@ fn a_large_targets_sync_place_reads_its_row_and_the_attackers_space() {
     for (case, target_row, attacker_row, placement) in CASES {
         let mut w = World::default();
         let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::new(0.0, 2.0, 0.0));
+        arm(&mut w, a, BLADE);
         w.model_state_mut(a).unwrap().appearance = attacker_row;
         let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
         w.model_state_mut(t).unwrap().appearance = target_row;
         w.place_mut(t).unwrap().set_facing(0.0);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = &LARGE_TABLES;
-        let choice = deathblow_choice(&mut f.game, a, t, 0, false, Some((1, 1)), None, None);
+        let choice = deathblow_choice(&mut f.game, a, t, 0, false, None, None);
         assert_eq!(choice.placement, placement, "{case}");
     }
 }

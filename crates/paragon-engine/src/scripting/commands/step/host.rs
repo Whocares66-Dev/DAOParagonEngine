@@ -273,12 +273,11 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         }
     }
 
-    fn deathblow_figures(&self, world: &RulesWorld, target: u32) -> carry_out::DeathblowFigures {
+    fn deathblow_figures(&self, target: u32) -> carry_out::DeathblowFigures {
         let seen = self.blow_target.filter(|figure| figure.object == target);
         carry_out::DeathblowFigures {
             // The gore option taken as on (the game's default; its byte, 0x00838210, is not identified).
             gore: true,
-            built_wield: self.performer(world).map_or(0, |performer| performer.wield),
             attacker_look: self.clip_tree.map(|tree| tree.appearance),
             target_look: seen.and_then(|figure| figure.look),
             target_playing: seen.map(|figure| figure.playing),

@@ -145,7 +145,7 @@ impl CommandHost<()> for Bare {
         self.ran_out.push(row);
     }
     fn fetch_clips(&mut self, _: &mut World, _: i32) {}
-    fn deathblow_figures(&self, _: &World, _: u32) -> super::DeathblowFigures {
+    fn deathblow_figures(&self, _: u32) -> super::DeathblowFigures {
         self.figures
     }
     fn sheathing(&mut self, world: &mut World, object: u32, request: &DataArrays) -> Option<f32> {

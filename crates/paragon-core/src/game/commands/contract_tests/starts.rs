@@ -978,6 +978,22 @@ fn interaction_count(s: &Stage, c: u32) -> i32 {
     s.w.creature_data(c).controller.interaction_count
 }
 
+/// DeathblowStart (0x00745F21) checks the main hand before choosing or killing.
+#[test]
+fn an_unarmed_attacker_cannot_start_an_automatic_deathblow() {
+    let (mut s, a, t) = blow_stage(true);
+    s.w.holdings_mut(a).unwrap().equipped.remove(&SLOT_MAIN);
+    s.w.creature_data_mut(a)
+        .combat
+        .set_weapon_set(crate::game::combat::combat_data::WeaponSet::None);
+    deathblow(&mut s, a, t);
+    s.frame(FRAME_MS);
+    assert!(!killed_by(&s, t, a));
+    assert!(s.bodies[&a].played.is_empty());
+    s.frame(FRAME_MS);
+    assert_eq!(s.current(a), 0);
+}
+
 /// PickRandomRow (0x00A3A4CE) draws once from the shared CRT stream only for a choice.
 #[test]
 fn automatic_deathblow_draws_from_the_combat_stream_only_for_multiple_rows() {

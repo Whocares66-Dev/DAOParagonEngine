@@ -14,8 +14,6 @@ use paragon_core::world::state::object::ObjectType;
 #[derive(Resource, Default)]
 struct AddedSeen(Vec<usize>);
 
-/// Fixture: a wield the creature's figure was built with, which no default body has.
-const WIELD: i32 = 3;
 /// Fixture: the node of a run cycle its walker holds, which no default walker has.
 const RUN: usize = 7;
 
@@ -43,7 +41,7 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         .init_resource::<AddedSeen>()
         .add_message::<crate::audio::creature_sound::ProjectileSound>();
     let mut performer = Performer::new(AnimationNodeIndex::new(0), Default::default());
-    performer.wield = WIELD;
+    performer.dual_wield = true;
     let walker = crate::world::level::Walker {
         run: Some(AnimationNodeIndex::new(RUN)),
         ..Default::default()
@@ -84,7 +82,7 @@ fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         "added at the spawn, not by the step"
     );
     let body = app.world().entity(creature);
-    assert_eq!(body.get::<Performer>().map(|p| p.wield), Some(WIELD));
+    assert!(body.get::<Performer>().unwrap().dual_wield);
     assert_eq!(
         body.get::<crate::world::level::Walker>().and_then(|w| w.run),
         Some(AnimationNodeIndex::new(RUN))

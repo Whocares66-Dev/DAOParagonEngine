@@ -74,9 +74,6 @@ pub struct Performer {
     /// normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
-    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the wield
-    /// taken for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
-    pub wield: i32,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
     /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given
@@ -148,7 +145,6 @@ impl Performer {
             dual_wield: false,
             layers: None,
             kinds: Default::default(),
-            wield: 1,
             pose: None,
             trees_built: true,
         }
@@ -187,7 +183,6 @@ impl Performer {
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
         self.dual_wield = figure.dual_wield;
-        self.wield = figure.wield;
         self.layers = figure.layers;
         self.kinds = figure.kinds;
         // A borrowed tree stays lent but its cached node numbers belonged to the previous graph.
@@ -199,16 +194,10 @@ impl Performer {
         changed
     }
 
-    /// How it wields by the weapon set its model was built with: [`Self::dual_wield`] for two weapons, and
-    /// [`Self::wield`] (2 two weapons, 3 two-handed, else 1).
+    /// Whether the model was built with two weapons.
     pub fn set_weapon_set(&mut self, record: paragon_core::game::combat::combat_data::WeaponSet) {
         use paragon_core::game::combat::combat_data::WeaponSet;
         self.dual_wield = record == WeaponSet::DualWield;
-        self.wield = match record {
-            WeaponSet::DualWield => 2,
-            WeaponSet::TwoHanded => 3,
-            _ => 1,
-        };
     }
 
     /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree),

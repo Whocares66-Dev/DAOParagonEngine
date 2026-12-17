@@ -18,6 +18,30 @@ use crate::world::World;
 use crate::world::creature::effect_queries;
 use crate::world::game::Data;
 
+/// Improvement over the exe. rules_core can roll a deathblow with bare hands. Queuing it
+/// clears the swing, then DeathblowStart refuses the empty hand (0x00745F21). Keep the
+/// script's impact effect on the original attack so it lands at the normal animation mark.
+pub(crate) fn keep_unarmed_hit(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
+    if !game
+        .world
+        .orders(attacker)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == crate::game::commands::ATTACK && c.object(0) == target)
+        || crate::game::items::equipment::main_hand_piercing(game.world, game.tables, attacker).is_some()
+    {
+        return false;
+    }
+    let Some(c) = game.world.creature_mut(attacker) else {
+        return false;
+    };
+    let hand = &mut c.attack.hands[0];
+    if hand.result != RESULT_DEATHBLOW || hand.target != target || hand.effect == -1 {
+        return false;
+    }
+    hand.result = RESULT_HIT;
+    true
+}
+
 /// The text `CCCreature::SwingIsMainHand` looks for in an impact event's string (the wide string at 0x00B0F2EC).
 pub const LEFT_SWING: &str = "|Left";
 

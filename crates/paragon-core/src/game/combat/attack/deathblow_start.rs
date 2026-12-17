@@ -72,15 +72,13 @@ pub struct DeathblowChoice {
 ///     below 0 no row, 0 or 1 itself, 2 is 1 with Position `max(FindDeathblowSyncPlacement, 1)`,
 ///     [`deathblow_position`](crate::game::combat::attack::deathblow_sync_position::deathblow_position)) and
 ///     `WeaponWield` (the attacker's weapon style, 0 at a Position).
-/// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing,
-///   style) for a creature whose weapons the script world does not hold.
+/// - `target_look` is the host's apr_base row for a target the world has none for.
 pub fn deathblow_choice(
     game: &mut Game<'_>,
     attacker: u32,
     target: u32,
     kind: i32,
     gore: bool,
-    standin: Option<(i32, i32)>,
     target_look: Option<i32>,
     target_playing: Option<i32>,
 ) -> DeathblowChoice {
@@ -97,18 +95,14 @@ pub fn deathblow_choice(
         return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
     let data = game.tables;
-    let piercing =
-        match crate::game::items::equipment::main_hand_piercing(game.world, data, attacker).or(standin.map(|s| s.0)) {
-            Some(PIERCING_BLUNT) => 0,
-            Some(PIERCING_BLADE) => 1,
-            // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
-            // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
-            other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
-        };
-    let style = match crate::game::items::equipment::weapon_style(game.world, attacker) {
-        0 => standin.map_or(0, |(_, wield)| wield),
-        style => style,
+    let piercing = match crate::game::items::equipment::main_hand_piercing(game.world, data, attacker) {
+        Some(PIERCING_BLUNT) => 0,
+        Some(PIERCING_BLADE) => 1,
+        // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
+        // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
+        other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
+    let style = crate::game::items::equipment::weapon_style(game.world, attacker);
     let Some((t, o)) = victim.and_then(|t| Some((t, game.world.model_state(t)?))) else {
         let (row, key) = sync_death_match(game.world, data, 0, piercing, 0, 0, style);
         return choice(row, 0, None, format!("no target: {key}"));
