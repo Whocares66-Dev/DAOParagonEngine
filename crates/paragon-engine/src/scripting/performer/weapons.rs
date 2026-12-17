@@ -16,7 +16,7 @@ pub fn weapon_events(install: &paragon_assets::Index, file: &str) -> Vec<(f32, i
     let _phase = paragon_assets::profile::phase("weapon_events");
     let mut events: Vec<(f32, i32)> = crate::scripting::performer::clips::clip_events(install, file)
         .unwrap_or_default()
-        .into_iter()
+        .iter()
         .filter(|e| (3..=6).contains(&e.id) || e.id == paragon_core::animation::clip_end::EVENT_BLEND_START as u32)
         .map(|e| (e.time as f32, e.id as i32))
         .collect();

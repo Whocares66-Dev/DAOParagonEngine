@@ -1,7 +1,9 @@
 //! The clips and rows fetched from the install: the animation table's rows, the trees' files.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use crate::scripting::Draws;
-use crate::scripting::abilities::cast_events;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
 use bevy::ecs::system::SystemParam;
@@ -125,11 +127,31 @@ impl FetchFigures<'_, '_> {
     }
 }
 
+type EventTrack = Arc<[paragon_assets::ClipEvent]>;
+
+/// A row can select a different clip after a weapon draw. Keep events with their file,
+/// shared by playback, sound and gameplay. Mounting an override clears this cache.
+#[derive(Default)]
+struct EventTracks(Mutex<HashMap<String, Option<EventTrack>>>);
+
 /// A clip's events in file order, if its event track exists and parses.
-pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<Vec<paragon_assets::ClipEvent>> {
+pub(crate) fn clip_events(install: &paragon_assets::Index, file: &str) -> Option<EventTrack> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let bytes = install.read(&format!("{stem}.evt")).ok()?;
-    paragon_assets::clip_events(&bytes).ok()
+    let cache = install.kept(EventTracks::default);
+    if let Some(events) = cache.0.lock().unwrap_or_else(PoisonError::into_inner).get(stem) {
+        return events.clone();
+    }
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|bytes| paragon_assets::clip_events(&bytes).ok())
+        .map(EventTrack::from);
+    cache
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(stem.to_owned(), events.clone());
+    events
 }
 
 /// Read the clip's event file and pass its events to [`paragon_core::animation::event_time_ms`].
@@ -271,10 +293,6 @@ pub(crate) fn load_row_with(
         Tree::Own => {
             performer.clips.insert_file(&file, (node, clip.length));
             performer.clips.insert(row, (node, clip.length));
-            performer
-                .cast_events
-                .entry(row)
-                .or_insert_with(|| cast_events(install, &file));
         }
     }
     Some((node, clip.length))
@@ -291,8 +309,15 @@ fn event_tracks_preserve_suffix_order_and_round_the_millisecond_product() {
     assert!(clip_events(&install, "rise.ANI").is_none());
     // GetEventTimeMs (0x00A38780) rounds the product to 24 bits before truncation.
     assert_eq!(clip_event_ms(&install, "rise.ani", 7), Some(1000));
-    assert_eq!(cast_events(&install, "rise.ani"), [Some(1.0), None, None]);
-    assert_eq!(clip_events(&install, "rise").unwrap()[1].time, times[1]);
+    assert_eq!(
+        crate::scripting::abilities::cast_events(&install, "rise.ani"),
+        [Some(1.0), None, None]
+    );
+    let track = clip_events(&install, "rise").unwrap();
+    assert_eq!(track[1].time, times[1]);
+    assert!(Arc::ptr_eq(&track, &clip_events(&install, "rise.ani").unwrap()));
+    install.add_virtual_file("test", "rise.evt", super::tests_support::event_track(7, &[0.25]));
+    assert_eq!(clip_events(&install, "rise.ani").unwrap()[0].time, 0.25);
 }
 
 #[test]

@@ -33,7 +33,6 @@ impl CarrierAnimation {
         let mut performer = Performer::new(source.pause, Default::default());
         performer.clips.clone_from(&source.clips);
         performer.kinds.clone_from(&source.kinds);
-        performer.cast_events.clone_from(&source.cast_events);
         performer.walk = source.walk;
         performer.run = source.run;
         performer.stance_wanted = source.stance_wanted;

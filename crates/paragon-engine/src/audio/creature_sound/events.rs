@@ -69,7 +69,7 @@ pub struct ClipSounds {
 impl ClipSounds {
     /// The sound events of `file`'s `.evt`.
     pub fn read(install: &Index, file: &str) -> Self {
-        Self::new(clip_name(file), clip_events(install, file).unwrap_or_default())
+        Self::new(clip_name(file), clip_events(install, file).unwrap_or_default().to_vec())
     }
 
     /// The sound events among `events`, in the order of their times.
@@ -118,8 +118,8 @@ fn add_sound_events(install: &Index, file: &str, clip: &mut AnimationClip, all_m
     if all_marks {
         crate::creature::clip_events::add_events(file, &events, clip);
     }
-    for e in events.into_iter().filter(|e| keep(e.id)) {
-        add_sound_event(clip, &clip_name, e);
+    for e in events.iter().filter(|e| keep(e.id)) {
+        add_sound_event(clip, &clip_name, e.clone());
     }
 }
 

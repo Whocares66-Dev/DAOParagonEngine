@@ -140,7 +140,6 @@ impl Drawing<'_, '_, '_, '_> {
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut other_files: Vec<(i32, u64, String)> = Vec::new();
         let mut chosen_files: Vec<(String, usize)> = Vec::new();
-        let mut cast_events = HashMap::with_capacity(CASTS.len());
         for id in swings
             .iter()
             .copied()
@@ -162,11 +161,6 @@ impl Drawing<'_, '_, '_, '_> {
                 {
                     other_files.push((id, stamp, other));
                 }
-            }
-            if CASTS.contains(&id)
-                && let Some(file) = &file
-            {
-                cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
             if let Some(file) = file
                 && let Some(made) = make(&file)
@@ -339,7 +333,6 @@ impl Drawing<'_, '_, '_, '_> {
         performer.layers = Some(layers);
         performer.kinds = kinds;
         performer.events = draw_events;
-        performer.cast_events = cast_events;
         performer.set_weapon_set(built.record);
         for (row, stamp, at) in other_rows {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));

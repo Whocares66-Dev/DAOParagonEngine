@@ -156,7 +156,6 @@ pub(super) fn animate_hero(
     };
     let stamps = built.arrangements.each_ref().map(TreeSet::stamp);
     let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
-    let mut cast_events = HashMap::default();
     if built.appearance.is_some() {
         let swings = crate::scripting::attack::swings(install);
         for id in swings
@@ -178,11 +177,6 @@ pub(super) fn animate_hero(
                 {
                     other_clips.push((id, stamp, made));
                 }
-            }
-            if paragon_core::game::performing::CASTS.contains(&id)
-                && let Some(file) = &file
-            {
-                cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
             if let Some(made) = file.as_deref().and_then(|f| maker.read(f)) {
                 own_clips.insert(id, made);
@@ -305,7 +299,6 @@ pub(super) fn animate_hero(
             performer.clips.insert_for(stamp, row, clip);
         }
         performer.events = draw_events;
-        performer.cast_events = cast_events;
         performer.set_weapon_set(built.record);
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).

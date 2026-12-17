@@ -74,9 +74,7 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Its cast clips' events by row (`cast_events`: 7, 9, 10). Then whether it fights with two weapons (a DW style:
-    /// each hand's swing has its own rows).
-    pub cast_events: HashMap<i32, [Option<f32>; 3]>,
+    /// Whether it fights with two weapons (each hand's swing has its own rows).
     pub dual_wield: bool,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
@@ -171,7 +169,6 @@ impl Performer {
             stance_known: false,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
-            cast_events: HashMap::default(),
             dual_wield: false,
             flinch: None,
             layers: None,
@@ -218,7 +215,6 @@ impl Performer {
         self.exploring = figure.exploring;
         self.fighting = figure.fighting;
         self.events = figure.events;
-        self.cast_events = figure.cast_events;
         self.dual_wield = figure.dual_wield;
         self.wield = figure.wield;
         self.layers = figure.layers;

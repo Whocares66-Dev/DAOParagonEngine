@@ -27,12 +27,14 @@ impl Caster<'_> {
         self.performer.as_ref()?.clips.get(&row).copied()
     }
 
-    /// The events of a cast clip's row (`cast_events`).
-    pub(super) fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
+    /// Cast, Aim and Fire read marks from the clip selected by the current trees, as
+    /// OnAnimationEvent (0x00694EE0) receives them during playback.
+    pub(super) fn cast_events(&self, install: &paragon_assets::Index, row: i32) -> [Option<f32>; 3] {
         self.performer
             .as_ref()
-            .and_then(|p| p.cast_events.get(&row).copied())
-            .unwrap_or_default()
+            .filter(|p| p.clips.contains_key(&row))
+            .and_then(|p| crate::scripting::performer::clips::tree_file(install, p.clips.trees(), row))
+            .map_or([None; 3], |file| super::cast_events(install, &file))
     }
 
     /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).

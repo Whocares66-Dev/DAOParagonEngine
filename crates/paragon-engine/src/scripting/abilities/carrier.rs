@@ -59,7 +59,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
-        self.body.cast_events(row)
+        self.body.cast_events(self.install, row)
     }
 
     fn play(&mut self, row: i32, repeat: bool, blend: Blend) {

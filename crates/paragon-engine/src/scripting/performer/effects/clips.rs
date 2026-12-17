@@ -102,9 +102,9 @@ fn ability_impacts(
 pub(in crate::scripting) fn ability_impacts_of(install: &paragon_assets::Index, file: &str) -> Vec<(f32, String)> {
     let mut impacts: Vec<(f32, String)> = clip_events(install, file)
         .unwrap_or_default()
-        .into_iter()
+        .iter()
         .filter(|e| e.id == paragon_core::game::combat::ability::ANIMATION_EVENT_ABILITY_IMPACT)
-        .map(|e| (e.time as f32, e.text))
+        .map(|e| (e.time as f32, e.text.clone()))
         .collect();
     impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
     impacts
