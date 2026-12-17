@@ -293,7 +293,7 @@ impl LiveMaterial {
                         .instances
                         .set_level_lamps(tag, self.lighting.lamps.iter().map(|i| first + *i as u32).collect());
                 }
-                relit = matches!(self.base.vanilla, Vanilla::Character(_));
+                relit = matches!(self.base.vanilla, Vanilla::Character(_) | Vanilla::Terrain(_));
             }
         }
         let next = loader.object(&self.name);

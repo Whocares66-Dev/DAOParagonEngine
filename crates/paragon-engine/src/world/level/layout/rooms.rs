@@ -457,7 +457,7 @@ mod tests {
         for detail in [1, 2, 3] {
             let scene = scene_at_detail(detail, &lamps);
             let lighting = room_lighting(&scene, body(), None);
-            assert_eq!(lighting.lamps, vec![1, 3, 4], "detail {detail}");
+            assert_eq!(lighting.lamps, vec![3, 4, 1], "detail {detail}");
             assert_eq!(lighting.ambient, Vec3::ZERO);
         }
 

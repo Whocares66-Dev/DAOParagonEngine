@@ -101,8 +101,8 @@ impl SceneLights {
     }
 
     /// The lights a level renderable is drawn with: what its new light state holds after its first `ChooseForLevel`
-    /// (0x00464310), at once: the static lamps that reach it (their indices, ascending, as its instance row binds
-    /// them), its probe, and for a prop the ambient light (`ChooseLightsOf` 0x004654E0 makes it a prop by its owner's
+    /// (0x00464310), at once: the static lamps that reach it in register order,
+    /// its probe, and for a prop the ambient light (`ChooseLightsOf` 0x004654E0 makes it a prop by its owner's
     /// flag).
     ///
     /// Chosen once, as it loads: a later frame's choice of its static, probe and ambient groups (afresh where the
@@ -127,12 +127,13 @@ impl SceneLights {
         self.manager.choose_for_level(&mut state, &at, None, true, prop, 0.0);
         // The draw binds lamp indices. Only the ambient group needs its colours resolved here.
         let [_, statics, probe, ambient] = state.held();
-        let mut lamps: Vec<usize> = statics
+        // Slots are already in register order. Terrain2.vsh consumes only the first
+        // static lamp (c0/c1), so sorting by layout index would change the light.
+        let lamps: Vec<usize> = statics
             .slots()
             .iter()
             .filter_map(|s| self.lamp_index(s.light))
             .collect();
-        lamps.sort_unstable();
         let ambient = ambient
             .slots()
             .iter()

@@ -19,7 +19,7 @@
 // so its mipmaps follow the tiling and not the wrap, except that its normal is read (listing line 119, texldd
 // r8, r6, s5, r3, r3) with the x slope as both gradients; the second and third by the hardware's own slopes (texld),
 // the wrap's seams taking the smallest mipmap. The normal comes the same way from the normal palette (x in alpha,
-// y in green). The light is the sun alone plus the lightmap's colour, by the lightmap's alpha squared, and the tint
+// y in green). The sun and the first static lamp share the baked visibility, with the lightmap's colour and tint
 // (Terrain2.vsh's v1, c4 + mml_vTintAddValue) added after; then the specular, then the fog.
 //
 // The specular (listing lines 165-201, 263-273): the layers' mml_vSpecularColor by the raw masks (MaskA and MaskA2),
@@ -69,6 +69,7 @@ struct DaoTerrain {
     specular: array<vec4<f32>, 8>,    // c9 to c16, mml_vSpecularColor: the eight layers' colour, w the power
     // x: which shader: 0 Terrain1.psh, 1 Terrain3.psh, 2 SM2_Terrain3.psh
     model: vec4<f32>,
+    static_lamp: u32, // one-based row in scene_lights, zero if unlit
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
@@ -87,7 +88,25 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var<storage, read> scene_lights: array<SceneLight>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(17) var<storage, read> dynamic_lights: DynamicLights;
+
+// Terrain2.vsh COLOR0 (c0/c1), evaluated at the fragment with the geometric normal.
+// Terrain1.psh adds this diffuse term before multiplying by the lightmap alpha twice.
+fn terrain_lamp(p: vec3<f32>, geometric: vec3<f32>) -> vec3<f32> {
+    if (material.static_lamp == 0u || material.static_lamp > arrayLength(&scene_lights)) {
+        return vec3<f32>(0.0);
+    }
+    let light = scene_lights[material.static_lamp - 1u];
+    let to_light = light.pos_reach.xyz - p;
+    let reach = light.pos_reach.w;
+    if (reach <= 0.0 || dot(to_light, to_light) >= reach * reach) {
+        return vec3<f32>(0.0);
+    }
+    let diffuse = saturate(dot(geometric, to_light) / max(length(to_light), 0.001));
+    let visibility = point_light_shadow(p, geometric, light.pos_reach.xyz);
+    return linear_to_authored_signed(light.color.rgb) * (diffuse * lamp_falloff(to_light, reach) * visibility);
+}
 
 fn terrain_sun_shadow(p: vec3<f32>, geometric: vec3<f32>, to_light: vec3<f32>, baked: f32) -> f32 {
     return sun_shadow_biased_fallback(p, geometric, to_light, baked);
@@ -295,8 +314,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
     let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal);
 
-    // The sun, by the lightmap's alpha squared (the shadow taken as 1), and the lightmap's colour; v0 is none (the
-    // lights are taken as none), the tint (v1) is added after.
+    // The sun uses the normal map. The static lamp (v0) uses the geometric normal.
     let sun_authored = linear_to_authored_signed(material.sun_color.rgb);
     var lit = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
@@ -351,6 +369,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let lm_kept = 1.0 - 0.15 * extra_darken;
     let relief = authored_relief(dao_relief_factor(n, geometric, material.sun_direction.xyz, material.sun_direction.w > 0.0));
     let irradiance_authored = lit * lit_shadow
+        + terrain_lamp(p, geometric) * lightmap_raw.a * lightmap_raw.a
         + lm_srgb * lm_kept * relief
         + linear_to_authored_signed(material.ambient.rgb)
         + dynamic_diffuse;
