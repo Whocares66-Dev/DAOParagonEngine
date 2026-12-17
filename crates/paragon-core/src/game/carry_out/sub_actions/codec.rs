@@ -61,7 +61,7 @@ impl SubAction {
             }
             Self::RemoveTemporaryTrees | Self::CountedDown { .. } => data.set_flag(0, 1),
             Self::SwitchWeaponSet { set } => data.set_int(0, *set),
-            Self::ExecuteEffect { kept: Some(kept), .. } => data.clone_from(&kept.data),
+            Self::ExecuteEffect { kept: Some(kept) } => data.clone_from(&kept.data),
             Self::AttackPrepare(order) => {
                 data.set_object(0, order.target);
                 data.set_int(0, ATTACK);
@@ -123,7 +123,7 @@ impl SubAction {
             | Self::Fly
             | Self::JumpToObject
             | Self::JumpToLocation
-            | Self::ExecuteEffect { kept: None, .. }
+            | Self::ExecuteEffect { kept: None }
             | Self::Drive
             | Self::InteractWithObject
             | Self::Unsupported { .. }
@@ -235,7 +235,6 @@ impl SubAction {
             SUBACTION_SWITCH_WEAPON_SET => Self::SwitchWeaponSet { set: int(0) },
             SUBACTION_EXECUTE_EFFECT => Self::ExecuteEffect {
                 kept: Some(Box::new(record.clone())),
-                loaded: true,
             },
             SUBACTION_DRIVE => Self::Drive,
             kind => Self::Turn(Turning::read(kind, record)?),

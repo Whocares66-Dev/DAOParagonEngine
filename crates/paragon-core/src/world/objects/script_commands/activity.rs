@@ -116,9 +116,6 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
         crate::game::combat::aoe::refresh_trigger_membership(game.world, o);
     }
     if !active {
-        // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
-        // the creature active again queues (`crate::game::effects::death::death_command_ended`).
-        crate::game::effects::death::death_command_ended(game.world, o);
         // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes
         // available again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's
         // +0x5D, the Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the

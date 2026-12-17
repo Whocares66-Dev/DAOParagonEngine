@@ -569,14 +569,19 @@ impl crate::world::game::Data for EveryTemplate {
 
 /// An install whose one template is the body bag's, `gen_ip_bodybag.utp` as the install has it: its tag, its script,
 /// its Health 1 and its Useable 1. What SpawnBodyBag needs to make a bag (`CCArea::CreateObject` 0x00687830 makes
-/// nothing where the template does not load, #596), for a test of the bag; its tables are those given, every other
-/// answer the trait's own.
+/// nothing where the template does not load, #596), with the scene's tables and death clip length.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BodyBagInstall(pub(crate) Tables);
+pub(crate) struct BodyBagInstall {
+    pub(crate) tables: Tables,
+    pub(crate) death_clip_ms: i32,
+}
 
 impl BodyBagInstall {
     /// The bag's template and no table.
-    pub(crate) const BARE: Self = Self(Tables::NONE);
+    pub(crate) const BARE: Self = Self {
+        tables: Tables::NONE,
+        death_clip_ms: 0,
+    };
 }
 
 /// The body bag template's name.
@@ -584,13 +589,20 @@ const BODY_BAG_TEMPLATE: &str = "gen_ip_bodybag.utp";
 
 impl crate::world::game::Data for BodyBagInstall {
     fn m2da_int(&self, table: i32, column: &str, row: i32, name: &str) -> Option<i32> {
-        crate::world::game::Data::m2da_int(&self.0, table, column, row, name)
+        crate::world::game::Data::m2da_int(&self.tables, table, column, row, name)
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, name: &str) -> Option<f32> {
-        crate::world::game::Data::m2da_float(&self.0, table, column, row, name)
+        crate::world::game::Data::m2da_float(&self.tables, table, column, row, name)
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, name: &str) -> Option<String> {
-        crate::world::game::Data::m2da_string(&self.0, table, column, row, name)
+        crate::world::game::Data::m2da_string(&self.tables, table, column, row, name)
+    }
+    fn animation_step_length(&self, _: &World, _: u32, row: i32) -> i32 {
+        if row == crate::game::performing::DIE {
+            self.death_clip_ms
+        } else {
+            0
+        }
     }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
         (resref == BODY_BAG_TEMPLATE).then(|| crate::world::game::ObjectTemplate {

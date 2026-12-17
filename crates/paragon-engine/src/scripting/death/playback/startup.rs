@@ -1,40 +1,37 @@
-//! A death's first tick: the creature's movement stopped and core's sub-action 51 played.
+//! The first frame a drawing shows a death.
 
-use super::super::DeathBodies;
-use super::Dying;
+use super::{Dying, Walker, rules};
 use bevy::prelude::*;
 use paragon_core::game::effects::death;
 
-/// The first tick of a creature's death sub-action (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its death case),
-/// core's [`death::death_step`], which picks the row, plays it through the creature's one play and times the death, from
-/// the body's current row. Before it the creature's movement controller is hard-stopped: the death notice does
-/// (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0, state 0 at once), so a death
-/// in a start clip does not become a stop clip over the corpse. The clip itself raises controller-off (35) in the client pass.
+/// A queued death waits for its owner's step. A fresh step already issued the play,
+/// even when it completed on the first tick. Only a restored body may need a play.
 pub(super) fn start_death(
-    access: &mut ParamSet<(&World, DeathBodies)>,
+    access: &mut ParamSet<(&World, Query<&mut Walker>)>,
     commands: &mut Commands,
     entity: Entity,
     object: u32,
+    current: i32,
 ) {
-    let current = {
-        let DeathBodies {
-            mut creatures, rows, ..
-        } = access.p1();
-        let Ok((_, _, mut walker, _)) = creatures.get_mut(entity) else {
-            return;
-        };
-        crate::scripting::performer::stops::hard_stop(commands, entity, &mut walker);
-        match rows.of(entity) {
-            Some(recorded) => recorded.current(),
-            None => return,
-        }
+    let world = rules::rules(access.p0());
+    let pending = world.pending_death(object).is_some();
+    if pending && !death::started_death_step(world, object) {
+        return;
+    }
+    let restore = death::needs_death_pose(world, object);
+    let mut walkers = access.p1();
+    let Ok(mut walker) = walkers.get_mut(entity) else {
+        return;
     };
+    crate::scripting::performer::stops::hard_stop(commands, entity, &mut walker);
     commands.entity(entity).insert(Dying);
-    commands.queue(move |world: &mut World| {
-        crate::scripting::rules::with_tables(world, |game| {
-            death::death_step(game.world, game.tables, object, current);
+    if restore {
+        commands.queue(move |world: &mut World| {
+            rules::with_tables(world, |game| {
+                death::death_step(game.world, game.tables, object, current);
+            });
         });
-    });
+    }
 }
 
 #[cfg(test)]
@@ -132,11 +129,6 @@ fn deathblow_merge_counts_off_chain_row() {
         .combat
         .set_weapon_set(WeaponSet::OneWeapon);
     let victim = world.add(ObjectType::Creature, "broodmother", "", area, default());
-    let mut rows = PlayingRows::default();
-    rows.trees_mut().apply(0, "c_broodmoma_cbt", None);
-    rows.play(PAUSE_ROW, Some(&data));
-    let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
-    performer.clips.follow(rows.trees(), |_, _| None);
     let mut app = App::new();
     world.move_into(app.world_mut());
     app.insert_resource(Install(install.clone()))
@@ -144,36 +136,58 @@ fn deathblow_merge_counts_off_chain_row() {
         .init_resource::<Assets<AnimationGraph>>()
         .init_resource::<crate::audio::creature_sound::ClipNames>()
         .init_resource::<crate::creature::anim::ClipCache>()
-        .add_systems(Update, super::die);
-    let graph = app
-        .world_mut()
-        .resource_mut::<Assets<AnimationGraph>>()
-        .add(AnimationGraph::new());
-    spawn_drawing(
-        app.world_mut(),
-        victim,
-        (
-            performer,
-            rows,
-            AnimationPlayer::default(),
-            ClipSet::new(),
-            Walker::default(),
-            Transform::IDENTITY,
-            AnimationGraphHandle(graph),
-            ClipRest(default(), Vec3::ONE, default()),
-            ClipTree {
-                appearance: 0,
-                gender: 3,
-            },
-        ),
-    );
-    let tick = |app: &mut App, now| {
+        .add_systems(Update, super::die.run_if(super::die_needed));
+    let draw = |app: &mut App| {
+        let mut rows = PlayingRows::default();
+        rows.trees_mut().apply(0, "c_broodmoma_cbt", None);
+        rows.play(PAUSE_ROW, Some(&data));
+        let mut performer = Performer::new(AnimationNodeIndex::new(0), default());
+        performer.clips.follow(rows.trees(), |_, _| None);
+        let graph = app
+            .world_mut()
+            .resource_mut::<Assets<AnimationGraph>>()
+            .add(AnimationGraph::new());
+        spawn_drawing(
+            app.world_mut(),
+            victim,
+            (
+                performer,
+                rows,
+                AnimationPlayer::default(),
+                ClipSet::new(),
+                Walker::default(),
+                Transform::IDENTITY,
+                AnimationGraphHandle(graph),
+                ClipRest(default(), Vec3::ONE, default()),
+                ClipTree {
+                    appearance: 0,
+                    gender: 3,
+                },
+            ),
+        )
+    };
+    let drawing = draw(&mut app);
+    let redraw = |app: &mut App, drawing: Entity| {
+        app.world_mut().entity_mut(drawing).despawn();
+        let drawing = draw(app);
+        assert_eq!(rules(app.world()).playing(victim), Some(PAUSE_ROW));
+        app.update();
+        assert_eq!(rules(app.world()).playing(victim), Some(351));
+        drawing
+    };
+    let tick = |app: &mut App, now, expected_ms| {
         let mut game = Game::bare(rules_mut(app.world_mut()));
         game.tables = &data;
         game.world.clock_mut().now = now;
         update_out_of_turn(&mut game, victim);
-        game.world.mod_core_events_mut().take_creature_died().len()
+        // OpenHost leaves the command step to the caller. Give it this turn's ObjectTimer grant.
+        let ms = game.world.activity(victim).unwrap().timer.step_ms();
+        assert_eq!(ms, expected_ms);
+        paragon_core::game::carry_out::step_object_commands(&mut game, victim, ms as f32);
+        game.world.mod_core_events_mut().take_creature_died()
     };
+    // Stamp the victim's timer on the turn before the hit.
+    assert!(tick(&mut app, 10.00075, 0).is_empty());
     let mut game = Game::bare(rules_mut(app.world_mut()));
     game.tables = &data;
     assert_eq!(game.world.playing(victim), Some(PAUSE_ROW));
@@ -197,16 +211,59 @@ fn deathblow_merge_counts_off_chain_row() {
         "{started:?}"
     );
     assert_eq!(death::killer_rows(game.world, victim).unwrap().1, 364);
-    let now = game.world.clock().now;
-    assert_eq!(tick(&mut app, now), 0);
-    app.update();
-    let w = rules(app.world());
-    assert_eq!(w.playing(victim), Some(351));
-    let due = w.pending_death(victim).unwrap().due.unwrap();
-    let events = [2.30, 6.14, 6.30].map(|elapsed| tick(&mut app, now + elapsed));
-    assert!(
-        (due - now - 6.133).abs() < 0.001,
-        "deadline {due}, start {now}, events {events:?}"
+    // A lethal hit can land after the victim's turn. The drawing sees zero health,
+    // but only StepCommands (0x0073D320) can start the queued ExecuteEffect.
+    game.world.store_property(
+        victim,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        0.0,
     );
-    assert_eq!(events, [0, 1, 0]);
+    assert!(game.world.creature_dead(victim));
+    let orders = game.world.orders(victim).unwrap();
+    assert!(orders.current.is_none());
+    assert_eq!(
+        orders.commands.front().unwrap().kind,
+        paragon_core::game::commands::EXECUTE_EFFECT
+    );
+    app.update();
+    assert_eq!(
+        rules(app.world()).playing(victim),
+        Some(PAUSE_ROW),
+        "death still queued"
+    );
+    assert!(app.world().get::<Dying>(drawing).is_none());
+
+    assert!(tick(&mut app, 10.25075, 250).is_empty());
+    let world = rules(app.world());
+    assert_eq!(world.playing(victim), Some(351));
+    let step = world.orders(victim).unwrap().sub_actions.kept_effect().unwrap();
+    assert_eq!((step.length_ms, step.elapsed_ms), (6133, 0));
+    let plays = world.playing_rows(victim).unwrap().plays();
+    app.update();
+    assert!(app.world().get::<Dying>(drawing).is_some());
+    assert_eq!(rules(app.world()).playing_rows(victim).unwrap().plays(), plays);
+
+    // Replacing the drawing must leave the actor's time intact.
+    let drawing = redraw(&mut app, drawing);
+    assert!(tick(&mut app, 12.55075, 2300).is_empty());
+    let drawing = redraw(&mut app, drawing);
+
+    // The 6133rd whole millisecond precedes 6.133 seconds of floating-point elapsed time.
+    assert!(tick(&mut app, 16.38275, 3832).is_empty());
+    assert_eq!(
+        tick(&mut app, 16.38325, 1),
+        [paragon_core::modding::CreatureDiedRecord {
+            creature: victim,
+            killer: attacker
+        }]
+    );
+    assert!(tick(&mut app, 16.55075, 167).is_empty());
+
+    // A corpse with no command still needs its pose when drawn again.
+    let world = rules_mut(app.world_mut());
+    world.clear_all_commands(&data, victim);
+    assert!(world.pending_death(victim).is_none());
+    redraw(&mut app, drawing);
+    assert!(tick(&mut app, 16.65075, 100).is_empty());
 }

@@ -1,10 +1,10 @@
 //! Death notifications and their movement and look-at hooks.
 
-use super::{DeathNoticed, DeathRestarted};
+use super::DeathNoticed;
 use crate::scripting::objects::{Drawings, Draws};
 use crate::scripting::performer::{Performer, stops::hard_stop};
 use bevy::prelude::*;
-use paragon_core::game::effects::death::{DeathNotice, DeathRestart};
+use paragon_core::game::effects::death::DeathNotice;
 
 /// A creature's death hook told ([`DeathNotice`], `SEffectsHolder_OnDeath` 0x006B3620): its drawings marked for
 /// [`death_hooks`], which carries out the host's part where the frame took the rules' notices.
@@ -14,21 +14,6 @@ pub(in crate::scripting) fn death_noticed(notice: On<DeathNotice>, objects: Quer
     };
     for drawing in drawings.iter() {
         commands.entity(drawing).try_insert(DeathNoticed);
-    }
-}
-
-/// A dying creature's ExecuteEffect begun again told ([`DeathRestart`], core's `death_command_started`): its drawings
-/// marked for [`die`](super::die), which plays the step's first tick again.
-pub(in crate::scripting) fn death_restarted(
-    restart: On<DeathRestart>,
-    objects: Query<&Drawings>,
-    mut commands: Commands,
-) {
-    let Ok(drawings) = objects.get(restart.entity) else {
-        return;
-    };
-    for drawing in drawings.iter() {
-        commands.entity(drawing).try_insert(DeathRestarted);
     }
 }
 
@@ -74,7 +59,7 @@ mod tests {
     use bevy::prelude::*;
 
     /// `death_hooks` runs before `die` in `Update` so its `hard_stop` (which queues a root-motion reset) executes
-    /// before `start_death` queues the death clip's root motion.
+    /// before a newly drawn corpse restores its clip.
     #[test]
     fn death_hooks_runs_before_die_in_update() {
         let mut app = App::new();

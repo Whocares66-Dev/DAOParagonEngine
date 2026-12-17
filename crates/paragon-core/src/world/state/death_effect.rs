@@ -6,14 +6,12 @@ use bevy_ecs::entity_disabling::Disabled;
 use bevy_ecs::prelude::{Component, FromWorld, Mut, QueryState, Resource};
 use bevy_ecs::query::Allow;
 
-/// A death effect awaiting ExecuteEffect's sub-action 51. Placeables can hold one too.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+/// A creature awaiting ExecuteEffect's death step (51).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[component(storage = "SparseSet")]
 pub struct PendingDeath {
     /// The effect's creator, passed through verbatim to DEATH even if its object is gone.
     pub killer: u32,
-    /// World time when the step ends. An interrupted command keeps its killer and waits for a restart.
-    pub due: Option<f64>,
     /// Preserve application order for script traces across archetype changes and world replacement.
     order: u64,
 }
@@ -53,14 +51,12 @@ impl World {
         self.part(holder)
     }
 
-    pub fn set_pending_death(&mut self, holder: u32, killer: u32, due: Option<f64>) {
+    pub fn set_pending_death(&mut self, holder: u32, killer: u32) {
         let Some(entity) = self.entity_of(holder) else { return };
         let deaths = self.ecs_mut().resource_mut::<Deaths>().into_inner();
         let order = deaths.next_order;
         deaths.next_order += 1;
-        self.ecs_mut()
-            .entity_mut(entity)
-            .insert(PendingDeath { killer, due, order });
+        self.ecs_mut().entity_mut(entity).insert(PendingDeath { killer, order });
     }
 
     /// Trace-only snapshot in application order. A cancellation and a completion both disappear.
@@ -84,9 +80,9 @@ mod tests {
     fn pending_deaths_follow_holders_and_application_order_across_both_replacements() {
         let mut made = World::default();
         let hero = made.hero();
-        let prop = made.add(ObjectType::Placeable, "p", "", made.module(), Default::default());
-        made.set_pending_death(prop, hero, Some(1.25));
-        made.set_pending_death(hero, prop, None);
+        let other = made.add(ObjectType::Creature, "other", "", made.module(), Default::default());
+        made.set_pending_death(other, hero);
+        made.set_pending_death(hero, other);
         let mut ecs = bevy_ecs::world::World::new();
         World::install(&mut ecs);
         let host = ecs.spawn_empty().id();
@@ -95,17 +91,17 @@ mod tests {
         world.snapshot_pending_deaths(&mut snapshot);
         // The host traces the holders in application order, ignoring the sequence numbers.
         let holders = |snapshot: &[(u64, u32)]| snapshot.iter().map(|&(_, id)| id).collect::<Vec<_>>();
-        assert_eq!(holders(&snapshot), [prop, hero]);
-        assert_eq!(world.pending_death(prop).unwrap().due, Some(1.25));
-        assert_eq!(world.pending_death(hero).unwrap().due, None);
+        assert_eq!(holders(&snapshot), [other, hero]);
+        assert_eq!(world.pending_death(other).unwrap().killer, hero);
+        assert_eq!(world.pending_death(hero).unwrap().killer, other);
 
         let mut next = World::default();
-        next.set_pending_death(next.hero(), 99, Some(4.5));
+        next.set_pending_death(next.hero(), 99);
         world.unload_module(next);
         world.snapshot_pending_deaths(&mut snapshot);
         assert_eq!(holders(&snapshot), [hero]);
         let pending = world.pending_death(hero).unwrap();
-        assert_eq!((pending.killer, pending.due), (99, Some(4.5)));
+        assert_eq!(pending.killer, 99);
         assert!(world.ecs().get_entity(host).is_ok());
     }
 
@@ -113,12 +109,12 @@ mod tests {
     fn rekey_keeps_the_pending_step_but_reusing_a_destroyed_id_does_not() {
         let mut w = World::default();
         let id = w.add(ObjectType::Creature, "", "", w.module(), Default::default());
-        w.set_pending_death(id, w.hero(), Some(2.0));
+        w.set_pending_death(id, w.hero());
         let new = id + 100;
         w.rekey(id, new);
         assert!(w.pending_death(id).is_none());
         let pending = w.pending_death(new).unwrap();
-        assert_eq!((pending.killer, pending.due), (w.hero(), Some(2.0)));
+        assert_eq!(pending.killer, w.hero());
         w.destroy(new).unwrap();
         assert_eq!(
             w.add_as(Some(new), ObjectType::Creature, "", "", w.module(), Default::default()),
@@ -144,7 +140,6 @@ mod fixtures {
     pub(crate) struct Dying {
         pub creature: u32,
         pub killer: u32,
-        pub due: Option<f64>,
     }
 
     #[derive(Default, Debug, Clone)]
@@ -161,7 +156,6 @@ mod fixtures {
             entries.extend(query.iter(ecs).map(|(id, death)| Dying {
                 creature: id.0,
                 killer: death.killer,
-                due: death.due,
             }));
             entries.sort_unstable_by_key(|d| world.pending_death(d.creature).unwrap().order);
         }
@@ -183,7 +177,7 @@ mod fixtures {
 
     impl Holders<'_> {
         pub fn push(&mut self, d: Dying) {
-            self.0.set_pending_death(d.creature, d.killer, d.due);
+            self.0.set_pending_death(d.creature, d.killer);
         }
 
         pub fn clear(&mut self) {

@@ -461,7 +461,7 @@ fn effect_start_matches_core_and_runs_once() {
             ..default()
         },
     );
-    expected.set_pending_death(object, object, None);
+    expected.set_pending_death(object, object);
     let mut app = App::new();
     let mut made = paragon_core::world::World::default();
     let actual = made.add(
@@ -479,7 +479,7 @@ fn effect_start_matches_core_and_runs_once() {
             ..default()
         },
     );
-    made.set_pending_death(object, object, None);
+    made.set_pending_death(object, object);
     rules::rules_into(app.world_mut(), made);
     app.insert_resource(crate::scripting::world_pass::PassCreature {
         id: object,

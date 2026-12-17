@@ -8,7 +8,6 @@ use crate::game::commands::{
     PATH_ACTION_REQUIRED, PLAY_ANIMATION, SUCCESSFUL, TURN, USE_ABILITY,
 };
 use crate::game::effects::animation;
-use crate::game::effects::death;
 use crate::game::items::can_use;
 use crate::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use crate::scripting::event_types::command_complete;
@@ -280,11 +279,6 @@ impl World {
             )
         {
             play::played(self, tables, object, PAUSE_ROW, 1.0, BLEND_CODE_FIFTH, true);
-        }
-        // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
-        // (`crate::game::effects::death::death_command_ended`).
-        if kind == EXECUTE_EFFECT && status != SUCCESSFUL {
-            death::death_command_ended(self, object);
         }
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the
         // jump at 0x00746BE0 straight to EndShared).

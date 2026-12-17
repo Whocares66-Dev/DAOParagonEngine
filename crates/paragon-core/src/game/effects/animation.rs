@@ -456,8 +456,8 @@ pub fn end_execute_effect(world: &mut World, tables: &dyn Data, object: u32) -> 
     true
 }
 
-/// A loaded sub-action 51 that still describes the effect ExecuteEffect is showing. A death step
-/// with flag 0 set runs its first tick again (0x007AAC10) and has no timer or DEATH mark to carry over.
+/// The running or restored sub-action 51 for the current effect. Flag 0 restarts a death
+/// on its next tick (0x007AAC10), so the old step cannot supply its timing or DEATH mark.
 pub(super) fn kept_effect_step<'a>(orders: &'a Orders, effect: &EffectData) -> Option<&'a Subaction> {
     if !effect_command_running(orders) {
         return None;
@@ -470,8 +470,8 @@ pub(super) fn kept_effect_step<'a>(orders: &'a Orders, effect: &EffectData) -> O
 
 /// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows
 /// (it writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and
-/// the performer has not taken up stands; else it is made of the effect shown ([`effect_subaction`]). A pending
-/// death's deadline is written as the step's remaining time.
+/// the performer has not taken up stands; else it is made of the effect shown ([`effect_subaction`]). A running
+/// death saves the command's duration and elapsed grants without consulting the world clock.
 pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<crate::game::commands::Subaction>> {
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5
     // is 0, 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before
@@ -487,17 +487,14 @@ pub fn executing_effect_subactions(world: &World, object: u32) -> Option<Vec<cra
         // An instant clip outranks the listed effect. Save the actual running step and its deadline.
         return None;
     }
-    let mut step = kept_effect_step(orders, shown)
+    if shown.duration_type == DURATION_DEATH {
+        // Preserve every field, including delay and the actor's running time. An unstarted
+        // step must also remain unstarted when loaded.
+        return None;
+    }
+    let step = kept_effect_step(orders, shown)
         .cloned()
         .unwrap_or_else(|| effect_subaction(shown));
-    if shown.duration_type == DURATION_DEATH {
-        if shown.engine.get(DEATH_RAISED_MARK) == 1 {
-            step.data.set(STEP_DEATH_RAISED, 1);
-        } else if let Some(due) = world.pending_death(object).and_then(|d| d.due) {
-            let remaining_ms = ((due - world.clock().now).max(0.0) * 1000.0).round() as i32;
-            step.length_ms = step.elapsed_ms.saturating_add(remaining_ms);
-        }
-    }
     Some(vec![step])
 }
 
@@ -516,24 +513,47 @@ const RESTORE_BLEND: f32 = 2.5;
 /// eased back (`ReverseIfPositive`). The record is then made of the new effect (its partner, creator, ability and sync
 /// flag); a new effect that is not sync lets the holder's pair go (`ReverseIfPositive`, `StopPartnerRate`); a
 /// paralysis plays the next row, any other animation binds a sync holder to its partner and writes the maker's record
-/// side. The clip of the new pose and its timing are the host's. A tick with no top effect, or one of lower priority,
-/// leaves the record alone.
+/// side. The host plays the new pose. Deaths instead start and count time in [`run_death`].
+/// A tick with no top effect, or one of lower priority, leaves the record alone.
 pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
-    use crate::animation::sync_align;
-    use crate::game::{effects::sync_pair, sync};
     let Some(orders) = game.world.orders(holder).filter(|o| effect_command_running(o)) else {
         return;
     };
     let Some(effect) = game.world.effects(holder).and_then(top_animation_effect) else {
         return;
     };
-    let prior = orders.sub_actions.kept_effect().map(|s| &s.data);
-    if let Some(data) = prior
-        && (animation_priority(effect) < data.ints().get(2).copied().unwrap_or(0)
-            || (data.ints().first() == Some(&effect.kind) && data.flags().first() != Some(&1)))
-    {
+    // A death starts only on a grant to sub-action 51.
+    let prior = orders.sub_actions.kept_effect();
+    if effect.duration_type == DURATION_DEATH || !changes_effect(prior, effect) {
         return;
     }
+    let pair = previous_pair(prior);
+    let step = change_effect(game, holder, pair);
+    if let Some(orders) = game.world.orders_mut(holder) {
+        orders.sub_actions.remember_effect(step);
+    }
+}
+
+fn changes_effect(prior: Option<&Subaction>, effect: &EffectData) -> bool {
+    prior.is_none_or(|s| {
+        animation_priority(effect) >= s.data.ints().get(2).copied().unwrap_or(0)
+            && (s.data.ints().first() != Some(&effect.kind) || s.data.is_flag_set(0))
+    })
+}
+
+fn previous_pair(prior: Option<&Subaction>) -> Option<(u32, u32, i32)> {
+    let old = &prior.filter(|s| s.data.is_flag_set(3))?.data;
+    Some((
+        old.objects().get(2).copied().unwrap_or(u32::MAX),
+        old.objects().get(3).copied().unwrap_or(u32::MAX),
+        old.ints().get(5).copied().unwrap_or_default(),
+    ))
+}
+
+fn change_effect(game: &mut Game<'_>, holder: u32, previous: Option<(u32, u32, i32)>) -> Subaction {
+    use crate::animation::sync_align;
+    use crate::game::{effects::sync_pair, sync};
+    let effect = game.world.effects(holder).and_then(top_animation_effect).unwrap();
     let kind = effect.kind;
     let row = effect.animation;
     let pair = sync_pair::is_sync(game.tables, effect);
@@ -547,10 +567,7 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
         .world
         .playing_rows(holder)
         .map_or(PAUSE_ROW, crate::animation::playing::PlayingRows::next);
-    if let Some(old) = prior.filter(|data| data.flags().get(3) == Some(&1)) {
-        let other = old.objects().get(2).copied().unwrap_or(u32::MAX);
-        let creator = old.objects().get(3).copied().unwrap_or(u32::MAX);
-        let ability = old.ints().get(5).copied().unwrap_or_default();
+    if let Some((other, creator, ability)) = previous {
         for id in [other, holder] {
             if game.world.creature(id).is_none() {
                 continue;
@@ -567,9 +584,6 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
             sync_align::reverse_if_positive(game.world, id);
         }
     }
-    if let Some(orders) = game.world.orders_mut(holder) {
-        orders.sub_actions.remember_effect(step);
-    }
     if !pair {
         sync_align::reverse_if_positive(game.world, holder);
         sync_align::stop_partner_rate(game.world, holder);
@@ -582,6 +596,53 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
             sync::sync_effect_record(game.world, game.tables, holder, kind);
         }
     }
+    step
+}
+
+/// ExecuteEffect (0x007AB30B, 0x007AB40A) starts a death on the actor's turn.
+/// RunCurrentCommand has counted this grant already. A new clip gets its full
+/// duration, and a loaded one keeps the time counted before the save.
+pub(crate) fn run_death(game: &mut Game<'_>, holder: u32, entry: &mut crate::game::carry_out::Entry) -> bool {
+    use crate::game::carry_out::SubAction;
+    if game.world.pending_death(holder).is_none() {
+        return false;
+    }
+    let Some(effect) = game
+        .world
+        .effects(holder)
+        .and_then(top_animation_effect)
+        .filter(|e| e.duration_type == DURATION_DEATH && !e.invalid)
+    else {
+        return false;
+    };
+    let SubAction::ExecuteEffect { kept } = &mut entry.action else {
+        return false;
+    };
+    if changes_effect(kept.as_deref(), effect) {
+        let step = change_effect(game, holder, previous_pair(kept.as_deref()));
+        let current = game
+            .world
+            .playing_rows(holder)
+            .map_or(PAUSE_ROW, crate::animation::playing::PlayingRows::next);
+        let ms = super::death::death_step(game.world, game.tables, holder, current).map_or(0, |(_, _, length)| length);
+        entry.length_ms = entry.spent_ms.saturating_add(ms);
+        *kept = Some(Box::new(step));
+    }
+    let Some(step) = kept
+        .as_mut()
+        .filter(|s| s.data.ints().first() == Some(&super::TYPE_DEATH))
+    else {
+        return false;
+    };
+    step.elapsed_ms = entry.spent_ms;
+    step.length_ms = entry.length_ms;
+    // ExecuteEffect writes health before checking RemainingMs, even for a zero-length death.
+    super::death::drop_dying_health(game, holder);
+    if entry.spent_ms >= entry.length_ms {
+        step.data.set(STEP_DEATH_RAISED, 1);
+        super::death::finish_death(game, holder);
+    }
+    true
 }
 
 /// The restore `Play(row, 1.0, 2.5, false)` of `CSSubActionHandler::ExecuteEffect` (0x007AAC10: on a broken pair's

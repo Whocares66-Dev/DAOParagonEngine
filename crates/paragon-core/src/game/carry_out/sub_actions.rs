@@ -94,7 +94,7 @@ pub enum SubAction {
     SwitchWeaponSet { set: i32 },
     /// Sub-action 51, `CSSubActionHandler::ExecuteEffect` 0x007AAC10: an effect's pose, which the effects carry out and
     /// end; `kept` the record a load put back, which a save writes again while the same effect shows.
-    ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
+    ExecuteEffect { kept: Option<Box<Subaction>> },
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the drive queued by player steering.
     Drive,
     /// A restored shot, turn attack or legacy cast already started. A swing uses its ordinary handler.

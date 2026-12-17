@@ -319,9 +319,7 @@ impl Runs for ObjectRuns<'_, '_> {
             SubAction::ApplyTree(_) | SubAction::Unsupported { .. } => {
                 Answer::Failed(crate::game::combat::attack::FAILED)
             }
-            SubAction::ExecuteEffect { .. } if !self.game.world.creature_dead(self.object) => {
-                run_effect(self.game, self.object, entry)
-            }
+            SubAction::ExecuteEffect { .. } => run_effect(self.game, self.object, entry),
             _ => Answer::GoingOn,
         }
     }
@@ -406,6 +404,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::Drive if dead => Answer::Failed(crate::game::commands::INVALID_DATA),
         SubAction::Drive => crate::ai::drive::drive(cx, host, &mut entry.record.data),
+        SubAction::ExecuteEffect { .. } => run_effect(cx.game, cx.object, entry),
         _ if dead => Answer::GoingOn,
         SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(_) => use_ability::run(cx, host, entry),
@@ -425,7 +424,6 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),
         SubAction::Fly => fly::run(cx, host),
         SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),
-        SubAction::ExecuteEffect { .. } => run_effect(cx.game, cx.object, entry),
         SubAction::CountedDown { .. } => counted_down(cx, host, entry.length_ms - spent_ms),
         SubAction::Wait { .. } => unreachable!("the wait is run above"),
     }
@@ -434,8 +432,11 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
 /// Part of `CSSubActionHandler::ExecuteEffect` (0x007AAC10). A creature can lose its drawing while
 /// its way out is still running. Its command keeps the same record and clock with or without a body.
 fn run_effect(game: &mut Game<'_>, object: u32, entry: &mut Entry) -> Answer {
-    use crate::game::effects::animation::{effect_exit_step, shows_an_effect};
-    let done = if let SubAction::ExecuteEffect { kept: Some(step), .. } = &mut entry.action {
+    use crate::game::effects::animation::{effect_exit_step, run_death, shows_an_effect};
+    if run_death(game, object, entry) || game.world.creature_dead(object) {
+        return Answer::GoingOn;
+    }
+    let done = if let SubAction::ExecuteEffect { kept: Some(step) } = &mut entry.action {
         step.elapsed_ms = entry.spent_ms;
         let done = effect_exit_step(game.world, game.tables, object, step);
         entry.length_ms = step.length_ms;

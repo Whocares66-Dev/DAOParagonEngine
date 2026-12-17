@@ -17,7 +17,7 @@ use chargen::new_game;
 use commands::{
     active_wanted, carry_out, clear_paths, hard_stops, setup_movement_paths, show_active, stance, test_move,
 };
-use death::{corpse_fades, death_hooks, death_noticed, death_restarted, die, die_needed, fade_corpses};
+use death::{corpse_fades, death_hooks, death_noticed, die, die_needed, fade_corpses};
 use paragon_core::app::host_orders::HostOrders;
 use paragon_core::world::World;
 use performer::effects::effect_poses;
@@ -62,7 +62,6 @@ impl Plugin for ScriptPlugin {
         }
         app.add_observer(objects::mark_gone)
             .add_observer(death_noticed)
-            .add_observer(death_restarted)
             .init_resource::<ScriptCache>()
             .init_resource::<HostOrders>()
             .init_resource::<crate::creature::character::HeroMorphs>()
@@ -139,8 +138,7 @@ impl Plugin for ScriptPlugin {
                     statues.after(world_pass::world_frame).before(play_rows),
                     freeze_statues.after(show_played),
                     // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and
-                    // the physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death
-                    // clip's root motion queued by `start_death`.
+                    // the physics let go. Stop locomotion before restoring a loaded corpse's clip.
                     apply_mode_trees.after(world_pass::world_frame).before(play_rows),
                     death_hooks.after(world_pass::world_frame).before(die),
                     (clear_paths, hard_stops, setup_movement_paths)

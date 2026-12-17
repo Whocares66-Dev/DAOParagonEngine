@@ -243,6 +243,66 @@ fn a_creatures_wait_runs_on_its_timer_without_a_drawing() {
 }
 
 #[test]
+fn a_queued_death_runs_its_script_without_a_drawing() {
+    use crate::scripting::{ScriptCache, rules};
+    use paragon_core::game::commands::{CommandData, EXECUTE_EFFECT};
+    use paragon_core::game::effects::{DURATION_DEATH, EffectData};
+    use paragon_core::scripting::commands::names::{GET_CURRENT_EVENT, GET_EVENT_TYPE, SET_LOCAL_INT};
+    use paragon_core::scripting::machine::{Op, Script};
+    use paragon_core::scripting::value::Value;
+
+    let (mut app, id, _) = waiting_creature(1.0);
+    let world = rules::rules_mut(app.world_mut());
+    world.orders_mut(id).unwrap().commands.clear();
+    world.store_property(
+        id,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        0.0,
+    );
+    world.effects_mut(id).unwrap().with_invalid_mut().push(EffectData {
+        kind: 7,
+        duration_type: DURATION_DEATH,
+        creator: id,
+        ..default()
+    });
+    world.set_pending_death(id, id);
+    world.add_command(
+        id,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    let state = world.script_state_mut(id).unwrap();
+    state.script = "death_probe".into();
+    state.locals.ints.declare("event".into(), 0);
+    let action = |command, args| Op::Action { command, args };
+    app.insert_resource(ScriptCache::holding(Script::assemble(
+        "death_probe",
+        vec![
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_TYPE, 1),
+            Op::Const(Value::String("event".into())),
+            Op::SelfObject,
+            action(SET_LOCAL_INT, 3),
+            Op::Retn,
+        ],
+    )))
+    .insert_resource(PassCreature { id, ..default() })
+    .add_systems(Update, carry_out);
+    app.world_mut()
+        .resource_mut::<Time>()
+        .advance_by(std::time::Duration::from_millis(16));
+
+    // No model gives the death a zero-length step, so the script runs on this first turn.
+    app.update();
+    let world = rules::rules(app.world());
+    assert!(world.pending_death(id).is_none());
+    assert_eq!(world.script_state(id).unwrap().locals.ints.get("event"), Some(&4));
+}
+
+#[test]
 fn carry_out_moves_controller_without_spurious_walker_change_detection() {
     #[derive(Resource, Default)]
     struct WalkerChangedCount(Vec<usize>);

@@ -211,18 +211,21 @@ pub(crate) fn carry_out(
         });
         write_trace(world, &mut lines);
     } else if rules::rules(world).orders(pass_id).is_some_and(|orders| {
-        // Wait (0x007A20C0) uses only the owner's timer. Never jump over a
-        // body-dependent command to get to a later wait.
+        use paragon_core::game::commands::{EXECUTE_EFFECT, WAIT};
+        // Wait and a pending death can start without a drawing. Never skip a
+        // body-dependent command in front of them.
         paragon_core::game::effects::animation::effect_command_running(orders)
             || orders
                 .current
                 .as_ref()
                 .or_else(|| orders.commands.front())
-                .is_some_and(|c| c.kind == paragon_core::game::commands::WAIT)
+                .is_some_and(|c| {
+                    c.kind == WAIT || (c.kind == EXECUTE_EFFECT && rules::rules(world).pending_death(pass_id).is_some())
+                })
     }) {
         let update_ms = world.resource::<SliceState>().update_ms(pass_id, frame_ms);
-        rules::with_tables(world, |game| {
-            paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);
+        rules::with_game(world, |f| {
+            paragon_core::game::carry_out::step_object_commands(&mut f.game, pass_id, update_ms);
         });
     }
 }

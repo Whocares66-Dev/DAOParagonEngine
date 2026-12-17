@@ -3,10 +3,9 @@ use crate::animation::sync_align;
 use crate::game::carry_out::sub_actions;
 use crate::game::combat::modal;
 use crate::game::commands::{
-    ATTACK, CommandData, EXECUTE_EFFECT, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL,
-    Subaction, USE_ABILITY, has_start_handler,
+    ATTACK, CommandData, FLAG_DEACTIVATE, MOVE_TO_LOCATION, PATH_ACTION_REQUIRED, SUCCESSFUL, Subaction, USE_ABILITY,
+    has_start_handler,
 };
-use crate::game::effects::death;
 use crate::modding::CommandSource;
 use crate::scripting::events;
 use crate::world::World;
@@ -90,14 +89,10 @@ impl World {
         if let Some(a) = self.activity_mut(object) {
             a.deactivating |= pending;
         }
-        let execute_effect = next.kind == EXECUTE_EFFECT;
         let o = self.orders_mut(object)?;
         o.sub_actions = crate::game::carry_out::SubActionList::of(steps);
         o.current = Some(next);
-        if execute_effect {
-            death::death_command_started(self, object);
-        }
-        self.orders(object)?.current.as_ref()
+        o.current.as_ref()
     }
 
     /// The next step outside the frame's pass (a test, a host with no pass of its own): the finished commands ended

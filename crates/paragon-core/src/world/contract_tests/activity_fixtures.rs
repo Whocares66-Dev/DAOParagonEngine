@@ -206,18 +206,25 @@ pub(super) fn deactivation_pending(w: &mut World, o: u32) {
     w.activity_mut(o).expect("the object").deactivating = true;
 }
 
-/// The deaths under way the effects manager holds, as (creature, killer, due).
-pub(super) fn deaths_under_way(w: &World) -> Vec<(u32, u32, Option<f64>)> {
-    w.deaths().dying.iter().map(|d| (d.creature, d.killer, d.due)).collect()
+/// Each pending death and the command currently running on its holder.
+pub(super) fn deaths_under_way(w: &World) -> Vec<(u32, u32, Option<i32>)> {
+    w.deaths()
+        .dying
+        .iter()
+        .map(|d| {
+            let current = w.orders(d.creature).unwrap().current.as_ref().map(|c| c.kind);
+            (d.creature, d.killer, current)
+        })
+        .collect()
 }
 
-/// `creature`'s death by `killer` under way, due now, as a death effect's apply leaves it.
+/// A pending death whose static ExecuteEffect command is already running.
 pub(super) fn dying(w: &mut World, creature: u32, killer: u32) {
-    w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
-        creature,
-        killer,
-        due: Some(0.0),
-    });
+    use crate::game::commands::EXECUTE_EFFECT;
+    w.set_pending_death(creature, killer);
+    queued_command(w, creature, EXECUTE_EFFECT, true);
+    let started = w.start_next(creature, &crate::game::NoTables).unwrap();
+    assert_eq!((started.kind, started.is_static), (EXECUTE_EFFECT, true));
 }
 
 /// `c` made an active member of the party (SetFollowerState(ACTIVE)).

@@ -308,7 +308,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         paragon_core::world::properties::PropertyValue::Current,
         0.0,
     );
-    core.set_pending_death(id, 0, Some(5.0));
+    core.set_pending_death(id, 0);
     // `.gad` root motion translating +1.0 m along +X over 1.0 s (right through the wall at x = 0.5).
     core.creature_mut(id).unwrap().root_motion =
         Record::start(Clip(Arc::new(MovingClip)), CoreVec3::ZERO, CoreVec3::Y, 1.0, 1.0, 1.0);
@@ -346,7 +346,7 @@ fn dying_creature_root_motion_collides_with_wall_until_controller_off() {
         pos_after_0x23.x > 0.9,
         "after event 0x23 sets manual placement, root motion places plainly at goal, got {pos_after_0x23:?}"
     );
-    assert_eq!(world.get::<PendingDeath>(object).unwrap().due, Some(5.0));
+    assert_eq!(world.get::<PendingDeath>(object).unwrap().killer, 0);
 }
 
 /// Regression for ogre deathblow vibration: when `apply_sync` read `own.posed.root_node` from `places_to_world`

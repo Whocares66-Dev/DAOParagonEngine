@@ -12,8 +12,8 @@
 //! one reader in the host that runs every frame, with no run condition: a reader skipped for a while, or one added
 //! later, would read the pause's backlog again; and a reader that does not run for two updates loses what it missed.
 //!
-//! A record that is a call on one object (B5: a creature located, a death's hook, a death's step begun again, its
-//! physics let go) is an entity event told on the object's entity ([`World::tell_on`]): its observers run inside the
+//! A record that is a call on one object (B5: a creature located, a death's hook, its physics let go)
+//! is an entity event told on the object's entity ([`World::tell_on`]): its observers run inside the
 //! rule's call. The host's observers mark what they draw for the system that carries the record out at its point of the
 //! frame, so the record is carried out where its list was taken.
 
@@ -101,7 +101,6 @@ pub(crate) fn register(ecs: &mut bevy_ecs::world::World) {
     {
         hear::<crate::world::creature::selection_ring::Located>(ecs);
         hear::<crate::game::effects::death::DeathNotice>(ecs);
-        hear::<crate::game::effects::death::DeathRestart>(ecs);
         hear::<crate::game::effects::death::PhysicsReleased>(ecs);
         hear_despawns(ecs);
     }

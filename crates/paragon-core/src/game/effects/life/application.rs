@@ -139,7 +139,7 @@ fn apply_engine_type(
         }
         EngineType::AreaOfEffect => Applied::Stands,
         EngineType::CameraShake => apply_camera_shake(game.world, holder, e),
-        EngineType::Death => apply_death(game, holder, e, notify, applying),
+        EngineType::Death => apply_death(game, holder, e, notify),
         EngineType::Paralysis => apply_paralysis(game, holder, e),
         EngineType::Total => {
             totals::recompute(game.world, holder, e, Change::Applied);
@@ -170,9 +170,8 @@ fn apply_visual(world: &mut World, holder: u32, e: &mut EffectData, applying: Ap
 /// type, the priority that outranks every animation, the death's animation; an unsynchronised death marked for the
 /// execute-effect command, engine int 3), the holder's script is told and may refuse it; if it stands the holder's
 /// innate visuals are stopped and the death is queued as its animation. The creature's dying itself
-/// ([`apply_death_natively`](crate::game::effects::death::apply_death_natively)) is begun once, not when the holder's
-/// effects are applied again.
-fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify, applying: Applying) -> Applied {
+/// begins once. Resuming an inactive holder can be the first time its handler runs.
+fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Notify) -> Applied {
     e.duration_type = DURATION_DEATH;
     e.priority = DEATH_PRIORITY;
     let row = e.script.get(super::super::death::DEATH_ROW);
@@ -185,7 +184,7 @@ fn apply_death(game: &mut Game<'_>, holder: u32, e: &mut EffectData, notify: Not
     if e.invalid {
         return Applied::Refused; // the test at 0x007A137B
     }
-    if applying == Applying::Again {
+    if e.engine.get(super::super::death::DEATH_RAISED_MARK) == 1 {
         super::super::death::stop_innate_visuals(game.world, holder);
     } else {
         super::super::death::apply_death_natively(game.world, holder, e.creator);
