@@ -372,9 +372,17 @@ fn drive_scripted(
 
 /// Carry out `CSSubActionHandler::Drive` (0x007A8C20) for a creature whose current command is `DRIVE`.
 fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec3, stance: Option<Entity>) {
-    let Some(mover) = world.get::<Walker>(entity).map(|w| w.mover()) else {
+    // Drive runs outside the normal command step. Deliver the previous command's end
+    // before Drive reads the controller or sets the new direction (0x007A8E5F).
+    let script = ScriptWorld::from_ecs_mut(world);
+    let ends = (!script.command_ends(object).is_empty()).then(|| script.take_command_ends(object));
+    let Some(mut walker) = world.get_mut::<Walker>(entity) else {
         return;
     };
+    if let Some(ends) = ends {
+        super::command_end::end_walker(&ends, &mut walker);
+    }
+    let mover = walker.mover();
     let install = crate::world::level::Install::of(world);
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref());
@@ -617,6 +625,36 @@ mod tests {
         app.world_mut().despawn(pad);
         app.update();
         assert_eq!(lateral(&app), 0.0);
+    }
+
+    /// QueueDriveCommand hard-clears the click. Its MoveToLocationEnd must reach
+    /// the controller before Drive sets a new direction (0x007A8C20).
+    #[test]
+    fn a_drive_replacing_a_click_survives_the_client_pass() {
+        let (mut app, entity) = with_creature(false);
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+        let w = ScriptWorld::from_ecs_mut(app.world_mut());
+        assert!(paragon_core::game::party::selection::set_selection(w, id, false));
+        paragon_core::game::party::follow::group_move(&mut paragon_core::game::Game::bare(w), CoreVec3::X * 10.0, true);
+        w.start_next(id, &paragon_core::game::NO_TABLES).unwrap();
+        let mut walker = app.world_mut().get_mut::<Walker>(entity).unwrap();
+        walker.driven = false;
+        walker.path = vec![CoreVec3::ZERO, CoreVec3::X * 10.0];
+
+        app.add_systems(
+            Update,
+            crate::movement::command_end::apply_command_ends.after(drive_leader),
+        );
+        app.world_mut()
+            .resource_mut::<crate::input::Inputs>()
+            .hold(NumberedInput::MoveCharacterForward);
+        app.update();
+        let w = ScriptWorld::from_ecs(app.world());
+        assert!(drive::live_drive(w.orders(id).unwrap()).is_some());
+        assert!(w.command_ends(id).is_empty());
+        let walker = app.world().get::<Walker>(entity).unwrap();
+        assert!(walker.driving().is_some(), "the click's DropWalk stopped the new drive");
+        assert_eq!(walker.motion, Motion::Moving);
     }
 
     #[test]

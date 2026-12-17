@@ -185,18 +185,26 @@ fn party_after_talk(
     *talking = playing;
 }
 
-pub(crate) fn live_walker(world: &ScriptWorld, id: u32) -> Option<&Walker> {
+/// The controller as the rules see it between a command's end and its delivery to the drawing.
+pub(crate) fn live_controller(
+    world: &ScriptWorld,
+    id: u32,
+) -> Option<(&Walker, paragon_core::ai::movement::Motion, bool)> {
     let drawing = crate::scripting::objects::drawing_in(world.ecs(), id)?;
-    world.ecs().get::<Walker>(drawing)
+    let walker = world.ecs().get::<Walker>(drawing)?;
+    let (state, drop_walk) = super::command_end::projected_motion(world.command_ends(id), walker);
+    Some((walker, state, drop_walk))
 }
 
 /// A command step can replace the route between the party update and the next input.
 pub(crate) fn live_motion(world: &ScriptWorld, id: u32) -> Option<FollowMotion> {
-    let mut motion = FollowMotion::of(live_walker(world, id)?, world.place(id)?.position)?;
-    // A cancelled move has already ended, even if the client pass has yet to deliver
-    // DropWalk to the walker. The last heading survives it.
-    if world.command_ends(id).iter().any(|end| end.drop_walk) {
+    let (walker, state, drop_walk) = live_controller(world, id)?;
+    let mut motion = FollowMotion::of(walker, world.place(id)?.position)?;
+    if state == paragon_core::ai::movement::Motion::Idle {
         motion.destination = None;
+    }
+    // DropWalk clears the goal. TurnEnd keeps it. Both retain the last heading.
+    if drop_walk {
         motion.path_goal = paragon_core::math::Vec3::ZERO;
     }
     Some(motion)

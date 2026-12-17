@@ -284,15 +284,24 @@ impl<N> MovementController<N> {
         }
     }
 
-    /// MovementController::RequestStop (0x00A63AC0) changes only the movement state.
-    /// EndShared calls it directly, retaining the path and any pending obstacle update.
-    pub(crate) fn request_stop(&mut self) {
+    /// The transition requested by MovementController::RequestStop (0x00A63AC0), also
+    /// read by the host before it delivers a pending command end to this controller.
+    pub fn stop_transition(&self) -> Option<Motion> {
         match self.motion {
-            Motion::Moving => {
+            Motion::Moving => Some(Motion::Stopping),
+            Motion::Turning => Some(Motion::Idle),
+            Motion::Idle | Motion::Stopping => None,
+        }
+    }
+
+    /// EndShared calls RequestStop directly, retaining the path and any pending obstacle update.
+    pub(crate) fn request_stop(&mut self) {
+        match self.stop_transition() {
+            Some(Motion::Stopping) => {
                 self.stop_at_end();
                 self.stop_pending = self.anim.held().is_none();
             }
-            Motion::Turning => {
+            Some(Motion::Idle) => {
                 self.set_state(Motion::Idle);
                 self.turning = None;
             }

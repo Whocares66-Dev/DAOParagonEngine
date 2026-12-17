@@ -294,7 +294,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn controller_motion(&self, world: &World, creature: u32) -> Option<paragon_core::ai::movement::Motion> {
-        Some(crate::movement::follow::live_walker(world, creature)?.motion)
+        Some(crate::movement::follow::live_controller(world, creature)?.1)
     }
 
     fn has_animation(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> Option<bool> {
@@ -465,6 +465,71 @@ pub(crate) fn test_table(names: &[&str], rows: &[&[paragon_formats::gda::Cell]])
         }
     }
     table.save()
+}
+
+#[cfg(test)]
+mod movement_tests {
+    use super::*;
+    use crate::scripting::objects::spawn_drawing;
+    use crate::world::level::Walker;
+    use paragon_core::ai::movement::Motion;
+    use paragon_core::ai::pathfinding::grid::{Grid, WalkGrid};
+    use paragon_core::game::{Game, combat::aoe, party::follow::group_move, traps};
+    use paragon_core::world::state::object::ObjectType;
+    use std::sync::Arc;
+
+    /// A script can cancel a walk and move the creature before the client pass. Both
+    /// RaisePlaceableCollisionEvent (0x0074DAFD) and PlaceObstacle (0x006A3BDA) read +0xB20 then.
+    #[test]
+    fn a_cancelled_walk_is_idle_for_collisions_and_stamps_before_the_next_client_pass() {
+        let index =
+            Arc::new(paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap());
+        let tables = InstallData::new(&index, None);
+        let mut w = World::default();
+        let id = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), CoreVec3::ZERO);
+        w.put_in_area(id, area);
+        let door = w.add(ObjectType::Placeable, "door", "", area, CoreVec3::ZERO);
+        let mut game = Game::bare(&mut w);
+        game.tables = &tables;
+        group_move(&mut game, CoreVec3::X * 10.0, true);
+        w.start_next(id, &tables).unwrap();
+        let mut walker = Walker::default();
+        walker.set_moving(true);
+        let drawing = spawn_drawing(w.ecs_mut(), id, walker);
+        w.clear_all_commands(&tables, id);
+        assert_eq!(w.ecs().get::<Walker>(drawing).unwrap().motion, Motion::Moving);
+        assert!(w.command_ends(id).iter().any(|e| e.drop_walk));
+        traps::raise_placeable_collision_event(&mut w, &tables, door, id);
+        assert!(
+            !w.pending_events()
+                .into_iter()
+                .any(|(target, queued)| { target == door && queued.event.kind == traps::PLACEABLE_COLLISION })
+        );
+
+        let grid = WalkGrid::new(Grid {
+            columns: 2,
+            rows: 2,
+            cell_size: 1.0,
+            cells: vec![0; 4],
+            heights: vec![0; 4],
+            sounds: vec![0; 4],
+            ..Default::default()
+        });
+        w.set_walk_grid(
+            area,
+            grid,
+            Arc::new(paragon_data::placeable_types::InstallPlaceableTypes::new(index.clone())),
+        );
+        let mut game = Game::bare(&mut w);
+        game.tables = &tables;
+        aoe::carry_attached(&mut game, id);
+        assert!(!w.walk_grid(area).unwrap().creature_stamp(id).unwrap().soft);
+        paragon_core::world::placement::put_with_snap(&mut w, &tables, id, CoreVec3::X);
+        assert!(!w.walk_grid(area).unwrap().creature_stamp(id).unwrap().soft);
+        assert_eq!(tables.controller_motion(&w, id), Some(Motion::Idle));
+        assert!(w.command_ends(id).iter().any(|e| e.drop_walk));
+    }
 }
 
 #[cfg(test)]
