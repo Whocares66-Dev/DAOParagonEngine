@@ -1194,7 +1194,7 @@ App,0x005d5840,10507,CClientExoApp::GetGameObjectById,ported,crates/paragon-core
 App,0x005d5870,10508,CClientExoApp::GetItemById,ported,crates/paragon-core/src/game/combat/ability/item_use.rs,,
 App,0x005d58c0,10509,CClientExoApp::GetCreatureById,ported,crates/paragon-core/src/ai/tactics/party_tactics.rs,,
 App,0x005d5910,10510,CClientExoApp::GetModuleById,replaced,crates/paragon-core/src/scripting/commands/world/creature_values.rs,,CClientExoApp::GetModuleById: Looks an object up by id and returns it if it is a module or an area-of-effect: World::get with the object's type (core).
-App,0x005d5960,10511,CClientExoApp::GetAreaById,replaced,crates/paragon-core/src/game/combat/perception/hostility.rs,,"CClientExoApp::GetAreaById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+App,0x005d5960,10511,CClientExoApp::GetAreaById,replaced,crates/paragon-core/src/game/party/selection.rs,,"CClientExoApp::GetAreaById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 App,0x005d59b0,10512,CClientExoApp::GetSoundObjectById,replaced,crates/paragon-core/src/scripting/commands/gui/sounds.rs,,"CClientExoApp::GetSoundObjectById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 App,0x005d5a00,10513,CClientExoApp::GetMapObjectById,replaced,crates/paragon-core/src/world/worldmap/shown.rs,,"CClientExoApp::GetMapObjectById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 App,0x005d5a50,10514,CClientExoApp::GetMapLocationById,replaced,crates/paragon-core/src/scripting/commands/gui/world_map.rs,,"CClientExoApp::GetMapLocationById: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -6710,7 +6710,7 @@ Game,0x00699fa0,14192,CCObject::IsActive,cited,crates/paragon-core/src/ai/pathfi
 Game,0x00699fc0,14193,CCObject::SetAILevel,ported,crates/paragon-core/src/ai/ai_level/levels.rs,yes,
 Game,0x00699fd0,14194,CCObject::ForScript_SetPlot,ported,crates/paragon-core/src/game/combat/body_bag.rs,,
 Game,0x00699fe0,14195,CCObject::ForScript_Engine_SetImmortal,ported,crates/paragon-core/src/world/objects.rs,,
-Game,0x00699ff0,14196,CCObject::ForScript_SetGroupId,ported,crates/paragon-core/src/scripting/commands/world/groups.rs,,
+Game,0x00699ff0,14196,CCObject::ForScript_SetGroupId,ported,crates/paragon-core/src/world/creature/group_hostility.rs,,
 Game,0x0069a000,14197,CCObject::GetAnimation,not-needed,crates/paragon-core/src/rendering/lod_band.rs,,`CCObject::GetAnimation`: returns the animation set pointer: the host's.
 Game,0x0069a010,14198,CCObject::EndManualPlacement,not-needed,,yes,`CCObject::EndManualPlacement`: clears the toolset's manual placement byte (+0x420).
 Game,0x0069a020,14199,CCObject::GetObjectInteractive,ported,crates/paragon-core/src/input/pick/creature.rs,,
@@ -7134,7 +7134,7 @@ Game,0x006b75b0,14876,CCCreature::HandleMessage_HideAbilityHeaderMessage,not-nee
 Game,0x006b7690,14877,CCCreature::Unequip,ported,crates/paragon-core/src/game/items/equipment/loadout.rs,,
 Game,0x006b78d0,14878,CCCreature::ApplyWieldModelTrees,ported,crates/paragon-core/src/animation/trees/weapons.rs,yes,
 Game,0x006b8250,14887,CCCreature::OnGroupChanged,ported,crates/paragon-core/src/game/combat/perception.rs,yes,
-Game,0x006b8450,14888,CCCreature::ForScript_SetGroupId,ported,crates/paragon-core/src/game/combat/perception/hostility.rs,yes,
+Game,0x006b8450,14888,CCCreature::ForScript_SetGroupId,ported,crates/paragon-core/src/world/creature/group_hostility.rs,yes,
 Game,0x006b8470,14889,CCCreature::QueuePerceivedOfGroup,ported,crates/paragon-core/src/game/combat/perception/hostility.rs,yes,
 Game,0x006b8540,14890,CCCreature::FindPerceptionNewcomers,ported,crates/paragon-core/src/game/combat/perception.rs,,
 Game,0x006b89b0,14891,CCCreature::UpdatePerception,ported,crates/paragon-core/src/scripting/event_types/perception.rs,,

@@ -48,7 +48,9 @@ pub(crate) use events::{appear, trigger_perception};
 pub(crate) use frame::perception_frame;
 pub use frame::{PerceptionFrame, Senses, begin_perception};
 pub use hostility::cache_hostility;
-pub(crate) use hostility::{group, group_changed, group_hostility_changed};
+#[cfg(test)]
+pub(crate) use hostility::group;
+pub(crate) use hostility::{group_changed, group_hostility_changed};
 pub use scan::perceive_one;
 pub use tracking::{Survival, Tracking, refresh_survival};
 pub use visibility::{EYE_HEIGHT, distance_2d, still_perceived_in_own_range};

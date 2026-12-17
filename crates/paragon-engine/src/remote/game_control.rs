@@ -1,7 +1,7 @@
 //! The remote control's game control: quit, pause, travel, an object made, a creature selected, events and
 //! script commands sent, a placeable used, the hero made.
 
-use crate::remote::inspection::{object_component, object_component_mut, object_json};
+use crate::remote::inspection::{object_component, object_json};
 use crate::remote::{
     bad, float3, game, named_object, named_object_in, object_of, param, param_bool, param_f64, param_i64, param_str,
     param_u64, scripts, tagged,
@@ -9,16 +9,14 @@ use crate::remote::{
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use paragon_core::game::combat::CreatureData;
-use paragon_core::game::party::{PartyData, membership::PARTY_GROUP, selection::controlled};
+use paragon_core::game::party::{PartyData, selection::controlled};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::NO_PERM_DEATH_CLEAR;
 use paragon_core::scripting::value::OBJECT_INVALID;
 use paragon_core::world::{
     ActiveHero, ActiveModule, World as RulesWorld,
-    creature::group_hostility::GroupHostility,
     module::TagIndex,
-    state::{object::place::Place, standing::Standing, timer::WorldClock},
+    state::{object::place::Place, timer::WorldClock},
 };
 use serde_json::{Value, json};
 
@@ -190,17 +188,11 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
             let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
             f.game.world.set_group_hostility(n(0), n(1), i32::from(on));
         }
+        if let Some(group) = group {
+            f.game.world.set_group_id(id, group as i32);
+        }
         id
     })?;
-    if let Some(g) = group
-        && let Some(mut standing) = object_component_mut::<Standing>(world, id)
-    {
-        standing.allegiance.group = g as i32;
-        let hostile = world.resource::<GroupHostility>().hostile(PARTY_GROUP as u32, g as u32);
-        if let Some(mut creature) = object_component_mut::<CreatureData>(world, id) {
-            creature.hostility.is_hostile = hostile;
-        }
-    }
     Ok(json!({ "object": id }))
 }
 

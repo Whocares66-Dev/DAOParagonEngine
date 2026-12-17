@@ -350,7 +350,7 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     hostile_to_components(world.group_hostility(), a, b)
 }
 
-/// Applies [`hostile_to`]'s rule to objects and standings fetched from ECS queries.
+/// `GroupHostility::IsCreatureHostile` (0x0064B900) for both [`hostile_to`] and direct ECS queries.
 pub fn hostile_to_components(
     hostility: &GroupHostility,
     (x, sx): (&Object, &Standing),
@@ -366,7 +366,7 @@ pub fn hostile_to_components(
     hostility.hostile(x.group as u32, y.group as u32)
 }
 
-/// Whether a creature is hostile to a group, as `AIMaster::IsCreatureHostileToGroup` (0x0064B9E0) answers it: never to
+/// `GroupHostility::IsCreatureHostileToGroup` (0x0064B9E0). A creature is never hostile to
 /// its own group; else the matrix, and then, where the creature has a reaction override (SetReactionOverride), its
 /// value alone (hostile only for 1). Unlike [`hostile_to`], the override beats the matrix whichever the other side. Its
 /// one caller, `CCCreature::QueuePerceivedOfGroup` (0x006B8470's tail), writes the creature's cached IsHostile with it.

@@ -157,6 +157,30 @@ fn a_group_hostility_change_is_announced_again_between_the_two_groups() {
     }
 }
 
+/// The controlled area's mobile list (+0x680 at 0x0064B785) excludes creatures waiting for placement.
+#[test]
+fn group_hostility_only_reaches_creatures_that_have_entered() {
+    let (mut w, me, entered, _) = three_perceiving(2);
+    let area = w.area(me).unwrap();
+    let waiting = w.add_waiting(None, ObjectType::Creature, "waiting", "waiting", area, Vec3::ZERO);
+    call(&mut w, me, SET_GROUP_ID, &[O(waiting), I(2)]);
+    assert_eq!(is_hostile(&w, waiting), 0);
+    call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
+    assert_eq!(is_hostile(&w, entered), 1);
+    assert_eq!(is_hostile(&w, waiting), 0);
+}
+
+/// A host changing group hostility must refresh the same cache and pending lists as the script command.
+#[test]
+fn group_hostility_changed_by_the_host_updates_perception_once() {
+    let (mut w, me, other, _) = three_perceiving(2);
+    w.set_group_hostility(0, 2, 1);
+    w.set_group_hostility(2, 0, 1);
+    assert_eq!(is_hostile(&w, other), 1);
+    assert_eq!(w.creature_data(me).perception.pending(), &[other]);
+    assert_eq!(w.creature_data(other).perception.pending(), &[me]);
+}
+
 /// When a script sets a reaction override, perception shall never tell anyone again for it. [SetReactionOverride
 /// 0x0065BB70 queues nothing]
 #[test]

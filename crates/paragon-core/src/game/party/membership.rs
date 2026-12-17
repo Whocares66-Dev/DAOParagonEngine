@@ -428,14 +428,7 @@ fn add(game: &mut Game<'_>, o: u32) {
 /// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY to every state but ACTIVE)
 /// so becomes the hero's group, hostile to what the party is hostile to (#68).
 pub(crate) fn join_party_group(world: &mut World, o: u32) {
-    let old = perception::group(world, o);
-    if old == PARTY_GROUP {
-        return;
-    }
-    if let Some(c) = world.standing_mut(o) {
-        c.allegiance.group = PARTY_GROUP;
-    }
-    perception::group_changed(world, o, old);
+    world.set_group_id(o, PARTY_GROUP);
 }
 
 /// A creature's own backpack and money into the party's, as the pool's join moves them

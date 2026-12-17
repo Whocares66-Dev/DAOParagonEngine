@@ -1,12 +1,10 @@
 //! The script commands' handlers of groups and reactions (SetGroupId, the group hostility, ResetReaction,
 //! IsControlled), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::game::combat::perception;
 use crate::game::party::selection;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn set_group_id(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -14,21 +12,7 @@ impl Functions<'_> {
         // who now differs in hostility (perception.rs); any other object's is a plain write.
         let o = m.pop_object()?;
         let group = m.pop_int()?;
-        // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x0065BB3F): an area, the module or the party is
-        // none, and nothing is written (`JZ` at 0x0065BB46).
-        let Some(x) = self.game.world.object(o) else {
-            return Ok(());
-        };
-        let (creature, old) = (x.kind == ObjectType::Creature, perception::group(self.game.world, o));
-        if creature && old == group {
-            return Ok(());
-        }
-        if let Some(x) = self.game.world.standing_mut(o) {
-            x.allegiance.group = group;
-        }
-        if creature {
-            perception::group_changed(self.game.world, o, old);
-        }
+        self.game.world.set_group_id(o, group);
         Ok(())
     }
 
@@ -62,9 +46,7 @@ impl Functions<'_> {
         let a = m.pop_int()?;
         let b = m.pop_int()?;
         let value = m.pop_int()?;
-        if self.game.world.set_group_hostility(a, b, value) {
-            perception::group_hostility_changed(self.game.world, a, b);
-        }
+        self.game.world.set_group_hostility(a, b, value);
         Ok(())
     }
 
