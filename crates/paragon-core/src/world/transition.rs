@@ -382,6 +382,9 @@ pub fn place_party(
     let Some(area) = world.place(hero).map(|h| h.area) else {
         return Vec::new();
     };
+    // The host places the formation before the area's arrival callbacks. A carried
+    // aura scans here, so deferring this until those callbacks loses its ENTERs.
+    world.prepare_party_arrival(area);
     let plays: Vec<u32> = world
         .party_state()
         .membership

@@ -16,6 +16,15 @@ use crate::world::resources::SyncRequests;
 
 #[test]
 fn party_arrival_carries_attached_areas_of_effect() {
+    check_party_aura_on_arrival(false);
+}
+
+#[test]
+fn returning_to_a_saved_area_raises_enter_for_the_carried_aura() {
+    check_party_aura_on_arrival(true);
+}
+
+fn check_party_aura_on_arrival(revisit: bool) {
     use crate::world::transition::{Arrival, place_party};
 
     let (mut w, old) = scan_world();
@@ -29,6 +38,9 @@ fn party_arrival_carries_attached_areas_of_effect() {
     let stationary = sphere_at(&mut w, old, 0.0, 6.0);
     with_scripts(&mut w, |f| leave_areas_of_effect(&mut f.game, hero));
     let new = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    if revisit {
+        w.save_marks_mut().area_built_from_tree(new);
+    }
     w.put_in_area(hero, new);
     let arrival = Arrival {
         at: xyz(20.0, 10.0, 0.0),
@@ -37,11 +49,19 @@ fn party_arrival_carries_attached_areas_of_effect() {
         facing: 0.0,
     };
     let placed = place_party(&mut w, arrival, |_, _, spot| Some(spot));
+    // The host places the formation before finish_arrival runs the area's callbacks.
+    w.place_party_after_load(new, |_| {});
     assert!(placed.contains(&hero) && placed.contains(&ally));
     assert_eq!(w.place(aura).unwrap().area, new);
     assert_eq!(w.place(aura).unwrap().position, w.place(hero).unwrap().position);
     assert!(regions_at(&w, ally).contains(&aura));
     assert_eq!(w.place(stationary).unwrap().area, old);
+    let enters = w
+        .pending_events()
+        .into_iter()
+        .filter(|(to, q)| *to == aura && q.event.kind == ENTER && q.event.target == ally)
+        .count();
+    assert_eq!(enters, 1, "the ally must receive the aura once on arrival");
 }
 
 /// The world of a living creature at `at`, a sphere area effect of radius 1 at the origin and a walked square trigger,

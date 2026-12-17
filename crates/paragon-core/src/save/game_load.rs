@@ -51,6 +51,28 @@ impl World {
         self.pending_game_load().0.is_some()
     }
 
+    /// Finish a list swap's silent region scan before the first party member is placed
+    /// (0x006C8DFC). A full save load keeps the silence through selection restoration.
+    pub(crate) fn prepare_party_arrival(&mut self, area: u32) {
+        if !self.save_marks().any_built_from_tree() || self.game_load_held() {
+            return;
+        }
+        let party = crate::game::party::membership::travelling(self);
+        let own: Vec<u32> = self
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.get(id).zip(self.place(id)).is_some_and(|(o, place)| {
+                    place.area == area
+                        && o.kind == crate::world::state::object::ObjectType::Creature
+                        && !party.contains(&id)
+                })
+            })
+            .collect();
+        crate::game::combat::aoe::regions_found_again(self, own);
+        self.save_marks_mut().areas_built();
+    }
+
     /// The party placed in `area` (`GameModeLoading::PlaceParty` 0x006C73C0), with what a save's load or a list swap
     /// does round it. `arrive` places the party, which raises the area's ENTER from the controlled creature
     /// (`CCArea::AddObject` 0x0068BF90).
@@ -64,22 +86,7 @@ impl World {
     /// heard. Answers how many saved events the queue took back.
     pub fn place_party_after_load(&mut self, area: u32, arrive: impl FnOnce(&mut Self)) -> usize {
         let Some(load) = self.pending_game_load_mut().0.take() else {
-            if self.save_marks().any_built_from_tree() {
-                let party = crate::game::party::membership::travelling(self);
-                let own: Vec<u32> = self
-                    .ids()
-                    .into_iter()
-                    .filter(|&id| {
-                        self.get(id).zip(self.place(id)).is_some_and(|(o, place)| {
-                            place.area == area
-                                && o.kind == crate::world::state::object::ObjectType::Creature
-                                && !party.contains(&id)
-                        })
-                    })
-                    .collect();
-                crate::game::combat::aoe::regions_found_again(self, own);
-                self.save_marks_mut().areas_built();
-            }
+            self.prepare_party_arrival(area);
             arrive(self);
             return 0;
         };
