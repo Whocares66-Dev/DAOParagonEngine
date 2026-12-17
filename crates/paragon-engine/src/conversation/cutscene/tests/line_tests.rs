@@ -341,6 +341,37 @@ impl Stage {
     }
 }
 
+#[cfg(feature = "gui")]
+#[test]
+fn the_prompt_reports_the_last_npc_line_without_restaging_the_cut() {
+    let mut s = Stage::new(
+        vec![
+            cut_line(Some(1)),
+            line(Kind::Player, u32::MAX, Some(2)),
+            Line {
+                skip: Some(255),
+                children: vec![3, 4],
+                ..line(Kind::Npc, 11, None)
+            },
+            line(Kind::Player, 20, None),
+            line(Kind::Player, 21, None),
+        ],
+        Some(scene(Track::Empty)),
+    );
+    s.tick(20);
+    let world = s.app.world();
+    let dialogue = world.resource::<Dialogue>();
+    let talks = world.resource::<Talks>();
+    assert_eq!(s.mode().shown_line(), Some(0));
+    assert_eq!(dialogue.prompt_line(), Some(2));
+    let prompt = dialogue.shown(talks, false, false, 2.0).unwrap();
+    assert_eq!(prompt.line, "Line 11.");
+    assert_eq!(prompt.responses.len(), 2);
+    assert_eq!(dialogue.shown(talks, true, false, 2.0).unwrap().line, "Line 10.");
+    #[cfg(feature = "remote")]
+    assert_eq!(dialogue.view(talks).unwrap().1, prompt.line);
+}
+
 #[test]
 fn revisiting_cut_after_noncut_restarts_line_player() {
     let mut s = Stage::new(

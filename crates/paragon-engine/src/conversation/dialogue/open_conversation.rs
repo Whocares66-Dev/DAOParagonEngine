@@ -200,6 +200,22 @@ impl Dialogue {
         self.mode.is_playing() && self.mode.stages_line()
     }
 
+    /// A single cut can stage several NPC lines. When the player can reply,
+    /// use the line offering those replies without changing the cut's staging.
+    #[cfg(any(feature = "gui", feature = "remote"))]
+    pub(crate) fn prompt_line(&self) -> Option<u32> {
+        let shown = self.mode.shown_line()?;
+        if self.mode.offered()
+            && let Some(current) = self.mode.conversation()?.current_line()
+            && current != shown
+            && let Some(line) = self.mode.file()?.line(current)
+            && (line.text != u32::MAX || line.inline_text.as_deref().is_some_and(|text| !text.is_empty()))
+        {
+            return Some(current);
+        }
+        Some(shown)
+    }
+
     /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with
     /// their icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that
     /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses
@@ -212,7 +228,11 @@ impl Dialogue {
         cut_runs_on: bool,
         _now: f32,
     ) -> Option<paragon_core::gui::tree::ConversationView> {
-        let line = self.mode.shown_line()?;
+        let line = if held {
+            self.mode.shown_line()?
+        } else {
+            self.prompt_line()?
+        };
         let file = self.mode.file()?;
         let npc = file.line(line)?;
         let offered = self.mode.offered() && !held;
@@ -246,7 +266,7 @@ impl Dialogue {
     /// Who speaks, the line, and the replies offered, as shown.
     #[cfg(feature = "remote")]
     pub fn view(&self, talks: &Talks) -> Option<(String, String, Vec<String>)> {
-        let line = self.mode.shown_line()?;
+        let line = self.prompt_line()?;
         let file = self.mode.file()?;
         let npc = file.line(line)?;
         let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
