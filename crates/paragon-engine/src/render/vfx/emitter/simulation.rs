@@ -20,7 +20,7 @@ use paragon_core::rendering::emitter::{
     emitter_cutoff_opacity,
     instancing::Target,
     orientation::Eye,
-    sim::{Frame, ParticleScene, WorldShape, attachment_shapes},
+    sim::{Frame, ParticleScene, WorldShape},
 };
 use paragon_core::world::state::object::{Object, ObjectType, model_state::ModelState};
 use paragon_core::world::state::object_table::Objects;
@@ -188,20 +188,19 @@ pub(crate) fn simulate_emitters(
                 };
                 // Type 1 binds the owner's own shapes; type 4 a crust effect's hook bone's (0x0054B760), else the
                 // shapes of the actor the owner follows (0x00548A70).
-                let crust_bone = || {
-                    let bone = effect.bones.get(sim.item())?.get(sim.copy())?.as_ref()?;
-                    Some(
+                let crust_bone = effect
+                    .bones
+                    .get(sim.item())
+                    .and_then(|bones| bones.get(sim.copy()))
+                    .and_then(Option::as_deref)
+                    .map(|bone| {
                         effect
                             .shapes
                             .iter()
-                            .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
+                            .filter(move |b| b.shape.node.eq_ignore_ascii_case(bone))
                             .filter_map(level_shape)
-                            .collect(),
-                    )
-                };
-                if let Some(shapes) = attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes) {
-                    sim.bind_shapes(shapes);
-                }
+                    });
+                sim.bind_attachment_shapes(emitter, world_shapes, crust_bone, followed_shapes);
                 // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are
                 // hidden in the draw phase.
                 let node = node_of(&effect.nodes, &effect.extra_nodes, sim.item(), sim.copy());

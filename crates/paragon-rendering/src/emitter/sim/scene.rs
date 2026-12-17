@@ -1,6 +1,6 @@
 //! Scene frames, physics-scene trait, bound attachment shapes, and the shared MSVC LCG stream.
 
-use super::super::blueprint::{Emitter, ShapeKind};
+use super::super::blueprint::ShapeKind;
 use super::super::spawn_count::SpawnDraws;
 use paragon_math::math::{Mat4, Quat, Vec3};
 use paragon_math::random::{random_signed_unit_float, random_unit_float};
@@ -77,22 +77,6 @@ pub struct WorldShape {
     /// The shape's local x, y and z in the level: a box's surface normals.
     pub axes: [Vec3; 3],
     pub volume: f32,
-}
-
-/// The shapes an emitter with an attachment and no spawn volume is born on this frame, none where its binding stays as
-/// it was: any type but 4 the owner's own (`BindEmittersToPhysics` 0x0054DD80); type 4 a crust effect's bone's
-/// (`crust_bone`, 0x0054B760), else the shapes of the actor the owner follows (`followed`, 0x00548A70).
-pub fn attachment_shapes(
-    emitter: &Emitter,
-    owner: &[WorldShape],
-    crust_bone: impl FnOnce() -> Option<Vec<WorldShape>>,
-    followed: &[WorldShape],
-) -> Option<Vec<WorldShape>> {
-    let a = emitter.attachment.filter(|_| emitter.spawn_volume.is_none())?;
-    if a.kind != FOLLOWED_ACTOR_ATTACHMENT {
-        return Some(owner.to_vec());
-    }
-    crust_bone().or_else(|| (!followed.is_empty()).then(|| followed.to_vec()))
 }
 
 /// MSVC's `rand` ([`paragon_math::random::lcg_draw`]) on the particles' state (`g_randomState`, a static never seeded,

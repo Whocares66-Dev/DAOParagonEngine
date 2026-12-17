@@ -15,6 +15,7 @@ use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::effects::{DaoVfxMesh, compute::GpuVfx};
 use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::EntityHashSet;
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use paragon_core::rendering::emitter::sim::Frame;
 
@@ -25,6 +26,27 @@ pub(crate) use simulation::{silent_effects, simulate_emitters};
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.
 #[derive(Resource, Default)]
 pub(crate) struct Lcg(pub(crate) paragon_core::rendering::emitter::sim::Lcg);
+
+// VertexWrites swaps the previous mesh buffers back into scratch, or leaves an empty
+// Float32 placeholder on first insertion. Keep the allocation when the format matches.
+macro_rules! clear_attribute {
+    ($name:ident, $variant:ident, $width:literal) => {
+        fn $name(values: &mut VertexAttributeValues) -> &mut Vec<[f32; $width]> {
+            if !matches!(values, VertexAttributeValues::$variant(_)) {
+                *values = VertexAttributeValues::$variant(Vec::new());
+            }
+            let VertexAttributeValues::$variant(buffer) = values else {
+                unreachable!()
+            };
+            buffer.clear();
+            buffer
+        }
+    };
+}
+
+clear_attribute!(clear_vec2, Float32x2, 2);
+clear_attribute!(clear_vec3, Float32x3, 3);
+clear_attribute!(clear_vec4, Float32x4, 4);
 
 /// An emitter as it runs and is drawn: core's emitter, and the entities and meshes its particles, mesh particles and
 /// splats are drawn with.

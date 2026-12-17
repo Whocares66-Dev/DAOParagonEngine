@@ -3,6 +3,7 @@
 //! bounds the transparent sort takes. The vertices are written over the mesh's own buffer while it holds enough quads
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
+use super::{clear_vec2, clear_vec3, clear_vec4};
 use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::frame_space::srgb_to_linear_rgba;
 use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
@@ -89,39 +90,6 @@ impl Default for QuadScratch {
             (ATTRIBUTE_VFX_BINORMAL, Vec::<[f32; 3]>::new().into()),
         ])
     }
-}
-
-fn clear_vec2(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 2]> {
-    if !matches!(values, VertexAttributeValues::Float32x2(_)) {
-        *values = Vec::<[f32; 2]>::new().into();
-    }
-    let VertexAttributeValues::Float32x2(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
-}
-
-fn clear_vec3(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 3]> {
-    if !matches!(values, VertexAttributeValues::Float32x3(_)) {
-        *values = Vec::<[f32; 3]>::new().into();
-    }
-    let VertexAttributeValues::Float32x3(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
-}
-
-fn clear_vec4(values: &mut VertexAttributeValues) -> &mut Vec<[f32; 4]> {
-    if !matches!(values, VertexAttributeValues::Float32x4(_)) {
-        *values = Vec::<[f32; 4]>::new().into();
-    }
-    let VertexAttributeValues::Float32x4(vec) = values else {
-        unreachable!()
-    };
-    vec.clear();
-    vec
 }
 
 /// An emitter's quads written into its mesh, the quads it holds past them collapsed. Returns the quads' bounds and how
