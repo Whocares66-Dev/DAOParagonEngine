@@ -271,12 +271,11 @@ impl MusicHost for ThemePlayer<'_> {
         e.voices = mixer.play_fev(
             event,
             &[("music_state", e.music_state)],
-            EventOwner::Caller,
+            EventOwner::Music,
             repeat,
             |piece, i| {
                 let (wave, _, file) = &piece.entries[i];
                 let mut spec = VoiceSpec::new(format!("music {} [{file}]", event.path()), wave.clone(), piece.gain);
-                spec.music = true;
                 spec.category = design.category.to_ascii_lowercase();
                 spec.looping = repeat && piece.repeat == Repeat::Loop;
                 if !track {
@@ -386,6 +385,44 @@ impl MusicHost for ThemePlayer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cutscene_switch_ducks_but_the_theme_it_starts_does_not() {
+        use crate::audio::mixer::tests::{event_named, test_mixer};
+        use std::sync::Arc;
+
+        let mut mixer = test_mixer();
+        let trigger = event_named(
+            "music_cutscene/cutscene/treachery_revealed_swt",
+            &["#music:treachery_revealed,1", "#duck:vfxambient,5000,0,2000,-45"],
+        );
+        let switch = mixer.play_fev(&trigger, &[], EventOwner::Cutscene, false, |_, _| unreachable!())[0];
+        let orders = mixer.take_music_orders();
+        assert_eq!(orders.len(), 1);
+
+        crate::audio::effect_sounds::cache_test_sound(&mixer);
+        let mut track = mixer.bank.event("fixture/loop").unwrap();
+        let cue = &mut Arc::make_mut(&mut track.fev).events[0];
+        cue.path = "music/Dwarf_Noble_Origin/treachery_revealed".into();
+        cue.event.parameters = event_named(
+            &cue.path,
+            &["#duck:vfxambient,66,0,2000,-65", "#duck:ambient,66,0,1000,-45"],
+        )
+        .event()
+        .parameters
+        .clone();
+        mixer.bank.cache_test_project("music", track.fev);
+        let mut events = ThemeEvents::default();
+        let mut player = ThemePlayer::new(&mut events, &mut mixer);
+        assert!(player.load_group("music", "Dwarf_Noble_Origin"));
+        let track = player.event(&orders[0].track).unwrap();
+        player.start(track);
+        assert!(player.state(track).playing);
+        assert!(matches!(player.mixer.ducking_events().as_slice(), [(id, _)] if *id == switch));
+        player.mixer.stop_event(switch, true);
+        assert!(player.mixer.ducking_events().is_empty());
+        assert!(player.state(track).playing);
+    }
 
     #[test]
     fn the_castle_transition_plays_and_stops_both_layers_together() {

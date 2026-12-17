@@ -17,6 +17,7 @@ pub enum EventOwner {
     Manager,
     Caller,
     Cutscene,
+    Music,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +74,7 @@ fn in_range(p: &Parameter, inst: &fev::Instance) -> bool {
 impl Timeline {
     fn add_part(&mut self, mixer: &mut Mixer, part: Part, i: usize, mut voice: VoiceSpec, start: bool) -> VoiceId {
         let modulation = modulation(&part, &self.parameters, voice.spatial.is_some());
+        voice.music = self.owner == EventOwner::Music;
         voice.priority = part.event.event().priority;
         let id = mixer.reserve(voice, start);
         mixer.voices.get_mut(&id).expect("reserved voice").modulation = modulation;
@@ -316,15 +318,23 @@ impl Mixer {
             }
             ids.push(timeline.add_part(self, part, i, voice, start));
         }
-        // An order-only event needs a stoppable instance even without a wave or a Time parameter.
-        if ids.is_empty()
-            && (timeline.time_max.is_some()
-                || super::events::has_duck_orders(event)
-                || !super::pause_orders(event).is_empty())
-        {
-            ids.push(self.allocate_id());
+        if owner == EventOwner::Music {
+            // SwitchTrack (0x005C2D00) plays the theme directly through FMOD. Only the
+            // triggering sound goes through SoundEventInstance::OnStart (0x005B9170).
+            if let Some(&id) = ids.first() {
+                self.link_layers(id, &ids);
+            }
+        } else {
+            // An order-only event needs a stoppable instance even without a wave or a Time parameter.
+            if ids.is_empty()
+                && (timeline.time_max.is_some()
+                    || super::events::has_duck_orders(event)
+                    || !super::pause_orders(event).is_empty())
+            {
+                ids.push(self.allocate_id());
+            }
+            self.on_start(&ids, event);
         }
-        self.on_start(&ids, event);
         if let Some(&id) = ids.first() {
             self.timelines.insert(id, timeline);
         }
@@ -429,10 +439,8 @@ fn music_waits_for_its_state_and_times_each_spawn_from_the_last_start() {
     design.parameters = event_named("fixture/loop", &["music_state"]).event().parameters.clone();
     design.layers[0].parameter = 0;
     design.layers[0].instances[0].start = 0.5;
-    let id = mixer.play_fev(&event, &[("music_state", 0.0)], EventOwner::Caller, true, |_, _| {
-        let mut spec = test_spec();
-        spec.music = true;
-        spec
+    let id = mixer.play_fev(&event, &[("music_state", 0.0)], EventOwner::Music, true, |_, _| {
+        test_spec()
     })[0];
     mixer.timelines.get_mut(&id).unwrap().slots[0].part.repeat = Repeat::Spawn {
         min_ms: 5000,

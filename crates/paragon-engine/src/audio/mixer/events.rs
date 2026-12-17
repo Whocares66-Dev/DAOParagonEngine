@@ -48,6 +48,15 @@ impl Mixer {
         std::mem::take(&mut self.music)
     }
 
+    /// Keep all layers stoppable together, including themes played directly through FMOD.
+    pub(super) fn link_layers(&mut self, instance: VoiceId, voices: &[VoiceId]) {
+        for &v in voices {
+            if let Some(entry) = self.voices.get_mut(&v) {
+                entry.instance = instance;
+            }
+        }
+    }
+
     /// Part of `SoundEventInstance::Resolve` (0x005BA530), then the instance's first `Start` ([`Mixer::start`]), for an
     /// event started on these voices, whatever started it (an effect, a creature, a sound object, a script, a cut, a
     /// line): the instance is made ([`Instance`]); with no voice, its track alone is handed to the music, as `Start`
@@ -64,11 +73,7 @@ impl Mixer {
             // `Resolve` registers the instance for its event's limit (its fade-in is the voices' own,
             // `EventRef::properties`).
             let limited = paragon_data::sound_files::event_property(e, USE_MAX_PLAYBACKS_FIX) == Some(1);
-            for &v in voices {
-                if let Some(entry) = self.voices.get_mut(&v) {
-                    entry.instance = instance;
-                }
-            }
+            self.link_layers(instance, voices);
             if limited && let Some(first) = self.voices.get_mut(&instance) {
                 self.limit_groups.entry(event.asked.clone()).or_default().push(instance);
                 first.limit = Some(PlaybackLimit {
