@@ -243,7 +243,8 @@ impl Ground {
     /// (0x0067D0C9), is in no mask that leaves creatures out.
     pub fn segment_clear_except_creatures(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let lift = |[x, y, z]: [f32; 3]| [x, y, z + paragon_core::world::placement::RAY_LIFT];
-        self.first_cast(lift(from), lift(to), SAFE_FLAG_MASK).is_none()
+        // The ray's origin is the function's second point and its end the first (0x0067D091..0x0067D09F).
+        self.first_cast(lift(to), lift(from), SAFE_FLAG_MASK).is_none()
     }
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib

@@ -420,6 +420,25 @@ impl Ground {
         }
     }
 
+    /// Gives a placeable's boxes their trigger twins in the scene's queries, or takes them away: what
+    /// `CCPlaceable::AddToScene` (0x0074F7A0) makes for a type whose `placeable_types.EnableCollisionEvent` is set
+    /// (`PhysicsActor::CreateTriggerShapes` 0x00820120 with 0.2, [`paragon_core::game::traps::TRIGGER_MARGIN`]). A twin
+    /// is a trigger shape of the placeable's own actor with its box's groups mask, which the scene's rays and overlaps
+    /// meet and its sweeps and controllers do not (`paragon_assets::Collision::set_prop_trigger_margin`). So a ray
+    /// that meets it has met the placeable: the cursor's, a sound's, GroundHeight's (the placeables' masks are
+    /// Nonwalkable there), and the sight ray of a use, which a twin of its own target lets through
+    /// (`CCArea::LineOfSight` 0x0067C4BB). The trigger report's twins are [`Ground::placeable_contacts_into`]'s.
+    pub fn set_trigger_twins(&self, prop: u32, twins: bool) {
+        let margin = if twins {
+            paragon_core::game::traps::TRIGGER_MARGIN
+        } else {
+            0.0
+        };
+        if let Ok(mut c) = self.0.collision.write() {
+            c.set_prop_trigger_margin(prop, margin);
+        }
+    }
+
     /// Updates a placeable's root position and orientation in both native collision and cached trigger shapes.
     pub fn set_prop_pose(&self, prop: u32, position: [f32; 3], turn: [f32; 4]) {
         if let Ok(mut c) = self.0.collision.write() {
@@ -782,6 +801,7 @@ pub(crate) fn placeable_shapes(
         match ground.add_placeable_parsed(id.0, parsed, position, turn, shapes.in_scene(), blocks_sight) {
             Some(prop) => {
                 ground.apply_shapes_mask(prop, shapes, parsed.groups_mask);
+                ground.set_trigger_twins(prop, super::has_collision_event(&install.0, appearance));
                 vacant.insert(AddedPlaceable::Prop {
                     prop,
                     shapes,
@@ -986,6 +1006,15 @@ pub(super) fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option
 pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec<u8>)> {
     let phy = install.read(&format!("{model}.phy")).ok()?;
     Some((phy, install.read(&format!("{model}.mmh")).unwrap_or_default()))
+}
+
+/// Whether a placeable of `appearance` is given trigger twins at its entry into the scene: its
+/// `placeable_types.EnableCollisionEvent` not 0 (`CCPlaceable::AddToScene` 0x0074F7A0, the column 0xE19F98B1 read at
+/// its head).
+pub fn has_collision_event(install: &Index, appearance: i32) -> bool {
+    paragon_data::placeable_types::cell(install, appearance, "EnableCollisionEvent")
+        .and_then(|c| c.number())
+        .is_some_and(|n| n != 0.0)
 }
 
 /// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte

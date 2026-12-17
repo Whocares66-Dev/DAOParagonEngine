@@ -343,11 +343,9 @@ fn trigger_report(
             let Some(model) = objects.entity(owner).and_then(|e| shapes.models.get(e).ok()) else {
                 return false;
             };
-            *enabled.entry(model.appearance).or_insert_with(|| {
-                paragon_data::placeable_types::cell(&install.0, model.appearance, "EnableCollisionEvent")
-                    .and_then(|c| c.number())
-                    .is_some_and(|n| n != 0.0)
-            })
+            *enabled
+                .entry(model.appearance)
+                .or_insert_with(|| crate::movement::ground::has_collision_event(&install.0, model.appearance))
         };
         for &(creature, report, prev, curr) in active_creatures.iter() {
             let seg_start = lerp_point(prev, curr, t0);

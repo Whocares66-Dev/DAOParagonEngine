@@ -52,6 +52,18 @@ impl Startup {
     pub fn game_camera(&self) -> bool {
         self.load.is_some() || self.new_game.is_some() || self.follow
     }
+
+    /// A launch for automation, not for a player at the window: the remote control is on (`PARAGON_REMOTE`) or one
+    /// frame is captured and the app exits (`PARAGON_SCREENSHOT`). Its window is made without the system's focus and
+    /// stays a window (app/window.rs's `background_window`), so an agent's instance never takes the focus from the
+    /// application the person is using; a player's launch has neither switch and is focused as before.
+    pub fn background(&self) -> bool {
+        #[cfg(feature = "remote")]
+        if self.remote_port.is_some() {
+            return true;
+        }
+        self.screenshot.is_some()
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -302,12 +314,26 @@ mod tests {
         let default = Settings::default();
         assert_eq!(default, settings(&[]));
         assert!(!default.startup.game_camera());
+        assert!(!default.startup.background(), "a player's launch takes the focus");
         assert!(default.startup.screenshot.is_none());
         assert!(!default.no_character);
         assert!(!default.no_ground);
         assert!(!default.sound_off);
         assert!(!default.graphics.no_occlusion_culling);
         assert!(matches!(default.voice, Voice::Install));
+    }
+
+    /// A launch for automation is one with the remote control on or a frame to capture: each alone makes it.
+    #[test]
+    fn a_launch_for_automation_is_the_remote_controls_or_a_captures() {
+        assert!(settings(&[("PARAGON_SCREENSHOT", "frame.png")]).startup.background());
+        #[cfg(feature = "remote")]
+        assert!(settings(&[("PARAGON_REMOTE", "15791")]).startup.background());
+        assert!(
+            !settings(&[("PARAGON_LOAD", "Hero/Slot_4"), ("PARAGON_SIZE", "1280,720")])
+                .startup
+                .background()
+        );
     }
 
     #[test]

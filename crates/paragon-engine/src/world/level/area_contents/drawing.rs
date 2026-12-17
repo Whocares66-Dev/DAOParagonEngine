@@ -224,8 +224,8 @@ pub(super) enum Finish {
         object: u32,
         equipped: Option<crate::world::level::redraw::DrawnEquipped>,
         row: Option<i32>,
-        /// What its template's read equipped it with, where its figure was drawn from that template alone
-        /// ([`DrawnIn`](crate::world::level::redraw::DrawnIn)); none for one a save restores, drawn as saved.
+        /// What its figure was drawn in ([`DrawnIn`](crate::world::level::redraw::DrawnIn)): what its template's read
+        /// equipped it with, or, for one a save or an area left before restores, what it was restored in.
         worn: Option<Vec<paragon_assets::LookItem>>,
     },
 }

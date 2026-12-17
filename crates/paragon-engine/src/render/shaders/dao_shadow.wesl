@@ -35,6 +35,13 @@ fn sun_shadow_to_light() -> vec3<f32> {
     return lights.directional_lights[0].direction_to_light;
 }
 
+// Whether the sun's maps are Paragon's real-time ones, whose casters under an outdoor sun are the terrain, the
+// architecture, the trees and the cloth beside the figures: `DIRECTIONAL_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE`
+// (bit 2, `4u`, set by shadow.rs's `apply`). Unset, the maps are the game's own: 2x1024, the figures alone.
+fn sun_shadow_replaces_baked() -> bool {
+    return lights.n_directional_lights != 0u && (lights.directional_lights[0].flags & 4u) != 0u;
+}
+
 // Jimenez (2014) Interleaved Gradient Noise for banding-free per-pixel PCF rotation.
 fn interleaved_gradient_noise(pixel: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));

@@ -46,9 +46,9 @@ pub fn worn_items_from_parts<'a>(
 }
 
 /// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active
-/// set's weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0);
-/// none where it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save
-/// alone).
+/// set's weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0),
+/// nothing included where the save's list is empty (a prisoner stripped); none where the save keeps no equipment list
+/// or it has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save alone).
 pub fn saved_look(install: &Index, utc: &str, saved: &paragon_formats::save::SavedCreature) -> Option<Look> {
     let items = saved.equipment.as_deref().unwrap_or_default();
     let active_set = saved.equipment_set.unwrap_or(0);
@@ -68,7 +68,9 @@ pub fn saved_look(install: &Index, utc: &str, saved: &paragon_formats::save::Sav
                 }
             }),
     );
-    (!equipment.is_empty())
+    saved
+        .equipment
+        .is_some()
         .then(|| template_look(install, utc, Some(equipment)))
         .flatten()
 }

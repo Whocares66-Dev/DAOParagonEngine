@@ -143,17 +143,28 @@ pub(in crate::game::carry_out) fn use_object_start(world: &World, object: u32, c
 /// creature is still there is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the command's
 /// action must be one the placeable's state offers (-1 else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the
 /// trap follows ([`crate::game::carry_out::use_object`]).
+///
+/// The sight is asked once, of every target, from where the user stands (`Combat::LineOfSight(user, target, the
+/// target's id, no start)`, `CALL 0x0067c750` at 0x007A79BC; false is -1, `OR EAX, 0xffffffff` at 0x007A79C8), and
+/// nothing else is cast: [`line_of_sight::attack_sight_ray`] is the whole rule. A placeable with no crust hook 1 is
+/// aimed at its origin (`GetStrikePoint` 0x0074D580) wherever the ground lies about it, so an area transition placed
+/// under the ground (`arl300ip_to_platform_4` in `arl300ar_fade`, 0.776 m under a ramp) is used from where the ray
+/// meets a shape of its own before the ground. Its shapes are its boxes and, for a type with EnableCollisionEvent, each
+/// box's trigger twin 0.2 m larger ([`crate::game::traps::TRIGGER_MARGIN`], `PhysicsActor::CreateTriggerShapes`
+/// 0x00820120), which the scene's rays meet as they do any shape: the twin stands out of the ground where the box does
+/// not, and the use spots before the door see it. The same twins raise EVENT_TYPE_PLACEABLE_COLLISION for a creature
+/// walked into them ([`crate::game::traps::on_trigger`]).
 pub(super) fn use_placeable<N>(
     game: &mut crate::game::Game<'_>,
     user: u32,
     target: u32,
     host: Option<&mut dyn CommandHost<N>>,
 ) -> Answer {
-    let tables = game.tables;
-    let sees = line_of_sight::use_sight(game, user, target, |ray| match &host {
-        Some(body) => body.sees(Some(ray), target),
-        None => ray.is_clear(tables, target),
-    });
+    let ray = line_of_sight::attack_sight_ray(game, user, target);
+    let sees = match &host {
+        Some(body) => body.sees(ray, target),
+        None => ray.is_some_and(|r| r.is_clear(game.tables, target)),
+    };
     let answer = match carry_out::use_check(game.world, target, user, sees) {
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,

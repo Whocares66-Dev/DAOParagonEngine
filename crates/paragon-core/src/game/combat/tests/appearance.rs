@@ -334,3 +334,39 @@ fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance(
         crate::rendering::model_lod_level::LOD_CLASS_LEFT
     );
 }
+
+/// `CCCreature::Load` (0x006ABDC0) reads the template (`ReadFields` 0x006C06F0, `CreateAnimBase` at 0x006C0738) before
+/// laying a save's record over it: a creature saved in a shape (the bear's row, its own humanoid row as the original)
+/// keeps the humanoid base its template made, so `SetAppearanceType(-1)` gives its own row back; a base made from the
+/// saved shape's row would refuse it (0x00674DF6), the shape kept for good.
+#[test]
+fn a_creature_loaded_in_a_shape_takes_its_own_row_back_from_its_templates_base() {
+    let loaded = |template_base: bool| {
+        let mut w = World::default();
+        let c = creature_of_row(&mut w, APR_HUMANOID);
+        if template_base {
+            crate::world::creature::appearance::create_anim_base(&mut w, c, APR_HUMANOID);
+        }
+        // The save's record over the template: its shape's row, its own row the original.
+        w.model_state_mut(c).unwrap().appearance = APR_BEAR;
+        w.creature_mut(c).unwrap().original_appearance = Some(APR_OTHER_HUMANOID);
+        set_appearance_type(&mut w, c, -1, 0);
+        row_of(&w, c)
+    };
+    assert_eq!(
+        loaded(true),
+        APR_OTHER_HUMANOID,
+        "the template's base takes the original back"
+    );
+    assert_eq!(loaded(false), APR_BEAR, "a base first met in the shape refuses it");
+}
+
+/// Each load makes a new base (`CreateAnimBase` 0x006C0738): what an earlier one left is replaced by the template's.
+#[test]
+fn create_anim_base_replaces_an_earlier_base() {
+    let mut w = World::default();
+    let c = creature_of_row(&mut w, APR_BEAR);
+    set_appearance_type(&mut w, c, APR_BEAR, 0);
+    crate::world::creature::appearance::create_anim_base(&mut w, c, APR_HUMANOID);
+    assert_eq!(w.creature_data(c).first_appearance, Some(APR_HUMANOID));
+}

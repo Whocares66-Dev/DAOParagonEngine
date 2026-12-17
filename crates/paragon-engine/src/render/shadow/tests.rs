@@ -651,6 +651,139 @@ fn receivers_use_unified_shadow_path_without_double_darkening() {
     assert!(!tree_frag.contains("canopy_scatter"));
 }
 
+/// Under an outdoor sun Paragon's real-time maps hold the world (terrain, architecture, the trees and grass
+/// themselves), and every tree part reads them: they dim the part's sun alone, never under the listings' own shade
+/// floor, and the listings' shadow-map term (down to a quarter of all the light, made for a figure's shadow) takes
+/// none of them. With the game's own maps, and in a room, the listings' parts read the maps into that term as before.
+#[test]
+fn real_time_sun_maps_dim_a_trees_sun_to_the_listings_shade_floor_and_no_further() {
+    let shadow_src = include_str!("../shaders/dao_shadow.wesl");
+    assert!(
+        crate::render::shader_fn_body(shadow_src, "sun_shadow_replaces_baked")
+            .contains("(lights.directional_lights[0].flags & 4u) != 0u")
+    );
+    let tree_src = include_str!("../shaders/dao_tree.wesl");
+    // The floors are the listings' constants: 1 - 0.6 (spt_fronds.psh c15.y, spt_leafcards.psh c7.z) and the trunk
+    // scale's 0.45 (spt_branch.psh c22.y).
+    assert!(tree_src.contains("const FOLIAGE_SHADE_FLOOR: f32 = 0.4;"));
+    assert!(tree_src.contains("const BRANCH_SHADE_FLOOR: f32 = 0.45;"));
+    let shade_src = crate::render::shader_fn_body(tree_src, "sun_shade");
+    assert!(shade_src.contains("let w = saturate(baked);"));
+    assert!(shade_src.contains("let at_both = shade_floor + (1.0 - shade_floor) * min(saturate(maps), w);"));
+    assert!(shade_src.contains("let at_baked = shade_floor + (1.0 - shade_floor) * w;"));
+    assert!(shade_src.contains("return at_both / at_baked;"));
+    // The floored visibility, and the sun a part keeps in all: the listing's baked shade times `sun_shade`.
+    let floored = |floor: f32, v: f32| floor + (1.0 - floor) * v.clamp(0.0, 1.0);
+    let sun_shade = |floor: f32, maps: f32, baked: f32| floored(floor, maps.min(baked)) / floored(floor, baked);
+    let sun_in_all = |floor: f32, maps: f32, baked: f32| floored(floor, baked) * sun_shade(floor, maps, baked);
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    for floor in [0.4, 0.45] {
+        // The bake's shade and a real-time shadow together: the floor once, not the floor squared.
+        assert!(near(sun_in_all(floor, 0.0, 0.0), floor));
+        assert!(near(sun_shade(floor, 0.0, 0.0), 1.0));
+        // Lit by the bake, in a real-time shadow: the floor.
+        assert!(near(sun_in_all(floor, 0.0, 1.0), floor));
+        // Lit by both: unchanged.
+        assert!(near(sun_in_all(floor, 1.0, 1.0), 1.0));
+        // Shaded by the bake and seen by the maps: the listing's shade alone.
+        assert!(near(sun_in_all(floor, 1.0, 0.0), floor));
+        for baked in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            for maps in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                // The lesser visibility through the floor, once; never under the floor.
+                let kept = sun_in_all(floor, maps, baked);
+                assert!(
+                    near(kept, floored(floor, maps.min(baked))),
+                    "{floor} {maps} {baked}: {kept}"
+                );
+                assert!(kept > floor - 1e-6 && sun_shade(floor, maps, baked) < 1.0 + 1e-6);
+            }
+        }
+    }
+    // The fronds' and leaves' floor is the listings' darkening at w 0: 1 + 0.6 (v - 1).
+    for v in [0.0, 0.25, 0.5, 1.0] {
+        assert!(near(floored(0.4, v), 1.0 + 0.6 * (v - 1.0)));
+    }
+
+    let (_, tree_main) = tree_src.rsplit_once("@if(!PREPASS_PIPELINE)").unwrap();
+    let tree = crate::render::shader_fn_body(tree_main, "fragment");
+    assert!(tree.contains("let world_in_maps = material.sun_direction.w > 0.0 && sun_shadow_replaces_baked();"));
+    assert!(tree.contains("let reads_sun_maps = material.receives_sun_shadow != 0u || world_in_maps;"));
+    assert_eq!(tree.matches("if (reads_sun_maps) {").count(), 2);
+    assert_eq!(tree.matches("if (world_in_maps) {").count(), 2);
+    assert!(
+        tree.contains(
+            "sun_kept = sun_shade(BRANCH_SHADE_FLOOR, shadow, color_multiplier.w);\n            shadow = 1.0;"
+        )
+    );
+    assert!(tree.contains("sun_kept = sun_shade(FOLIAGE_SHADE_FLOOR, sh, color_multiplier.w);\n            sh = 1.0;"));
+    assert!(tree.contains("lit = ambient + max(dot(n, l), 0.05) * sun * sun_kept;"));
+    assert!(tree.contains("lit = ambient + max(dot(geometric, l), 0.0) * sun * sun_kept\n"));
+    assert!(tree.contains("kept = branch_kept(in.height, dot(geometric, l), shadow, color_multiplier.w);"));
+    assert!(tree.contains("kept = foliage_kept(in.height, sh, color_multiplier.w);"));
+    for lift in ["tree_sky_floor", "base_ambient", "sun_vis", "lit_side"] {
+        assert!(!tree_src.contains(lift), "{lift}");
+    }
+}
+
+/// What a SpeedTree part keeps of its light, by the listings (spt_branch.psh c16, c20 to c22; spt_fronds.psh c14, c15,
+/// c18; spt_leafcards.psh c7, c8): `w` is g_vColorMultiplier.w, `sh` what the shadow maps cast.
+#[test]
+fn a_tree_keeps_the_light_the_listings_leave_it() {
+    let src = include_str!("../shaders/dao_tree.wesl");
+    let darkening_src = crate::render::shader_fn_body(src, "darkening");
+    assert!(darkening_src.contains("let s = saturate((height - 2.0) * 0.125);"));
+    assert!(darkening_src.contains("return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);"));
+    assert!(
+        crate::render::shader_fn_body(src, "foliage_kept")
+            .contains("return max(darkening(height, sh, w) - 0.5 * (1.0 - sh), 0.25);")
+    );
+    let branch_src = crate::render::shader_fn_body(src, "branch_kept");
+    assert!(branch_src.contains("let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;"));
+    assert!(branch_src.contains("let d = darkening(height, sh, w);"));
+    assert!(branch_src.contains("let up_trunk = (height - 0.5) * 0.157142863 + 0.45;"));
+    assert!(branch_src.contains("return max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);"));
+
+    let darkening = |height: f32, sh: f32, w: f32| {
+        let s = ((height - 2.0) * 0.125).clamp(0.0, 1.0);
+        (s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0).clamp(0.0, 1.0)
+    };
+    let foliage_kept = |height: f32, sh: f32, w: f32| (darkening(height, sh, w) - 0.5 * (1.0 - sh)).max(0.25);
+    let branch_kept = |height: f32, n_dot_l: f32, shadow: f32, w: f32| {
+        let sh = -n_dot_l + (1.0 + n_dot_l) * shadow;
+        let d = darkening(height, sh, w);
+        let up_trunk = (height - 0.5) * 0.157_142_86 + 0.45;
+        ((w * (d * up_trunk - d) + d).clamp(0.0, 1.0) - 0.5 * (1.0 - sh)).max(0.25)
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+
+    // w 1, nothing cast: all of the light on a frond or leaf at any height, and on a branch the trunk's own scale,
+    // 0.45 at half a metre, whole from 4 m.
+    for height in [0.0, 1.5, 6.0, 30.0] {
+        assert!(near(foliage_kept(height, 1.0, 1.0), 1.0));
+    }
+    assert!(near(branch_kept(0.5, 0.7, 1.0, 1.0), 0.45));
+    assert!(near(branch_kept(4.0, 0.7, 1.0, 1.0), 1.0));
+    // w 0, nothing cast (a tree's baked shade): 0.4 at the ground, rising over 2 to 10 m to the whole, on every part
+    // and whichever way a branch faces.
+    for n_dot_l in [-1.0, 0.0, 1.0] {
+        assert!(near(branch_kept(0.5, n_dot_l, 1.0, 0.0), 0.4));
+        assert!(near(branch_kept(6.0, n_dot_l, 1.0, 0.0), 0.9));
+        assert!(near(branch_kept(10.0, n_dot_l, 1.0, 0.0), 1.0));
+    }
+    assert!(near(foliage_kept(0.0, 1.0, 0.0), 0.4));
+    assert!(near(foliage_kept(6.0, 1.0, 0.0), 0.9));
+    // What the maps cast is the harder term: half of its lack again, down to the quarter at the ground whatever w
+    // is, and to half above 10 m; none of it on a branch's face turned from the sun. The whole of a forest read into
+    // this term is the black the trees went under real-time maps.
+    assert!(near(foliage_kept(0.0, 0.0, 1.0), 0.25));
+    assert!(near(foliage_kept(12.0, 0.0, 1.0), 0.5));
+    assert!(near(foliage_kept(0.0, 0.0, 0.0), 0.25));
+    assert!(near(branch_kept(0.5, 1.0, 0.0, 1.0), 0.25));
+    assert!(near(branch_kept(0.5, 0.0, 0.0, 1.0), 0.25));
+    assert!(near(branch_kept(2.5, 0.0, 0.0, 0.0), 0.25));
+    assert!(near(branch_kept(4.0, -1.0, 0.0, 1.0), branch_kept(4.0, -1.0, 1.0, 1.0)));
+}
+
 #[test]
 fn practical_shadow_selection_respects_limit_separation_and_hysteresis() {
     use crate::render::practical_lights::PracticalLight;

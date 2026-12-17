@@ -121,6 +121,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     { git log --format=%B "$base"..HEAD; grep -aE '^\+' "$log/patch.diff"; } > "$log/outgoing.txt"
     python "$HOME/.claude/hooks/pii_guard.py" --check "$log/outgoing.txt" > "$log/pii.log" 2>&1
     local pii=$?; say "PII guard" $pii; [ $pii = 0 ] || cat "$log/pii.log"
+    # One port per exe function (tools/check_ports.py), over the whole tree: no build needed.
+    python "$CHAIN/../check_ports.py" > "$log/ports.log" 2>&1
+    local ports=$?; say "one port per exe function" $ports; [ $ports = 0 ] || grep -v '^check_ports:' "$log/ports.log"
     if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; the lint would read old code as new
         echo "(mechanical commit: lint not run)"
     else

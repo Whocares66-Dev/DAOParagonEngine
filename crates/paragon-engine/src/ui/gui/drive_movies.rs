@@ -291,6 +291,7 @@ fn drive_movies(
         notches,
         pointer_buttons,
         remote_down,
+        remote_focus,
         shift,
         layout,
         mut taken,
@@ -518,6 +519,12 @@ fn drive_movies(
             }
             let Some(gui) = movie.gui.as_mut() else { continue };
             movie.elapsed += dt;
+            // The remote control at the window is the movie's focus, whatever the system's (`GuiInput::attend`):
+            // SetFocus (type 8, the one event `HandleEvent` 0x009503F0 takes of an unfocused movie) where the window's
+            // KillFocus took the flag, before the frame's moves and input.
+            if remote_focus && !gui.focused() {
+                gui.set_focus(true);
+            }
             // The manager's moves for this movie (`SendMouseMoves`), before it is stepped as the update does
             // (0x00516760).
             if gui.is_ready() {

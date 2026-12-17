@@ -43,8 +43,8 @@ pub fn appearance_height(install: &Index, appearance: i32, gender: i32) -> f32 {
 
 /// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it,
 /// where that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in
-/// her disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 ->
-/// 0x00748DA0).
+/// her disguise; a scaled item's material), nothing included (Alistair stripped in Fort Drakon's cell): the
+/// appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0).
 pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<paragon_assets::Look> {
     let object = world.get(id)?;
     let creature = world.creature(id);
@@ -86,8 +86,11 @@ pub fn creature_look_from_parts(
             });
         }
     }
-    // Draw a creature in the equipment the save or cut gave it.
-    if holdings.is_some_and(|h| !h.equipped.is_empty()) || creature.is_some_and(|c| c.cut_worn.is_some()) {
+    // Draw a creature that holds things in what it has equipped, nothing too, or as its cut has it: its template's
+    // starting items are for a figure drawn before its creature is made. A creature made has its template's items
+    // already (`CCCreature::ReadFields` 0x006C06F0, `LoadEquipItemList` 0x006BCC30, and CreateObject's the same), so an
+    // empty equipment is one taken off: a script's UnequipItem, the capture's at den410 for Fort Drakon.
+    if holdings.is_some() || creature.is_some_and(|c| c.cut_worn.is_some()) {
         let mut look = crate::creature::character::template_look(install, &object.resref, Some(worn()))?;
         crate::creature::character::worn_in_cut(creature, &mut look.equipment);
         return Some(look);

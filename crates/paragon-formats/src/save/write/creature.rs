@@ -257,6 +257,9 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
     if let Some(v) = c.items_scaled {
         b.put_bool(n, l::ITEMS_SCALED, v);
     }
+    if let Some(v) = c.heartbeat_interval {
+        b.put_f32(n, l::HEARTBEAT_INTERVAL, v);
+    }
     b.put_opt_unset_f32(n, l::ROAM_RADIUS, c.roam_radius);
     b.put_opt_unset_vec3(n, l::ROAM_CENTER, c.roam_center);
     b.put_opt_unset_str(n, l::POOL_NAME, c.pool_name.as_deref());

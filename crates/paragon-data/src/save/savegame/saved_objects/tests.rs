@@ -175,6 +175,30 @@ fn load_from_struct_0x006be980_items_scaled_and_time_since_death_come_back() {
     assert_eq!(world.creature(id).unwrap().decay.dead_ms, 1500.0);
 }
 
+/// The head of 0x006BE980: a loaded creature's first-entry flag (+0xC54) is set, so the party's placement in an area
+/// (`paragon_core::world::transition::place_party`) sends it no SPAWN again.
+#[test]
+fn load_from_struct_0x006be980_marks_the_creature_spawned() {
+    let (world, id) = creature_loaded(SavedCreature::default());
+    assert_eq!(world.lifecycle(id).map(|l| l.spawned), Some(true));
+}
+
+/// 0x006BF4E5 to 0x006BF508: the heartbeat's interval (+0xC98) comes back as saved, so the creature's update raises
+/// HEARTBEAT2 again after a load (player_core's combat regeneration rule and its trap detection run on it); a struct
+/// without the field (0x006BF4F3) leaves the interval the creature has.
+#[test]
+fn load_from_struct_0x006be980_the_heartbeat_interval_comes_back() {
+    let (world, id) = creature_loaded(SavedCreature {
+        heartbeat_interval: Some(1.0),
+        ..Default::default()
+    });
+    assert_eq!(world.creature(id).unwrap().heartbeat, Some(1.0));
+    let (mut world, id) = creature_alone();
+    world.creature_mut(id).unwrap().heartbeat = Some(2.0);
+    apply_creature(&mut functions(&mut world), id, &SavedCreature::default());
+    assert_eq!(world.creature(id).unwrap().heartbeat, Some(2.0), "no field: kept");
+}
+
 /// 0x006BF0A9: SavegamePlayerSoundSet goes through SetSoundSet without the default flag: the set is the saved one,
 /// and the default stays the template's.
 #[test]

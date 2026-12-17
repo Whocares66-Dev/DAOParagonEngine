@@ -51,6 +51,13 @@ const PADDED: i32 = 672;
 const NO_CLIP: i32 = 680;
 /// A named looping row the creature has no clip for.
 const NO_CLIP_LOOP: i32 = 682;
+/// A named one-shot row the creature has no clip for, whose TransitionTo is [`NO_CLIP_HOLD`]: the enter of a pose its
+/// trees lack.
+const NO_CLIP_ENTER: i32 = 684;
+/// A named looping row the creature has no clip for, whose TransitionTo, its exit, is [`NO_CLIP_EXIT`].
+const NO_CLIP_HOLD: i32 = 686;
+/// A named one-shot row the creature has no clip for, with no TransitionTo.
+const NO_CLIP_EXIT: i32 = 688;
 /// A row the animation table does not name.
 const UNNAMED: i32 = 999;
 /// The animation table's Type bit of a looping row.
@@ -97,6 +104,14 @@ fn play_rows() -> TableRows {
         .int(crate::tables::anim_base::ID, "Type", PRAY, TYPE_LOOPS)
         .int(crate::tables::anim_base::ID, "Type", SPIN, TYPE_LOOPS)
         .int(crate::tables::anim_base::ID, "Type", NO_CLIP_LOOP, TYPE_LOOPS)
+        .int(
+            crate::tables::anim_base::ID,
+            "TransitionTo",
+            NO_CLIP_ENTER,
+            NO_CLIP_HOLD,
+        )
+        .int(crate::tables::anim_base::ID, "TransitionTo", NO_CLIP_HOLD, NO_CLIP_EXIT)
+        .int(crate::tables::anim_base::ID, "Type", NO_CLIP_HOLD, TYPE_LOOPS)
         .text(crate::tables::anim_base::ID, "AnimName", BLANK, " \t ")
         .text(crate::tables::anim_base::ID, "AnimName", PADDED, " padded\t");
     for (row, name) in [
@@ -108,6 +123,9 @@ fn play_rows() -> TableRows {
         (BOW, "bow"),
         (NO_CLIP, "shrug"),
         (NO_CLIP_LOOP, "sway"),
+        (NO_CLIP_ENTER, "attention_enter"),
+        (NO_CLIP_HOLD, "attention"),
+        (NO_CLIP_EXIT, "attention_exit"),
     ] {
         rows = rows.text(crate::tables::anim_base::ID, "AnimName", row, name);
     }
@@ -466,6 +484,24 @@ fn a_play_of_a_clip_the_creature_lacks_ends_at_the_next_step() {
         let played: Vec<i32> = s.bodies[&c].played.iter().map(|p| p.0).collect();
         assert_eq!(played, looping.into_iter().collect::<Vec<_>>(), "{case}");
     }
+}
+
+/// If the creature has a clip for none of a pose's rows (its enter, the loop the enter hands on to, the loop's exit),
+/// then a PlayAnimation of the enter with play next shall wait for none of them and end its command with 1 two steps
+/// after the one that starts it: the enter and the loop are passed in the first step, the exit in the second, and the
+/// third ends. This is the play the ambient pattern guard_attention (ambient_anim_patterns row 26, 658.01) asks of a
+/// creature whose appearance has no `guard.anb`, so its script asks again at each end. [0x007A4390: `AnimationLength`
+/// 0x00694E50 and `AnimationStepLength` 0x006957A0 read `AnimBase::GetNodeLengthById` 0x00A5F7A0, which for a row no
+/// tree of the creature holds is `ModelAnimationTree::GetClipLength`'s -1 s (0x00813E60, through
+/// `GetNodeLengthByName` 0x00A5EE50); `RemainingMs` 0x007A1AE0 is 0 for a length not above 0; whether such a row loops
+/// is the table's Type bit (`AnimBase::IsAnimationLooping` 0x00A5E940)]
+#[test]
+fn a_pose_the_creature_has_no_clips_for_is_passed_in_three_steps() {
+    let (mut s, c) = player();
+    script_play(&mut s, c, NO_CLIP_ENTER, 1, true, true);
+    let shown = shown(&mut s, c);
+    assert_eq!(shown.result, SUCCESSFUL);
+    assert!(about(shown.ended, 2.0 * TICK), "two steps after the first: {shown:?}");
 }
 
 /// When a play's set-up runs, the PlayAnimation sub-action shall immediately drop the creature's walk (its path), and

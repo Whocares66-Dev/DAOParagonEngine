@@ -1,4 +1,4 @@
-use super::window::{add_window_systems, window_size};
+use super::window::{add_window_systems, background_window, window_size};
 #[cfg(feature = "remote")]
 use crate::remote;
 use crate::{
@@ -21,6 +21,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     let options = ui::options::load_from(settings.options_file.as_deref());
     let startup_size = window_size(&options, settings.startup.window_size.as_deref());
     let gpu_diagnostics = settings.diagnostics.gpu;
+    let background = settings.startup.background();
     if settings.diagnostics.fps || gpu_diagnostics {
         app.add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
@@ -74,7 +75,11 @@ pub(super) fn add_engine_plugins(app: &mut App) {
                 ..default()
             })
             .set(WindowPlugin {
-                primary_window: Some(create_main_window(startup_size, options.vsync())),
+                primary_window: Some({
+                    let window = create_main_window(startup_size, options.vsync());
+                    // PARAGON_REMOTE, PARAGON_SCREENSHOT: an agent's instance never takes the person's focus.
+                    if background { background_window(window) } else { window }
+                }),
                 ..default()
             }),
     )
@@ -102,7 +107,7 @@ pub(super) fn add_engine_plugins(app: &mut App) {
     if gpu_diagnostics {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
     }
-    add_window_systems(app, &options, startup_size);
+    add_window_systems(app, &options, startup_size, background);
 }
 
 fn custom_log_layers(app: &mut App) -> Option<bevy::log::BoxedLayer> {

@@ -151,6 +151,19 @@ pub(super) fn place_party(
     (played, asked)
 }
 
+/// `c` as a save's load leaves it: its first-entry flag set (`CCCreature::LoadFromStruct` 0x006BE980, +0xC54).
+pub(super) fn restored(w: &mut World, c: u32) {
+    w.mark_spawned(c);
+}
+
+/// The creatures a SPAWN is queued to, in the queue's order, the queue emptied.
+pub(super) fn spawns_queued(w: &mut World) -> Vec<u32> {
+    std::iter::from_fn(|| w.next_given_to())
+        .filter(|(_, q)| q.event.kind == crate::scripting::events::SPAWN)
+        .map(|(to, _)| to)
+        .collect()
+}
+
 /// The spot of `member`'s arrival slot behind `leader` about [`arrival`] (the arrival table, the sides not swapped).
 pub(super) fn slot_spot(w: &World, member: u32, leader: u32) -> Vec3 {
     use crate::game::party::follow::{SLOTS, slot_of, slot_offset};

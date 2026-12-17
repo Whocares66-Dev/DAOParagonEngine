@@ -194,6 +194,7 @@ fn full_save_round_trips() {
         follower_substate: Some(0),
         follower_locked: Some(false),
         follower_follow: Some(true),
+        heartbeat_interval: Some(1.0),
         roam_radius: None,
         roam_center: None,
         pool_name: None,

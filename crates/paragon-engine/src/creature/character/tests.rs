@@ -468,3 +468,38 @@ fn lelianas_song_default_player_assembles_leliana_head_morph() {
         "expected non-empty head mesh parts for hf_lel000_leliana"
     );
 }
+
+/// Alistair's template, which starts him in his armour and sword.
+const ALISTAIR: &str = "gen00fl_alistair";
+
+/// A creature made has its template's items already (`CCCreature::ReadFields` 0x006C06F0, `LoadEquipItemList`
+/// 0x006BCC30), and its appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0). So one that holds
+/// nothing equipped, its gear taken off by a script, shall be drawn in nothing, as a save that keeps it so shall draw
+/// it; only a figure with no creature (no holdings) or a save with no equipment list is its template's. Alistair,
+/// stripped with the hero in Fort Drakon's cell, stood there in his template's armour and sword.
+#[test]
+fn a_creature_with_nothing_equipped_is_drawn_in_nothing() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let template = template_look(&install, ALISTAIR, None).expect("his template");
+    assert!(!template.equipment.is_empty(), "his template starts him in his gear");
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), CoreVec3::ZERO);
+    let stripped = world.add(ObjectType::Creature, ALISTAIR, ALISTAIR, area, CoreVec3::ZERO);
+    assert!(world.holdings(stripped).is_some_and(|h| h.equipped.is_empty()));
+    let look = crate::world::level::creature_spawn::creature_look(&install, &world, stripped)
+        .expect("a creature that holds things is drawn from what it holds");
+    assert!(look.equipment.is_empty(), "in nothing, not his template's gear");
+    let saved = |equipment| paragon_formats::save::SavedCreature {
+        template: Some(ALISTAIR.to_owned()),
+        equipment,
+        ..Default::default()
+    };
+    let look = saved_look(&install, ALISTAIR, &saved(Some(Vec::new()))).expect("a save that keeps him in nothing");
+    assert!(look.equipment.is_empty(), "drawn in nothing");
+    assert!(
+        saved_look(&install, ALISTAIR, &saved(None)).is_none(),
+        "a save with no equipment list leaves him to his template"
+    );
+}

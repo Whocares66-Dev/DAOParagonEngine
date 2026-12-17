@@ -183,6 +183,7 @@ pub const CLASS_ID: u32 = 16465;
 pub const CLASS_RANK: u32 = 16466;
 pub const MODAL_ABILITIES: u32 = 16468;
 pub const ITEMS_SCALED: u32 = 16474;
+pub const HEARTBEAT_INTERVAL: u32 = 16475;
 pub const ROAM_RADIUS: u32 = 16476;
 pub const ROAM_CENTER: u32 = 16477;
 pub const POOL_NAME: u32 = 16478;

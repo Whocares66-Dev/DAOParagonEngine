@@ -281,6 +281,32 @@ fn a_pool_member_arrives_as_the_same_object_with_its_flags_and_locals() {
     }
 }
 
+/// When the party is placed, the area transition shall immediately queue one SPAWN to each pool creature that has
+/// entered no area before, in the active party or not, and none to one a save's load restored, to a follower in no
+/// pool, or at a later placement. [`GameModeLoading::PlaceParty` 0x006C73C0: each pool creature's slot 0xF8,
+/// `CCCreature::SetLocation` 0x006B6BC0 (+0xC54 at 0x006B6C0D, set at 0x006B6C87); `CCCreature::LoadFromStruct`
+/// 0x006BE980 sets +0xC54]
+#[test]
+fn a_pool_creature_is_sent_spawn_at_its_first_placement_alone() {
+    let (mut w, hero, ally, new) = party_crossing();
+    let away = object(&mut w, new, ObjectType::Creature, "away", Vec3::new(1.0, 1.0, 0.0));
+    follower_state(&mut w, away, 3);
+    let loaded = object(&mut w, new, ObjectType::Creature, "loaded", Vec3::new(2.0, 1.0, 0.0));
+    follower_state(&mut w, loaded, 1);
+    restored(&mut w, loaded);
+    let follower = object(&mut w, new, ObjectType::Creature, "f", Vec3::new(3.0, 4.0, 0.0));
+    non_party_follower(&mut w, follower);
+    spawns_queued(&mut w);
+    place_party(&mut w, arrival(), |_, spot| Some(spot));
+    let mut spawned = spawns_queued(&mut w);
+    spawned.sort_unstable();
+    let mut first = vec![hero, ally, away];
+    first.sort_unstable();
+    assert_eq!(spawned, first);
+    place_party(&mut w, arrival(), |_, spot| Some(spot));
+    assert_eq!(spawns_queued(&mut w), Vec::<u32>::new(), "a later placement");
+}
+
 /// When the party is placed, the area transition shall immediately stop every pool creature hard and clear its path,
 /// and a follower in no pool neither. [`GameModeLoading::PlaceParty` 0x006C73C0: 0x006C74C9 `HardStop` 0x00A63AF0,
 /// 0x006C74D7 `MovementPath::Clear` 0x00A62F30]

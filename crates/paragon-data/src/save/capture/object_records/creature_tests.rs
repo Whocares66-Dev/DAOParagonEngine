@@ -178,7 +178,7 @@ fn save_to_struct_0x006b2470_writes_the_objects_own_fields() {
 #[test]
 fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
     type Row = (&'static str, fn(&mut World, u32), fn(&SavedCreature) -> bool);
-    let rows: [Row; 16] = [
+    let rows: [Row; 18] = [
         (
             "0x006B24CB: the importance (+0xCF8) as it stands",
             |w, c| w.creature_mut(c).unwrap().profile.importance = 1,
@@ -262,6 +262,16 @@ fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
                 });
             },
             |s| (s.roam_radius, s.roam_center) == (Some(6.0), Some([4.0, 5.0, 0.0])),
+        ),
+        (
+            "the heartbeat's interval (+0xC98) as InitHeartbeat set it",
+            |w, c| w.creature_mut(c).unwrap().heartbeat = Some(1.0),
+            |s| s.heartbeat_interval == Some(1.0),
+        ),
+        (
+            "the heartbeat's interval of a creature with none: the constructor's 0",
+            |_, _| (),
+            |s| s.heartbeat_interval == Some(0.0),
         ),
         (
             "0x006B2EB7, 0x006B2EF8: the pool reference's name and its available byte",
