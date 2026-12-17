@@ -81,7 +81,7 @@ pub(super) fn sync_running(sync: &SyncAlign) -> bool {
     sync.is_rate_positive() || sync.is_rate_negative()
 }
 
-/// Move the sync alignments in drawing order, retaining the frame's starting pose of each participant.
+/// Move the sync alignments in object order, retaining the frame's starting pose of each participant.
 pub(super) fn apply_sync(
     time: Option<Res<Time>>,
     clock: Res<WorldClock>,
@@ -114,26 +114,29 @@ pub(super) fn apply_sync(
     let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     creatures.clear();
-    sweep.positions.clear();
     for (entity, drawn, draws, gate) in &drawings {
+        if !aligns.get(draws.0).is_ok_and(sync_running) {
+            continue;
+        }
         let Ok(place) = frame.places.get(draws.0) else { continue };
         let Ok(id) = ids.get(draws.0) else { continue };
-        let creature = Creature::snapshot(
+        if let Some(creature) = Creature::snapshot(
             (entity, drawn, draws, gate),
             place,
             *id,
             walkers.get(entity).ok(),
             time.delta_secs(),
-        );
-        sweep.positions.insert(creature.object, creature.at.translation.core());
-        creatures.push(creature);
+        ) {
+            creatures.push(creature);
+        }
     }
     // Deterministic sequential collision order independent of ECS archetype layout.
     creatures.sort_unstable_by_key(|c| (c.object, c.entity));
     for c in &*creatures {
-        let (Some(dt), Ok(mut sync)) = (c.dt, aligns.get_mut(c.held)) else {
+        let Ok(mut sync) = aligns.get_mut(c.held) else {
             continue;
         };
+        let dt = c.dt;
         let Some(bound) = sync.record().and_then(|r| r.creature) else {
             continue;
         };
@@ -184,7 +187,7 @@ pub(super) fn apply_sync(
             continue;
         };
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(CoreVec3::from_angle(rotation.yaw()));
-        let placed = frame.place_motion(c, walker, tables, &mut sweep, dt, origin, goal.glam(), turned);
+        let placed = frame.place_motion(c, walker, tables, &mut sweep, origin, goal.glam(), turned);
         let ground_z = reverse.then(|| {
             frame
                 .ground

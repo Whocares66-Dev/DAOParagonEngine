@@ -100,7 +100,7 @@ pub(super) fn read_capsules(
     mut active_areas: Local<Vec<u32>>,
 ) {
     let any_sync = aligns.iter().any(|(a, _)| sync_running(a));
-    if clock.world_held() || clock.paused() || (!stepped.has_pose() && !any_sync) {
+    if clock.world_held() || clock.paused() || (stepped.creatures.is_empty() && !any_sync) {
         if !bodies.in_order.is_empty() {
             bodies.by_id.clear();
             bodies.in_order.clear();
@@ -108,9 +108,8 @@ pub(super) fn read_capsules(
         return;
     }
     active_areas.clear();
-    for (c, step) in &stepped.creatures {
-        if step.is_some()
-            && let Ok((_, Some(place), ..)) = readers.parts.get(c.held)
+    for (c, ..) in &stepped.creatures {
+        if let Ok((_, Some(place), ..)) = readers.parts.get(c.held)
             && !active_areas.contains(&place.area)
         {
             active_areas.push(place.area);
@@ -218,7 +217,6 @@ impl Placement<'_, '_> {
         mut walker: Option<Mut<'_, Walker>>,
         tables: &dyn Data,
         sweep: &mut Sweep,
-        dt: f32,
         origin: CoreVec3,
         goal: Vec3,
         orientation: CoreVec3,
@@ -243,7 +241,7 @@ impl Placement<'_, '_> {
                     tables,
                     object: c.object,
                     at,
-                    dt,
+                    dt: c.dt,
                 };
                 step.feet(self, sweep, walker, target.glam().truncate())
             })
@@ -252,9 +250,7 @@ impl Placement<'_, '_> {
         };
         turn_walker(walker.as_mut(), orientation);
         self.write(c.held, placed, orientation);
-        let feet = placed.unwrap_or(at);
-        sweep.positions.insert(c.object, feet.core());
-        feet
+        placed.unwrap_or(at)
     }
 
     pub(super) fn write(&mut self, entity: Entity, position: Option<Vec3>, orientation: CoreVec3) {
@@ -295,13 +291,7 @@ impl Placement<'_, '_> {
     }
 }
 
-type Positions = HashMap<u32, CoreVec3>;
-
-#[derive(Default)]
-pub(super) struct Sweep {
-    pub(super) positions: Positions,
-    obstacles: Vec<(CoreVec3, Controller)>,
-}
+pub(super) type Sweep = Vec<(CoreVec3, Controller)>;
 
 /// The inputs common to the controller moves of root motion and sync alignment.
 pub(super) struct Move<'a> {
@@ -343,12 +333,11 @@ impl Move<'_> {
             clearance: body.clearance,
             move_direction,
         };
-        let positions = &sweep.positions;
         step_and_snap(
             &input,
             Some(place),
             walker,
-            &mut sweep.obstacles,
+            sweep,
             |out| {
                 for &id in frame.scenes.of(place.area) {
                     if id == self.object {
@@ -360,7 +349,8 @@ impl Move<'_> {
                     let Ok(at) = frame.places.get(other.entity) else {
                         continue;
                     };
-                    let feet = positions.get(&id).copied().unwrap_or(at.position);
+                    // Earlier placements in this pass already wrote their new feet to Place.
+                    let feet = at.position;
                     // The core controller's sweep only includes capsules within six metres of its target.
                     if at.area == place.area && (feet.x - to.x).hypot(feet.y - to.y) <= OBSTACLE_REACH {
                         out.push((feet, other.capsule));

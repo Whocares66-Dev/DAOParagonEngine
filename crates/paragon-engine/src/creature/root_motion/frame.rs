@@ -1,7 +1,7 @@
 use super::placement::{CapsuleBodies, Placement, Sweep, read_capsules, turn_walker};
 use super::sync::{SyncRootMotionOut, apply_sync, sync_running};
 use crate::scripting::install_data::{InstallData, as_data};
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToGlam;
 use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -49,19 +49,7 @@ impl Plugin for RootMotionPlugin {
 /// The records stepped with component access, ready for placement through the capsule controller.
 #[derive(Resource, Default)]
 pub(super) struct SteppedRecords {
-    pub(super) creatures: Vec<(Creature, Option<(f32, Pose, CoreVec3)>)>,
-    has_pose: bool,
-}
-
-impl SteppedRecords {
-    pub(super) fn has_pose(&self) -> bool {
-        self.has_pose
-    }
-
-    fn clear(&mut self) {
-        self.creatures.clear();
-        self.has_pose = false;
-    }
+    pub(super) creatures: Vec<(Creature, Pose, CoreVec3)>,
 }
 
 /// Step each record using its creature's gated time. Requests are consumed even on a throttled frame, while a held
@@ -74,16 +62,11 @@ pub(super) fn step_records(
     mut stepped_records: ResMut<SteppedRecords>,
     objects: Res<Objects>,
 ) {
-    let Some(time) = frame.time else {
-        if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
-            stepped_records.clear();
-        }
-        return;
-    };
+    if !stepped_records.creatures.is_empty() {
+        stepped_records.creatures.clear();
+    }
+    let Some(time) = frame.time else { return };
     if clock.as_ref().is_none_or(|clock| clock.world_held()) {
-        if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
-            stepped_records.clear();
-        }
         return;
     }
     // The engine's own pair stops, applied to the persistent record in issue order.
@@ -104,22 +87,22 @@ pub(super) fn step_records(
             }
         }
     }
-    if !stepped_records.creatures.is_empty() || stepped_records.has_pose {
-        stepped_records.clear();
-    }
-    let mut has_pose = false;
     for (entity, drawn, draws, gate) in &frame.creatures {
+        let Ok(mut c) = records.get_mut(draws.0) else { continue };
+        if !c.root_motion.runs() {
+            continue;
+        }
         let Ok(place) = frame.places.get(draws.0) else { continue };
         let Ok(id) = frame.ids.get(draws.0) else { continue };
-        let creature = Creature::snapshot(
+        let Some(creature) = Creature::snapshot(
             (entity, drawn, draws, gate),
             place,
             *id,
             frame.walkers.get(entity).ok(),
             time.delta_secs(),
-        );
-        let dt = creature.dt;
-        let held = creature.held;
+        ) else {
+            continue;
+        };
         // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot
         // 0x110 of `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A
         // throttled frame returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root
@@ -130,29 +113,21 @@ pub(super) fn step_records(
         // (+0x3C) is an integer. Its last frame is applied before it ends (the time held at `GetLengthMs` 0x00A38ED0),
         // so the clip's whole travel is made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time
         // never held): it ends with its flags, at its command's end.
-        let stepped = records.get_mut(held).ok().and_then(|mut c| {
-            let dt = dt?;
-            if !c.root_motion.runs() {
-                return None;
-            }
-            let record = &mut c.root_motion;
-            let pose = record.update(controller_ms(dt))?;
-            // The root motion's own place (+0), which `MoveTo` (0x006BBB70) measures a walker's step from.
-            Some((dt, pose, record.origin()))
-        });
-        has_pose |= stepped.is_some();
-        stepped_records.creatures.push((creature, stepped));
+        let record = &mut c.root_motion;
+        if let Some(pose) = record.update(controller_ms(creature.dt)) {
+            // MoveTo measures this step from the record's own place (+0).
+            stepped_records.creatures.push((creature, pose, record.origin()));
+        }
     }
-    if has_pose {
+    if stepped_records.creatures.len() > 1 {
         // Deterministic sequential collision order independent of ECS archetype layout.
         stepped_records
             .creatures
-            .sort_unstable_by_key(|(c, _)| (c.object, c.entity));
-        stepped_records.has_pose = true;
+            .sort_unstable_by_key(|(c, ..)| (c.object, c.entity));
     }
 }
 
-/// Apply each clip's pose in drawing order so a later capsule meets the positions left by earlier steps.
+/// Apply each clip's pose in object order so later capsules see earlier writes to Place.
 pub(super) fn apply(
     stepped: Res<SteppedRecords>,
     mut frame: Placement,
@@ -161,21 +136,13 @@ pub(super) fn apply(
     mut output: ResMut<SyncRootMotionOut>,
     mut sweep: Local<Sweep>,
 ) {
-    if !stepped.has_pose() {
+    if stepped.creatures.is_empty() {
         return;
     }
     let install = frame.install.take();
     let data = InstallData::of(install.as_deref().map(|i| i.0.as_ref()));
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    sweep.positions.clear();
-    sweep.positions.extend(
-        stepped
-            .creatures
-            .iter()
-            .map(|(c, _)| (c.object, c.at.translation.core())),
-    );
-    for (c, step) in &stepped.creatures {
-        let Some((dt, pose, origin)) = *step else { continue };
+    for &(ref c, pose, origin) in &stepped.creatures {
         if aligns.get(c.held).is_ok_and(sync_running) {
             output.0.insert(c.object, (pose, origin));
             continue;
@@ -191,7 +158,7 @@ pub(super) fn apply(
             frame.write(c.held, None, orientation);
             continue;
         };
-        frame.place_motion(c, walker, tables, &mut sweep, dt, origin, goal, orientation);
+        frame.place_motion(c, walker, tables, &mut sweep, origin, goal, orientation);
     }
 }
 
@@ -220,7 +187,7 @@ pub(super) struct Creature {
     pub(super) object: u32,
     pub(super) at: Transform,
     pub(super) facing: Option<CoreVec3>,
-    pub(super) dt: Option<f32>,
+    pub(super) dt: f32,
 }
 
 impl Creature {
@@ -230,8 +197,9 @@ impl Creature {
         id: ObjectId,
         walker: Option<&Walker>,
         frame_dt: f32,
-    ) -> Self {
-        Self {
+    ) -> Option<Self> {
+        let dt = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt)?;
+        Some(Self {
             entity,
             held: draws.0,
             object: id.0,
@@ -239,7 +207,7 @@ impl Creature {
                 .with_translation(place.position.glam())
                 .with_rotation(crate::vector::yaw_rotation(place.orientation)),
             facing: walker.map(|w| w.orientation),
-            dt: crate::creature::update_gate::UpdateGate::dt(gate, frame_dt),
-        }
+            dt,
+        })
     }
 }
