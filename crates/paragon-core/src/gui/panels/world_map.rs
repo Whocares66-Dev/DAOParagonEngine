@@ -84,7 +84,7 @@ impl WorldMapView {
 pub fn pin_view(p: &Pin, text: &dyn Fn(u32) -> String) -> PinView {
     let (x, y) = p.place();
     PinView {
-        name: text(p.name()),
+        name: p.display_name(text),
         tooltip: text(p.tooltip()),
         tag: p.tag().to_owned(),
         area: p.area().to_owned(),

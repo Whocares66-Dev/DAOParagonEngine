@@ -96,6 +96,7 @@ pub(crate) fn slot_word(bytes: &[u8], s: &gff4::Struct<'_>, label: u32) -> Optio
 /// A talk-table string as the exe reads one (`LocalisedString::ReadGFF4` 0x0075BD30): its string id, and a text of
 /// its own where the field's second word is not 0 (none of the game's plots or conversations has one).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct LocalisedString {
     /// The string's id in the talk tables, [`gff4::NULL`] for none.
     pub strref: u32,

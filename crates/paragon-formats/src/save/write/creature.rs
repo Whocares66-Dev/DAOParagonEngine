@@ -194,6 +194,12 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
     if let Some(v) = c.money {
         b.put_i32(n, l::MONEY, v);
     }
+    if let Some(v) = c.max_items {
+        b.put_i32(n, l::MAX_ITEMS, v);
+    }
+    if let Some(recipes) = &c.recipes {
+        b.put_i32_list(n, l::CRAFTING_RECIPES, recipes);
+    }
     if let Some(v) = c.equipment_set {
         b.put_i32(n, l::EQUIPMENT_ACTIVE_SET, v);
     }
@@ -228,6 +234,30 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
     }
     if let Some(v) = c.stealth {
         b.put_u8(n, l::STEALTH, v as u8);
+    }
+    if let Some(v) = c.ghost {
+        b.put_u8(n, l::IS_GHOST, v);
+    }
+    if let Some(v) = c.is_statue {
+        b.put_bool(n, l::IS_STATUE, v);
+    }
+    if let Some(v) = c.treasure_category {
+        b.put_i32(n, l::OBJECT_TREASURE_GROUP, v);
+    }
+    // CanChangeEquipment starts true on a new creature. An explicit false locks its equipment.
+    b.put_bool(n, l::CAN_CHANGE_EQUIPMENT, c.can_change_equipment.unwrap_or(true));
+    if let Some(v) = c.show_as_ally_on_map {
+        b.put_bool(n, l::SHOW_AS_ALLY_ON_MAP, v);
+    }
+    for (label, headers) in [
+        (l::MINIMIZED_SKILL_HEADERS, &c.minimized_skill_headers),
+        (l::MINIMIZED_TALENT_HEADERS, &c.minimized_talent_headers),
+    ] {
+        if let Some(ids) = headers {
+            for (entry, &id) in b.alloc_struct_list(n, label, ids.len()).zip(ids) {
+                b.put_u16(entry, l::ABILITY_HEADER_ID, id as u16);
+            }
+        }
     }
     if let Some(v) = c.plot_giver {
         b.put_bool(n, l::IS_PLOT_GIVER, v);

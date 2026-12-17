@@ -70,8 +70,8 @@ pub struct SavedCampaign {
     pub world_map_maps: Vec<SavedWorldMapMap>,
     /// The pins saved with their flash on (16789 equal to 1).
     pub world_map_flashing: Vec<(String, String)>,
-    /// The pins saved with a name of text of its own (16798), with its string reference.
-    pub world_map_pin_names: Vec<(String, String, u32)>,
+    /// The pins saved with a name (16798), including the string reference and any literal text.
+    pub world_map_pin_names: Vec<(String, String, crate::plot::LocalisedString)>,
     /// The pins saved with a LastState (16793) that is not 0, with the value.
     pub world_map_pin_last_states: Vec<(String, String, i32)>,
     /// The last pin clicked (16791).

@@ -102,7 +102,7 @@ pub(in crate::save::capture) fn creature_of(
         } else {
             String::new()
         }),
-        name_strref: None,
+        name_strref: o.name.strref.map(|r| r as u32),
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),
         plot: Some(standing.protection.plot),
@@ -120,6 +120,14 @@ pub(in crate::save::capture) fn creature_of(
         time_since_death: Some(c.decay.dead_ms as i32),
         body_bag_id: c.corpse.body_bag,
         stealth: Some(c.concealment.stealth_mode),
+        ghost: Some(c.controller.ghost as u8),
+        is_statue: Some(c.statue.is_statue),
+        treasure_category: Some(c.profile.treasure_category),
+        can_change_equipment: Some(c.gear.can_change_equipment),
+        show_as_ally_on_map: Some(c.ally_marker.show_as_ally_on_map),
+        // The UI does not edit these lists. keep_party_creature retains them by saved object ID.
+        minimized_skill_headers: None,
+        minimized_talent_headers: None,
         items_scaled: Some(c.items_scaled),
         can_level_up: Some(0),
         // The controllable byte +0x7F9 as 0x404A (0x006B28BC), as `ForScript_SetControllable` left it.
@@ -185,6 +193,9 @@ pub(in crate::save::capture) fn creature_of(
         // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
         plot_items: Some(plot_items),
         money: Some(if pooled { 0 } else { held.purse.money }),
+        // CCCreature::SaveToStruct (0x006B2470) calls Inventory::Save (0x0073FC70) only outside the pool.
+        max_items: (!pooled).then_some(held.purse.max_slots),
+        recipes: (!pooled).then(|| held.recipes.clone()),
         effects: effects_of(effects),
         vars: script_variable_table_write_to_save(&state.locals), // CALL 0x006980E8
         morph: Vec::new(),

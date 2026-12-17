@@ -276,8 +276,7 @@ pub fn world_of_module(
             world.module_lists_mut().list_order = paragon_core::world::transition::ListOrder(entries);
             world.set_area_lists(area_list_pairs);
             // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the
-            // first things sp_module_start does); they are made in the same order each time, so their ids are the same
-            // in a saved game.
+            // first things sp_module_start does). A load restores their ids by tag before the module script runs.
             match crate::world_maps::read_world_maps(install) {
                 Ok(files) => {
                     for (name, why) in &files.unreadable {

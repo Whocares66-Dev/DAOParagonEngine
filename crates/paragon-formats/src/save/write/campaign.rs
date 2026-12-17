@@ -123,11 +123,14 @@ fn write_bark(b: &mut Builder, n: Node, bark: &SavedBark) {
 }
 
 fn write_world_map(b: &mut Builder, n: Node, map: &SavedWorldMapMap, c: &SavedCampaign) {
+    b.put_u32(n, l::OBJECT_ID, map.id.unwrap_or(crate::save::NO_OBJECT));
     b.put_str(n, l::WM_TAG, &map.tag);
     b.put_str(n, l::WM_PLAYER_LOC, &map.player);
     let pins = c.world_map_pins.iter().filter(|(m, _, _)| m == &map.tag);
     let pin_nodes = b.alloc_struct_list(n, l::WM_PINS, pins.clone().count());
-    for (pnode, (map_tag, pin_tag, state)) in pin_nodes.zip(pins) {
+    for (i, (pnode, (map_tag, pin_tag, state))) in pin_nodes.zip(pins).enumerate() {
+        let id = map.pin_ids.get(i).copied().flatten();
+        b.put_u32(pnode, l::OBJECT_ID, id.unwrap_or(crate::save::NO_OBJECT));
         b.put_str(pnode, l::WM_PIN_TAG, pin_tag);
         b.put_i8(pnode, l::WM_PIN_STATE, *state as i8);
         let activated = c.world_map_activated.iter().any(|(m, p)| m == map_tag && p == pin_tag);
@@ -145,14 +148,13 @@ fn write_world_map(b: &mut Builder, n: Node, map: &SavedWorldMapMap, c: &SavedCa
         {
             b.put_i8(pnode, l::WM_PIN_LAST, last as i8);
         }
-        if let Some(&(_, _, strref)) = c
+        if let Some((_, _, name)) = c
             .world_map_pin_names
             .iter()
             .find(|(m, p, _)| m == map_tag && p == pin_tag)
         {
-            // `world_map::read` records a pin name only when its own text is non-empty.
-            let own = if pin_tag.is_empty() { " " } else { pin_tag.as_str() };
-            b.put_tlk(pnode, l::WM_PIN_NAME, strref, Some(own));
+            // SetLocalisedString (0x006303C0) writes text only for a literal.
+            b.put_tlk(pnode, l::WM_PIN_NAME, name.strref, Some(&name.text));
         }
     }
     write_travel_path(b, n, l::WM_PATH_BEFORE, &map.before);

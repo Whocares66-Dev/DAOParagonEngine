@@ -45,6 +45,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 
+use crate::world::state::object::TlkString;
 use crate::world::worldmap::maps::{PinDef, TrailDef};
 
 /// A string id no entry has: a pin's name or tooltip its file does not give.
@@ -134,8 +135,8 @@ pub struct Pin {
     recently_activated: bool,
     /// +0x1B8: the pin has been made active once, and never flashes again.
     activated_once: bool,
-    /// `Name` (+0xC8): a string id, the file's until `SetWorldMapLocationLocName`.
-    name: u32,
+    /// `Name` (+0xC8): the pin's LocString, replaced by a save or `SetWorldMapLocationLocName`.
+    name: TlkString,
 }
 
 impl Pin {
@@ -149,7 +150,10 @@ impl Pin {
             last_state: status,
             recently_activated: false,
             activated_once: false,
-            name: def.name,
+            name: TlkString {
+                strref: (def.name != NO_STRING).then_some(def.name as i32),
+                text: None,
+            },
             def,
         }
     }
@@ -192,7 +196,11 @@ impl Pin {
     }
 
     pub fn name(&self) -> u32 {
-        self.name
+        self.name.strref.map_or(NO_STRING, |id| id as u32)
+    }
+
+    pub fn display_name(&self, text: &dyn Fn(u32) -> String) -> String {
+        self.name.get_text(|id| Some(text(id)))
     }
 
     pub fn status(&self) -> PinStatus {
@@ -216,7 +224,8 @@ impl Pin {
 /// and the journey.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct WorldMap {
-    /// Every map, in the order the resources were listed (`WorldMap` +0x58): an id is given in that order.
+    /// Resource order (`WorldMap` +0x58) survives a load even if saved ids have a different order.
+    map_order: Vec<u32>,
     maps: BTreeMap<u32, Map>,
     pins: BTreeMap<u32, Pin>,
     /// `PrimaryMap` (+0x68): the map shown and travelled on.
@@ -265,7 +274,7 @@ impl WorldMap {
 
     /// Every map with its id, in the order they were made.
     pub fn maps(&self) -> impl Iterator<Item = (u32, &Map)> {
-        self.maps.iter().map(|(id, m)| (*id, m))
+        self.map_order.iter().map(|&id| (id, &self.maps[&id]))
     }
 
     /// A map's pins with their ids, in the map's order.
@@ -314,7 +323,7 @@ impl WorldMap {
 
     /// The map of a tag (`WorldMap::FindMapByName` 0x00700EB0): the first whose tag equals it exactly.
     pub fn map_tagged(&self, tag: &str) -> Option<u32> {
-        self.maps.iter().find(|(_, m)| m.tag == tag).map(|(id, _)| *id)
+        self.maps().find(|(_, m)| m.tag == tag).map(|(id, _)| id)
     }
 
     /// The pin of a tag on a map (`MapObject::FindPinByTag` 0x007C6110): its walk does not stop at a match, so of two

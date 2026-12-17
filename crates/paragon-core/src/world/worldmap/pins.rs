@@ -29,7 +29,8 @@ impl WorldMap {
     /// `MapLocation::SetLocName` (0x00652600): the pin's name the string id, unchecked against the talk table.
     pub fn set_pin_name(&mut self, pin: u32, name: u32) {
         if let Some(p) = self.pins.get_mut(&pin) {
-            p.name = name;
+            p.name.strref = (name != super::NO_STRING).then_some(name as i32);
+            p.name.text = None;
         }
     }
 

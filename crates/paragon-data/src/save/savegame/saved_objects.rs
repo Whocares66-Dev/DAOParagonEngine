@@ -12,7 +12,7 @@ pub(super) use creature::read_creature;
 pub use creature::{CreatureLoad, apply_creature, hero_turn};
 pub use placeable::apply_placeable;
 pub(crate) use record::set_vars;
-pub(super) use record::{apply_effects, apply_script_state, item_of, turn_of};
+pub(super) use record::{apply_effects, apply_script_state, item_of, load_inventory, turn_of};
 pub use store::apply_store;
 
 use crate::save::savegame::SavedObject;

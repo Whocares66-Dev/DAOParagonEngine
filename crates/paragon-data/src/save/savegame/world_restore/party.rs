@@ -1,4 +1,4 @@
-use crate::save::savegame::saved_objects::{CreatureLoad, apply_creature, item_of, read_creature};
+use crate::save::savegame::saved_objects::{CreatureLoad, apply_creature, load_inventory, read_creature};
 use paragon_core::game::{items::ItemData, party::PartyData};
 use paragon_core::gui::Interface;
 use paragon_core::scripting::commands::Functions;
@@ -164,18 +164,14 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature, load: C
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
 pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) {
-    let backpack: Option<Vec<_>> = saved.backpack.as_ref().map(|l| l.iter().map(item_of).collect());
-    let plot_items: Option<Vec<_>> = saved.plot_items.as_ref().map(|l| l.iter().map(item_of).collect());
-    paragon_core::game::items::saved::inventory_load(
+    load_inventory(
         &mut f.game,
         party,
-        &paragon_core::game::items::saved::SavedInventory {
-            money: saved.money.unwrap_or(0),
-            max_items: saved.max_items,
-            recipes: saved.recipes.as_deref(),
-            backpack: backpack.as_deref(),
-            plot_items: plot_items.as_deref(),
-        },
+        saved.backpack.as_deref(),
+        saved.plot_items.as_deref(),
+        saved.money,
+        saved.max_items,
+        saved.recipes.as_deref(),
     );
 }
 

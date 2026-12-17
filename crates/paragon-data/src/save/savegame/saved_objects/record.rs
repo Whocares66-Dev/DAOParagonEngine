@@ -90,6 +90,32 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
     }
 }
 
+/// Inventory::Load (0x00740790) reads the same lists and limits for the party and for an NPC.
+pub(in crate::save::savegame) fn load_inventory(
+    game: &mut Game<'_>,
+    owner: u32,
+    backpack: Option<&[SavedItem]>,
+    plot_items: Option<&[SavedItem]>,
+    money: Option<i32>,
+    max_items: Option<i32>,
+    recipes: Option<&[i32]>,
+) {
+    let items = |list: &[SavedItem]| list.iter().map(item_of).collect::<Vec<_>>();
+    let backpack = backpack.map(items);
+    let plot_items = plot_items.map(items);
+    saved::inventory_load(
+        game,
+        owner,
+        &saved::SavedInventory {
+            money: money.unwrap_or(0),
+            max_items,
+            recipes,
+            backpack: backpack.as_deref(),
+            plot_items: plot_items.as_deref(),
+        },
+    );
+}
+
 pub(super) fn restore_item(game: &mut Game<'_>, owner: u32, item: &SavedItem, holding: Holding) {
     saved::restore_item(game, owner, &item_of(item), holding);
 }

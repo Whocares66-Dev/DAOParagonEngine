@@ -488,6 +488,8 @@ fn a_maps_route_round_trips() {
     let same = savegame::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
     assert_eq!(same.campaign.world_map_maps, before);
     let changed = paragon_formats::save::SavedWorldMapMap {
+        id: first.id,
+        pin_ids: first.pin_ids.clone(),
         tag: first.tag.clone(),
         player: "lot100ar_lothering".into(),
         before: vec![(1.0, 2.0), (3.5, 4.0)],
@@ -542,6 +544,8 @@ fn a_pins_activated_flag_round_trips_in_das() {
     let blank = paragon_formats::save::blank();
     let written = save.write_original(&blank).expect("written");
     let back = savegame::parse(&written.bytes).expect("reads");
+    assert_eq!(back.campaign.world_map_maps[0].id, None);
+    assert_eq!(back.campaign.world_map_maps[0].pin_ids, [None]);
     assert_eq!(
         back.campaign.world_map_activated,
         vec![("wm_wow".into(), "wml_wow_camp".into())]

@@ -28,6 +28,28 @@ pub(super) fn prepare_module(world: &mut World, save: &Save, clocks: (f64, Optio
     if let Some(total) = frame_clock {
         clock.set_frame_clock(total);
     }
+    // GOG registers the module and maps before creating the party and hero. The new-game
+    // objects already present here must not block those ids (ApplyLoadedMaps 0x00701120).
+    world.unregister_world_map_objects();
+    let claimed = |id| {
+        save.campaign.id == id
+            || save
+                .campaign
+                .world_map_maps
+                .iter()
+                .any(|m| m.id == Some(id) || m.pin_ids.contains(&Some(id)))
+    };
+    if claimed(world.party()) || claimed(world.hero()) {
+        // Either placeholder can occupy the other's destination.
+        for _ in 0..2 {
+            if let Some(party) = &save.party {
+                world.rekey(world.party(), party.id);
+            }
+            if let Some(hero) = save.hero.as_ref().and_then(|h| h.id) {
+                world.rekey(world.hero(), hero);
+            }
+        }
+    }
     world.restore_module_id(save.campaign.id);
 }
 
@@ -111,7 +133,17 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
     }
     // The world map's struct (`WorldMap::ReadFromSave` 0x00701250, called by `CCModule::ReadFromSave` 0x005FF8B0 at
     // 0x005FFB01), then `ApplyLoadedMaps`' setting of the maps again.
-    world.read_world_map_from_save(&crate::world_maps::saved_world_map(&save.campaign));
+    let mut map = crate::world_maps::saved_world_map(&save.campaign);
+    // MapLocation::LoadFromSave (0x007F7090) tests LocString::GetText (0x004D1EB0)
+    // before replacing the resource name. Preserve the id for future language changes.
+    for pin in map.maps.iter_mut().flat_map(|m| &mut m.pins) {
+        if let Some(name) = &pin.name
+            && name.get_text(|id| data.string(id as i32)).is_empty()
+        {
+            pin.name = None;
+        }
+    }
+    world.read_world_map_from_save(&map);
     restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), save);
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds

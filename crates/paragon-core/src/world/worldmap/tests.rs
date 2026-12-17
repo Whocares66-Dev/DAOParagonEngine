@@ -529,6 +529,65 @@ fn the_movie_reads_the_primary_map() {
     assert_eq!(view.after, CAMP_TO_REDCLIFFE);
 }
 
+/// MapObject::RegisterObjects (0x007C63C0) registers in file order, after the tag matches.
+/// Saved ids can exchange places across both maps and pins without changing that order.
+#[test]
+fn swapped_world_map_and_pin_ids_survive_a_save_and_load() {
+    let mut w = World::default();
+    w.add_world_maps(vec![
+        map("one", vec![pin("a", "first"), pin("b", "second")]),
+        map("two", vec![pin("c", "other")]),
+    ]);
+    let [one, two, a, b, c] = ["one", "two", "a", "b", "c"].map(|tag| w.by_tag(tag, 0).unwrap());
+    w.set_world_map_primary(one);
+    w.set_world_map_secondary(two);
+    w.world_map_mut().set_player_location(one, a);
+    let mut save = w.world_map_for_save();
+    save.maps[0].id = Some(two);
+    save.maps[1].id = Some(one);
+    save.maps[0].pins[0].id = Some(b);
+    save.maps[0].pins[1].id = Some(a);
+    let expected = save.clone();
+    save.maps[0].pins.reverse();
+    save.maps.reverse();
+    w.read_world_map_from_save(&save);
+
+    for (tag, id) in [("one", two), ("two", one), ("a", b), ("b", a), ("c", c)] {
+        assert_eq!(w.tagged(tag), [id]);
+        assert_eq!(w.get(id).unwrap().tag, tag);
+    }
+    assert_eq!(w.world_map().pin(b).unwrap().map(), two);
+    assert_eq!(w.world_map().pin(c).unwrap().map(), one);
+    assert_eq!(w.world_map().primary().unwrap().1.player(), Some(b));
+    assert_eq!(w.world_map_for_save(), expected);
+}
+
+/// AddObjectWithId (0x004D6610) resolves a conflict in the requested pool, and missing
+/// or unset ids from the first pool. A map cannot evict an existing object.
+#[test]
+fn occupied_and_unset_world_map_ids_get_free_ids_in_their_pools() {
+    let (mut w, _) = campaign();
+    let mut save = w.world_map_for_save();
+    let module = w.module();
+    let high = 0x8000_0100;
+    let next = w.id_cursors()[0] + 1;
+    save.maps[0].id = Some(module);
+    save.maps[0].pins[CAMP].id = Some(high);
+    save.maps[0].pins[LOTHERING].id = Some(high);
+    save.maps[0].pins[REDCLIFFE].id = None;
+    w.read_world_map_from_save(&save);
+    let (id, map) = w.world_map().primary().unwrap();
+    assert_eq!(id, next);
+    assert_eq!(map.pins(), [high, high + 1, next + 1]);
+    assert_eq!(w.module(), module);
+    assert_eq!(
+        w.get(module).unwrap().kind,
+        crate::world::state::object::ObjectType::Module
+    );
+    assert_eq!(w.by_tag("wml_wow_lothering", 0), Some(high + 1));
+    assert_eq!(w.by_tag("wml_wow_redcliffe", 0), Some(next + 1));
+}
+
 /// A pin's load from a save (0x007F7090): the name only where the save has one, the once byte only where the save has
 /// it, the flash as saved, `LastState` and `State` as saved with no status rule run.
 #[test]
@@ -557,6 +616,7 @@ fn a_pins_load_takes_what_the_save_has() {
         maps: vec![crate::world::worldmap::saved::SavedMap {
             tag: "twin".into(),
             pins: vec![crate::world::worldmap::saved::SavedPin {
+                id: None,
                 tag: "p".into(),
                 status: PinStatus(4),
                 last_state: PinStatus(4),
@@ -587,12 +647,16 @@ fn a_pins_load_takes_what_the_save_has() {
         maps: vec![crate::world::worldmap::saved::SavedMap {
             tag: "m".into(),
             pins: vec![crate::world::worldmap::saved::SavedPin {
+                id: None,
                 tag: "not_on_the_map".into(),
                 status: PinStatus(6),
                 last_state: PinStatus(6),
                 recently_activated: true,
                 activated_once: Some(true),
-                name: Some(9),
+                name: Some(crate::world::state::object::TlkString {
+                    strref: Some(9),
+                    text: None,
+                }),
             }],
             ..Default::default()
         }],

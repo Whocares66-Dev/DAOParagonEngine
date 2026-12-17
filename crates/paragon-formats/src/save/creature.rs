@@ -262,6 +262,15 @@ pub struct SavedCreature {
     /// SavegameCreatureBodybagId (16600): the body bag its corpse's loot goes to.
     pub body_bag_id: Option<u32>,
     pub stealth: Option<i32>,
+    /// SavegameCreatureIsGhost is the low byte of the controller's ghost word.
+    pub ghost: Option<u8>,
+    pub is_statue: Option<bool>,
+    pub treasure_category: Option<i32>,
+    pub can_change_equipment: Option<bool>,
+    pub show_as_ally_on_map: Option<bool>,
+    /// The party's collapsed skill and talent sections, in their saved order.
+    pub minimized_skill_headers: Option<Vec<i16>>,
+    pub minimized_talent_headers: Option<Vec<i16>>,
     /// SavegameCreatureItemsScaled (16474).
     pub items_scaled: Option<bool>,
     pub can_level_up: Option<i32>,
@@ -313,6 +322,9 @@ pub struct SavedCreature {
     pub backpack: Option<Vec<SavedItem>>,
     pub plot_items: Option<Vec<SavedItem>>,
     pub money: Option<i32>,
+    /// The personal inventory of a creature outside the party pool (16226 and 16227).
+    pub max_items: Option<i32>,
+    pub recipes: Option<Vec<i32>>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
     /// The hero's head morph (16950): a GFF4 file (MORP) embedded in the save, raw.
@@ -371,6 +383,10 @@ impl SavedCreature {
             .and_then(|_| s.child(l::TACTICS_TABLE))
             .map(|t| SavedTactics::read(&t));
         let set_int = |label| fields::unset_aware(s, label, fields::int);
+        let headers = |label| {
+            s.has(label)
+                .then(|| s.map_structs(label, |h| fields::word(h, l::ABILITY_HEADER_ID).unwrap_or(0) as i16))
+        };
         Self {
             plot_giver: fields::flag(s, l::IS_PLOT_GIVER),
             id: fields::dword(s, l::OBJECT_ID),
@@ -396,6 +412,13 @@ impl SavedCreature {
             time_since_death: set_int(l::TIME_SINCE_DEATH),
             body_bag_id: fields::dword(s, l::BODYBAG_ID),
             stealth: fields::byte(s, l::STEALTH).map(i32::from),
+            ghost: fields::byte(s, l::IS_GHOST),
+            is_statue: fields::flag(s, l::IS_STATUE),
+            treasure_category: fields::int(s, l::OBJECT_TREASURE_GROUP),
+            can_change_equipment: fields::flag(s, l::CAN_CHANGE_EQUIPMENT),
+            show_as_ally_on_map: fields::flag(s, l::SHOW_AS_ALLY_ON_MAP),
+            minimized_skill_headers: headers(l::MINIMIZED_SKILL_HEADERS),
+            minimized_talent_headers: headers(l::MINIMIZED_TALENT_HEADERS),
             items_scaled: fields::flag(s, l::ITEMS_SCALED),
             can_level_up: fields::sbyte(s, l::CAN_LEVEL_UP),
             controllable: fields::flag(s, l::CONTROLLABLE),
@@ -431,6 +454,8 @@ impl SavedCreature {
             backpack: items_if_present(s, l::BACKPACK),
             plot_items: items_if_present(s, l::PLOT_ITEMS),
             money: fields::int(s, l::MONEY),
+            max_items: fields::int(s, l::MAX_ITEMS),
+            recipes: s.has(l::CRAFTING_RECIPES).then(|| fields::ints(s, l::CRAFTING_RECIPES)),
             effects: effects(s),
             vars: variables::read(s),
             morph: fields::bytes(s, l::PLAYER_MORPH),

@@ -612,7 +612,7 @@ fn a_save_keeps_the_world_map_but_the_journey() {
         ),
         (PinStatus::ACTIVE, PinStatus::NOT_ACTIVE, true, Some(true))
     );
-    assert_eq!(wow.pins[REDCLIFFE].name, Some(4242));
+    assert_eq!(wow.pins[REDCLIFFE].name.as_ref().unwrap().strref, Some(4242));
 
     let (mut loaded, _) = campaign();
     loaded.add_world_maps(vec![map("wm_denerim", vec![pin("den_market", "den200ar_market")])]);
@@ -658,14 +658,15 @@ fn a_saves_load_matches_by_tag_and_replaces_the_routes() {
     let pin = |id| loaded.world_map().pin(id).expect("pin").status().0;
     assert_eq!(pin(c.pins[CAMP]), 5, "matched by tag");
     assert_eq!(pin(c.pins[REDCLIFFE]), 6, "matched by tag after reordering");
-    assert_eq!(pin(c.pins[LOTHERING]), 1, "not in the save: the file's");
+    let lothering = loaded.by_tag("wml_wow_lothering", 0).expect("new pin");
+    assert_eq!(pin(lothering), 1, "not in the save: the file's");
     // The current area is the hero's (none of the pins'), so the setters' refresh keeps the saved area's pin.
-    assert_eq!(player(&loaded, c.map), Some(c.pins[LOTHERING]));
+    assert_eq!(player(&loaded, c.map), Some(lothering));
     save.maps[0].player_area = "no_pin_of_this_area".into();
     loaded.read_world_map_from_save(&save);
     assert_eq!(
         player(&loaded, c.map),
-        Some(c.pins[LOTHERING]),
+        loaded.by_tag("wml_wow_lothering", 0),
         "no pin of the area: kept"
     );
 }

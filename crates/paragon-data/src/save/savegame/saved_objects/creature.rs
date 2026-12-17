@@ -60,11 +60,6 @@ pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// `CCCreatureStats::LoadFromStruct`'s call of `CreatureProperties::Load` (CALL 0x0071EDE2), which is handed the flag
 /// `+0x7D4 == 1` (`CMP` and `SETZ` at 0x0071EDD0).
 ///
-/// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry
-/// them: the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the
-/// treasure group (0x3F7E) and the minimized skill and talent headers (0x4057, 0x4058); the template's stand. The
-/// importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list.
-///
 /// The heartbeat interval (0x405B, +0xC98) is read (0x006BF4E5 to 0x006BF508) unless a hero is being imported: the two
 /// bytes tested before it (0x006BF4D3, 0x006BF4DC) are the save proxy's +0x180 and +0x181, which only
 /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850) sets (0x006D1960, 0x006D1957) and clears again (0x006D1A3E,
@@ -115,6 +110,8 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         equipment: _,
         backpack: _,
         plot_items: _,
+        max_items: _,
+        recipes: _,
         effects: _,
         vars: _,
         sound_set: _,
@@ -123,12 +120,19 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         current_command: _,
         current_subactions: _,
         tactics: _,
-        id: _,               // the caller keys the object
-        template: _,         // restored by the common fields after the caller's template load
-        tag: _,              // the caller names the object
-        follower_state: _,   // through SetFollowerState below (0x006BEAA1), a state 0 left to the caller
-        name_strref: _,      // not restored: the name is the template's unless the save has a text
-        importance: _,       // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
+        id: _,             // the caller keys the object
+        template: _,       // restored by the common fields after the caller's template load
+        tag: _,            // the caller names the object
+        follower_state: _, // through SetFollowerState below (0x006BEAA1), a state 0 left to the caller
+        name_strref: _,    // with the common object fields
+        importance: _,     // after the common fields, before joining the pool
+        ghost,
+        is_statue,
+        treasure_category: _, // after the inventory, before the appearance
+        can_change_equipment,
+        show_as_ally_on_map,
+        minimized_skill_headers: _, // retained by keep_party_creature
+        minimized_talent_headers: _,
         no_perm_death: _,    // with the states below (0x006BF699)
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable,        // through ForScript_SetControllable below (0x006BEEA1)
@@ -198,6 +202,16 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
         info::for_script_set_follower_locked(f.game.world, id, c.follower_locked.unwrap_or(false));
         info::for_script_set_follow_party_leader(f.game.world, id, c.follower_follow.unwrap_or(true));
     }
+    // LoadFromStruct reads the ghost byte and statue flag before equipment. Equip callbacks
+    // need the saved ghost state when they restore the hand items' visual effects.
+    if let Some(cd) = f.game.world.creature_mut(id) {
+        if let Some(value) = *ghost {
+            cd.controller.ghost = i32::from(value);
+        }
+        if let Some(value) = *is_statue {
+            cd.statue.is_statue = value;
+        }
+    }
     // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), called whether the save has
     // the field or not, the creature's own value its default: one saved uncontrollable is deselected as a script's call
     // leaves it.
@@ -241,6 +255,15 @@ pub(in crate::save::savegame) fn read_creature(f: &mut Functions<'_>, id: u32, c
     // A death on top and health above 0: dead through the death, as the load's `SetCurrentHealth(0, 1)` makes it.
     paragon_core::world::creature::life::die_if_saved_dead(&mut f.game, id); // 0x006BEBA9
     restore_inventory(&mut f.game, id, c);
+    // The equipment lock and map marker follow equipment and appearance in LoadFromStruct.
+    if let Some(cd) = f.game.world.creature_mut(id) {
+        if let Some(value) = *can_change_equipment {
+            cd.gear.can_change_equipment = value;
+        }
+        if let Some(value) = *show_as_ally_on_map {
+            cd.ally_marker.show_as_ally_on_map = value;
+        }
+    }
     // CCObject::LoadFromStruct (0x006993E7) resumes commands only when loading a saved game.
     if load == CreatureLoad::SavedGame {
         crate::save::savecommand::restore_commands(
@@ -332,12 +355,20 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         // `ForScript_SetFollowPartyLeader` (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL
         // 0x00632A20 at 0x006BEC89), after this borrow. The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath),
         // which the decay tick goes on adding to.
-        if let Some(name) = c.name.as_ref().filter(|n| !n.is_empty())
-            && let Some(o) = game.world.get_mut(id)
-        {
-            o.name.text = Some(name.clone());
+        // The party creature's name is a TlkString (0x0069B7F0). Keep its reference
+        // alongside any literal override so a localized name survives a second save.
+        let strref = c.name_strref.filter(|&r| r != paragon_formats::save::NO_STRREF);
+        let text = c.name.as_ref().filter(|n| !n.is_empty());
+        if strref.is_some() || text.is_some() {
+            paragon_core::world::objects::placeables::for_script_set_loc_name(
+                game.world,
+                id,
+                text.cloned(),
+                strref.map(|r| r as i32),
+            );
         }
         if let Some(cd) = game.world.creature_mut(id) {
+            cd.profile.importance = c.importance.unwrap_or(-1);
             if let Some(bag) = c
                 .body_bag_id
                 .filter(|&id| id != 0 && id != paragon_core::scripting::value::OBJECT_INVALID)
@@ -417,18 +448,20 @@ fn restore_inventory(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_core::game::items::make_ammo(game, id);
     if !membership::in_pool(game.world, id) && id != game.world.hero() {
-        if let Some(held) = game.world.holdings_mut(id) {
-            held.purse.money = c.money.unwrap_or(0);
-        }
-        for item in c
-            .backpack
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .chain(c.plot_items.as_deref().unwrap_or(&[]))
-        {
-            restore_item(game, id, item, Holding::Pack);
-        }
+        super::load_inventory(
+            game,
+            id,
+            c.backpack.as_deref(),
+            c.plot_items.as_deref(),
+            c.money,
+            c.max_items,
+            c.recipes.as_deref(),
+        );
+    }
+    if let Some(category) = c.treasure_category
+        && let Some(cd) = game.world.creature_mut(id)
+    {
+        cd.profile.treasure_category = category;
     }
     load_appearance(game, id, &c.appearance);
 }

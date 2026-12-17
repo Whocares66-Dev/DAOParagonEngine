@@ -693,3 +693,96 @@ fn audit_save_absent_group_list_preserves_the_module_masterlist() {
     super::campaign::read_module_state(&mut world, &Tables, &empty_save());
     assert_eq!(world.saved_hostility_rows(), rows);
 }
+
+fn world_with_pin() -> World {
+    use paragon_core::world::worldmap::maps::{MapDef, PinDef};
+    let (mut world, _) = party_area();
+    world.add_world_maps(vec![MapDef {
+        tag: "map".into(),
+        pins: vec![PinDef {
+            tag: "pin".into(),
+            area: "camp".into(),
+            waypoint: String::new(),
+            name: 10,
+            tooltip: 11,
+            terrain: 0,
+            icon: 0,
+            state: 2,
+            x: 0,
+            y: 0,
+        }],
+        ..Default::default()
+    }]);
+    world
+}
+
+#[test]
+fn saved_pin_names_keep_literals_and_resolve_ids_before_replacing_the_resource() {
+    use paragon_formats::plot::LocalisedString;
+    struct Tables;
+    impl paragon_core::world::game::Data for Tables {
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 51).then(|| "Camp".to_owned())
+        }
+    }
+    for (strref, text, expected, shown) in [
+        (51, "", 51, "Camp"),
+        (52, "", 10, "Original"),
+        (51, "Fort", 51, "Fort"),
+        (u32::MAX, "Keep", u32::MAX, "Keep"),
+    ] {
+        let mut world = world_with_pin();
+        let mut save = captured(&world);
+        let name = LocalisedString {
+            strref,
+            text: text.into(),
+        };
+        save.campaign.world_map_pin_names = vec![("map".into(), "pin".into(), name.clone())];
+        let save = through_das(&save);
+        assert_eq!(save.campaign.world_map_pin_names[0].2, name);
+        super::campaign::read_module_state(&mut world, &Tables, &save);
+        let id = world.by_tag("pin", 0).unwrap();
+        let pin = world.world_map().pin(id).unwrap();
+        assert_eq!(pin.name(), expected);
+        assert_eq!(
+            pin.display_name(&|id| if id == 51 { "Camp".into() } else { "Original".into() }),
+            shown
+        );
+        let again = through_das(&captured(&world));
+        let written = &again.campaign.world_map_pin_names[0].2;
+        assert_eq!((written.strref, written.text.as_str()), (expected, text));
+        world.world_map_mut().set_pin_name(id, 51);
+        assert_eq!(
+            world.world_map().pin(id).unwrap().display_name(&|_| "Camp".into()),
+            "Camp"
+        );
+    }
+}
+
+/// Maps register before party and hero creation in UpdateGameLoad (0x006C76F0). Neither
+/// provisional ids nor the new game's resource order may redirect a saved pin reference.
+#[test]
+fn world_map_ids_survive_the_new_game_placeholders_and_a_second_das_write() {
+    let mut world = world_with_pin();
+    let (map, pin) = (world.party(), world.hero());
+    let module = world.by_tag("map", 0).unwrap();
+    let party = world.by_tag("pin", 0).unwrap();
+    let hero = party + 1;
+    let mut save = captured(&world);
+    save.campaign.id = module;
+    save.party.as_mut().unwrap().id = party;
+    save.hero.as_mut().unwrap().id = Some(hero);
+    save.campaign.world_map_maps[0].id = Some(map);
+    save.campaign.world_map_maps[0].pin_ids = vec![Some(pin)];
+    save.id_pools = vec![(0, hero)];
+    let save = through_das(&save);
+    super::campaign::prepare_module(&mut world, &save, (0.0, None));
+    super::campaign::read_counters(&mut world, &save);
+    super::campaign::read_module_state(&mut world, &crate::save::test_support::PartyTemplates, &save);
+    assert_eq!((world.module(), world.party(), world.hero()), (module, party, hero));
+    assert_eq!(world.by_tag("map", 0), Some(map));
+    assert_eq!(world.by_tag("pin", 0), Some(pin));
+    assert_eq!(world.world_map().pin(pin).unwrap().map(), map);
+    let again = through_das(&captured(&world));
+    assert_eq!(again.campaign.world_map_maps, save.campaign.world_map_maps);
+}
