@@ -280,6 +280,9 @@ pub(crate) struct Heard {
 }
 
 impl ClipEventBody for Heard {
+    fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+        true
+    }
     fn show_node(&mut self, object: u32, node: &str, shown: bool) {
         self.order.push("node");
         self.nodes.push((object, node.to_owned(), shown));

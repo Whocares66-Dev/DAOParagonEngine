@@ -11,6 +11,17 @@ use super::{ClipSet, MOVEMENT_ANIMATION, RowsMut};
 use crate::creature::anim::ClipKinds;
 use crate::scripting::rules;
 
+pub(crate) fn event_row(playing: i32, install: Option<&paragon_assets::Index>) -> i32 {
+    // The event's row is its clip's name made an id (`AnimationEvent::GetAnimationId` 0x00694C40), against the row
+    // played (+0x13C). A set made without the install (the app's own tests) has no names: the row played stands in.
+    install.map_or(playing, |install| {
+        let data = crate::scripting::install_data::InstallData::new(install, None);
+        paragon_core::animation::rows::get_animation_id(&data, playing, |name| {
+            crate::movement::transition::row_named(install, name)
+        })
+    })
+}
+
 /// The main clip's end as core's Done hears it ([`clip_done`](paragon_core::animation::clip_end::clip_done)): the clip
 /// and the row played, none where nothing is handed on. A movement clip is the movement tree's, whose current animation
 /// is 0 ([`MOVEMENT_ANIMATION`]) where the clip's own id is its name's row: never the current one, so its end does
@@ -30,14 +41,7 @@ fn ended_clip(
     let looping = player
         .animation(main)
         .is_some_and(|a| a.repeat_mode() == RepeatAnimation::Forever);
-    // The event's row is its clip's name made an id (`AnimationEvent::GetAnimationId` 0x00694C40), against the row
-    // played (+0x13C). A set made without the install (the app's own tests) has no names: the row played stands in.
-    let row = install.map_or(playing, |install| {
-        let data = crate::scripting::install_data::InstallData::new(install, None);
-        paragon_core::animation::rows::get_animation_id(&data, playing, |name| {
-            crate::movement::transition::row_named(install, name)
-        })
-    });
+    let row = event_row(playing, install);
     let clip = EndedClip {
         row,
         looping,

@@ -123,7 +123,7 @@ impl SubAction {
                 }
                 data.set_flag(
                     0,
-                    i32::from(step.step == UseStep::Conjure && matches!(cast.phase, CastPhase::Conjure { .. })),
+                    i32::from(step.step == UseStep::Conjure && matches!(cast.phase, CastPhase::Conjure)),
                 );
             }
             Self::ApplyTree(TreeOrder::WeaponTrees { .. })

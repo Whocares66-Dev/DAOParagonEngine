@@ -296,12 +296,6 @@ impl Performer {
 /// (DAOLib dev/ANIMATION.md, "The .tbi files"), so every fade is linear.
 pub(super) const BLEND: Duration = Duration::from_millis(400);
 
-/// A clip's TransitionTo when it is done (the animation set's Done handler, 0x00696C50): blend 3.0, 1/3 s. Seen in play
-/// (Eluvian's animation.played): Aim 249 -> Aim Loop 242, Fire 243 -> Withdraw 248 -> Pause 1, Cast Direct 246 -> Cast
-/// Direct end 290 -> Pause, the knockdown's 148 -> 151 -> 152 -> Pause, every one at 3.0 where the commands' own plays
-/// are at 2.5.
-pub(super) const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
-
 /// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C),
 /// for its cycles and the pause it goes back to. The controller sets it entering idle from the modes 2, 4, 8 and 0x10
 /// (the byte table at 0x00A6B700, read in the exe: 0 at those, 1 at the others; 0x00A6B6C0), entering a start from 1,

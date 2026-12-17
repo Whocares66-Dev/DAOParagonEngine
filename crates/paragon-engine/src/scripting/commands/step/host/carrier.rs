@@ -8,8 +8,8 @@ use crate::scripting::performer::Performer;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::Game;
-use paragon_core::game::carrier::{Blend, CarrierHost};
-use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
+use paragon_core::game::carrier::CarrierHost;
+use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::game::combat::attack::line_of_sight::SightRay;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::math::Vec3 as CoreVec3;
@@ -203,8 +203,7 @@ impl CarrierHost for Carrier<'_, '_> {
         fn here([&] self) -> CoreVec3;
         fn orientation([&] self) -> CoreVec3;
         fn clip([&] self, row: i32) -> Option<f32>;
-        fn cast_events([&] self, row: i32) -> [Option<f32>; 3];
-        fn play([&mut] self, row: i32, repeat: bool, blend: Blend);
+        fn play([&mut] self, row: i32);
         fn overlay_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool);
         fn full_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool) -> Option<f32>;
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
@@ -226,7 +225,6 @@ impl CarrierHost for Carrier<'_, '_> {
 impl UseHost for Carrier<'_, '_> {
     delegate! {
         fn plays_clips([&] self) -> bool;
-        fn own_cast_timing([&] self, world: &RulesWorld, object: u32, row: i32) -> Option<OwnCast>;
         fn cast_command_seconds([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
         fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
     }
@@ -241,9 +239,9 @@ impl UseHost for Carrier<'_, '_> {
         self.host.drop_walk();
     }
 
-    fn hand_back(&mut self, until: Option<(f32, i32)>) {
+    fn hand_back(&mut self, end_row: Option<i32>) {
         *self.next_changed = true;
-        self.host.hand_back(until);
+        self.host.hand_back(end_row);
     }
 }
 

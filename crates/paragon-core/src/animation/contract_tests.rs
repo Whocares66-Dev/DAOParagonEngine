@@ -1115,6 +1115,9 @@ mod gog_events {
     }
 
     impl ClipEventBody for Body {
+        fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+            true
+        }
         fn show_node(&mut self, o: u32, name: &str, shown: bool) {
             self.calls
                 .push((o, if shown { "show" } else { "hide" }, name.to_owned()));

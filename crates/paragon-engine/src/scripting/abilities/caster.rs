@@ -5,7 +5,6 @@ use crate::scripting::performer::{BLEND, Performer, weapons::play_stance};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::World;
-use std::time::Duration;
 
 /// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and players where it has
 /// them.
@@ -29,6 +28,7 @@ impl Caster<'_> {
 
     /// Cast, Aim and Fire read marks from the clip selected by the current trees, as
     /// OnAnimationEvent (0x00694EE0) receives them during playback.
+    #[cfg(test)]
     pub(super) fn cast_events(&self, install: &paragon_assets::Index, row: i32) -> [Option<f32>; 3] {
         self.performer
             .as_ref()
@@ -39,7 +39,16 @@ impl Caster<'_> {
 
     /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
     pub(in crate::scripting) fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
-        self.play_with(row, node, repeat, BLEND);
+        if let (Some(player), Some(transitions), Some(rows)) = (
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+            self.rows.as_deref_mut(),
+        ) {
+            let active = transitions.play(rows, player, row, node, BLEND);
+            if repeat {
+                active.repeat();
+            }
+        }
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 and the attack's `AttackPrepare` (0x007A6150)
@@ -83,20 +92,6 @@ impl Caster<'_> {
     pub(super) fn then(&mut self, next: Next) {
         if let Some(clips) = self.transitions.as_deref_mut() {
             clips.then(next);
-        }
-    }
-
-    /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
-    pub(super) fn play_with(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
-        if let (Some(player), Some(transitions), Some(rows)) = (
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) {
-            let active = transitions.play(rows, player, row, node, blend);
-            if repeat {
-                active.repeat();
-            }
         }
     }
 }

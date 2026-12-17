@@ -252,6 +252,9 @@ fn rekeyed_hero_receives_clip_events_in_client_pass() {
     #[derive(Default)]
     struct SeenBlend(Vec<(u32, String)>);
     impl ClipEventBody for SeenBlend {
+        fn current_ability_clip(&self, _: &crate::world::World, _: u32, _: &str) -> bool {
+            true
+        }
         fn show_node(&mut self, _: u32, _: &str, _: bool) {}
         fn set_head_node(&mut self, _: u32, _: &str, _: bool) -> bool {
             false

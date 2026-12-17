@@ -42,6 +42,7 @@ mod rows;
 mod tests;
 mod weights;
 
+pub(crate) use advance::event_row;
 pub use advance::{Advancing, advance};
 pub use playback::stop_animation;
 pub use rows::{Rows, RowsMut, rows_holder, rows_in};

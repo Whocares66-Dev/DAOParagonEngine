@@ -872,7 +872,9 @@ pub(super) fn fatigued(w: &mut World, c: u32, base: f32, modifier: f32) {
 /// reads it).
 pub(super) fn conjuring(w: &mut World, c: u32, ability: i32) {
     use crate::game::cast::use_ability::UseAbility;
-    let mut state = use_state(1, ability, OBJECT_INVALID, CastPhase::Conjure { loop_from: None });
+    using(w, c, ability, OBJECT_INVALID);
+    let command = w.orders(c).unwrap().current.as_ref().unwrap().id;
+    let mut state = use_state(command, ability, OBJECT_INVALID, CastPhase::Conjure);
     state.reach = None;
     state.conjure = 1.0;
     if let Some(o) = w.orders_mut(c) {
@@ -1295,7 +1297,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         row: AbilityRow::default(),
         reach: Some(1.0),
         melee: false,
-        loop_anim: None,
         stance: None,
         moves: UseMoves {
             approach: false,
@@ -1308,7 +1309,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         aim_fire: false,
         timeout: None,
         phase,
-        away: 0.0,
     }
 }
 

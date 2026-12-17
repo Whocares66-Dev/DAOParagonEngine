@@ -307,3 +307,58 @@ fn update_head_part_visibility_0x006a6b90_shows_the_stump_and_hides_the_rest_whe
     assert_eq!(seen(&app, neck), Some(Visibility::Hidden));
     assert_eq!(seen(&app, helmet), Some(Visibility::Inherited));
 }
+
+#[test]
+fn only_the_current_cast_clip_can_raise_an_impact_during_a_blend() {
+    use crate::audio::creature_sound::ClipNames;
+    use crate::creature::clipset::ClipSet;
+    use paragon_core::animation::playing::PlayingRows;
+    use paragon_core::game::combat::CastRecord;
+    use paragon_core::game::commands::{CommandData, USE_ABILITY};
+
+    let (mut app, entity, _) = creature_with_a_hood();
+    let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+    let mut clips = Assets::<AnimationClip>::default();
+    let clip = clips.add(AnimationClip::default());
+    let mut names = ClipNames::default();
+    names.insert(&clip, "clip.ani", 1.0);
+    let (graph, node) = AnimationGraph::from_clip(clip);
+    let mut graphs = Assets::<AnimationGraph>::default();
+    let graph = graphs.add(graph);
+    let mut rows = PlayingRows::default();
+    let mut set = ClipSet::new();
+    let mut player = AnimationPlayer::default();
+    set.play(&mut rows, &mut player, 247, node, std::time::Duration::ZERO);
+    app.insert_resource(names).insert_resource(graphs);
+    app.world_mut()
+        .entity_mut(entity)
+        .insert((rows, set, player, AnimationGraphHandle(graph)));
+    app.world_mut().flush();
+    let world = rules::rules_mut(app.world_mut());
+    assert_eq!(world.playing(id), Some(247));
+    world.orders_mut(id).unwrap().current = Some(CommandData {
+        kind: USE_ABILITY,
+        ..Default::default()
+    });
+    world.creature_mut(id).unwrap().cast = CastRecord {
+        ability: 10104,
+        target: id,
+        ..CastRecord::RESET
+    };
+
+    app.world_mut().write_message(ClipEventCrossed {
+        entity,
+        id: 7,
+        clip: Arc::from("old.ani"),
+        text: "Right".into(),
+    });
+    cross(&mut app, entity, 7, "Left");
+    let world = rules::rules_mut(app.world_mut());
+    let hands: Vec<_> = world
+        .pending_events()
+        .into_iter()
+        .filter(|(_, q)| q.event.kind == 31)
+        .map(|(_, q)| q.event.data.ints()[3])
+        .collect();
+    assert_eq!(hands, [0]);
+}

@@ -13,14 +13,6 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::place::Place;
 
-/// How the handler asks a clip to be blended in: the usual blend, or a TransitionTo's (the app's `BLEND` and
-/// `TRANSITION_BLEND`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blend {
-    Usual,
-    Transition,
-}
-
 /// What every carrier asks of its host.
 pub trait CarrierHost {
     /// The creatures' clock, seconds, and the frame's milliseconds.
@@ -36,11 +28,8 @@ pub trait CarrierHost {
     fn orientation(&self) -> Vec3;
     /// The length of an animation row's clip, where the creature has one loaded.
     fn clip(&self, row: i32) -> Option<f32>;
-    /// The events of a cast or shot clip's row: its ability impact (7), its projectile's load (9) and launch (10),
-    /// seconds in.
-    fn cast_events(&self, row: i32) -> [Option<f32>; 3];
-    /// The row's clip played, looping where `repeat`; nothing where the creature has no clip for it.
-    fn play(&mut self, row: i32, repeat: bool, blend: Blend);
+    /// Play the cast clip once if loaded.
+    fn play(&mut self, row: i32);
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
     /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
     /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
@@ -141,7 +130,7 @@ pub(crate) mod recorded {
         /// The rows played, with their speeds.
         pub speeds: Vec<(i32, f32)>,
         /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
-        pub handed_back: Option<Option<(f32, i32)>>,
+        pub handed_back: Option<Option<i32>>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
@@ -190,17 +179,9 @@ pub(crate) mod recorded {
         fn drop_walk(&mut self) {
             self.asked.push("drop_walk");
         }
-        fn hand_back(&mut self, until: Option<(f32, i32)>) {
+        fn hand_back(&mut self, end_row: Option<i32>) {
             self.asked.push("hand_back");
-            self.handed_back = Some(until);
-        }
-        fn own_cast_timing(
-            &self,
-            _world: &World,
-            _object: u32,
-            _row: i32,
-        ) -> Option<crate::game::cast::use_ability::OwnCast> {
-            None
+            self.handed_back = Some(end_row);
         }
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
             crate::game::cast::cast_command_seconds(self.step_ms)
@@ -229,10 +210,7 @@ pub(crate) mod recorded {
         fn clip(&self, row: i32) -> Option<f32> {
             self.clips.get(&row).copied()
         }
-        fn cast_events(&self, _row: i32) -> [Option<f32>; 3] {
-            [None; 3]
-        }
-        fn play(&mut self, row: i32, _repeat: bool, _blend: Blend) {
+        fn play(&mut self, row: i32) {
             self.asked.push("play");
             self.played.push(row);
             self.playing = Some((row, self.now, 1.0));

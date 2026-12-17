@@ -466,7 +466,7 @@ struct Away {
 /// When a hidden object's fade has ended (the update after its alpha reached 0), the object shall be out of the scene
 /// and count the game time it stays out from then, none while the game is paused, its fade running on the render clock in a pause too. [`ClientAIMaster::Update`
 /// 0x0064A2D0 and `UpdateObjectsPaused` 0x0064A100 both run `UpdateFade` 0x00695A90 on the render timer]
-/// The time away is Paragon's animation clock correction for `wait_for_scene` in casts and swings.
+/// Effect animations subtract time away before checking which marks their clips crossed.
 #[test]
 fn a_faded_out_object_counts_the_game_time_away_and_a_pause_counts_none() {
     #[rustfmt::skip]

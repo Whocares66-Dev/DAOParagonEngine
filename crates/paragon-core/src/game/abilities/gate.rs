@@ -19,6 +19,8 @@
 use crate::game::Game;
 use crate::game::combat::ability::{ITEM_TYPE, disabled_mask};
 use crate::game::combat::attack::FAILED;
+use crate::game::commands::queue::Orders;
+use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CONJURE, USE_ABILITY};
 use crate::game::effects::queries;
 use crate::game::items;
 use crate::game::items::can_use;
@@ -88,6 +90,20 @@ pub(crate) fn unpaid_cost(
     let mana = properties.value(crate::game::combat::MANA_STAMINA, CURRENT);
     let cost = engine_cost(abi_base::cost(tables, ability), properties.value(FATIGUE, MODIFIER));
     (cost > mana && !modal.contains(&BLOOD_MAGIC) && !modal.contains(&ability)).then_some((cost, mana))
+}
+
+impl Orders {
+    /// CanUseAbility (0x0071D12F..0x0071D16C) reads the ability from the current command.
+    /// The front step counts even before its first tick or while its handler is running.
+    pub(crate) fn conjuring(&self) -> Option<i32> {
+        let command = self.current.as_ref()?;
+        (command.kind == USE_ABILITY
+            && matches!(
+                self.sub_actions.front_type(),
+                Some(SUBACTION_CONJURE | SUBACTION_ANIMATION)
+            ))
+        .then(|| command.int(0))
+    }
 }
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
@@ -171,12 +187,7 @@ pub(crate) fn can_use_ability(
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
-    // The creature's current command is a use of this ability in its conjure or its cast's animation
-    // (0x0071D12F..0x0071D162).
-    if world
-        .orders(caster)
-        .is_some_and(|q| q.sub_actions.conjuring() == Some(ability))
-    {
+    if world.orders(caster).and_then(Orders::conjuring) == Some(ability) {
         return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
     Ok(written)

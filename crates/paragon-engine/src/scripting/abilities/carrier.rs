@@ -2,16 +2,15 @@
 
 use super::{
     Caster,
-    timing::{animation_seconds_of, cast_command_seconds_of, own_cast_timing},
+    timing::{animation_seconds_of, cast_command_seconds_of},
 };
 use crate::creature::clipset::{Next, PAUSE_ROW};
 use crate::scripting::ScriptTrace;
 use crate::scripting::attack::shot_sight;
-use crate::scripting::performer::{BLEND, TRANSITION_BLEND};
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::game::carrier::{Blend, CarrierHost};
-use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
+use paragon_core::game::carrier::CarrierHost;
+use paragon_core::game::cast::use_ability::UseHost;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
@@ -55,17 +54,9 @@ impl CarrierHost for Host<'_, '_> {
         self.body.clip(row).map(|(_, length)| length)
     }
 
-    fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
-        self.body.cast_events(self.install, row)
-    }
-
-    fn play(&mut self, row: i32, repeat: bool, blend: Blend) {
+    fn play(&mut self, row: i32) {
         if let Some((node, _)) = self.body.clip(row) {
-            let blend = match blend {
-                Blend::Usual => BLEND,
-                Blend::Transition => TRANSITION_BLEND,
-            };
-            self.body.play_with(row, node, repeat, blend);
+            self.body.play(row, node, false);
         }
     }
 
@@ -143,14 +134,14 @@ impl UseHost for Host<'_, '_> {
         self.body.walker.drop_walk();
     }
 
-    fn hand_back(&mut self, until: Option<(f32, i32)>) {
+    fn hand_back(&mut self, end_row: Option<i32>) {
         let body = &mut *self.body;
         // Only the animation is handed back. Conjure drops a walk when required (0x007A6728)
         // and UseAbilityEnd calls EndShared at 0x00746D41. Neither is a StopMovement here.
         let Some(pause) = body.performer.as_ref().map(|p| p.pause) else {
             return;
         };
-        if let Some((clip, _)) = until.and_then(|(_, row)| body.clip(row)) {
+        if let Some((clip, _)) = end_row.and_then(|row| body.clip(row)) {
             // Done (0x00696C50) hands the end clip to the pause unless another clip has taken over.
             if let Some(clips) = body.transitions.as_deref_mut()
                 && clips.main() == Some(clip)
@@ -172,11 +163,6 @@ impl UseHost for Host<'_, '_> {
         } else {
             body.play(PAUSE_ROW, pause, true);
         }
-    }
-
-    fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast> {
-        let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
-        own_cast_timing(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {

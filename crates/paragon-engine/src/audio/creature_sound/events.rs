@@ -39,6 +39,14 @@ impl ClipNames {
         self.0.get(&id).map(|(name, length)| (name.as_ref(), *length))
     }
 
+    /// The clip actually bound to a node, including borrowed trees and shared files.
+    pub(crate) fn at_node(&self, graph: &AnimationGraph, node: AnimationNodeIndex) -> Option<(&str, f32)> {
+        match &graph.get(node)?.node_type {
+            bevy::animation::graph::AnimationNodeType::Clip(clip) => self.of(clip.id()),
+            _ => None,
+        }
+    }
+
     /// Drops entries whose `AnimationClip` asset is no longer loaded.
     pub fn retain_live(&mut self, assets: &Assets<AnimationClip>) {
         self.0.retain(|id, _| assets.contains(*id));

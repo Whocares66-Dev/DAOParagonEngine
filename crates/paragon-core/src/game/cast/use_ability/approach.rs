@@ -10,7 +10,6 @@ use crate::game::commands::{CommandData, SUCCESSFUL, USE_ABILITY};
 use crate::game::effects::{animation, engine_adds};
 use crate::game::swing::carry_out::turn_run;
 use crate::math::Vec3;
-use crate::world::objects::scene;
 
 impl Casting {
     pub(crate) fn weapon_mode(&self) -> i32 {
@@ -52,7 +51,6 @@ impl Casting {
             item: data.objects().get(1).copied().unwrap_or_else(|| command.object(1)),
             reach: row.reach(game.tables),
             melee: target != object && row.range == 0 && game.world.get(target).is_some(),
-            loop_anim: row.conjure_loop_anim(game.tables),
             stance,
             moves: ability::UseMoves {
                 approach: false,
@@ -65,7 +63,6 @@ impl Casting {
             aim_fire: false,
             timeout: None,
             phase: CastPhase::Approach,
-            away: scene::away(game.world, object),
             row,
         })
     }
@@ -184,7 +181,6 @@ impl Casting {
             row,
             reach,
             melee,
-            loop_anim,
             stance,
             moves,
             conjure,
@@ -194,7 +190,6 @@ impl Casting {
             aim_fire: false,
             timeout: approach_timeout(command),
             phase: CastPhase::Approach,
-            away: scene::away(game.world, object),
         })
     }
 

@@ -25,9 +25,6 @@ pub struct Orders {
     /// +0x2DC): a command under way whose list is empty is done and ends with success at the head of the object's next
     /// step (`StepCommands` 0x0073D320 at 0x0073D360), unless a clear takes it first.
     pub sub_actions: crate::game::carry_out::SubActionList,
-    /// The current cast's event 7 strings, consumed in scheduled order. The command owns
-    /// the strings so its timed sub-actions can continue to copy the casting state.
-    pub(crate) cast_impact_texts: std::vec::IntoIter<String>,
 }
 
 impl World {

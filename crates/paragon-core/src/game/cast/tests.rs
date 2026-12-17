@@ -55,27 +55,6 @@ fn a_missing_node_counts_minus_a_second() {
     assert_eq!(step(10, &|_| 100, &|_| false, &endless), 500);
 }
 
-/// The impacts fall due in their order, each once, however many frames pass between.
-#[test]
-fn a_casts_impacts_fall_due_once_each() {
-    let mut impacts = Impacts::at([0.6, 1.23, 1.8, 2.43]);
-    assert_eq!(impacts.due(0.5), 0);
-    assert_eq!(impacts.due(0.6), 1);
-    assert_eq!(impacts.due(0.7), 0);
-    assert_eq!(impacts.due(2.0), 2);
-    assert_eq!(impacts.due(9.0), 1);
-    assert_eq!(impacts.due(10.0), 0);
-}
-
-#[test]
-fn a_casts_impacts_fall_at_the_clips_events() {
-    let now = 20.0;
-    let mut own = cast_impacts(Some(&[0.2, 0.6, 1.0]), Some(0.2), now);
-    assert_eq!(own.times(), [now + 0.2, now + 0.6, now + 1.0]);
-    assert_eq!(own.due(now + 0.7), 2);
-    assert_eq!(cast_impacts(None, Some(0.4), now).times(), [now + 0.4]);
-}
-
 /// A progress record of the kind, value and held byte given.
 fn bar(kind: u32, value: f32, held: bool) -> SubActionProgress {
     SubActionProgress { kind, value, held }
@@ -463,20 +442,4 @@ fn a_script_projectile_keeps_the_hook_its_destination_fell_back_to() {
         "{:?}",
         arrived.at
     );
-}
-
-/// UseAbility (0x007A7440) only queues the animation for a nonzero CastAnim. Without a mark, neither
-/// OnAnimationEvent (0x006C0BF0) nor OnAnimEventProjectileLoad (0x006B6F60) raises an impact.
-#[test]
-fn proof_ability_unmarked_cast_has_no_impact() {
-    let impacts = cast_impacts(Some(&[]), None, 0.0);
-    assert_eq!(impacts.times().len(), 0);
-}
-
-/// Each case 7 (0x006C0BF0) on the current clip with a live record increments the counter (0x006AF430).
-#[test]
-fn proof_ability_ninth_mark_is_delivered() {
-    let times = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
-    let mut impacts = cast_impacts(Some(&times), Some(0.1), 0.0);
-    assert_eq!(impacts.due(1.0), 9);
 }

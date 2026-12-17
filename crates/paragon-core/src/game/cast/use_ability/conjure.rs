@@ -1,9 +1,8 @@
 use super::{CastPhase, Casting, UseHost};
 use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::Game;
-use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{conjure_loop_from, sub_action_end};
+use crate::game::cast::sub_action_end;
 use crate::game::commands::SUBACTION_CONJURE;
 use crate::game::effects::engine_adds;
 use crate::game::performing::BLEND_CODE_FIFTH;
@@ -28,7 +27,7 @@ impl Casting {
     /// (`conjure_first_run`): -8 for a disabling effect; with a ConjureAnim its held visual effect started, the
     /// caster's walk dropped, the ConjureAnim played at the step's speed for a conjure of some time and the conjure's
     /// own draw or sheathe over it; a conjure of no time is done at once (int 5 of 0, 0x007A6709). Its later ones ask
-    /// the disabling flags again (0x007A66DA), hand the conjure's start clip to its loop clip at its time, store the
+    /// the disabling flags again (0x007A66DA), store the
     /// step's progress and are done once its time is out. The step's length, milliseconds, is written for a save
     /// (`SubAction` +0x14).
     pub(crate) fn conjure_run(
@@ -40,22 +39,14 @@ impl Casting {
         spent_ms: i32,
         length_ms: &mut i32,
     ) -> Answer {
-        self.wait_for_scene(crate::world::objects::scene::away(world, object));
-        let CastPhase::Conjure { loop_from } = self.phase else {
+        let CastPhase::Conjure = self.phase else {
             return self.conjure_first_run(world, tables, host, object, length_ms);
         };
         // Every run of the conjure asks the disabling flags again (0x007A66DA).
         if crate::game::combat::ability::conjure_disabled(world, tables, object, self.row.ability_type) {
             return self.end(host, object, crate::game::combat::ability::DISABLED);
         }
-        if let Some((at, row)) = loop_from
-            && host.now() >= at
-        {
-            if host.clip(row).is_some() {
-                host.play(row, true, Blend::Transition);
-            }
-            self.phase = CastPhase::Conjure { loop_from: None };
-        }
+        // Done (0x00696C50) follows TransitionTo. Replaying it here can overwrite a newer clip.
         // RemainingMs (0x007A67A2) and StoreProgress both use the runner's
         // integer count. A held effect can keep the bar just below full.
         let length = *length_ms;
@@ -90,8 +81,6 @@ impl Casting {
             Err(status) => return self.end(host, object, status),
             Ok(conjures) => conjures,
         };
-        let start = host.clip(self.row.conjure_anim);
-        let looped = self.loop_anim.and_then(|r| host.clip(r));
         // A use with no ConjureAnim has no conjure, whatever its time (int 5 is 0: done at 0x007A6709).
         let seconds = if conjures { self.conjure } else { 0.0 };
         if conjures {
@@ -111,9 +100,6 @@ impl Casting {
         if seconds <= 0.0 {
             return Answer::Done;
         }
-        let loop_from = self
-            .loop_anim
-            .and_then(|row| conjure_loop_from(now, seconds, start, looped.is_some()).map(|at| (at, row)));
         host.say(format!(
             "{now:.2} s: object {object} conjures ability {ability} for {seconds:.2} s"
         ));
@@ -121,7 +107,7 @@ impl Casting {
         let length = (seconds * MS_PER_SECOND).round() as i32;
         *length_ms = length;
         sub_action_end(world, object, SUBACTION_CONJURE, 0, length, 0);
-        self.phase = CastPhase::Conjure { loop_from };
+        self.phase = CastPhase::Conjure;
         Answer::GoingOn
     }
 }

@@ -80,7 +80,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let starting_cast = step.step == UseStep::Cast
         && matches!(
             step.casting.phase,
-            CastPhase::Approach | CastPhase::Conjure { .. } | CastPhase::Stance
+            CastPhase::Approach | CastPhase::Conjure | CastPhase::Stance
         );
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
@@ -131,8 +131,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     answer
 }
 
-/// UseAbility (0x007A7440) returns after CAST_START. Keep the live clip's impact
-/// schedule, but start a fresh timed record for the play (37), or for the draw
+/// UseAbility (0x007A7440) returns after CAST_START. Start a fresh timed record for the play (37), or for the draw
 /// (48) which SetWeaponState places before it. A save must never restart step 8.
 fn continue_cast(cx: &mut StepCx<'_, '_>, entry: &mut Entry) {
     let SubAction::Use(step) = &mut entry.action else {
@@ -191,7 +190,7 @@ pub(super) fn resume(cx: &StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> bool 
             .unwrap_or(casting.row.cast_anim);
         casting.phase = CastPhase::Stance;
     } else if step == UseStep::Conjure && entry.record.data.is_flag_set(0) {
-        casting.phase = CastPhase::Conjure { loop_from: None };
+        casting.phase = CastPhase::Conjure;
     }
     entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
     true

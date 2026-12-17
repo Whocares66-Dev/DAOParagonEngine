@@ -16,9 +16,6 @@ pub(crate) use progress::{sub_action_begin, sub_action_end, sub_action_pending_d
 pub(crate) use projectile::FALLBACK_TARGET_HOOK;
 pub(crate) use projectile::get_destination;
 
-/// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
-/// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md).
-pub const CAST_SECONDS: f32 = 1.707;
 /// A node's length, in ms, where the creature's trees have none for a named animation row: 0x00A5F7A0 falls to
 /// 0x00A5EE50, which asks the model (`GraphicsStructures::Object` slot 27, 0x00547210) by the row's AnimName with an
 /// empty root tree's name, so each of its trees is asked (`ModelAnimationTree` 0x00813E60, which starts at -1.0 and
@@ -35,57 +32,4 @@ pub(crate) use paragon_math::time::MISSING_NODE_MS;
 /// [`crate::animation::animation_step_length`].
 pub fn cast_command_seconds(step_ms: i32) -> f32 {
     (step_ms - step_ms * 20 / 100) as f32 / 1000.0
-}
-
-/// The impacts a cast raises, on the creature clock, in time order, and how many are raised: each event of the clip
-/// that raises one (`CCCreature::OnAnimationEvent` 0x006C0BF0 handles every event 7, with no count to stop at;
-/// #304: Assault's four, Werewolf A's Overwhelm six).
-#[derive(Clone, Default)]
-pub struct Impacts {
-    at: Vec<f32>,
-    raised: usize,
-}
-
-impl Impacts {
-    pub fn at(times: impl IntoIterator<Item = f32>) -> Self {
-        Self {
-            at: times.into_iter().collect(),
-            raised: 0,
-        }
-    }
-
-    /// How many fall due by `now` that are not raised yet, taken as raised.
-    pub fn due(&mut self, now: f32) -> usize {
-        let before = self.raised;
-        while self.at.get(self.raised).is_some_and(|&at| at <= now) {
-            self.raised += 1;
-        }
-        self.raised - before
-    }
-
-    /// Every impact `lost` seconds later (a creature out of the scene did not run its animation).
-    pub(crate) fn postpone(&mut self, lost: f32) {
-        for at in &mut self.at {
-            *at += lost;
-        }
-    }
-
-    /// The impacts' times, raised or not.
-    pub fn times(&self) -> &[f32] {
-        &self.at
-    }
-}
-
-/// The cast clip's event 7 marks, including repeated strikes on a creature's own clip.
-pub(crate) fn cast_impacts(marks: Option<&[f32]>, first: Option<f32>, now: f32) -> Impacts {
-    Impacts::at(marks.unwrap_or(first.as_slice()).iter().map(|t| now + t))
-}
-
-/// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter
-/// than the conjure (`start`, the start clip's length; `looped` whether the loop clip is there).
-pub(crate) fn conjure_loop_from(now: f32, seconds: f32, start: Option<f32>, looped: bool) -> Option<f32> {
-    match (start, looped) {
-        (Some(length), true) if length < seconds => Some(now + length),
-        _ => None,
-    }
 }

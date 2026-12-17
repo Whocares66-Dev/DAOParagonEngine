@@ -7,6 +7,7 @@ mod objects;
 mod playback;
 mod sync;
 
+#[cfg(test)]
 pub(in crate::scripting) use clips::ability_impacts_of;
 pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;

@@ -1,7 +1,7 @@
 //! An object's live sub-action queue (`CurrentActionQueue` 0x00745AE0).
 
 use super::{Entry, SubAction};
-use crate::game::cast::use_ability::{CastPhase, Casting, UseStep};
+use crate::game::cast::use_ability::Casting;
 use crate::game::commands::{CommandData, Subaction};
 use crate::game::swing::carry_out::StrikeKind;
 
@@ -129,31 +129,6 @@ impl SubActionList {
     /// The steps waiting, for steering and click orders to refresh a live movement step.
     pub(crate) fn entries_mut(&mut self) -> &mut [Entry] {
         &mut self.entries
-    }
-
-    /// The ability a use on the list is conjuring or casting now: what `CanUseAbility`'s last test asks (0x0071CE90,
-    /// CCCreatureStats.cpp:1463-1483: the front sub-action, `ForScript_IsConjuring` 0x0073C7B0, is the conjure 7 or an
-    /// animation 37 of a use of the ability; 395779, "Ability is being cast"). The use's conjure step set up is the 7;
-    /// its cast step holds the 37s `UseAbility` (0x007A7440, CSSubActionHandler.cpp:2734-2740) and `QueueAimFireIfSeen`
-    /// (0x007A4DD0) add: a cast clip (CastAnim not 0) or an aimed shot. Not the cast step before its first run (8), its
-    /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The wait between Aim and Fire is step 6.
-    pub fn conjuring(&self) -> Option<i32> {
-        let step = match &self.entries.first()?.action {
-            SubAction::Use(step) => step,
-            SubAction::PlayAnimation(play) => {
-                return match play.added_by {
-                    crate::game::carry_out::PlayAddedBy::Ability(ability) => Some(ability),
-                    _ => None,
-                };
-            }
-            _ => return None,
-        };
-        let casting = &step.casting;
-        match (step.step, &casting.phase) {
-            (UseStep::Conjure, _) => casting.conjuring(),
-            (UseStep::Cast, CastPhase::Cast { .. }) if casting.row.cast_anim != 0 => Some(casting.ability),
-            _ => None,
-        }
     }
 
     /// The target and the hands' records of the melee swing the front step plays (sub-action 1 set up, `IsConjuring` 1

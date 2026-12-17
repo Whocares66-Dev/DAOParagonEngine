@@ -453,15 +453,11 @@ fn the_gate_carries_the_line_the_conditions_wrote() {
 #[test]
 fn proof_ability_gate_during_cast_clip() {
     use crate::game::carry_out::sub_actions::{Entry, SubAction};
-    use crate::game::cast::Impacts;
     use crate::game::cast::use_ability::{UseAbility, UseStep};
 
     let (mut w, c) = alone();
     using(&mut w, c, USE_SPELL, OBJECT_INVALID);
-    let phase = CastPhase::Cast {
-        impacts: Impacts::at([0.5]),
-        then: None,
-    };
+    let phase = CastPhase::Cast { then: None };
     let mut state = use_state(
         w.orders(c).unwrap().current.as_ref().unwrap().id,
         USE_SPELL,

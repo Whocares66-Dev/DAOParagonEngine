@@ -5,7 +5,6 @@
 use super::*;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::Impacts;
 use crate::game::cast::use_ability::{CastPhase, Casting};
 use crate::game::commands::contract_tests::Stage;
 use crate::game::commands::{SUBACTION_CONJURE, USE_ABILITY};
@@ -106,7 +105,7 @@ fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
     let bar = progress(&world, caster);
     assert_eq!((bar.value, bar.held), (0.0, false), "cleared before the conjure");
     let left = left.expect("the use goes on");
-    assert!(matches!(left.phase, CastPhase::Conjure { .. }));
+    assert!(matches!(left.phase, CastPhase::Conjure));
     assert_eq!(left.conjure, 0.5);
     assert!(world.command_ends(caster).is_empty());
 }
@@ -226,42 +225,73 @@ fn a_cast_lasts_its_step_lengths_time_not_its_clips() {
         });
         match (state.phase, row.duration) {
             (CastPhase::Cast { .. }, Some(wanted)) => assert_eq!(length_ms, wanted, "{}", row.case),
-            (CastPhase::Done { .. }, None) => {}
+            (CastPhase::Done, None) => {}
             (_, _) => panic!("{}: another phase", row.case),
         }
     }
 }
 
-/// While a creature is out of the scene, the use-ability command shall hold its cast clip's impacts back by the time it
-/// was away, and not the cast's end. [CCObject::DispatchAnimationEvents 0x0069A600; the use's step at 0x007A7440]
+/// DispatchAnimationEvents (0x0069A600) drops marks for hidden creatures. The transition
+/// waits for the scene clock, but the cast's command timer (0x007A7440) keeps running.
 #[test]
 fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
-    /// The seconds the creature was away since the use last ran.
-    const AWAY: f64 = 0.5;
-    let mut world = World::default();
-    let phase = CastPhase::Cast {
-        impacts: Impacts::at([1.0, 2.0]),
-        then: None,
-    };
-    let (caster, _, mut state) = casting(&mut world, phase);
-    state.away = -AWAY;
+    let (mut s, caster, record) = cast_on_stage();
+    let phase = CastPhase::Cast { then: Some(291) };
+    let id = s.w.orders(caster).unwrap().current.as_ref().unwrap().id;
+    let mut state = use_state(id, record.ability, record.target, phase);
     let mut host = Recorded {
         now: 1.4,
         ..Recorded::default()
     };
     let mut length_ms = 3000;
-    rule(&mut world, |f| {
+    s.hide(caster);
+    crate::world::objects::scene::tick_scene(&mut s.w, 0.5, 0.5);
+    cast_mark(&mut s, caster, 7);
+    assert!(impacts_queued(&mut s.w).is_empty());
+    assert_eq!(s.w.creature_data(caster).cast, record);
+
+    s.show(caster);
+    let answer = rule(&mut s.w, |f| {
         state.cast_run(&mut f.game, &mut host, caster, 1400, &mut length_ms)
     });
-    assert!(
-        impacts_queued(&mut world).is_empty(),
-        "1.0 put back to 1.5: none due at 1.4"
-    );
-    let CastPhase::Cast { mut impacts, .. } = state.phase else {
+    assert_eq!(answer, Answer::GoingOn);
+    let CastPhase::Cast { then } = state.phase else {
         panic!("the use left its cast");
     };
-    assert_eq!(impacts.due(2.6), 2, "both by 2.6 (1.5 and 2.5)");
-    assert_eq!(length_ms, 3000, "the duration is unchanged");
+    assert_eq!(then, Some(291));
+    assert_eq!(length_ms, 3000);
+
+    s.raise(caster, 7, "Left");
+    s.raise(caster, 7, "Right");
+    hand_out_cast_marks(&mut s);
+    let hits = impacts_queued(&mut s.w);
+    assert_eq!(hits.len(), 2, "no replay of the mark dropped while hidden");
+    for (side, (to, event)) in [0, 1].into_iter().zip(hits) {
+        assert_eq!((to, event.target), (caster, record.target));
+        assert_eq!(
+            event.data.ints(),
+            [record.ability, record.resistance, record.hits + side, side]
+        );
+    }
+
+    host.now = 3.0;
+    let answer = rule(&mut s.w, |f| {
+        state.cast_run(&mut f.game, &mut host, caster, 3000, &mut length_ms)
+    });
+    assert_eq!(answer, Answer::Done);
+    assert_eq!(host.handed_back, Some(Some(291)));
+    assert!(impacts_queued(&mut s.w).is_empty());
+}
+
+/// EndShared (0x00746900) resets the cast record before the next client pass.
+#[test]
+fn clearing_a_cast_before_dispatch_discards_its_pending_impact() {
+    let (mut s, caster, _) = cast_on_stage();
+    s.raise(caster, 7, "");
+    s.w.clear_all_commands(&SPELL_ROW, caster);
+    hand_out_cast_marks(&mut s);
+    assert_eq!(s.w.creature_data(caster).cast, CastRecord::RESET);
+    assert!(impacts_queued(&mut s.w).is_empty());
 }
 
 // Keep the command point distinct from the target's position and the cast record's impact point.
@@ -278,7 +308,7 @@ fn projectile_rows(cast_anim: i32) -> TableRows {
         .with(&SPELL_ROW)
 }
 
-fn projectile_cast() -> (Stage, u32, CastRecord) {
+fn cast_on_stage() -> (Stage, u32, CastRecord) {
     let mut s = Stage::new();
     let caster = s.creature(Vec3::ZERO);
     let target = s.creature(Vec3::X);
@@ -302,6 +332,10 @@ fn projectile_cast() -> (Stage, u32, CastRecord) {
 
 fn cast_mark(s: &mut Stage, caster: u32, event: u32) {
     s.raise(caster, event, "");
+    hand_out_cast_marks(s);
+}
+
+fn hand_out_cast_marks(s: &mut Stage) {
     let rows = projectile_rows(CAST_ROW);
     crate::animation::clip_events::hand_out_clip_events(
         &mut crate::game::Game::new(&mut s.w, &rows, None),
@@ -314,7 +348,7 @@ fn cast_mark(s: &mut Stage, caster: u32, event: u32) {
 #[test]
 fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
     for active in [true, false] {
-        let (mut s, caster, record) = projectile_cast();
+        let (mut s, caster, record) = cast_on_stage();
         s.w.activity_mut(record.target).unwrap().deactivating = !active;
         s.w.random_mut().crt_srand(1);
         let mut expected = *s.w.random();
@@ -343,10 +377,7 @@ fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
         phase: CastPhase,
         handed_back_finished: bool,
     }
-    let over = CastPhase::Cast {
-        impacts: Impacts::at(std::iter::empty()),
-        then: None,
-    };
+    let over = CastPhase::Cast { then: None };
     #[rustfmt::skip]
     let rows = [
         Row { case: "a cast over: handed back finished", phase: over, handed_back_finished: true },
@@ -358,7 +389,7 @@ fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
         let mut host = Recorded::default();
         let left = step_use(&mut world, None, state, &mut host, caster);
         let left = left.unwrap_or_else(|| panic!("{}: the use waits for the step's head", row.case));
-        assert!(matches!(left.phase, CastPhase::Done { keep: None }), "{}", row.case);
+        assert!(matches!(left.phase, CastPhase::Done), "{}", row.case);
         assert!(
             world.ids().into_iter().all(|id| world.projectile(id).is_none()),
             "{}",
@@ -458,7 +489,9 @@ fn proof_ability_pending_after_target_death() {
         state.row.range = 1;
         state.row.target_type = crate::game::combat::ability::TARGET_HOSTILE;
     });
-    assert_eq!(left.and_then(|s| s.conjuring()), Some(1));
+    let cast = left.unwrap();
+    assert!(matches!(cast.phase, CastPhase::Conjure));
+    assert_eq!(cast.ability, 1);
 }
 
 /// UseAbilityPending (0x007A83F0) clears flag 1 for aimed uses. UseAbility (0x007A7440) then skips the
@@ -473,7 +506,7 @@ fn proof_ability_missing_aim_does_not_hit() {
 /// record before RaiseProjectileLaunched (0x006AFA40) looks up the front id.
 #[test]
 fn proof_ability_load_queues_held_projectile() {
-    let (mut s, caster, record) = projectile_cast();
+    let (mut s, caster, record) = cast_on_stage();
     cast_mark(&mut s, caster, 9);
     assert_eq!(s.w.creature_data(caster).cast, CastRecord::RESET);
     let shots = s.w.loaded_shots(caster).unwrap();
@@ -490,7 +523,7 @@ fn proof_ability_load_queues_held_projectile() {
 fn proof_ability_lost_target_uses_projectile_point() {
     use crate::game::cast::get_destination;
 
-    let (mut s, caster, record) = projectile_cast();
+    let (mut s, caster, record) = cast_on_stage();
     cast_mark(&mut s, caster, 9);
     let id = s.w.loaded_shots(caster).unwrap().queue[0];
     let held = s.w.projectile(id).unwrap();
@@ -544,10 +577,10 @@ fn proof_ability_cast_follows_transition_to() {
         ..Recorded::default()
     };
     rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c, 0, &mut 0));
-    let CastPhase::Cast { then, .. } = state.phase else {
+    let CastPhase::Cast { then } = state.phase else {
         panic!("the cast clip should be running");
     };
-    assert_eq!(then.map(|(_, row, ..)| row), Some(291));
+    assert_eq!(then, Some(291));
 }
 
 /// UseAbility (0x007A7440) queues 37 after CAST_START. Saving then must not
@@ -558,10 +591,7 @@ fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
     use crate::game::cast::use_ability::{UseAbility, UseStep};
     use crate::game::commands::{SUBACTION_ANIMATION, SUBACTION_CAST};
     let mut world = World::default();
-    let phase = CastPhase::Cast {
-        impacts: Impacts::at([0.4]),
-        then: None,
-    };
+    let phase = CastPhase::Cast { then: None };
     let (caster, _, mut state) = casting(&mut world, phase);
     state.row.cast_anim = CAST_ROW;
     let command = world.orders(caster).unwrap().current.as_ref().unwrap();
@@ -580,7 +610,7 @@ fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
     assert_eq!(saved[0].data.flags(), [1, 0, 0, 1]);
     assert!(saved[0].data.objects().is_empty());
     let back = SubActionList::of(loaded(command, saved.clone()));
-    assert_eq!(back.conjuring(), Some(1));
+    assert_eq!(back.front_type(), Some(SUBACTION_ANIMATION));
     assert_eq!(back.entries()[0].remaining_ms(), 530);
     assert!(matches!(&back.entries()[0].action, SubAction::PlayAnimation(play) if play.playing.phase() == Some(0)));
 

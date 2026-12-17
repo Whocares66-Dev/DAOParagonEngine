@@ -1,4 +1,4 @@
-//! Live ability steps and the records an immediate save would write.
+//! Live ability steps on the actor's timer.
 
 use super::*;
 use crate::ai::move_update::PathContext;
@@ -59,6 +59,48 @@ fn update(world: &mut World, caster: u32, host: &mut Bare, rows: &TableRows, now
     });
 }
 
+/// MoveUpdate requests a stop on entering range (0x007A9770). When the caster already
+/// faces its target, PlayAnimation (37) drops that walk in the same step (0x007A4636).
+#[test]
+fn the_cast_clip_drops_the_approach_stop_on_its_first_run() {
+    use crate::ai::movement::Motion;
+    use crate::ai::pathfinding::grid::WalkGrid;
+    use crate::game::carry_out::use_approach;
+
+    let (mut world, caster, mut host, rows) = ready(false);
+    let list = &mut world.orders_mut(caster).unwrap().sub_actions;
+    let SubAction::Use(step) = &list.entries()[0].action else {
+        unreachable!()
+    };
+    let mut state = step.casting.clone();
+    let target = state.target;
+    state.moves = UseMoves {
+        approach: true,
+        turn: true,
+    };
+    let walk = Entry::giving_way(use_approach(&state).unwrap());
+    *list = SubActionList::of(std::iter::once(walk).chain(UseAbility::started(state)).collect());
+    crate::test_support::give_walk_grid(&mut world, caster, WalkGrid::test_grid(vec![0; 400], 20));
+    host.carrier.clips.insert(CAST_ROW, 1.0);
+    host.carrier.step_ms = 1000;
+    host.here = Vec3::new(2.25, 2.25, 0.0);
+    world.move_place(caster, Some(host.here), Some(Vec3::X));
+    world.move_place(target, Some(host.here + Vec3::X * 4.0), None);
+    update(&mut world, caster, &mut host, &rows, 10.0);
+    assert_eq!(host.controller.motion, Motion::Moving);
+    assert!(host.carrier.played.is_empty());
+
+    // The drawn body has entered its one-metre band, still facing the target.
+    host.here += Vec3::X * 3.25;
+    world.move_place(caster, Some(host.here), None);
+    update(&mut world, caster, &mut host, &rows, 10.05);
+    assert_eq!(host.carrier.played, [CAST_ROW]);
+    assert!(host.carrier.asked.contains(&"drop_walk"));
+    host.carrier.asked.clear();
+    update(&mut world, caster, &mut host, &rows, 10.1);
+    assert!(!host.carrier.asked.contains(&"drop_walk"));
+}
+
 /// PlayAnimation tests RemainingMs after RunCurrentCommand counts the owner's grant
 /// (0x007A464E, 0x0073CC1A). The stamps differ by 125 ms despite only 124.2 ms of elapsed time.
 #[test]
@@ -67,10 +109,9 @@ fn a_cast_finishes_on_its_last_granted_millisecond() {
     host.carrier.clips.insert(CAST_ROW, 0.156);
     host.carrier.step_ms = 156; // Flag 3 subtracts 31 ms of blend.
     update(&mut world, caster, &mut host, &rows, 10.0009);
-    let (_, _, steps) = world.saved_commands(caster, &|_, _| None);
-    let cast = &steps.as_ref().unwrap()[0];
+    let cast = &world.orders(caster).unwrap().sub_actions.entries()[0];
     assert_eq!(
-        (cast.kind, cast.elapsed_ms, cast.length_ms),
+        (cast.action.number(), cast.spent_ms, cast.length_ms),
         (SUBACTION_ANIMATION, 0, 125)
     );
 
@@ -79,77 +120,21 @@ fn a_cast_finishes_on_its_last_granted_millisecond() {
 }
 
 /// CanUseAbility (0x0071D155) checks for 7 or 37 at the front. The wait between Aim
-/// and Fire is 6, so saving and reloading during it must leave that test unchanged.
+/// and Fire is 6.
 #[test]
-fn aim_wait_does_not_count_as_conjuring_before_or_after_load() {
+fn aim_wait_does_not_count_as_conjuring() {
     let (mut world, caster, mut host, rows) = ready(true);
     world.creature_data_mut(caster).combat.set_aim_loop_duration(1.0);
     host.clips.extend([(AIM, 1.0), (FIRE, 1.0)]);
     host.carrier.clips.clone_from(&host.clips);
     update(&mut world, caster, &mut host, &rows, 10.0);
-    assert_eq!(world.orders(caster).unwrap().sub_actions.conjuring(), Some(1));
+    assert_eq!(world.orders(caster).unwrap().conjuring(), Some(1));
     for tick in 1..=5 {
         update(&mut world, caster, &mut host, &rows, 10.0 + f64::from(tick) * 0.25);
     }
-    let live = world.orders(caster).unwrap().sub_actions.conjuring();
-    let (queue, command, steps) = world.saved_commands(caster, &|_, _| None);
-    let wait = &steps.as_ref().unwrap()[0];
-    assert_eq!(wait.kind, SUBACTION_AIM_WAIT);
-    assert!(wait.data.is_flag_set(0));
-
-    let mut after = World::default();
-    let (restored, _, _) = casting(&mut after, CastPhase::Approach);
-    after.load_commands(restored, command.as_ref(), &queue, steps);
-    let loaded = after.orders(restored).unwrap().sub_actions.conjuring();
-    assert_eq!((live, loaded), (None, None));
-}
-
-/// A save during Aim retains the script's attack speed. The wait takes its duration
-/// at dispatch and keeps it on subsequent loads, even after losing the target.
-#[test]
-fn a_saved_aimed_ability_resumes_the_shot_at_its_current_step() {
-    let (mut world, caster, mut host, rows) = ready(true);
-    host.clips.extend([(AIM, 1.0), (FIRE, 0.75)]);
-    host.carrier.clips.clone_from(&host.clips);
-    host.step_lengths.insert(FIRE, 1.0); // Includes the 250 ms Withdraw.
-    world.creature_data_mut(caster).combat.set_attack_duration(0.5);
-    update(&mut world, caster, &mut host, &rows, 10.0);
-    let (queue, command, steps) = world.saved_commands(caster, &|_, _| None);
-    let [aim, wait, fire] = steps.as_deref().unwrap() else {
-        panic!("missing shot {steps:?}")
-    };
-    assert_eq!([aim.kind, wait.kind, fire.kind], [37, 6, 37]);
-    assert_eq!(aim.data.ints()[0], AIM);
-    assert_eq!(aim.data.floats()[3], 2.0);
-    assert_eq!(aim.length_ms, 500);
-    assert_eq!(wait.data.vectors(), [RECORD_POINT]);
-    assert!(!wait.data.is_flag_set(0));
-    let target = wait.data.objects()[0];
-    assert_eq!(fire.data.ints()[0], FIRE);
-    world.load_commands(caster, command.as_ref(), &queue, steps);
-    world.creature_data_mut(caster).combat.set_aim_loop_duration(1.0);
-    world.creature_data_mut(caster).combat.set_attack_duration(2.0);
-    world.destroy(target).unwrap();
-    for tick in 1..=4 {
-        update(&mut world, caster, &mut host, &rows, 10.0 + f64::from(tick) * 0.25);
-    }
-    let (queue, command, steps) = world.saved_commands(caster, &|_, _| None);
-    let [wait, fire] = steps.as_deref().unwrap() else {
-        panic!("expected wait then fire {steps:?}")
-    };
-    assert_eq!((wait.kind, wait.elapsed_ms, wait.length_ms), (6, 250, 1000));
-    assert_eq!(fire.elapsed_ms, 0);
-    world.load_commands(caster, command.as_ref(), &queue, steps);
-    world.creature_data_mut(caster).combat.set_aim_loop_duration(0.0);
-    for tick in 1..=5 {
-        update(&mut world, caster, &mut host, &rows, 11.0 + f64::from(tick) * 0.25);
-    }
-    let (_, _, steps) = world.saved_commands(caster, &|_, _| None);
-    let [fire] = steps.as_deref().unwrap() else {
-        panic!("expected fire {steps:?}")
-    };
-    assert_eq!((fire.kind, fire.elapsed_ms, fire.length_ms), (37, 250, 1000));
-    assert_eq!(world.orders(caster).unwrap().sub_actions.conjuring(), Some(1));
+    let orders = world.orders(caster).unwrap();
+    assert_eq!(orders.sub_actions.front_type(), Some(SUBACTION_AIM_WAIT));
+    assert_eq!(orders.conjuring(), None);
 }
 
 /// PlayAnimation divides whole milliseconds and truncates (0x007A449F..0x007A44AC).
@@ -174,34 +159,4 @@ fn a_scaled_draw_with_one_millisecond_left_checks_the_target_immediately() {
         world.command_ends(caster).last().map(|end| end.status),
         Some(crate::game::combat::attack::TARGET_DESTROYED)
     );
-}
-
-/// Pending has already chosen the draw speed before Conjure. Reloading #7 and
-/// #8 must neither rebuild the shot from new combat data nor discard it.
-#[test]
-fn loading_before_aim_keeps_the_queued_speed() {
-    let (mut world, caster, mut host, rows) = ready(true);
-    let list = &mut world.orders_mut(caster).unwrap().sub_actions;
-    let SubAction::Use(pending) = &mut list.entries_mut()[0].action else {
-        unreachable!()
-    };
-    pending.casting.row.conjure_anim = CONJURE_ANIM;
-    pending.casting.conjure = 0.125;
-    host.clips.extend([(AIM, 1.0), (FIRE, 0.75)]);
-    host.carrier.clips.clone_from(&host.clips);
-    world.creature_data_mut(caster).combat.set_attack_duration(2.0);
-    update(&mut world, caster, &mut host, &rows, 10.0);
-    let (queue, command, steps) = world.saved_commands(caster, &|_, _| None);
-    let queued = steps.as_deref().unwrap();
-    assert_eq!(queued.iter().map(|s| s.kind).collect::<Vec<_>>(), [7, 8, 37, 6, 37]);
-    assert_eq!(queued[2].data.floats()[3], 0.5);
-    world.load_commands(caster, command.as_ref(), &queue, steps);
-    world.creature_data_mut(caster).combat.set_attack_duration(1.0);
-    update(&mut world, caster, &mut host, &rows, 10.25);
-    let (_, _, steps) = world.saved_commands(caster, &|_, _| None);
-    let [aim, wait, fire] = steps.as_deref().unwrap() else {
-        panic!("missing shot {steps:?}")
-    };
-    assert_eq!([aim.kind, wait.kind, fire.kind], [37, 6, 37]);
-    assert_eq!((aim.data.ints()[0], aim.length_ms), (AIM, 2000));
 }

@@ -66,9 +66,7 @@ pub enum ClipEventKind {
     /// marks' times to `world/creature/drawn_weapons.rs` `equip_animation_event`; they join the hand-out with the
     /// weapons' own half of the reshape.
     WeaponMoves(u32),
-    /// 7: an ability's impact (`RaiseAbilityImpact` 0x006AF430). Not handed out here: the use of an ability raises its
-    /// impact itself, at the mark's time read from the clip's file (`game/cast/use_ability.rs`), because it also
-    /// strikes from a cast row the creature has no clip loaded for.
+    /// 7: the current animation's ability impact (RaiseAbilityImpact 0x006AF430).
     AbilityImpact,
     /// 8: a number kept on the creature (its +0xCF4, 0x006C0C6B). Not handed out here: no code of ours reads the
     /// number.
@@ -198,6 +196,9 @@ pub struct ClipEvent {
 /// What the hand-out asks of the creature's body: the readers that only draw, and the two that end in the body's own
 /// state (a target's evade, the movement's animation).
 pub trait ClipEventBody {
+    /// RaiseAbilityImpact compares the event's animation to the current one at dispatch
+    /// (0x006AF47B). A previous clip can still cross marks while fading out.
+    fn current_ability_clip(&self, world: &crate::world::World, object: u32, file: &str) -> bool;
     /// A node of the object's model, by its name in any letter case, is hidden or shown
     /// (`CCCreature::OnHideShowNodeEvent` 0x006A05C0); a name the model lacks does nothing.
     fn show_node(&mut self, object: u32, node: &str, shown: bool);
@@ -316,6 +317,19 @@ fn creature_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cli
 fn creature_reader(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &ClipEvent) -> bool {
     let (creature, text) = (event.owner, &*event.text);
     match event.kind {
+        ClipEventKind::AbilityImpact => {
+            // ExecuteEffect (51) sweeps its own looping poses, including skipped cycles.
+            // A use's one-shot clip raises every impact in the client pass (0x006C0C75).
+            if game
+                .world
+                .orders(creature)
+                .and_then(|o| o.current.as_ref())
+                .is_some_and(|c| c.kind == crate::game::commands::USE_ABILITY)
+                && body.current_ability_clip(game.world, creature, &event.clip)
+            {
+                crate::game::combat::ability::animation_impact(game.world, game.tables, creature, text);
+            }
+        }
         ClipEventKind::AttackImpact => {
             if let Some((target, result)) = swing::on_anim_event_attack_impact(game, creature, text) {
                 let now = game.world.clock().now;
@@ -426,6 +440,100 @@ mod tests {
         let c = s.creature(Vec3::ZERO);
         s.show(c);
         c
+    }
+
+    /// Heal's area cast (10104, row 247) reaches event 7 before the event drain,
+    /// even when the caster has no command step left to run this frame.
+    #[test]
+    fn heal_mark_queues_impact_before_the_command_step() {
+        use crate::game::combat::{CastRecord, ability};
+        use crate::game::commands::{CommandData, USE_ABILITY};
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        let target = shown_creature(&mut s);
+        s.w.orders_mut(owner).unwrap().current = Some(CommandData {
+            kind: USE_ABILITY,
+            ints: vec![10104],
+            objects: vec![target],
+            ..Default::default()
+        });
+        s.w.creature_data_mut(owner).cast = CastRecord {
+            ability: 10104,
+            target,
+            ..CastRecord::RESET
+        };
+        s.raise(owner, 7, "");
+        let hand_out = |s: &mut Stage| {
+            super::hand_out_clip_events(
+                &mut crate::game::Game::new(&mut s.w, &crate::game::NoTables, None),
+                &mut s.heard,
+            );
+        };
+        hand_out(&mut s);
+        let impacts: Vec<_> = s
+            .queued()
+            .into_iter()
+            .filter(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT)
+            .map(|(to, e)| (to, e.data.ints()[0], e.target))
+            .collect();
+        assert_eq!(impacts, [(owner, 10104, target)]);
+        // EndShared cleared the cast while a second mark was pending.
+        s.raise(owner, 7, "");
+        ability::reset_cast_record(&mut s.w, owner);
+        hand_out(&mut s);
+        assert!(!s.queued().iter().any(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT));
+    }
+
+    #[test]
+    fn cast_marks_are_delivered_in_order_once_without_a_hit_limit() {
+        use crate::game::combat::{CastRecord, ability};
+        use crate::game::commands::{CommandData, EXECUTE_EFFECT, USE_ABILITY};
+        let mut s = Stage::new();
+        let owner = shown_creature(&mut s);
+        s.w.orders_mut(owner).unwrap().current = Some(CommandData {
+            kind: USE_ABILITY,
+            ..Default::default()
+        });
+        s.w.creature_data_mut(owner).cast = CastRecord {
+            ability: 700,
+            target: owner,
+            ..CastRecord::RESET
+        };
+        let drain = |s: &mut Stage| {
+            super::hand_out_clip_events(
+                &mut crate::game::Game::new(&mut s.w, &crate::game::NoTables, None),
+                &mut s.heard,
+            );
+            s.queued()
+                .into_iter()
+                .filter(|(_, e)| e.kind == ability::ABILITY_CAST_IMPACT)
+                .map(|(_, e)| (e.data.ints()[2], e.data.ints().get(3).copied()))
+                .collect::<Vec<_>>()
+        };
+        assert!(drain(&mut s).is_empty());
+        for _ in 0..3 {
+            for text in ["Left", "|PlayHit", ""] {
+                s.raise(owner, 7, text);
+            }
+        }
+        assert_eq!(
+            drain(&mut s),
+            [
+                (1, Some(0)),
+                (2, Some(1)),
+                (3, None),
+                (4, Some(0)),
+                (5, Some(1)),
+                (6, None),
+                (7, Some(0)),
+                (8, Some(1)),
+                (9, None)
+            ]
+        );
+        assert!(drain(&mut s).is_empty());
+        s.w.orders_mut(owner).unwrap().current.as_mut().unwrap().kind = EXECUTE_EFFECT;
+        s.raise(owner, 7, "Left");
+        assert!(drain(&mut s).is_empty(), "a pose owns its marks");
     }
 
     /// The nodes hidden and shown so far, by name.
