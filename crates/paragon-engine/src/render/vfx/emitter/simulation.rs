@@ -155,6 +155,7 @@ pub(crate) fn simulate_emitters(
             }
             let in_level = |entity: Entity| globals.get(entity).ok().map(|g| to_level * g.affine());
             let seen = effect_seen(effect, frustum, &globals);
+            let physics_seconds = effect.particle_physics_seconds(physics_seconds);
             let asset = &*effect.asset;
             // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
             let emit = !silent_ref.contains(&effect_entity);

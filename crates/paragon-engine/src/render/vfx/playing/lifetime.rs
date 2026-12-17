@@ -120,7 +120,7 @@ pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualE
 
 /// A burst event's arming: the emitters core's `trigger_emitter_burst` (0x00549800) picks by their emit type and their
 /// item's name are armed (their +0x410).
-fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) -> bool {
+pub(super) fn arm_bursts(emitters: &mut [EmitterSim], asset: &EffectAsset, name: &str) -> bool {
     use paragon_core::rendering::visual_effect::clip::trigger_emitter_burst;
     let unarmed = emitters.iter_mut().filter(|sim| !sim.is_armed()).filter_map(|sim| {
         let item = &asset.effect.items[sim.item()];

@@ -128,6 +128,10 @@ pub struct VisualEffect {
     pub(crate) cutscene_actor: Option<Entity>,
     /// Cutscene `PlayAnimation` clips parsed and bound against `self.asset.effect`, keyed by `.ani` filename.
     pub(crate) cutscene_clips: HashMap<String, Option<Arc<PhaseClip>>>,
+    /// The previous playhead of each active cutscene action with burst events.
+    pub(crate) cutscene_times: Vec<(usize, f32)>,
+    /// Physics particles owned by a cut advance with its animation while the world is held.
+    pub(super) cutscene_physics: paragon_core::physics::physics_scene::SceneClock,
 }
 
 // Required components survive replacement of VisualEffect. Take their old handles here, too.
@@ -138,6 +142,14 @@ fn discard_effect(mut world: DeferredWorld, context: HookContext) {
 }
 
 impl VisualEffect {
+    pub(crate) fn particle_physics_seconds(&mut self, world_seconds: f32) -> f32 {
+        if self.cutscene_actor.is_none() {
+            return world_seconds;
+        }
+        let steps = self.cutscene_physics.simulate(self.step, self.step <= 0.0);
+        steps as f32 * paragon_core::physics::physics_scene::MAX_TIMESTEP
+    }
+
     /// Constructs a [`VisualEffect`] with default runtime state for `asset`, `life`, `root`, and `owner`.
     pub(crate) fn new(asset: Arc<EffectAsset>, life: EffectLife, root: Entity, owner: Entity) -> Self {
         let presimulate = asset.effect.presimulate_time;
@@ -178,6 +190,8 @@ impl VisualEffect {
             remote,
             cutscene_actor: None,
             cutscene_clips: HashMap::default(),
+            cutscene_times: Vec::new(),
+            cutscene_physics: Default::default(),
         }
     }
 }

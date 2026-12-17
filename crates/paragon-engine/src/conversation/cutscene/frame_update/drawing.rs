@@ -170,6 +170,8 @@ pub(super) fn draw_step(
                     && let Some(file) = acted.vfx_clips.get(&n)
                 {
                     vfx_clips.push(crate::render::vfx::CutsceneClipSample {
+                        action: n,
+                        sought,
                         file: file.clone(),
                         time: clip_time,
                         weight,

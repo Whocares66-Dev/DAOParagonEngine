@@ -113,6 +113,61 @@ fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>)
     (ecs, entity)
 }
 
+/// A cutscene actor drives burst events even on an effect without animation channels.
+#[test]
+fn cutscene_bursts_follow_each_action_once_and_skip_seeks() {
+    let (mut ecs, entity) = placed([None, None, None, None], true);
+    let actor = effect(&mut ecs, entity).owner;
+    let file = "test.impa.ani".to_owned();
+    {
+        let mut state = effect(&mut ecs, entity);
+        state.cutscene_actor = Some(actor);
+        state.cutscene_clips.insert(file.clone(), Some(Arc::new(bursting(1.0))));
+    }
+    let mut sample = |action, time, sought| {
+        ecs.entity_mut(actor).insert(CutsceneVfxDrive {
+            clips: vec![CutsceneClipSample {
+                action,
+                time,
+                sought,
+                weight: 1.0,
+                file: file.clone(),
+            }],
+        });
+        run(&mut ecs, 0.02, 1);
+        let mut state = effect(&mut ecs, entity);
+        let armed = state.emitters[0].is_armed();
+        state.emitters[0] = EmitterSim::bare(0, &paragon_core::rendering::emitter::blueprint::Emitter::default());
+        armed
+    };
+    assert!(sample(0, 0.0, false));
+    assert!(!sample(0, 0.0, false));
+    assert!(!sample(0, 0.02, false));
+    assert!(!sample(0, 0.02, false));
+    assert!(!sample(0, 0.95, false));
+    assert!(sample(0, 1.01, false));
+    assert!(!sample(0, 1.0, true));
+    assert!(sample(1, 0.03, false));
+    assert!(!sample(2, 0.5, true));
+    assert!(!sample(2, 0.6, false));
+}
+
+#[test]
+fn cutscene_particles_step_on_their_animation_clock_while_the_world_is_held() {
+    use paragon_core::physics::physics_scene::MAX_TIMESTEP;
+    let (mut ecs, entity) = placed([None, None, None, None], true);
+    let mut e = effect(&mut ecs, entity);
+    e.step = MAX_TIMESTEP * 0.5;
+    assert_eq!(e.particle_physics_seconds(0.0), 0.0);
+    e.cutscene_actor = Some(e.owner);
+    assert_eq!(e.particle_physics_seconds(0.0), 0.0);
+    assert_eq!(e.particle_physics_seconds(0.0), MAX_TIMESTEP);
+    e.step = 0.0;
+    assert_eq!(e.particle_physics_seconds(MAX_TIMESTEP), 0.0);
+    e.cutscene_actor = None;
+    assert_eq!(e.particle_physics_seconds(MAX_TIMESTEP), MAX_TIMESTEP);
+}
+
 /// A clip of `seconds` with a burst event for every burst emitter at its start.
 fn bursting(seconds: f32) -> PhaseClip {
     PhaseClip {
