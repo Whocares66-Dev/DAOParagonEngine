@@ -13,6 +13,7 @@
 //! This file holds the benches and the set-ups; the requirements are a file a kind of command under `walks/`: the
 //! moves (and the walk's own rules), the turns, the jumps, the flight, and the use's walk with the moves to an object.
 
+use super::queueing::disable_movement;
 use super::step::completes;
 use super::*;
 use crate::ai::in_way::Blocked;

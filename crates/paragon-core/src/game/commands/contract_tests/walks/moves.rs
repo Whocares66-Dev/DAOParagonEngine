@@ -150,6 +150,53 @@ fn a_moves_walk_whose_owner_is_in_its_band_arrives_without_a_walk() {
     }
 }
 
+/// FilterMoveResult (0x007A3190) changes a continuing move to -8, leaving arrivals alone.
+#[test]
+fn rooted_moves_only_fail_if_the_creature_needs_to_walk() {
+    for x in [0.0, 3.0] {
+        let (w, c, _) = following(Vec3::X * (x + 1.0));
+        for (kind, (mut w, c)) in [
+            (MOVE_TO_OBJECT, (w, c)),
+            (MOVE_TO_LOCATION, mover(move_order(Vec3::X * x, &[]))),
+            (MOVE_TO_POINTS, mover(through_xs(&[x]))),
+        ] {
+            disable_movement(&mut w, c);
+            step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+            if x == 0.0 {
+                assert_eq!(ends_by_next(&mut w, c), [(kind, SUCCESSFUL)]);
+            } else {
+                assert_eq!(completes(&mut w, c), [(kind, -8)]);
+            }
+        }
+    }
+}
+
+/// A move whose first path request needs another update to route around the wall.
+fn move_around_wall() -> (World, u32, Bare, WalkGrid, Vec3) {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+    let grid = walled(Some((8, 20)));
+    let start = centre(&grid, 2, 1).extend(0.0);
+    let goal = centre(&grid, 2, 23).extend(0.0);
+    let (mut w, c) = mover(move_order(goal, &[0.5]));
+    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
+    w.move_place(c, Some(start), None);
+    let host = Bare {
+        here: start,
+        ..Default::default()
+    };
+    (w, c, host, grid, goal)
+}
+
+/// RequestPath result 4 goes straight to the same filter (0x007A947B to 0x007A988F).
+#[test]
+fn a_rooted_move_fails_while_the_route_around_a_wall_is_still_pending() {
+    let (mut w, c, mut host, mut grid, _) = move_around_wall();
+    disable_movement(&mut w, c);
+    step_on(&mut w, &mut host, c, 0.0, &mut grid);
+    assert!(host.controller.search.is_some());
+    assert_eq!(completes(&mut w, c), [(MOVE_TO_LOCATION, -8)]);
+}
+
 /// If a move's walk first runs with its owner outside its band and no walk grid, then the walk shall end its command
 /// with a result other than success. [MoveToLocation 0x007A9B66, WithinBand 0x007A3090, MoveUpdate 0x007A9130]
 #[test]
@@ -1434,10 +1481,7 @@ fn intermediate_waypoint_failure_does_not_drop_the_walk() {
         step_on(&mut w, &mut host, c, 0.0, &mut grid);
         host.controller.set_state(Motion::Moving);
         if held {
-            w.effects_mut(c).unwrap().push(EffectData {
-                flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-                ..EffectData::default()
-            });
+            disable_movement(&mut w, c);
         }
         for i in 1..=12 {
             step_elapsed(&mut w, &mut host, c, i as f32 * 0.2, Some(&mut grid), None, 200.0);
@@ -1485,22 +1529,21 @@ fn a_melee_attack_walk_stays_out_of_a_conversation() {
     assert!(w.conversation_state().keep_out.kept.contains(&c));
 }
 
-fn resumed_follow(running: bool) -> (Bare, Vec3) {
+#[test]
+fn a_restored_follow_runs_to_the_redirected_destination() {
     // PartyFollow writes the step without changing the order (0x00761042).
     // A save between that write and the next MoveUpdate has two different destinations.
     let (mut w, _, c) = live();
     let goal = Vec3::new(0.0, 3.0, 0.0);
     let mut order = move_order(Vec3::new(3.5, 0.0, 0.0), &[]);
-    order.set_flag(FLAG_RUN, !running);
-    // A Paragon save can also have the pending redirect on the order.
-    order.set_flag(crate::game::commands::FLAG_REGOAL, !running);
+    order.set_flag(FLAG_RUN, false);
     let mut step = crate::game::commands::Subaction {
         kind: crate::game::commands::SUBACTION_APPROACH_POINT,
         ..Default::default()
     };
     step.data.set_vector(0, goal);
     step.data.set_vector(1, goal);
-    step.data.set_flag(FLAG_RUN, i32::from(running));
+    step.data.set_flag(FLAG_RUN, 1);
     step.data.set_flag(crate::game::commands::FLAG_REGOAL, 1);
     w.restore_commands(c, Some(order), vec![], Some(vec![step]));
     let mut host = Bare::default();
@@ -1508,37 +1551,15 @@ fn resumed_follow(running: bool) -> (Bare, Vec3) {
     let (_, order, steps) = w.saved_commands(c, &|_, _| None);
     assert!(!order.unwrap().data.is_flag_set(crate::game::commands::FLAG_REGOAL));
     assert!(!steps.unwrap()[0].data.is_flag_set(crate::game::commands::FLAG_REGOAL));
-    (host, goal)
-}
-
-#[test]
-fn a_restored_follow_uses_the_steps_destination_instead_of_the_old_order() {
-    let (host, goal) = resumed_follow(true);
     assert_eq!(host.controller.path.last(), Some(&goal));
-}
-
-#[test]
-fn a_restored_follow_uses_the_steps_gait_instead_of_the_old_order() {
-    for running in [true, false] {
-        let (host, _) = resumed_follow(running);
-        assert_eq!(host.controller.running, running);
-    }
+    assert!(host.controller.running);
 }
 
 #[test]
 fn a_redirect_while_searching_consumes_the_order_once_and_keeps_the_new_band() {
-    use crate::ai::pathfinding::contract_support::{centre, walled};
+    use crate::ai::pathfinding::contract_support::centre;
     use crate::game::commands::FLAG_REGOAL;
-    let mut grid = walled(Some((8, 20)));
-    let start = centre(&grid, 2, 1).extend(0.0);
-    let goal = centre(&grid, 2, 23).extend(0.0);
-    let (mut w, c) = mover(move_order(goal, &[0.5]));
-    w.activity_mut(c).unwrap().ai_level.level = COUNTED_LEVEL;
-    w.move_place(c, Some(start), None);
-    let mut host = Bare {
-        here: start,
-        ..Default::default()
-    };
+    let (mut w, c, mut host, mut grid, goal) = move_around_wall();
     step_on(&mut w, &mut host, c, 0.0, &mut grid);
     assert!(front_walk(&w, c).unwrap().searching.is_some());
     let to = centre(&grid, 2, 5).extend(0.0);

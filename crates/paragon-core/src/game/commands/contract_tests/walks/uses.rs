@@ -350,10 +350,7 @@ fn an_untimed_use_ignores_an_expired_countdown_from_an_earlier_approach() {
 /// The use's walk whose later run has movement disabled.
 fn movement_disabled_later() -> Vec<(i32, i32)> {
     let (mut w, c, _, mut host, mut grid, now) = use_walking();
-    w.effects_mut(c).unwrap().push(EffectData {
-        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-        ..EffectData::default()
-    });
+    disable_movement(&mut w, c);
     step_on(&mut w, &mut host, c, now, &mut grid);
     assert!(use_walk(&w, c).is_none());
     ended(&mut w, c)
@@ -485,8 +482,7 @@ fn a_melee_approachs_later_run_in_reach_of_a_placeable_arrives_before_asking_its
 }
 
 /// When the melee approach's walk sets off, the body shall immediately be told the weapon state of the start's int 2 (1
-/// in combat, else 2), once. [ApproachMelee 0x007AA75D..0x007AA76E, 0x007AA7A5 (the band the spot's alone), 0x007AA684
-/// (movement disabled not asked at the first run); GetMovementMode 0x00745250 stored at 0x00745A1B]
+/// in combat, else 2), once. [ApproachMelee 0x007AA75D..0x007AA76E, GetMovementMode 0x00745250 stored at 0x00745A1B]
 #[test]
 fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
     for (case, combat, mode) in [("out of combat", false, 2), ("in combat", true, 1)] {
@@ -512,16 +508,31 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
             "{case}"
         );
     }
-    // The first run with movement disabled goes on to its walk.
-    let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-    w.effects_mut(c).unwrap().push(EffectData {
-        flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
-        ..EffectData::default()
-    });
-    let mut host = spot_body();
-    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    assert!(w.orders(c).unwrap().current.is_some(), "the command goes on");
-    assert!(searching(&w, c).is_some() || use_walk(&w, c).is_some(), "its walk");
+}
+
+/// ApproachMelee returns success in reach (0x007AA74F). Otherwise its first MoveUpdate
+/// (0x007AA7CC) filters a continuing walk through FilterMoveResult (0x007A9894),
+/// where MoveBlockedByHoldPosition (0x007A2AE0) checks effect bit 1.
+#[test]
+fn a_rooted_user_can_use_an_object_in_reach_but_fails_a_walk_on_the_first_tick() {
+    for distance in [0.5, 3.0] {
+        let at = Vec3::X * distance;
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| use_of(t, 0.0));
+        disable_movement(&mut w, c);
+        let mut host = Bare {
+            spot: Some(at.xy()),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        if distance == 0.5 {
+            assert!(host.weapon_modes.is_empty());
+            assert!(events(&mut w).iter().any(|e| e.1 == EVENT_TYPE_USE));
+            assert!(w.finished(c));
+        } else {
+            assert_eq!(host.weapon_modes, [2]);
+            assert_eq!(completes(&mut w, c), [(USE_OBJECT, -8)]);
+        }
+    }
 }
 
 /// While the melee approach walks, it shall ask its spot again only once 1500 ms of updates have run out or its target
@@ -1092,10 +1103,7 @@ fn audit_ai_melee_cast_checks_roots_after_departure() {
         let mut grid = open_ground();
         step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&NO_GROUND));
         assert!(completes(&mut w, c).is_empty(), "{kind}: walks");
-        w.effects_mut(c).unwrap().push(EffectData {
-            flags: 1,
-            ..Default::default()
-        });
+        disable_movement(&mut w, c);
         step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&NO_GROUND));
         assert_eq!(completes(&mut w, c), [(kind, TURN_DISABLED)], "{kind}");
     }

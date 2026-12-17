@@ -314,7 +314,7 @@ pub(super) fn step_search<N>(
         // even the first request (0x007A9190), leaving setup pending.
         if matches!(host.parts().0.blocked, Blocked::Waiting(_)) {
             walk.begun = false;
-            return super::step::move_to_location::hold_fails(cx, host);
+            return Walked::GoingOn;
         }
     }
     let here = host.here();

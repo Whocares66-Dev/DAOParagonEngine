@@ -150,12 +150,15 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     answer(cx, walked)
 }
 
-/// What sub-actions 14 and 15 (ApproachRanged) answer for their walk's run: arrived, it is done; with no path, the
-/// command fails with -9 and the creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping
-/// where it is.
+/// MoveToLocation and both approaches filter every continuing move, including the first
+/// search and pending path requests (0x007A947B, 0x007A9894). A successful arrival or a
+/// failure keeps its own result. MoveToMultiLocations filters each leg in Through::update.
 pub(super) fn answer(cx: &StepCx<'_, '_>, walked: Walked) -> Answer {
     match walked {
-        Walked::GoingOn => Answer::GoingOn,
+        Walked::GoingOn => match queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0) {
+            0 => Answer::GoingOn,
+            status => Answer::Failed(status),
+        },
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
         Walked::NoPath | Walked::Barred(_) => Answer::Failed(cx.game.world.no_path_status(cx.object)),
@@ -258,7 +261,7 @@ pub(super) fn move_update<N>(
     // nothing searched, nothing walks, no standing is counted, no arrival.
     let blocked = host.parts().0.blocked;
     if matches!(blocked, Blocked::Waiting(_)) {
-        return hold_fails(cx, host);
+        return Walked::GoingOn;
     }
     // A 4 waits for another call. As soon as a path comes back, even after a 4, walk it in this update
     // (0x007A935F to 0x007A93D5). A door opened between calls is open to that search (#259, #263).
@@ -347,17 +350,6 @@ fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> bool 
 pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
     let (object, now) = (cx.object, cx.now);
     host.say(format!("{now:.2} s: object {object} {line}"));
-}
-
-/// FilterMoveResult (0x007A3190) changes the answer alone. A walk through places can take -8 as a waypoint
-/// reached and continue. Only the command's end drops the walk.
-pub(in crate::game::carry_out) fn hold_fails<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
-    let status = queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, 0);
-    if status == 0 {
-        return Walked::GoingOn;
-    }
-    announce(host, format!("{} s: object {} is held in position", cx.now, cx.object));
-    Walked::Failed(status)
 }
 
 /// A walk ended in its band, at its path's end or on the controlled creature: the step is done, and what follows it on
@@ -464,7 +456,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     met
 }
 
-/// A walk not in its band: standing too long fails it; a walk still going holds (the hold position's -8). None where
+/// A walk not in its band: standing too long fails it. None where
 /// the walk has ended its moving and goes on to its arrival.
 fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
     let object = cx.object;
@@ -489,7 +481,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut 
     }
     let w = host.parts().1;
     if walk.band.is_some() || walking || w.speed > STOPPED_SPEED || w.turning.is_some() {
-        return Some(hold_fails(cx, host));
+        return Some(Walked::GoingOn);
     }
     None
 }
