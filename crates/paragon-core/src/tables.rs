@@ -472,7 +472,7 @@ macro_rules! table {
     (@type Text) => { String };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "") };
     (@read Float $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_float(ID, $name, $row, "") };
-    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_int(ID, $name, $row, "").map(|v| v != 0) };
+    (@read Bool $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_bool(ID, $name, $row) };
     (@read Text $tables:ident, $name:literal, $row:ident, $file:ident) => { $tables.m2da_string(ID, $name, $row, "") };
     (@read Int $tables:ident, $name:literal, $row:ident, $file:ident, HashedInt) => {
         $tables.m2da_int_hashed(ID, $crate::tables::column_hash($name) as i32, $row)
@@ -516,6 +516,20 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// 0x004EC4D0 reads one byte. The following bytes can be padding or other columns.
+    #[test]
+    fn boolean_getters_ignore_the_other_three_bytes_of_a_word() {
+        let tables = Tables {
+            ints: &[
+                (effects::ID, "CameraFollow", 7, -256),
+                (effects::ID, "CameraFollow", 8, 0x0102),
+            ],
+            ..Tables::NONE
+        };
+        assert!(!effects::camera_follow(&tables, 7));
+        assert!(effects::camera_follow(&tables, 8));
     }
 
     /// Where the row or the column is absent, each column's getter shall answer the absent value its line declares, and

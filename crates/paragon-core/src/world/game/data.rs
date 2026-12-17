@@ -15,6 +15,10 @@ pub trait Data {
     fn m2da_int(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<i32> {
         None
     }
+    /// CRules::GetBool (0x00A2CD00) reads only the first byte, even for a host exposing raw words.
+    fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+        self.m2da_int(table, column, row, "").map(|word| word as u8 != 0)
+    }
     fn m2da_float(&self, _table: i32, _column: &str, _row: i32, _file: &str) -> Option<f32> {
         None
     }

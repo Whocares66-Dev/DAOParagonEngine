@@ -208,6 +208,12 @@ impl Data for InstallData<'_> {
             .int(&self.tables, self.install, row, paragon_formats::gda::hash(column))
     }
 
+    fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+        tables::with_worksheet_in(&self.tables, self.install, table, |merged| {
+            merged.bool_by_id(row, paragon_formats::gda::hash(column))
+        })
+    }
+
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
         self.script_table(table, file)?
             .cell(&self.tables, self.install, row, column)?
@@ -355,6 +361,10 @@ impl Data for InstallData<'_> {
 pub struct InstallTable(pub Arc<paragon_assets::Index>);
 
 impl Data for InstallTable {
+    fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+        InstallData::new(&self.0, None).m2da_bool(table, column, row)
+    }
+
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         InstallData::new(&self.0, None).m2da_int(table, column, row, file)
     }

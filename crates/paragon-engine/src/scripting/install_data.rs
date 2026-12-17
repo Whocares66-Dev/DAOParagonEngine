@@ -76,6 +76,10 @@ macro_rules! forward_tables {
             self.$($reader)+.m2da_int(table, column, row, file)
         }
 
+        fn m2da_bool(&self, table: i32, column: &str, row: i32) -> Option<bool> {
+            self.$($reader)+.m2da_bool(table, column, row)
+        }
+
         fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
             self.$($reader)+.m2da_float(table, column, row, file)
         }

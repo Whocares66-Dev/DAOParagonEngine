@@ -35,6 +35,15 @@ fn gff4_type(kind: Kind) -> u16 {
     }
 }
 
+/// ApplyEffect (0x007A0EA4) sets flag 3 for camera follow. On a death that flag
+/// would start decay before ExecuteEffect (0x007AB42A) delivers the death event.
+#[test]
+fn the_death_row_leaves_flag_three_for_the_end_of_the_animation() {
+    let Some(install) = install() else { return };
+    let data = paragon_data::install_data::InstallData::new(&install, None);
+    assert!(!paragon_core::tables::effects::camera_follow(&data, 7));
+}
+
 /// The files of the worksheet `table` (m2da_base's row: its `Worksheet` prefix), each the copy the game takes.
 fn parts(install: &Index, table: i32) -> Vec<String> {
     let prefix = install
