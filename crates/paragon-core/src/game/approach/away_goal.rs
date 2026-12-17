@@ -7,7 +7,7 @@
 //!
 //! The goal is a point at `away` metres from the **target** (not from the mover), on a ray turned about
 //! the vertical by an angle from the direction target-to-mover, and **reachable by a straight walk**
-//! from where the mover stands (`MovementController::Direct`): there is no path search. The angles tried
+//! from where the mover stands (`MovementPath::Direct`). MoveUpdate then requests a path to the winner. The angles tried
 //! are those of a fan: a jitter (`Random(20) - 10` degrees) and then the jitter plus and minus each
 //! multiple of a step, the step being the mover's personal space as the angle it covers at `away`
 //! (`space * 360 / (away * 1.26)` degrees, clamped to 10 to 90), up to 170 degrees either way; the
@@ -20,6 +20,36 @@
 
 use crate::math::angle::RADIANS_PER_DEGREE;
 use crate::math::{Vec2, Vec3};
+
+/// ChooseAwayGoal (0x007A5450) lifts only the fleeing creature's stamp. Direct(0, 1) uses the last search's
+/// mover and ignores placeable counters, so its test cannot replace MoveUpdate's RequestPath (0x007A9130).
+pub(crate) fn for_creature(
+    game: &mut crate::game::Game<'_>,
+    object: u32,
+    here: Vec3,
+    target: Vec3,
+    away: f32,
+) -> Option<Vec3> {
+    let tables = game.tables;
+    let space = crate::game::combat::attack::reach::per_space(game.world, tables, object);
+    let mover = game.world.pathfinder_mover();
+    game.world.with_walk_grid_and_random(object, |grid, random| {
+        grid?.with_lifted(object, |grid| {
+            choose_away_goal(
+                here.xy(),
+                target.xy(),
+                away,
+                space,
+                &mut |n| random.away_goal_below(n.max(0) as u32) as i32,
+                &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
+                &|p| grid.straight_walk(here, p.extend(target.z), mover.size, mover.class, false, true),
+                // AwayGoalPoint keeps the target's z until GroundHeight at 0x007A595D.
+                &|p| tables.ground_height(p.extend(target.z)).unwrap_or(target.z),
+            )
+        })
+    })
+}
+
 /// The step's bounds, in degrees.
 const STEP_MIN: i32 = 10;
 const STEP_MAX: i32 = 90;

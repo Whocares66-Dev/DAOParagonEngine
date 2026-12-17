@@ -183,10 +183,12 @@ pub struct Growing {
 
 /// Which walking step a walk is, for what its search's first call does: only a walk to a place or to an object chooses
 /// its goal (a use spot's is the spot itself; a walk through places' goals are chosen by its own first run).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub enum Walking {
     /// Sub-action 14 or 15 (and 52, whose searches are no first run's).
     ToGoal,
+    /// Sub-action 15 with a nonzero distance away from the target (float 4).
+    Away(f32),
     /// Sub-action 4.
     ToUseSpot,
 }
@@ -334,19 +336,26 @@ pub(super) fn step_search<N>(
         modal::cancel_auto_modals(cx.game, object);
     }
     let here = host.here();
-    // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0,
-    // PlainApproachGoal 0x007A31C0): the place made safe; so does a re-goal. A use's spot (4) is the place itself; a
-    // follow's retarget writes vectors 0 and 1 itself and skips it (DAOLib dev/PARTY.md).
-    let chooses = match search.kind {
-        Search::First => walking == Walking::ToGoal,
-        Search::Regoal => true,
-        Search::Retarget | Search::Repath | Search::Respot => false,
-    };
-    let probe = (first && chooses).then(|| placement::safe_probe(cx.game.world, cx.game.tables, object, false));
-    if let Some(probe) = probe
-        && let Some(g) = cx.game.world.walk_grid_of(object)
-    {
-        search.goal = plain_goal(cx.game.tables, g, &probe, search.goal, here.xy(), search.range);
+    // SetApproachGoal (0x007A6CA0) selects vector 1 before the same path request for either kind of goal.
+    // A retarget or a re-path already has its goal, and an in-progress search keeps the point it chose.
+    if first && matches!(search.kind, Search::First | Search::Regoal) {
+        match walking {
+            Walking::Away(distance) => {
+                let Some(goal) =
+                    crate::game::approach::away_goal::for_creature(cx.game, object, here, search.goal, distance)
+                else {
+                    return Walked::Failed(super::step::move_to_location::INVALID_PATH);
+                };
+                search.goal = goal;
+            }
+            Walking::ToGoal => {
+                let probe = placement::safe_probe(cx.game.world, cx.game.tables, object, false);
+                if let Some(grid) = cx.game.world.walk_grid_of(object) {
+                    search.goal = plain_goal(cx.game.tables, grid, &probe, search.goal, here.xy(), search.range);
+                }
+            }
+            Walking::ToUseSpot => {}
+        }
     }
     // Both ways of changing vector 1 move the arrival band and the recovery goal together.
     if first {

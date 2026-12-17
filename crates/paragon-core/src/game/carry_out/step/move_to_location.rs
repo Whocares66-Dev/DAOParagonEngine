@@ -52,7 +52,7 @@ const STOPPED_SPEED: f32 = 0.01;
 
 /// script.ldf's `COMMAND_FAILED_INVALID_PATH`: the move update's standing count fails the walk with it
 /// (0x007A9812-0x007A9830, [`crate::game::combat::melee_ring::Stall`]).
-pub(super) const INVALID_PATH: i32 = -4;
+pub(in crate::game::carry_out) const INVALID_PATH: i32 = -4;
 
 /// The index of sub-action 14's weapon-state mode in its data (`SetInteger(2, ..)` at 0x00745707).
 const MODE_INT: usize = 2;

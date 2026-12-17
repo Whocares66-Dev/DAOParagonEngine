@@ -791,6 +791,57 @@ fn round_trip_melee_attack_on_placeable_keeps_use_spot_approach() {
     assert!(matches!(steps(&s.w, c)[..], [SubAction::ApproachMelee(a), ..] if a.target == foe));
 }
 
+/// Vector 1 in ApproachRanged (0x007AA200) starts at the target's full position. PlainApproachGoal
+/// asks for a safe point on that floor, which can differ from the ground under a bridge.
+#[test]
+fn approach_ranged_searches_from_the_targets_height() {
+    let (mut s, c) = alone();
+    let at = Vec3::new(3.0, 0.0, 8.0);
+    let target = s.creature(at);
+    queue(&mut s.w, c, move_to_object(target, 1.0, 0.0));
+    let mut host = Bare::default();
+    step_on(&mut s.w, &mut host, c, 0.0, &mut open_ground());
+    assert_eq!(host.jump_asked.borrow().as_ref().unwrap().0, at);
+}
+
+/// The direct test selects a candidate. The actual retreat still cancels modes, grounds the winner
+/// and requests a path with the target's obstacle lifted. [0x007AA4AB, 0x007A595D, 0x007A92BB]
+#[test]
+fn move_away_from_object_requests_a_path_to_the_grounded_goal() {
+    use crate::scripting::commands::names::COMMAND_MOVE_AWAY_FROM_OBJECT;
+    let distance = 4.0;
+    for blocked in [false, true] {
+        let (mut s, c) = alone();
+        let at = Vec3::new(-1.0, 0.0, 0.0);
+        let target = s.creature(at);
+        let order = s
+            .cmd(c, COMMAND_MOVE_AWAY_FROM_OBJECT, &[O(target), F(distance), I(1)])
+            .remove(0);
+        s.add(c, &order, 0, 0, 0);
+        s.w.creature_data_mut(c).modal = vec![5];
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        if blocked {
+            // No direction passes Direct when its first sample is in a wall.
+            grid.set_kind(10, 10, 8);
+        }
+        let data = Modes { ground: Some(0.25) };
+        step_with(&mut s.w, &mut host, c, 0.0, Some(&mut grid), Some(&data));
+        assert_eq!(cancelled(&mut s.w, c), ["t5"]);
+        if blocked {
+            assert_eq!(completes(&mut s.w, c), [(MOVE_TO_OBJECT, INVALID_PATH)]);
+            continue;
+        }
+        let goal = follow_walk(&s.w, c).unwrap().walk.goal.unwrap();
+        assert_eq!(goal.z, 0.25);
+        assert!((goal.xy().distance(at.xy()) - distance).abs() < 1e-5);
+        assert_eq!(s.w.path_target(c), Some(target));
+        s.w.move_place(target, Some(Vec3::Y * 2.0), None);
+        step_with(&mut s.w, &mut host, c, 0.05, Some(&mut grid), Some(&data));
+        assert_eq!(follow_walk(&s.w, c).unwrap().walk.goal, Some(goal));
+    }
+}
+
 #[test]
 fn move_to_object_honours_use_original_position() {
     for reload in [false, true] {
