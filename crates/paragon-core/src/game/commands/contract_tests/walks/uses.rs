@@ -631,6 +631,40 @@ fn a_melee_approach_barred_by_its_own_target_asks_its_spot_again_each_time() {
     assert_eq!(ended(&mut w, c), [(USE_OBJECT, crate::game::swing::NO_SPACE)]);
 }
 
+/// MoveUpdate cancels the temporary waypoints before the first leg of the new search (0x007A92B2).
+/// A door barring that leg leaves no waypoint for ApproachMelee's retry to hold.
+#[test]
+fn a_barred_first_leg_does_not_restore_the_previous_use_spot() {
+    use crate::ai::pathfinding::contract_support::{centre, walled};
+
+    let mut grid = walled(Some((7, 0)));
+    let start = centre(&grid, 2, 5).extend(0.0);
+    let near = centre(&grid, 2, 6);
+    let far = centre(&grid, 2, 11);
+    let at = centre(&grid, 2, 8).extend(0.0);
+    let (mut w, c, door) = use_fixture(ObjectType::Creature, at, |t| use_of(t, 0.0));
+    w.placeable_mut(door).unwrap().base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
+    w.move_place(c, Some(start), None);
+    let mut host = Bare {
+        here: start,
+        spot: Some(near),
+        retry_spot: Some(Some(near)),
+        ..Bare::default()
+    };
+    step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+    use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
+    host.spot = Some(far);
+    step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&COVERING));
+    assert_eq!(host.controller.path, [near.extend(0.0); 2]);
+    assert_eq!(host.controller.next, 1);
+
+    step_with(&mut w, &mut host, c, 0.1, Some(&mut grid), Some(&COVERING));
+    assert_eq!(w.path_blocker(c), Some(door));
+    assert_eq!(host.spot_retries.borrow().last(), Some(&true));
+    assert!(host.controller.path.is_empty(), "{:?}", host.controller.path);
+    assert_eq!(host.controller.next, 0);
+}
+
 /// Sloth-door facing-plane crossing livelock (#603): when `ApproachMelee`'s barred retry (`skip_primary = true`)
 /// returns the exact same barred spot (`!use_spot_moved`), fall back to `skip_primary = false` (near side) so the
 /// hero recovers the reachable spot and opens the door.

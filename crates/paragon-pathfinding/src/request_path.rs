@@ -380,6 +380,12 @@ impl PathSearch {
         self.driver.active || !self.driver.supers.is_empty()
     }
 
+    /// The first-level plan is active (0x00A4DD2F), but RunLeg has yet to commit its first point.
+    /// Planning the super route alone does not release a walker's held waypoint.
+    pub fn awaiting_first_leg(&self) -> bool {
+        self.driver.active && self.driver.smoother.points.is_empty()
+    }
+
     /// The start stored by MovementPath::SetStart (0x00A62990) after repairing blocked endpoints.
     pub fn start(&self) -> Vec3 {
         self.start

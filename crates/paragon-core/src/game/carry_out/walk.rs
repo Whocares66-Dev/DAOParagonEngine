@@ -479,6 +479,12 @@ impl Walk {
     ) -> Answer {
         let object = cx.object;
         let w = host.controller_mut();
+        // MovementPath::Cancel (0x00A62960): discard the temporary pair before the driver samples
+        // the follower index. A barred first leg must leave nothing for HoldAtWaypoint to reuse.
+        if w.search.as_ref().is_some_and(PathSearch::awaiting_first_leg) {
+            w.path.clear();
+            w.next = 0;
+        }
         let call = PathCall {
             object,
             soft: w.stamps_soft(),
