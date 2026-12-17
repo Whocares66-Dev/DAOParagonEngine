@@ -26,7 +26,7 @@ impl Tree {
     /// the world map is refused while its GUI status is 0 (`WorldMap::GetGuiStatus` 0x00700150, the `JZ` at
     /// 0x0060B299), with no screen changed; any other scene is asked of the GUI mode (`SetGameMode(3)` at 0x0060B2B1)
     /// and kept as its screen (`GameModeGUI::SetScreen` 0x007183C0), which shows it alone (`ShowOnlyFullScreen`) at
-    /// once only in the GUI mode (`mode`); in any other the mode's enter shows it ([`Tree::follow_gui_mode`]), after a
+    /// once only in the GUI mode (`mode`); in any other the mode's enter shows it ([`Tree::enter_gui_mode`]), after a
     /// conversation or a cutscene that holds the request. Answers the scene shown.
     pub fn handle_message_set_full_screen_gui_message(
         &mut self,

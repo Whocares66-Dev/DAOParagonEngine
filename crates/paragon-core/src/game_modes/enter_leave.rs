@@ -99,7 +99,7 @@ impl World {
         self.enter_any_mode(mode, host);
         match mode {
             GameMode::Explore | GameMode::Combat => self.game_mode_explore_enter(mode),
-            GameMode::Gui => self.gui_mode_enter(),
+            GameMode::Gui => self.gui_mode_enter(host),
             GameMode::Dialog => self.dialogue_mode_enter(host),
             GameMode::Cutscene => self.cutscene_mode_enter(host),
             GameMode::Pregame => self.pregame_mode_enter(host),
@@ -201,13 +201,14 @@ impl World {
     /// `GameModeGUI::Enter` (0x007187D0): the finished attribute cleared, the pause found kept (+0x94, read at
     /// 0x00718870) and the game paused (`SetPaused(1, 0)` at 0x0071887E). The default character's selection and the
     /// screen's show are the host's, on the mode entered.
-    fn gui_mode_enter(&mut self) {
+    fn gui_mode_enter(&mut self, host: &mut dyn FrameHost) {
         self.mode_states_mut().gui = GuiModeState {
             finished: false,
             pop_full_screens_on_leave: true,
         };
         self.interface_mut().gui_was_paused = self.paused();
         self.set_paused(true, false);
+        host.enter_gui(self);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0), in order: the input mode let go (the host's input groups); every full-screen

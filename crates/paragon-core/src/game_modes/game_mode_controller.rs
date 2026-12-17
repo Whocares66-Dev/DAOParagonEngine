@@ -30,6 +30,10 @@ pub trait FrameHost {
         (0, 0)
     }
 
+    /// Part of `GameModeGUI::Enter` (0x007187D0): select the character and show the requested
+    /// screen before the mode switch checks which HUD scenes to keep (0x0060BC60).
+    fn enter_gui(&mut self, _world: &mut World) {}
+
     /// Part of `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the
     /// conversation's file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its
     /// start line is played as a bark and the request is dropped; accepted, it is held for the mode's enter.

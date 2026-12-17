@@ -481,7 +481,7 @@ fn inventory_waits_for_gui_entry_from_explore() {
 }
 
 /// ShowContainerGUIMessage (0x0060C670) opens the inventory in container mode. After the GUI mode
-/// enters (0x007187D0, whose show of its screen is the host's follow), it is the sole screen and the scene-open event
+/// enters (0x007187D0), it is the sole screen and the scene-open event
 /// carries the container flag.
 #[test]
 fn a_container_opens_the_inventory_alone_on_the_stack() {
@@ -491,9 +491,9 @@ fn a_container_opens_the_inventory_alone_on_the_stack() {
     t.handle_message_set_full_screen_gui_message("Inventory", 1, w.game_mode_controller().mode());
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(&mut w, &mut follow);
-    w.update_game_mode(&mut NoHost);
+    w.update_game_mode(&mut t);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
-    assert_eq!(t.follow_gui_mode(&mut w, &mut follow), Some(Screen::Inventory));
+    assert_eq!(w.interface().hud, crate::gui::views::Hud::Panel);
     assert_eq!(t.full_screens.ids(), [Screen::Inventory]);
     assert_eq!(t.get("GUIInventory.ShowContainer").as_deref(), Some("1"));
     assert!(t.scenes_up().contains(&(scenes::INVENTORY, true)));

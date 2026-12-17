@@ -20,7 +20,7 @@ pub(super) use navigation::script_screen_asks;
 
 use chains::abilities_chains;
 use levelup::run_event;
-pub(in crate::ui::gui) use navigation::full_screen_shown;
+pub(crate) use navigation::full_screen_shown;
 
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the
 /// inventory's equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
@@ -91,7 +91,12 @@ pub(super) fn screen_message_parts(
                 (shown, inventory_was_up)
             };
             if let Some(screen) = shown {
-                full_screen_shown(tree, world, install, cache, talks, screen, inventory_was_up);
+                if world.interface().open_container.is_some()
+                    && paragon_core::gui::tree::Tree::shown_alone_lets_container_go(screen, inventory_was_up)
+                {
+                    world.interface_mut().open_container = None;
+                }
+                full_screen_shown(tree, world, install, cache, talks, screen);
             }
         }
         // A screen over the one up (the Escape menu's Save Game and Load Game): `PushGUIScreenMessage` (0x00610D20).
@@ -141,7 +146,7 @@ pub(super) fn screen_message_parts(
         "GoToItem" => return screen_message_parts("SetFullScreenGUI", "Inventory", tree, world, install, cache, talks),
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60,
-        // `screen_pause`).
+        // `GameModeGUI::Enter`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
             let pool = world.party_state().membership.pool();
             let Some((screen, follower)) = paragon_core::gui::system::go_to_gui_with_follower(args, pool) else {

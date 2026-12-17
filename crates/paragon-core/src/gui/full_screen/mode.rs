@@ -41,19 +41,9 @@ impl Tree {
                     .any(|request| request.mode == GameMode::Gui))
     }
 
-    /// The GUI mode as the screens make it, once a frame, the one rule the host's frame runs (its system only finds
-    /// the tree and the world): a full-screen screen up or one kept for the mode (0x0060B2B1) asks for it
-    /// (`World::ask_gui_mode`), the last one gone finishes it (`World::finish_gui_mode`); its enter (0x007187D0) selects
-    /// the screens' default character (`SelectDefaultCharacter` 0x0060C890), then shows the kept screen alone (the loot
-    /// panel let go as [`Self::shown_alone_lets_container_go`] says), the answer, whose show hooks the host runs. A mode
-    /// that takes 3 away by itself (a conversation, a cutscene, a load) is its leave, whose pop of every screen is told
-    /// ([`crate::gui::PopAllFullScreens`], [`Self::pop_full_screens`]).
-    ///
-    /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown
-    /// by that mode's enter); and not the death screen's load screen, pushed with no mode asked
-    /// (`PushGUIScreenMessage`), whose dead mode stays under it until its leave pops it. The loot panel is the
-    /// inventory on the stack (`ShowInventoryGUIMessage` 0x0060C530 sets "Inventory" full screen).
-    pub fn follow_gui_mode(&mut self, world: &mut World, follow: &mut GuiModeFollow) -> Option<Screen> {
+    /// Ask for GUI mode when a screen needs it, and finish it when the last screen goes away.
+    /// Only the actual mode entry shows a waiting screen, even when a conversation holds the request.
+    pub fn follow_gui_mode(&self, world: &mut World, follow: &mut GuiModeFollow) {
         let mode = world.game_mode_controller().mode();
         let asks = self.asks_gui_mode(
             world.game_mode_controller(),
@@ -66,22 +56,21 @@ impl Tree {
             self.report_screens(world.interface_mut());
         }
         if std::mem::replace(&mut follow.asked, asks) != asks {
-            follow.entered = false;
             if asks {
                 world.ask_gui_mode();
             } else {
                 world.finish_gui_mode();
             }
-            return None;
         }
-        if !asks {
-            return None;
-        }
-        if mode == GameMode::Gui && !follow.entered {
-            follow.entered = true;
-            let redirect = default_character_redirect(world);
-            self.select_default_character(redirect);
-            let screen = self.full_screens.take_waiting()?;
+        follow.entered = asks && mode == GameMode::Gui;
+    }
+
+    /// Part of `GameModeGUI::Enter` (0x007187D0): select the default character, then show the
+    /// requested screen alone. Report the resulting stack before OnGameModeChanged reads it.
+    pub fn enter_gui_mode(&mut self, world: &mut World) -> Option<Screen> {
+        self.select_default_character(default_character_redirect(world));
+        let waiting = self.full_screens.take_waiting();
+        if let Some(screen) = waiting {
             let inventory_was_up = self.up(Screen::Inventory);
             self.full_screens.show_only(screen);
             if world.interface().open_container.is_some()
@@ -89,11 +78,9 @@ impl Tree {
             {
                 world.interface_mut().open_container = None;
             }
-            return Some(screen);
-        } else if mode != GameMode::Gui {
-            follow.entered = false;
         }
-        None
+        self.report_screens(world.interface_mut());
+        waiting
     }
 
     /// Part of `GameModeGUI::Leave` (0x007188C0): its [`crate::gui::PopAllFullScreens`] carried out (the GUI's slot
@@ -134,4 +121,11 @@ fn default_character_redirect(world: &World) -> Option<u32> {
             true,
         )
     })
+}
+
+#[cfg(test)]
+impl crate::game_modes::game_mode_controller::FrameHost for Tree {
+    fn enter_gui(&mut self, world: &mut World) {
+        self.enter_gui_mode(world);
+    }
 }

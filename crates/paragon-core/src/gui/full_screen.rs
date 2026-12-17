@@ -21,7 +21,7 @@
 //!    character, its leave pops every screen unless the world map is the load's screen.
 //!
 //! The screen follows the mode as the exe's does: `SetFullScreenGUIMessage` asks for mode 3 and keeps the screen as the
-//! GUI mode's, which its enter shows (0x0060B260, 0x007183C0, 0x007187D0; [`Tree::follow_gui_mode`]). Where Paragon
+//! GUI mode's, which its enter shows (0x0060B260, 0x007183C0, 0x007187D0; [`Tree::enter_gui_mode`]). Where Paragon
 //! departs: a screen on the stack also asks for the mode and the last one gone finishes it, where the exe's pushes ask
 //! nothing.
 

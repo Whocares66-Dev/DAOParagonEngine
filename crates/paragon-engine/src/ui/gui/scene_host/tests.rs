@@ -279,21 +279,75 @@ fn tree_with(screen: Screen) -> SharedTree {
     tree
 }
 
-/// The app that runs the GUI mode's enter and leave (`screen_pause`, GameModeGUI's enter 0x007187D0) over `tree`,
-/// then the head of the world's frame as `world_pass::world_frame` makes it: the controller's update.
+/// Request the mode at the end of one frame, then run the next frame's switch and HUD update.
 fn gui_mode_app(tree: &SharedTree) -> App {
     fn frame_head(world: &mut World) {
-        paragon_core::world::World::from_ecs_mut(world).update_game_mode(&mut NoHost);
+        let install = crate::world::level::Install::of(world).unwrap();
+        let mut host = crate::conversation::mode_host::ModeHost {
+            queue: &mut bevy::ecs::world::CommandQueue::default(),
+            install: &install,
+            cache: &mut crate::scripting::ScriptCache::default(),
+            talks: &Talks::default(),
+            data: &paragon_core::game::NO_TABLES,
+        };
+        rules::rules_mut(world).update_game_mode(&mut host);
     }
     let mut app = App::new();
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+    let empty = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-empty-install");
+    let install = paragon_assets::Index::build(&empty, None, None).unwrap();
     app.insert_resource(tree.clone())
+        .insert_resource(crate::world::level::Install(std::sync::Arc::new(install)))
         .init_resource::<Time<Virtual>>()
         .add_systems(
             Update,
-            (screen_pause, frame_head, mode::pop_full_screens_on_leave).chain(),
+            (
+                screen_pause,
+                frame_head,
+                mode::pop_full_screens_on_leave,
+                hud_on_mode_change,
+            )
+                .chain(),
         );
     app
+}
+
+/// GameModeGUI::Enter (0x007187D0) shows the waiting screen before OnGameModeChanged (0x0060BC60)
+/// checks the panel. A panel already on the stack would miss this ordering bug.
+#[test]
+fn opening_a_waiting_panel_keeps_the_hud_on_the_first_frame() {
+    for screen in [
+        Screen::Inventory,
+        Screen::CharacterRecord,
+        Screen::Journal,
+        Screen::MainMenu,
+    ] {
+        let tree = tree_with(Screen::None);
+        let mut app = gui_mode_app(&tree);
+        let w = rules::rules_mut(app.world_mut());
+        tree.lock()
+            .handle_message_toggle_full_screen_gui_message(w, screen.name(), 1);
+        assert!(!tree.lock().up(screen));
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
+        let panel = screen != Screen::MainMenu;
+        let hud = if panel { Hud::Panel } else { Hud::Down };
+        assert_eq!(rules::rules(app.world()).interface().hud, hud, "{screen:?}");
+        {
+            let t = tree.lock();
+            assert_eq!(t.top(), screen);
+            assert_eq!(t.hud, hud);
+            for movie in ["navbar", "armycontrol", "minimap", "portraits", "quickbar"] {
+                assert_eq!(t.screen_open(movie), panel, "{screen:?} {movie}");
+            }
+            assert!(!t.screen_open("notifications") && !t.screen_open("floatylayer"));
+        }
+        app.update();
+        assert_eq!(tree.lock().full_screens.take_changes(), [(screen, true)]);
+        tree.lock().full_screens.pop_all();
+        app.update();
+        assert_eq!(tree.lock().hud, Hud::Up);
+    }
 }
 
 fn paused(app: &App) -> bool {

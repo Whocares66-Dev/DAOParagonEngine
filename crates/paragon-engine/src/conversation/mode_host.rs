@@ -121,6 +121,19 @@ impl FrameHost for ModeHost<'_> {
             })
     }
 
+    #[cfg(feature = "gui")]
+    fn enter_gui(&mut self, world: &mut World) {
+        use crate::ui::gui::{SharedTree, screen_messages::full_screen_shown};
+
+        let Some(tree) = world.ecs().get_resource::<SharedTree>().cloned() else {
+            return;
+        };
+        let shown = tree.lock().enter_gui_mode(world);
+        if let Some(screen) = shown {
+            full_screen_shown(&tree, world, self.install, self.cache, self.talks, screen);
+        }
+    }
+
     fn accept_conversation(&mut self, world: &mut World, request: ConversationRequest) -> bool {
         let open_at = world.ecs_mut().resource_mut::<OpenAt>().0.take();
         self.dialogue(world, open_at, |host, world| host.accept_conversation(world, request))

@@ -51,8 +51,12 @@ fn deliver(t: &mut Tree, w: &mut World) -> Vec<Screen> {
 fn enter_gui(t: &mut Tree, w: &mut World) -> Option<Screen> {
     let mut follow = GuiModeFollow::default();
     t.follow_gui_mode(w, &mut follow);
-    w.update_game_mode(&mut NoHost);
-    t.follow_gui_mode(w, &mut follow)
+    t.full_screens.take_changes();
+    w.update_game_mode(t);
+    t.full_screens
+        .take_changes()
+        .into_iter()
+        .find_map(|(s, up)| up.then_some(s))
 }
 
 /// Each panel's command sends its scene's message once (OpenStore through OpenStoreMessage 0x007EB9D0, ShowChantersGUI
@@ -152,9 +156,11 @@ fn a_container_opened_in_a_conversation_is_the_loot_panel_when_it_ends() {
     assert_eq!(w.interface().open_container, Some(chest));
     // The conversation over, the GUI mode it held enters and shows the kept screen: the inventory was not up, so no
     // loot panel is closed.
-    w.leave_dialogue();
+    assert!(w.mark_dialogue_finished());
+    w.update_game_mode(&mut t);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Gui);
-    assert_eq!(enter_gui(&mut t, &mut w), Some(Screen::Inventory));
+    assert_eq!(t.top(), Screen::Inventory);
+    assert_eq!(w.interface().hud, crate::gui::views::Hud::Panel);
     assert_eq!(w.interface().open_container, Some(chest));
     assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
     // Another screen shown alone pops the panel that is now up: its container is let go.
