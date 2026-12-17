@@ -1,3 +1,5 @@
+mod rims;
+
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -30,12 +32,12 @@ impl InstallIndex {
         let mut path = String::new();
         let other_lang = is_other_language(name, &self.options.language);
         for copy in &mut copies {
-            let source = if copy.archive == LOOSE {
-                copy.source
-            } else {
-                self.archives[copy.archive as usize].source
-            };
-            let place = placer.of(self, source, self.where_is(copy), &mut path);
+            // A registered area archive cannot supply the CIF that would request its own load.
+            if copy.archive != LOOSE && extension(self.where_is(copy)).eq_ignore_ascii_case("rim") {
+                copy.unused = Unused::Folder;
+                continue;
+            }
+            let place = placer.of(self, copy.source, self.where_is(copy), &mut path);
             copy.priority = place.priority;
             copy.unused = if place.unused == Unused::No && other_lang {
                 Unused::Language
@@ -48,36 +50,43 @@ impl InstallIndex {
     }
 
     pub(super) fn order(&mut self) {
+        let rims = rims::Loads::for_campaign(self);
         // Take resources out briefly so we can borrow `self` immutably while computing placements.
         let mut resources = std::mem::take(&mut self.resources);
         let placer = Placer::new(self);
 
         let mut path = String::new();
-        let of_archive: Vec<_> = self
+        let mut of_archive: Vec<_> = self
             .archives
             .iter()
             .map(|archive| placer.of(self, archive.source, &archive.path, &mut path))
             .collect();
+        rims.mount(self, &mut of_archive);
 
         for (name, copies) in &mut resources {
             let other_lang = is_other_language(name, &self.options.language);
-            for copy in &mut *copies {
+            copies.retain_mut(|copy| {
                 let place = if copy.archive == LOOSE {
                     placer.of(self, copy.source, self.where_is(copy), &mut path)
                 } else {
                     of_archive[copy.archive as usize]
                 };
+                if place.unused == Unused::Unmounted {
+                    return false;
+                }
                 copy.priority = place.priority;
                 copy.unused = if place.unused == Unused::No && other_lang {
                     Unused::Language
                 } else {
                     place.unused
                 };
-            }
+                true
+            });
 
             // Equal copies keep their walk order, including duplicate entries in one archive.
             copies.sort_by(|a, b| compare_copies(self, a, b));
         }
+        resources.retain(|(_, copies)| !copies.is_empty());
         self.resources = resources;
     }
 }
@@ -284,13 +293,7 @@ fn core_place(path: &[&str], options: &Options, base: Base) -> Place {
             }
         }
         "textures" => texture_place(&path[1..], &options.textures, 100_003, 50_001),
-        "data" => {
-            if path.len() == 2 && extension(path[1]) == "rim" {
-                Place::active(100_004)
-            } else {
-                Place::active(100_005)
-            }
-        }
+        "data" => Place::active(100_005),
         "audio" if path[1] == "vo" => Place::selected(100_006, &path[2..], &options.voice, Unused::Language),
         "audio" if path[1] == "sound" => Place::active(100_008),
         _ => Place::unused(0, Unused::Folder),

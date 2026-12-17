@@ -141,6 +141,7 @@ enum Unused {
     No,
     Campaign,
     Level,
+    Unmounted,
     Language,
     Textures,
     Disabled,

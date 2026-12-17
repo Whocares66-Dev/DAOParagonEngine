@@ -76,7 +76,7 @@ fn priority_order_override_plugin_campaign_core_and_shipped() {
 
     // Core RIM (priority 100004 — beats ERF)
     let core_rim = make_erf(erf::Version::V20, 0, &[("shared.gda", b"from_core_rim")]);
-    write(&game.join("packages/core/data/base.rim"), &core_rim);
+    write(&game.join("packages/core/data/global.rim"), &core_rim);
 
     // Campaign data (priority 50004 — beats core)
     write(&game.join("modules/single player/data/camp.gda"), b"from_campaign");
@@ -1158,6 +1158,90 @@ fn proof_documents_patch_locale_data_and_module_override_win() {
     let found = probes.map(|(_, name)| String::from_utf8(index.read(name).unwrap()).unwrap());
     fs::remove_dir_all(root).unwrap();
     assert!(found.iter().all(|f| f == "profile"), "{found:?}");
+}
+
+#[test]
+fn proof_registered_rim_is_not_yet_a_source() {
+    // DirectorySource::Scan (0x004CF690) registers a RIM (0x004C7B00). Only LoadRim (0x004C8550)
+    // opens its entries. This name is outside LoadCoreRimFiles (0x00402100).
+    let game = temp_dir("rim_registration");
+    let rim = make_erf(
+        erf::Version::V20,
+        0,
+        &[("probe.gda", b"inactive"), ("ghost.ncs", b"no")],
+    );
+    write(&game.join("packages/core/data/unused_area.rim"), &rim);
+    write(&game.join("modules/inactive/data/unused_area.arl"), b"unmounted");
+    write(&game.join("packages/core/data/probe.gda"), b"active");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert!(!index.has("ghost.ncs"));
+    assert!(!index.names().any(|n| n == "ghost.ncs"));
+    assert!(index.read("ghost.ncs").is_err());
+    let found = index.read("probe.gda").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "active");
+}
+
+#[test]
+fn rim_registration_chooses_one_directory_before_access_to_entries() {
+    let game = temp_dir("rim_winner");
+    let old = make_erf(erf::Version::V20, 0, &[("removed.ncs", b"old")]);
+    let current = make_erf(erf::Version::V20, 0, &[("script.ncs", b"mounted")]);
+    write(&game.join("packages/core/data/designerscripts.rim"), &old);
+    write(&game.join("packages/core/patch/DesignerScripts.RIM"), &current);
+    write(&game.join("packages/core/data/script.ncs"), b"loose");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert!(!index.has("removed.ncs"));
+    assert_eq!(index.read("script.ncs").unwrap(), b"mounted");
+    assert_eq!(index.files_where(false, |name| name.ends_with(".ncs")), ["script.ncs"]);
+    fs::remove_dir_all(game).unwrap();
+}
+
+#[test]
+fn cif_tree_requests_named_rims_and_layout_reads_reach_rooms_tiles_and_gpu_companions() {
+    use paragon_formats::gff4::{LIST, Type};
+    use paragon_formats::gff4_writer::{FieldSpec as Field, Writer};
+
+    let game = temp_dir("rim_tree");
+    let mut w = Writer::new("CIF ", "V0.1");
+    let leaf = w.add_template("RIM ", &[Field::typed(3291, Type::String, LIST)]);
+    let parent = w.add_template("RIM ", &[Field::of_struct(3292, leaf, LIST)]);
+    let root = w.root("CMPN", &[Field::of_struct(3290, parent, 0)]);
+    let tree = w.child(root, 3290);
+    let node = w.structs(tree, 3292, 1)[0];
+    w.strings(node, 3291, &["QuestGroup"]);
+    write(&game.join("modules/single player/singleplayer.cif"), &w.save());
+    write(&game.join("packages/core/env/valley.arl"), b"layout");
+    let archives = [
+        ("questgroup", "quest.dlg"),
+        ("valley_20", "room.rml"),
+        ("valley_2_-1_0.gpu", "tile.dds"),
+        ("chargen.gpu", "face.dds"),
+        ("summonwolf", "wolf.utc"),
+        ("moduleglobal", "camp.ncs"),
+    ];
+    for (stem, entry) in archives {
+        write(
+            &game.join(format!("packages/core/data/{stem}.rim")),
+            &make_erf(erf::Version::V20, 0, &[(entry, stem.as_bytes())]),
+        );
+    }
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    for (stem, entry) in archives {
+        assert_eq!(index.read(entry).unwrap(), stem.as_bytes());
+    }
+    let index = InstallIndex::build_with_options(
+        &game,
+        None,
+        Options {
+            campaign: String::new(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(!index.has("quest.dlg"));
+    assert!(!index.has("camp.ncs"));
+    fs::remove_dir_all(game).unwrap();
 }
 
 /// Improvement over the exe (bf457d991): with no AddIns.xml in the profile, the install's `__support/userdocs` list is
