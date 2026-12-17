@@ -15,7 +15,7 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::prelude::*;
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::party::{PartyData, selection::controlled};
-use paragon_core::game::traps::{self, ShapePair, TriggerReports};
+use paragon_core::game::traps::{self, TriggerReport, TriggerReports};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::ActiveParty;
 use paragon_core::world::area::creature_tree::SceneCreatures;
@@ -29,7 +29,7 @@ use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 use paragon_core::world::state::object_table::Objects;
 use paragon_core::world::state::script_variables::ScriptState;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A placeable's place, for E.
 #[derive(Component)]
@@ -77,12 +77,7 @@ struct ControllerSweepOrigin {
 /// What `trigger_report` keeps between frames.
 #[derive(Default)]
 struct ReportState {
-    previous: HashSet<ShapePair>,
-    overlapping: HashSet<ShapePair>,
-    /// Pairs touched along a substep's motion that were no longer overlapping at the substep's end.
-    swept: HashSet<ShapePair>,
-    /// Non-zero linear velocities of moving placeables seen during the current substep.
-    velocities: HashMap<ShapePair, CoreVec3>,
+    contacts: TriggerReport,
     observation: SweepObservation,
     /// Controlled creature's area at the previous physics step; changing areas resets cached positions and overlaps.
     last_area: Option<u32>,
@@ -92,34 +87,6 @@ struct ReportState {
     active_creatures: Vec<(u32, placement::Controller, [f32; 3], [f32; 3])>,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
     enabled: HashMap<i32, bool>,
-}
-
-impl ReportState {
-    fn finish_step(&mut self, reports: &mut TriggerReports) {
-        for &pair in &self.overlapping {
-            if self.previous.contains(&pair) {
-                reports.staying.push(pair);
-            } else {
-                reports.entered.push(pair);
-                if let Some(&velocity) = self.velocities.get(&pair) {
-                    reports.entered_velocities.insert(pair, velocity);
-                }
-            }
-        }
-        for &pair in &self.swept {
-            if !self.previous.contains(&pair) && !self.overlapping.contains(&pair) {
-                reports.entered.push(pair);
-                if let Some(&velocity) = self.velocities.get(&pair) {
-                    reports.entered_velocities.insert(pair, velocity);
-                }
-            }
-        }
-        reports.entered.sort_unstable();
-        reports.staying.sort_unstable();
-        self.swept.clear();
-        self.velocities.clear();
-        std::mem::swap(&mut self.previous, &mut self.overlapping);
-    }
 }
 
 #[derive(Default)]
@@ -205,24 +172,12 @@ fn trigger_report(
     let scene_replaced = ground.replaces(&mut state.scene);
     let rules_changed = rules_replaced.is_some_and(|r| r.is_changed());
     if area != state.last_area || scene_replaced || rules_changed {
-        state.previous.clear();
+        state.contacts.reset();
         state.observation.generation = state.observation.generation.wrapping_add(1);
         state.last_area = area;
     }
     let (substeps, paused) = step.map_or((0, true), |s| (s.substeps, s.paused));
-    let Some(area) = area else {
-        if substeps > 0 {
-            state.overlapping.clear();
-            state.swept.clear();
-            state.velocities.clear();
-            let mut step_report = TriggerReports::default();
-            state.finish_step(&mut step_report);
-            if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
-                pending.0.push(step_report);
-            }
-        }
-        return;
-    };
+    let Some(area) = area else { return };
     let Some(scene_creatures) = scene_creatures else {
         return;
     };
@@ -329,16 +284,11 @@ fn trigger_report(
         let t0 = substep_idx as f32 / substeps as f32;
         let t1 = (substep_idx + 1) as f32 / substeps as f32;
         let ReportState {
-            overlapping,
-            swept,
-            velocities,
+            contacts,
             enabled,
             active_creatures,
             ..
         } = &mut *state;
-        overlapping.clear();
-        swept.clear();
-        velocities.clear();
         let mut twinned = |owner| {
             let Some(model) = objects.entity(owner).and_then(|e| shapes.models.get(e).ok()) else {
                 return false;
@@ -359,25 +309,17 @@ fn trigger_report(
                 &mut at_end,
                 &mut swept_hits,
             );
-            for contact in &*at_end {
-                let pair = (creature, contact.owner, contact.shape);
-                overlapping.insert(pair);
-                let vel = CoreVec3::from_array(contact.velocity);
-                if vel != CoreVec3::ZERO {
-                    velocities.insert(pair, vel);
-                }
-            }
-            for contact in &*swept_hits {
-                let pair = (creature, contact.owner, contact.shape);
-                swept.insert(pair);
-                let vel = CoreVec3::from_array(contact.velocity);
-                if vel != CoreVec3::ZERO {
-                    velocities.entry(pair).or_insert(vel);
+            for (hits, at_endpoint) in [(&*at_end, true), (&*swept_hits, false)] {
+                for hit in hits {
+                    contacts.contact(
+                        (creature, hit.owner, hit.shape),
+                        CoreVec3::from_array(hit.velocity),
+                        at_endpoint,
+                    );
                 }
             }
         }
-        let mut step_report = TriggerReports::default();
-        state.finish_step(&mut step_report);
+        let step_report = contacts.finish_step();
         if !step_report.entered.is_empty() || !step_report.staying.is_empty() {
             pending.0.push(step_report);
         }
@@ -508,7 +450,7 @@ pub fn placeable_action_of(
 mod tests {
     use super::*;
     use crate::movement::ground::{TestPropShape, TestPropShapeKind};
-    use paragon_core::game::traps::{PLACEABLE_MASK, PlaceableShape, TRAP_TRIGGERED};
+    use paragon_core::game::traps::{PLACEABLE_MASK, TRAP_TRIGGERED};
 
     fn test_app(ground: Ground) -> (App, u32, u32, u32) {
         let dir = std::env::temp_dir().join(format!(
@@ -566,26 +508,6 @@ mod tests {
                 )
             })
             .collect()
-    }
-
-    #[test]
-    fn reusing_overlap_buffers_keeps_the_core_reports_and_their_order() {
-        let mut state = ReportState::default();
-        let mut core = traps::TriggerReport::default();
-        let first = (1, 2, PlaceableShape::Own(0));
-        let second = (1, 2, PlaceableShape::Twin(1));
-        let third = (2, 3, PlaceableShape::Own(0));
-        let mut reports = TriggerReports::default();
-        for pairs in [[third, first].as_slice(), &[first, second], &[], &[second, first]] {
-            state.overlapping.clear();
-            state.overlapping.extend(pairs.iter().copied());
-            let expected = core.step(&state.overlapping);
-            state.finish_step(&mut reports);
-            assert_eq!(reports, expected);
-            reports.entered.clear();
-            reports.staying.clear();
-            reports.entered_velocities.clear();
-        }
     }
 
     #[test]
@@ -738,6 +660,34 @@ mod tests {
         assert_eq!(events.len(), 1, "moving placeable must trigger trap");
         assert_eq!(events[0].0, [hero]);
         assert_eq!(events[0].1, [CoreVec3::new(4.0, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn rotating_offset_shapes_report_the_same_actor_velocity() {
+        let ground = Ground::empty();
+        let (mut app, _, hero, trap) = test_app(ground.clone());
+        let shape = |x| TestPropShape {
+            kind: TestPropShapeKind::Box([0.5, 0.5, 1.0]),
+            local_position: [x, 0.0, 1.0],
+            mask: PLACEABLE_MASK,
+            velocity: [0.0; 3],
+            follows: Some("doorleaf".into()),
+        };
+        let prop = ground.insert_test_prop(trap, [0.0; 3], vec![shape(1.8), shape(2.2)]);
+        set_pos(&mut app, hero, CoreVec3::new(0.0, 2.0, 0.0));
+        app.update();
+        assert!(trap_events(&app, trap).is_empty());
+
+        // The boxes both reach the hero, but the hinge has no linear displacement.
+        let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        ground.set_node_pose_with_dt(prop, "doorleaf", turn, Vec3::ZERO, 0.25);
+        app.update();
+        let events = trap_events(&app, trap);
+        assert_eq!(events.len(), 2);
+        for (objects, velocity) in events {
+            assert_eq!(objects, [hero]);
+            assert_eq!(velocity, [CoreVec3::ZERO]);
+        }
     }
 
     fn clocked_trap(frame: f32) -> (App, u32, u32) {

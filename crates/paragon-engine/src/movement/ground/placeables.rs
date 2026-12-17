@@ -472,22 +472,27 @@ impl Ground {
         {
             let pose = pose_of(turn.to_array(), at.to_array());
             let placed = p.placed;
-            let mut updated = false;
-            for s in p.shapes.iter_mut().filter(|s| s.follows.as_deref() == Some(node)) {
-                let old_world = Vec3::from_array(s.world_pose.translation);
+            let mut shapes = p
+                .shapes
+                .iter_mut()
+                .filter(|s| s.follows.as_deref() == Some(node))
+                .peekable();
+            let Some(first) = shapes.peek() else { return };
+            // TriggerEventObjImp::ReadShape takes the actor's linear velocity (0x00838D52).
+            // Rotation can move an offset shape around a stationary actor origin.
+            let velocity = if dt > 0.0 {
+                let old = Vec3::from_array(apply(placed, first.node.translation));
+                let new = Vec3::from_array(apply(placed, pose.translation));
+                (new - old) / dt
+            } else {
+                Vec3::ZERO
+            };
+            for s in shapes {
                 s.node = pose;
                 s.refresh_world(placed);
-                let new_world = Vec3::from_array(s.world_pose.translation);
-                s.velocity = if dt > 0.0 {
-                    (new_world - old_world) / dt
-                } else {
-                    Vec3::ZERO
-                };
-                updated = true;
+                s.velocity = velocity;
             }
-            if updated {
-                p.refresh_bounds();
-            }
+            p.refresh_bounds();
         }
     }
 

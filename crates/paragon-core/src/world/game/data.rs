@@ -123,6 +123,11 @@ pub trait Data {
     ) -> Option<crate::ai::movement::root_motion::Clip> {
         None
     }
+    /// The movement controller's raw state, when the host has the creature's walker.
+    /// An animation can continue to fade after this state returns to idle.
+    fn controller_motion(&self, _world: &World, _creature: u32) -> Option<crate::ai::movement::Motion> {
+        None
+    }
     /// Part of `CCCreature::HasAnimation` (0x00694E70): the host's answer of `row` on the creature's body, as
     /// [`crate::animation::play::played`] asks it; none where the host cannot say (no body drawn, no clips).
     fn has_animation(&self, _world: &World, _object: u32, _row: i32) -> Option<bool> {
