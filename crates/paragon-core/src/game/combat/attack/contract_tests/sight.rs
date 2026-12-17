@@ -393,6 +393,30 @@ fn an_attacks_sight_ignores_its_target() {
     ));
 }
 
+/// When a placeable breaks during aim, the attack command shall immediately fail with -7 before testing sight.
+/// [AimWait 0x007A2410, ForScript_IsDead at 0x007A24AD, CCPlaceable::GetHealth 0x00750F50]
+#[test]
+fn aim_wait_stops_when_a_placeable_breaks() {
+    let (mut w, area) = world();
+    let shooter = creature(&mut w, area, 0, Vec3::ZERO);
+    let target = placeable(&mut w, area, Vec3::Y * 5.0, 1);
+    let no_point = |_| -> bool { panic!("the target still exists") };
+    let aiming = aim_wait_failure(&w, shooter, target, None, Vec3::Y, || true, no_point);
+    assert_eq!(aiming, None);
+
+    w.placeable_mut(target).unwrap().durability.health = 0;
+    let failure = aim_wait_failure(
+        &w,
+        shooter,
+        target,
+        None,
+        Vec3::Y,
+        || panic!("the placeable broke before the sight check"),
+        no_point,
+    );
+    assert_eq!(failure, Some(crate::game::combat::attack::TARGET_DESTROYED));
+}
+
 /// If an aim with no object finds its point unseen, then the attack command shall immediately fail the aim with -1, the
 /// point the origin when none is kept and a shooter in no area unseeing. [AimWait 0x007A2410: 0x007A252D, 0x007A2537;
 /// LineOfSightToPoint 0x0067C700, 0x0067C713]

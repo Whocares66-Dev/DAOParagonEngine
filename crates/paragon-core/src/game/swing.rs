@@ -220,7 +220,7 @@ pub(crate) fn aim_wait_failure(
 ) -> Option<i32> {
     let here = world.place(shooter)?.position;
     let there = if let Some(t) = world.place(target) {
-        if world.creature_dead(target) {
+        if world.is_dead(target) {
             return Some(crate::game::combat::attack::TARGET_DESTROYED);
         }
         if !sees() {
