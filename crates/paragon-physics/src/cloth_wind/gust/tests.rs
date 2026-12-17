@@ -57,7 +57,7 @@ fn range_draws_cover_fractional_reversed_and_endpoint_values() {
         (0xdead_beef, [0., 1.], 0x3f0f_431f),
         (1, [0.1, 0.7], 0x3dce_566a),
         (777, [0.1, 0.7], 0x3e16_aec7),
-        (0x1234_5678, [0.1, 0.7], 0x3eaf_c9c6),
+        (0x1234_5678, [0.1, 0.7], 0x3eaf_c9c5),
         (1, [0.7, 0.1], 0x3f33_01ff),
         (99, [0.7, 0.1], 0x3f31_81fc),
         (0xcafe_f00d, [0.7, 0.1], 0x3f04_4e08),
@@ -201,7 +201,7 @@ fn the_first_gust_turns_the_sampled_direction() {
     });
     train.update(0.016, &mut ClothRandom(1));
     assert_eq!(train.direction, Vec3::Y);
-    assert_eq!(targets_of(&train), [0.034_214_053, 0.999_109_57, -0.024_687_426]);
+    assert_eq!(targets_of(&train), [0.034_214_064, 0.999_109_57, -0.024_687_424]);
 }
 
 fn targets_of(train: &GustTrain) -> [f32; 3] {
@@ -297,7 +297,7 @@ fn a_calm_ends_in_a_gust() {
 }
 
 /// 0x0058694D-0x005869F2: the third draw times the ratio's x, the second its y, the first its z, each draw
-/// `r * 2/32767 - 1` rounded once.
+/// `r * 2/32767 - 1`.
 #[test]
 fn the_gust_direction_takes_the_draws_backwards() {
     let ratio = [1.0, 0.5, 0.2];
@@ -309,7 +309,7 @@ fn the_gust_direction_takes_the_draws_backwards() {
     let mut train = sampled(block);
     train.update(0.01, &mut ClothRandom(7));
     // Seed 7: after strength and duration, draws 15215, 7040, 15521 go to z, y, x.
-    assert_eq!(train.offset.to_array(), [-0.181_332_92, -0.982_193_65, -0.049_133_334]);
+    assert_eq!(train.offset.to_array(), [-0.181_332_92, -0.982_193_65, -0.049_133_353]);
 }
 
 // 0x0058694D–0x00586A4A. Exercise the full weighted vector with a known stream,

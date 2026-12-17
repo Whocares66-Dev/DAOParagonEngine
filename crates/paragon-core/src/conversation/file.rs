@@ -188,3 +188,20 @@ pub fn open(name: &str, read: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<Ve
     let resource = dlg_resource_name(name)?;
     read(&resource).filter(|bytes| has_conv_header(bytes))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Switch;
+
+    /// A switch's value shall name when and which way its object is switched (`ApplyLineActiveSwitches` 0x007F0620):
+    /// 1 to 4 activate or deactivate at the line's start or after it; 0 and any other value switch nothing.
+    #[test]
+    fn a_switch_value_names_when_and_which_way() {
+        let switch = |activate, at_start| Some(Switch { activate, at_start });
+        assert_eq!(
+            (1..=4).map(Switch::of).collect::<Vec<_>>(),
+            [switch(true, true), switch(true, false), switch(false, true), switch(false, false)]
+        );
+        assert_eq!((Switch::of(0), Switch::of(5), Switch::of(-1)), (None, None, None));
+    }
+}

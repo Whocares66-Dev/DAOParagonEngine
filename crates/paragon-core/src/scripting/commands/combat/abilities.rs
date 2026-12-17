@@ -202,7 +202,7 @@ impl Functions<'_> {
             let ability = current.ints.first().copied().unwrap_or(0);
             let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
             let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
-            let point = current.location.map_or(Vec3::ZERO, |l| l.position);
+            let point = current.location().map_or(Vec3::ZERO, |l| l.position);
             let Some(c) = self.game.world.creature_mut(o) else {
                 return Ok(());
             };

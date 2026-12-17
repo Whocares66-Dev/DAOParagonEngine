@@ -1,6 +1,6 @@
 //! The mixer's settings, an event's orders and the options' volumes.
 
-use crate::categories::parent_category;
+use crate::categories::CategoryTree;
 use crate::event_properties::decibels_to_gain;
 
 // --- The mixer's settings, orders and options
@@ -27,6 +27,9 @@ pub struct SoundSettings {
     /// Row 17 (+0x38): the share of the way from the controlled creature to the camera the listener stands
     /// (`SoundManager::SetListenerPosition` 0x005B6390, DAOLib dev/AUDIO.md, "The sound manager's forwarders").
     pub listener_blend: Option<f32>,
+    /// Row 20, "force 7.1 to 5.1" (+0x3C, set when the value is above 0, 0x005B5F20): a 7.1 driver is set to 5.1
+    /// (`CContentRenderer_FMOD::Init` 0x005C5636, [`speaker_mode`](crate::voice::speaker_mode)).
+    pub limit_surround_51: bool,
 }
 
 impl SoundSettings {
@@ -44,6 +47,7 @@ impl SoundSettings {
             virtual_channels: virtual_channels_row.and_then(|v| usize::try_from(v as i64).ok()),
             stealth_db: stealth_row.map(|v| v as f32),
             ambient_vo_limit: vo_row.map(|v| v as i32).and_then(|n| usize::try_from(n).ok()),
+            limit_surround_51: false,
         }
     }
 }
@@ -105,7 +109,7 @@ pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String>
 /// named after it), in lower case as a voice's is. The function names every category of `audio_categories.fev` that
 /// sits directly under `master` (the effects' footsteps, movement, gui, combat, vfx, placeables, ambient, vfxambient,
 /// unducked, cutscene, amb_oneshots and dog_main, and the music's through the music controller; the file holds no
-/// other), and the three categories beneath those ([`parent_category`]) take the volume of the one they sit under, as
+/// other), and the categories beneath those (the project's [`CategoryTree`]) take the volume of the one they sit under, as
 /// FMOD's category volumes multiply down the tree.
 pub const VOICE_CATEGORIES: [&str; 6] = [
     "voconversation",
@@ -132,10 +136,18 @@ pub fn slider_gain(x: f32) -> f32 {
 
 /// The gain of a voice of a category under the options' volumes (`AudioOptions`): the music's its own, a spoken one's
 /// the dialogue's ([`VOICE_CATEGORIES`], or the one it sits under), the rest the effects'.
-pub fn voice_category_gain(music: bool, category: &str, music_gain: f32, dialog_gain: f32, effects_gain: f32) -> f32 {
+pub fn voice_category_gain(
+    music: bool,
+    category: &str,
+    tree: &CategoryTree,
+    music_gain: f32,
+    dialog_gain: f32,
+    effects_gain: f32,
+) -> f32 {
+    let named = |c: &str| VOICE_CATEGORIES.iter().any(|v| v.eq_ignore_ascii_case(c));
     if music {
         music_gain
-    } else if VOICE_CATEGORIES.contains(&parent_category(category).unwrap_or(category)) {
+    } else if named(category) || tree.parent(&category.to_ascii_lowercase()).is_some_and(named) {
         dialog_gain
     } else {
         effects_gain
@@ -265,7 +277,16 @@ mod mixer_tests {
         const MUSIC: f32 = 0.2;
         const DIALOG: f32 = 0.3;
         const EFFECTS: f32 = 0.1;
-        let of = |music, category: &str| voice_category_gain(music, category, MUSIC, DIALOG, EFFECTS);
+        let of = |music, category: &str| {
+            voice_category_gain(
+                music,
+                category,
+                &crate::tests_support::categories(),
+                MUSIC,
+                DIALOG,
+                EFFECTS,
+            )
+        };
         for c in ["voconversation", "footsteps", "music"] {
             assert_eq!(of(true, c), MUSIC, "{c}");
             assert_ne!(of(false, c), MUSIC, "{c}");

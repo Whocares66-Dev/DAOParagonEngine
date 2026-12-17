@@ -77,10 +77,7 @@ impl Session {
         for b in w.take_told::<QuestBanner>() {
             self.tree.alerts.uber_quest_alert(&b.resref, &b.name, b.priority);
         }
-        if w.party_state_mut().selection.take_changed() {
-            let controlled = crate::game::party::selection::controlled(w.party_state());
-            self.tree.on_selection_changed(controlled);
-        }
+        self.tree.take_selection_changes(w);
         for _ in w.take_told::<ResponsesShown>() {
             self.tree.responses_shown();
         }

@@ -14,8 +14,10 @@
 //! radius; vector 1 the place the move update walks to, 4 the look-ahead's start, 5 + i the places.
 //!
 //! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move
-//! update over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the creature's command step
-//! ([`crate::game::carry_out::step_commands`]) runs it once an update over its [`Points`] and delivers the events.
+//! update is the walks' one (`crate::game::carry_out::step::move_to_location::move_update`), run on the slot the
+//! controller makes current with this data mapped onto the walk's state; the creature's command step
+//! ([`crate::game::carry_out::step_commands`]) runs the sub-action once an update over its [`Points`] and delivers the
+//! events.
 //!
 //! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the
 //! path is `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0,
@@ -32,15 +34,21 @@
 
 mod walker;
 
-pub use walker::{MultiMoveWalker, Points, SlotPath, first_goals};
+pub use walker::{Points, SlotPath, first_goals};
 
 use crate::game::approach;
 use crate::game::combat::melee_ring::within_band;
 use crate::math::{Vec2, Vec3};
 
-/// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0
-/// passes 7).
+/// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) and its band's arrival and
+/// standing count (bit 4) with the search (0x007A99B0, 0x007AA200, 0x007AA560 and 0x007A9BD0 pass 7).
 pub const MOVE_WALK: u32 = 7;
+/// The move update's parameter bit that runs its walk part (0x007A93D5): the look-ahead's search ([`MOVE_AHEAD`]) has
+/// it clear and does not walk.
+pub const WALK_PART: u32 = 2;
+/// The move update's parameter bit that starts its search from vector 4, the look-ahead's, and not from the creature
+/// (`TEST byte ptr [EBP + 0x14], 0x8` at 0x007A91EF).
+pub const FROM_VECTOR_4: u32 = 8;
 /// The move update's parameter flags of the look-ahead's search: bit 8 (take vector 4, the current place, as the start)
 /// and bit 1, without bit 2, so it searches and does not walk (0x007A9BD0 passes 9).
 pub const MOVE_AHEAD: u32 = 9;
@@ -132,11 +140,12 @@ pub trait Mover {
     fn slots(&mut self) -> &mut PathSlots<Self::Path>;
     /// The creature's place (creature +0x120).
     fn here(&self) -> Vec3;
-    /// `MoveUpdate` 0x007A9130 (the data, the step 0.05 at 0x00AF88AC, `flags`: [`MOVE_WALK`] or [`MOVE_AHEAD`]) for
-    /// the sub-action's data `walk` (its vector 1 is [`MultiMove::goal`], its start vector 4 with flag 8 of `flags`): 0
-    /// going on, 1 arrived, a failure's answer (-4, -9). It sets and clears the sub-action's flags 0, 3 and 4 as the
-    /// walk goes (the search's answers, DAOLib dev/PATHFINDING.md, "Every walk's search").
-    fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32;
+    /// The move update (the walks' one, called with the step 0.05 at 0x00AF88AC and `flags`: [`MOVE_WALK`] or
+    /// [`MOVE_AHEAD`]) for the sub-action's data `walk` (its vector 1 is [`MultiMove::goal`], its start vector 4 with
+    /// bit 8 of `flags`), after `FilterMoveResult` (0x007A3190): 0 going on, 1 arrived, a failure's answer (-4, -8,
+    /// -9). It sets and clears the sub-action's flags 0, 3 and 4 as the walk goes (the search's answers, DAOLib
+    /// dev/PATHFINDING.md, "Every walk's search").
+    fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32;
     /// Vector 2, the standing count's last place, made the creature's place (creature +0x120..+0x128, `SetVector(2,
     /// ..)` at 0x007A9C9C in the sub-action's first run), so the first walk part compares with where the walk began.
     fn place_stall(&mut self);
@@ -190,10 +199,10 @@ impl MultiMove {
     /// flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the
     /// command gives them, for the first run's goals. None for a command with no place.
     pub fn of_command(command: &crate::game::commands::CommandData) -> Option<(Self, (f32, f32))> {
-        if command.locations.is_empty() {
+        if command.points().is_empty() {
             return None;
         }
-        let places = command.locations.iter().map(|l| l.position).collect();
+        let places = command.points().to_vec();
         let first = command.ints.get(FIRST_PLACE_INT).copied().unwrap_or(0);
         let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
         let walk = Self::new(places, first, command.flag(LOOP_FLAG), float(0), float(1))?;
@@ -281,7 +290,7 @@ impl MultiMove {
         let count = self.places.len();
         let last = !self.looped && self.current + 1 == count;
         self.goal = self.places[self.current];
-        let answer = mover.move_update(self, MOVE_WALK);
+        let answer = mover.update(self, MOVE_WALK);
         if last || self.searching {
             return Self::finish(mover, answer);
         }
@@ -354,7 +363,7 @@ impl MultiMove {
         mover.slots().create_alternate_path();
         self.ahead_from = self.places[self.current];
         self.goal = self.places[ahead];
-        if mover.move_update(self, MOVE_AHEAD) != 0 {
+        if mover.update(self, MOVE_AHEAD) != 0 {
             return answer;
         }
         self.ahead_ready = self.searching;

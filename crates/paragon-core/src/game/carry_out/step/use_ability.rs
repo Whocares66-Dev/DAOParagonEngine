@@ -1,13 +1,13 @@
 //! A use of an ability as steps of its command (`Commands::UseAbilityStart` 0x00743F50, `UseAbilityPending` 0x007A83F0,
-//! `Conjure` 0x007A66A0, `UseAbility` 0x007A7440), and its end on the caster's body (`Commands::UseAbilityEnd`
-//! 0x00746BA0).
+//! `Conjure` 0x007A66A0, `UseAbility` 0x007A7440). Its end (`Commands::UseAbilityEnd` 0x00746BA0) is the command's
+//! end's (`crate::world::World::complete`).
 //!
 //! For the game: a creature told to use an ability walks into range, turns, asks the scripts, conjures and casts; the
 //! rule of each step is the use's ([`crate::game::cast::use_ability::Casting`]). In order: the command's start checks
 //! the use and puts its approach, turn and pending step on the list ([`use_start`]); each run of a step asks the
 //! caster's body through the host's use questions, hands the use's state on to the steps behind it, and after an
 //! allowed pending step puts the conjure and the use behind it ([`run`]); a projectile launched goes to the host to
-//! fly; at the end of a use that did not succeed, the body is handed back ([`use_end`]).
+//! fly.
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::move_to_location::MoveToLocation;
@@ -148,14 +148,4 @@ pub(super) fn resume<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
     }
     entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
     true
-}
-
-/// `Commands::UseAbilityEnd` (0x00746BA0) on the caster's body for a use that did not succeed: handed back, or only its
-/// path let go where a command that plays its own clips has taken its place ([`Casting::end_on_body`]). A use that
-/// succeeded handed its body back as its cast was done.
-pub(super) fn use_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, after: Option<i32>) {
-    let (now, ms) = (cx.now, cx.update_ms);
-    host.using(cx.game, now, ms, &mut |_, caster| {
-        Casting::end_on_body(caster, after);
-    });
 }

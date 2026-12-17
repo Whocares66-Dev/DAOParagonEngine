@@ -22,6 +22,7 @@
 //! 0x007A59C0, the placeable's `GetUseSpot` 0x0074F240 and slot 33's arrival 0x0074D0A0), `UseObject` 0x007A78F0.
 
 use crate::ai::drive;
+use crate::ai::multi_move::MOVE_WALK;
 use crate::game::approach;
 use crate::game::approach::Approach;
 use crate::game::carry_out;
@@ -185,7 +186,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
     if let Some(answer) = later_run(cx, host, step) {
         return answer;
     }
-    let walked = move_update(cx, host, &mut step.walk, Walking::ToUseSpot);
+    let walked = move_update(cx, host, &mut step.walk, Walking::ToUseSpot, MOVE_WALK);
     answer(cx, host, step, walked)
 }
 

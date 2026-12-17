@@ -440,12 +440,12 @@ struct Stage {
     stops: Vec<f32>,
 }
 
-impl StopClip<()> for Stage {
-    fn stop_trigger_guard(&self, _: &MovementController<()>) -> f32 {
-        0.0
+impl StopClip for Stage {
+    fn row_clip(&self, _: i32) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
-    fn stop_clip_travel_left(&self, _: &MovementController<()>) -> f32 {
-        0.0
+    fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
 }
 
@@ -457,9 +457,6 @@ impl MovementAnimation<()> for Stage {
         true
     }
     fn combat_tree(&self) -> bool {
-        false
-    }
-    fn transition_carried(&self) -> bool {
         false
     }
     fn root_motion_clip_held(&self) -> bool {

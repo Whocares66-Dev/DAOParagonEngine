@@ -42,17 +42,16 @@ pub trait CarrierHost {
     fn cast_events(&self, row: i32) -> [Option<f32>; 3];
     /// The row's clip played, looping where `repeat`; nothing where the creature has no clip for it.
     fn play(&mut self, row: i32, repeat: bool, blend: Blend);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set: weapons not as asked are drawn or
-    /// sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such clip the combat trees
-    /// changed at once); as asked, only the combat trees follow, under its guards.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
+    /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
+    /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool);
-    /// `SetWeaponState` (0x007A4F90) with its overlay clear: weapons not as asked get the standing draw or sheathe put
-    /// in front (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none
-    /// where they are as asked, where the other half's overlay is already under way (the sub-action's own skip) or
-    /// where the creature has no clip for it.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay clear,
+    /// weapons not as asked get the standing draw or sheathe put in front (sub-action 48,
+    /// `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none where they are as asked,
+    /// where the other half's overlay is already under way (the sub-action's own skip) or where the creature has no
+    /// clip for it.
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32>;
-    /// The path let go, the clips left as they are.
-    fn drop_path(&mut self);
     /// What is left of the stop clip's travel (`StopClipTravelLeft` 0x00A636B0), for the approach's goal tests.
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The movement controller given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at 0x007A5336, the
@@ -128,7 +127,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
 }
 
 /// A host with no scene that records what a carrier asked of it, for the carriers' tests.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod recorded {
     use super::*;
     use std::collections::HashMap;
@@ -151,10 +150,11 @@ pub(crate) mod recorded {
         /// The rows played, with their speeds.
         pub speeds: Vec<(i32, f32)>,
         /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
-        pub handed_back: Option<(bool, Option<(f32, i32)>)>,
+        pub handed_back: Option<Option<(f32, i32)>>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
+        #[cfg_attr(not(test), allow(dead_code, reason = "read by the carriers' own tests alone"))]
         pub marks: HashMap<i32, Vec<(f32, u32, &'static str)>>,
         /// The row it last played (core's [`crate::animation::play::Played`]), when it began and at what speed: the
         /// playhead whose marks a stage raises.
@@ -179,6 +179,49 @@ pub(crate) mod recorded {
                 self.playing = Some((p.row, self.now, p.speed));
             }
             self.heard = told.len();
+        }
+    }
+
+    impl crate::game::swing::carry_out::AttackHost for Recorded {
+        fn built_dual_wield(&self) -> bool {
+            false
+        }
+        fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
+            self.clips.get(&row).copied().unwrap_or(0.0)
+        }
+        fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
+            self.placed.push((row, seconds, placement));
+        }
+        fn arrow_launched(&mut self, _shooter: u32, _target: u32, _row: i32, from: Vec3, to: Vec3, _seconds: f32) {
+            self.launched.push((from, to));
+        }
+    }
+
+    impl crate::game::cast::use_ability::UseHost for Recorded {
+        fn plays_clips(&self) -> bool {
+            false
+        }
+        fn then_once(&mut self, _row: i32) {
+            self.asked.push("then_once");
+        }
+        fn stand(&mut self) {
+            self.asked.push("stand");
+        }
+        fn drop_walk(&mut self) {
+            self.asked.push("drop_walk");
+        }
+        fn hand_back(&mut self, until: Option<(f32, i32)>) {
+            self.asked.push("hand_back");
+            self.handed_back = Some(until);
+        }
+        fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<crate::game::cast::use_ability::OwnCast> {
+            None
+        }
+        fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
+            crate::game::cast::cast_command_seconds(self.step_ms)
+        }
+        fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
+            self.clip(row).unwrap_or(0.0)
         }
     }
 
@@ -216,9 +259,6 @@ pub(crate) mod recorded {
         }
         fn full_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) -> Option<f32> {
             self.stance
-        }
-        fn drop_path(&mut self) {
-            self.asked.push("drop_path");
         }
         fn stop_left(&self, _world: &World, _object: u32) -> f32 {
             0.0

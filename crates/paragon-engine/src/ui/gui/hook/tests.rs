@@ -220,7 +220,7 @@ use paragon_core::ai::tactics::party_tactics::PartyTactics;
 use paragon_core::gui::full_screen::Screen;
 
 fn party_movie() -> (App, Hook, u32, u32) {
-    use crate::ui::gui::tree_refresh::{SelectionChanged, refresh_tree};
+    use crate::ui::gui::tree_refresh::{refresh_tree, selection_changed};
     use paragon_core::game::party::{membership, selection};
     use paragon_core::world::state::object::ObjectType;
     let mut w = paragon_core::world::World::default();
@@ -266,10 +266,45 @@ fn party_movie() -> (App, Hook, u32, u32) {
         .init_resource::<crate::conversation::cutscene::Cutscenes>()
         .init_resource::<crate::ui::loadscreen::LoadScreen>()
         .init_resource::<Time>()
-        .add_message::<SelectionChanged>()
-        .add_systems(Update, refresh_tree.map(drop));
+        .add_systems(Update, (selection_changed, refresh_tree.map(drop)).chain());
     app.update();
     (app, hook, hero, follower)
+}
+
+/// `CCParty::OnSelectionChanged` (0x00637220) ends with `SetSelectedChar(GetControlledCreatureId())` (0x0063743A)
+/// inside the message that changed the selection, so the screens' creature is the controlled one before the movie's
+/// next message: the portraits' select-all (0x00636E40) drops the follower the arrows had picked, and the next arrow
+/// (`SelectAdjacentCharacter` 0x0060EE60) steps on from the controlled hero to the first follower, who stays the
+/// screens' creature through the frames after. The reset ran a frame late: the arrow stepped from the dropped follower,
+/// and the late reset then threw its pick away.
+#[test]
+fn a_selection_change_resets_the_screens_creature_before_the_next_message() {
+    use paragon_core::game::party::membership;
+    use paragon_core::world::state::object::ObjectType;
+    let (mut app, hook, hero, _) = party_movie();
+    let [a, b] = {
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.place(hero).unwrap().area;
+        ["a", "b"].map(|tag| {
+            let o = w.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+            membership::set_follower_state(w, o, membership::ACTIVE);
+            o
+        })
+    };
+    app.update();
+    hook.tree.lock().set_selected_char(Some(b));
+    let lend = hook.lend.clone();
+    {
+        let mut spare = None;
+        let _loan = Lending::new(&lend, app.world_mut(), &mut spare);
+        hook.send_message("Party.ToggleFullPartySelectMessage");
+        hook.send_message("SelectNextCharacter");
+    }
+    assert_eq!(hook.tree.lock().selected_char, Some(a));
+    for _ in 0..2 {
+        app.update();
+        assert_eq!(hook.tree.lock().selected_char, Some(a));
+    }
 }
 
 #[test]

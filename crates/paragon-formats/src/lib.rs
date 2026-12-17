@@ -82,7 +82,6 @@ pub mod material_state;
 pub mod mesh;
 pub mod model;
 pub mod morph;
-pub mod morph_config;
 pub mod ncs;
 pub mod plot;
 pub mod profile;

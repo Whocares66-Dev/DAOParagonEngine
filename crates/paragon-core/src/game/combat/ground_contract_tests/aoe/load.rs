@@ -151,7 +151,11 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
             });
         }
         update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w).game, aoe, 0.0);
-        assert_eq!(record(&w, aoe).owner, OBJECT_INVALID, "mode {mode}: the update attaches nothing");
+        assert_eq!(
+            record(&w, aoe).owner,
+            OBJECT_INVALID,
+            "mode {mode}: the update attaches nothing"
+        );
         let game = &mut crate::scripting::delivery::functions(&mut w).game;
         crate::game::effects::suspend::apply_all_effects(game, c, crate::game::effects::life::Notify::Quiet);
         let a = record(&w, aoe);

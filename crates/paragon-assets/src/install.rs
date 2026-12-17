@@ -28,8 +28,6 @@ mod tests;
 
 pub(crate) use archive::{read_erf_directory_from_file, read_exact_at};
 pub(crate) use locales::settled_languages;
-#[cfg(any(test, windows))]
-pub(crate) use locales::setup_language_code;
 
 use addins::OfferEntry;
 pub(crate) use addins::title_in;

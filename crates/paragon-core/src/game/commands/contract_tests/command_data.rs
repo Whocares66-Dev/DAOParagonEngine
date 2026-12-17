@@ -951,9 +951,6 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
 /// saved one. [Command::Read 0x00744DF0, Command::Write 0x007439C0]
 #[test]
 fn a_loaded_commands_record_is_the_saved_one() {
-    /// The owner's area and facing a load hands on: not the jump's own area.
-    const OWNER_AREA: u32 = 9;
-
     let mut f = fixture();
     let (c, t, place, jump) = (f.c, f.t, f.place.clone(), f.jump_place.clone());
     let array = Value::array(0x41, vec![place.clone(), jump.clone()]);
@@ -972,11 +969,7 @@ fn a_loaded_commands_record_is_the_saved_one() {
     ];
     for (case, v) in cases {
         let saved = record(&v);
-        assert_eq!(
-            CommandData::from_saved(&saved, OWNER_AREA, 0.0).to_saved(),
-            saved,
-            "{case}"
-        );
+        assert_eq!(CommandData::from_saved(&saved).to_saved(), saved, "{case}");
     }
 }
 
@@ -1434,4 +1427,17 @@ fn audit_ai_multi_move_leaves_integer_one_zero() {
         &[Value::array(0x41, places.to_vec()), I(1), I(1), I(0)],
     );
     assert_eq!(record(&command).data.ints(), [0, 0, 0, 0, 2, 1, 1]);
+}
+
+/// If a script's move is to a location whose orientation vector is zero, then the command shall keep that zero vector
+/// as its vector 1, through a save too, apart from a move `QueueMoveToLocation` (0x0069EF30) builds, which has none.
+/// [CommandMoveToLocation 0x0066F080: `SetVector(1, ..)` at 0x0066F1D2 whatever the vector]
+#[test]
+fn audit_ai_move_retains_zero_orientation_vector() {
+    let mut f = fixture();
+    let place = location(PLACE_AREA, PLACE, Vec3::ZERO);
+    let command = made(&mut f.w, f.c, COMMAND_MOVE_TO_LOCATION, &[place, I(1), I(0)]);
+    let saved = record(&command);
+    assert_eq!(saved.data.vectors(), [PLACE, Vec3::ZERO]);
+    assert_eq!(CommandData::from_saved(&saved).to_saved(), saved);
 }

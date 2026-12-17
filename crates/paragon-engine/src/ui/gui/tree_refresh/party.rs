@@ -1,4 +1,3 @@
-use super::SelectionChanged;
 use super::text::{TalkStrings, replace_text};
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::portrait::PortraitNames;
@@ -38,7 +37,6 @@ pub(super) fn refresh(
     cache: &mut PartyViewCache,
     names: &mut TalkStrings,
     item_names: &mut ItemCache,
-    selection_changes: &mut MessageReader<SelectionChanged>,
 ) -> u32 {
     let PartyViewCache {
         class: class_names,
@@ -151,6 +149,7 @@ pub(super) fn refresh(
         member.in_combat = c.combat.state().is_in_combat();
         member.ability_upkeep_cost = c.ability_upkeep_cost;
         member.equipment_locked = !c.gear.can_change_equipment;
+        (member.paralyzed, member.poisoned) = (c.paralyzed, c.poisoned);
         member.equipment_layout = layout.layout;
         member.can_switch_weapon_sets = layout.can_switch_weapon_sets;
         // The party data's attribute CCCreatureStats::GetAutoLevelUp (0x0071A1F0) reads, which CCParty::Add writes.
@@ -251,12 +250,6 @@ pub(super) fn refresh(
 
     let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     tree.in_camp = paragon_core::game::party::membership::in_camp(w);
-    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220,
-    // the only caller of `CCPlayer::SetControlled`, so a change of the controlled creature is one of these): told by
-    // the party's observer, a load's restored selection's included, never read off the controlled id.
-    if selection_changes.read().count() > 0 {
-        tree.on_selection_changed(controlled);
-    }
     // Nobody controlled: no member is the selected one.
     let selected_id = tree.selected_char.unwrap_or(controlled);
     tree.selected = ids.iter().position(|&i| i == selected_id).unwrap_or(usize::MAX);

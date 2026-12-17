@@ -28,7 +28,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     let Some(command) = cx.current() else {
         return Answer::Done;
     };
-    let Some(l) = command.location else {
+    let Some(l) = command.location() else {
         return Answer::Done;
     };
     let skip_walk_test = command.flag(0);

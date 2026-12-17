@@ -35,16 +35,23 @@ impl crate::world::game::Data for Ground {
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(GROUND_Z)
     }
-    fn safe_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
-        reach: f32,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        assert_eq!(reach, 5.0, "SETPOSITION 0x006554B0");
+    ) -> Option<crate::world::placement::SafeSearch> {
+        // The safe SETPOSITION's: within 5 m, reachable 1, snap 1, from radius 0 (0x006554B0).
+        let safe_position = crate::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: crate::world::objects::script_commands::SAFE_POSITION_REACH,
+            reachable: true,
+            snap: true,
+        };
+        assert_eq!(ask, safe_position);
         self.asked.borrow_mut().push(at);
-        Some(self.finds.then_some(SAFE_SPOT))
+        Some(crate::test_support::found_or_nothing(self.finds.then_some(SAFE_SPOT)))
     }
 }
 

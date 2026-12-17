@@ -26,8 +26,8 @@
 //!   objects'.
 //!
 //! A duck reaches its category's direct children too, and one with no category name every category
-//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80). The duck's pitch is not kept
-//! (`paragon_core::audio::ducking::parse_duck_order` says why: no event the game plays has one).
+//! (`paragon_core::audio::categories::duck_gain`, 0x005C3A80); the duck's pitch is kept by its category the same way,
+//! the largest in magnitude (`duck_pitch`), and added to its voices' pitch.
 
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
@@ -69,16 +69,20 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-/// Collects each category's effective authored linear volume down the tree (`parent × child`), keyed in lower case.
-fn collect_category_volumes(
+/// Part of `CContentRenderer_FMOD::AddCategory` (0x005C4980): the project's category tree walked, each category given
+/// to core's [`paragon_core::audio::categories::CategoryTree::add`] under its parent, with its effective authored
+/// linear volume (`parent × child`), keyed in lower case.
+fn add_categories(
     category: &paragon_formats::fev::Category,
     inherited: f32,
-    out: &mut std::collections::HashMap<String, f32>,
+    volumes: &mut std::collections::HashMap<String, f32>,
+    tree: &mut paragon_core::audio::categories::CategoryTree,
 ) {
     let effective = inherited * category.volume.clamp(0.0, 1.0);
-    out.insert(category.name.to_ascii_lowercase(), effective);
+    volumes.insert(category.name.to_ascii_lowercase(), effective);
     for child in &category.children {
-        collect_category_volumes(child, effective, out);
+        tree.add(&category.name, &child.name);
+        add_categories(child, effective, volumes, tree);
     }
 }
 
@@ -118,7 +122,14 @@ fn duck(
         mixer.category_ducking =
             paragon_core::audio::ducking::CategoryDucking::load(fev.events.iter().map(|e| e.path.as_str()));
         mixer.category_volumes.clear();
-        collect_category_volumes(&fev.project.categories, 1.0, &mut mixer.category_volumes);
+        let mixer = &mut *mixer;
+        mixer.categories = Default::default();
+        add_categories(
+            &fev.project.categories,
+            1.0,
+            &mut mixer.category_volumes,
+            &mut mixer.categories,
+        );
     }
     let mode = mixer.mode;
     for sound in ducking.0.update_ducking(mode, music.sounding_track(), volumes.music) {
@@ -149,6 +160,7 @@ fn duck(
     }
     let on: Vec<Source> = on.into_iter().map(|(s, _)| s).collect();
     mixer.ducks = ducking.0.step(&on, dt);
+    mixer.pitches.clone_from(&ducking.0.pitches);
 }
 
 #[cfg(test)]

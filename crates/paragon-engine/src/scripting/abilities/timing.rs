@@ -1,11 +1,10 @@
 //! Resolve cast events and animation lengths from the creature’s clips and trees.
 
 use crate::scripting::install_data::InstallData;
+use crate::scripting::performer::clips::tree_clip;
 use crate::scripting::performer::effects::ability_impacts_of;
 use paragon_core::game::cast::cast_command_seconds;
 use paragon_core::game::cast::use_ability::OwnCast;
-use paragon_core::game::performing::CASTS;
-use paragon_core::tables::TABLE_ANIMATIONS;
 use paragon_core::world::World;
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
@@ -59,7 +58,7 @@ pub(super) fn own_cast_timing(
     let tree = tree.or_else(|| crate::scripting::approach::clip_tree_of(world, object))?;
     let trees = &*trees_or_appearance(install, trees, tree);
     let file = own_cast_clip(install, tree, trees, row)?;
-    let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees));
+    let command = cast_command_seconds_of(install, talks, world, object, row, Some(tree), Some(trees));
     Some(OwnCast {
         command,
         events: cast_events(install, &file),
@@ -68,52 +67,34 @@ pub(super) fn own_cast_timing(
 }
 
 /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer
-/// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L the cast row's `AnimationStepLength` (0x006957A0,
-/// [`paragon_core::animation::animation_step_length`]) over the creature's own nodes. `loaded` answers for the rows a
-/// creature is given clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped:
-/// level.rs); any other row is looked up in its apr_base trees. An object that is no creature of the world has no
-/// model, and its step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
+/// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L the cast row's `AnimationStepLength` (0x006957A0, the one
+/// builder `stepping::step_length_ms`) over the creature's own nodes in its trees (`FindNodeByAnimationId` 0x00A5E500,
+/// `clips::tree_clip`; #304: the weapon set's among them). An object that is no creature of the world has no model,
+/// and its step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
 pub(super) fn cast_command_seconds_of(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
     row: i32,
-    loaded: Option<&dyn Fn(i32) -> Option<f32>>,
     tree: Option<crate::world::level::ClipTree>,
     trees: Option<&paragon_core::animation::trees::TreeSet>,
 ) -> f32 {
-    use paragon_core::world::game::Data;
     let Some(tree) = tree.or_else(|| crate::scripting::approach::clip_tree_of(world, object)) else {
         return cast_command_seconds(0);
     };
-    let (appearance, gender) = (tree.appearance, tree.gender);
     let trees = &*trees_or_appearance(install, trees, tree);
-    let in_trees = |r: i32| crate::scripting::performer::clips::tree_clip(install, trees, r);
     let data = InstallData::new(install, talks);
-    let own_length = |r: i32| own_node_seconds(install, trees, loaded, r);
-    // No node of its own in the creature's trees: the row's AnimName is asked of the model (0x005CB720, 0x00A5EE50;
-    // core's `get_node_length_by_id`).
-    let node =
-        |r: i32| -> i32 { paragon_core::animation::get_node_length_by_id(r, own_length(r), has_anim_name(&data, r)) };
     // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the body's trees before the
     // table.
     let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
-    let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-    // The row's clip, where its events are read (the weapon set's node first, then apr_base's trees').
-    let file = |r: i32| in_trees(r).or_else(|| install.anim_clip(appearance, gender, r));
-    let step = paragon_core::animation::animation_step_length(
-        &paragon_core::animation::StepRows {
-            length_ms: &node,
-            has_node: &|r| own_length(r).is_some(),
-            loops: &looping,
-            transition_to: &next,
-            event_ms: &|r, id| {
-                file(r).and_then(|f| crate::scripting::performer::clips::clip_event_ms(install, &f, id as u32))
-            },
-            killer: paragon_core::game::effects::death::killer_rows(world, object),
-        },
+    let step = crate::scripting::performer::stepping::step_length_ms(
+        install,
+        &data,
+        &|r| tree_clip(install, trees, r),
         row,
+        &looping,
+        paragon_core::game::effects::death::killer_rows(world, object),
     );
     cast_command_seconds(step)
 }
@@ -136,47 +117,16 @@ fn trees_or_appearance<'t>(
     )
 }
 
-/// The length in seconds of the node a creature's own trees have for `row` (`AnimBase::GetNodeById` 0x00A5E390), none
-/// where they have none or for row 0: `loaded`'s clip for a cast row it was given one for, else the first tree of the
-/// set that has the node (#304: the weapon set's among them), read from the install.
-fn own_node_seconds(
-    install: &paragon_assets::Index,
-    trees: &paragon_core::animation::trees::TreeSet,
-    loaded: Option<&dyn Fn(i32) -> Option<f32>>,
-    row: i32,
-) -> Option<f32> {
-    if row == 0 {
-        return None;
-    }
-    match loaded.filter(|_| CASTS.contains(&row)) {
-        Some(loaded) => loaded(row),
-        None => trees
-            .ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
-            .map(|file| {
-                paragon_data::animation_clips::read_clip(install, &file)
-                    .ok()
-                    .map_or(0.0, |clip| clip.length)
-            }),
-    }
-}
-
-/// Whether the animation table's `row` names a clip (`GdaTables::GetAnimName` 0x005CB720's found flag, as 0x00A5F7FB
-/// tests it): core's [`paragon_core::animation::rows::get_anim_name`] files a name under the row.
-fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
-    paragon_core::animation::rows::get_anim_name(data, row).is_some()
-}
-
-/// Part of `CCObject::AnimationLength` (0x00694E50): a creature's clip tree and own node handed to core's
-/// [`paragon_core::animation::animation_length`] for its row, in seconds: 0 for an object with no model (no clip tree:
-/// the animation object the exe tests at 0x00694E56); else the row's node over the creature's own trees, as
-/// [`cast_command_seconds_of`] reads them.
+/// Part of `CCObject::AnimationLength` (0x00694E50, core's [`paragon_core::animation::animation_length`]) for a
+/// creature's row, in seconds: 0 for an object with no model (no clip tree: the animation object the exe tests at
+/// 0x00694E56); else the object's `GetNodeLengthById` of the row (the tail jump at 0x00694E5A) over its own trees
+/// (`stepping::node_length_ms`, the length [`cast_command_seconds_of`] sums).
 pub(super) fn animation_seconds_of(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
     world: &World,
     object: u32,
     row: i32,
-    loaded: Option<&dyn Fn(i32) -> Option<f32>>,
     tree: Option<crate::world::level::ClipTree>,
     trees: Option<&paragon_core::animation::trees::TreeSet>,
 ) -> f32 {
@@ -185,8 +135,12 @@ pub(super) fn animation_seconds_of(
         Some(tree) => {
             let trees = &*trees_or_appearance(install, trees, tree);
             let data = InstallData::new(install, talks);
-            let own = own_node_seconds(install, trees, loaded, row);
-            paragon_core::animation::animation_length(true, row, own, has_anim_name(&data, row))
+            crate::scripting::performer::stepping::node_length_ms(
+                install,
+                &data,
+                &|r| tree_clip(install, trees, r),
+                row,
+            )
         }
     };
     paragon_core::ai::movement::ms_seconds(ms)

@@ -150,7 +150,7 @@ pub(super) fn read_install(
         game,
         options.locale(),
         options.vo_language(),
-        &paragon_assets::setup_language(),
+        paragon_core::app::language::locale_name(&paragon_assets::setup_language()).unwrap_or_default(),
     );
     if options.settle_languages(&settled.locale, &settled.voice) {
         ui::options::commit_to(options, settings.options_file.as_deref());

@@ -56,15 +56,13 @@ pub fn settled_languages(game: &Path, locale: &str, voice: &str, setup: &str) ->
     Languages { locale, voice }
 }
 
-/// The language the game's setup recorded (`Language::ReadInstalledCode` 0x00402270 and `CodeToLocaleName` 0x00402390),
-/// as its code ("de-de"); empty where there is none.
+/// The language code the game's setup recorded ("DE"), as `Language::ReadInstalledCode` (0x00402270) reads it; empty
+/// where there is none. Its locale is core's `locale_name` (`CodeToLocaleName` 0x00402390).
 pub fn setup_language() -> String {
     #[cfg(windows)]
     {
         crate::registry::local_machine_string(crate::registry::BIOWARE_KEY, "Language")
-            .map_or_else(String::new, |raw| {
-                install::setup_language_code(&raw.to_string_lossy()).to_owned()
-            })
+            .map_or_else(String::new, |raw| raw.to_string_lossy().into_owned())
     }
     #[cfg(not(windows))]
     {

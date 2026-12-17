@@ -408,3 +408,34 @@ fn start_dragging_0x005159a0_hands_sync_buttons_middle_second() {
     };
     assert_eq!(sync_buttons(0, down), vec![ButtonCall::Down(2)]);
 }
+
+/// `SendMouseMoves` 0x00515680 over a frame sequence: nothing under the pointer and nothing held makes no call
+/// (0x005157E5, 0x005157F3); the hit list is moved front to back (0x00515868); a movie the pointer left is let go first
+/// (0x0051579B); outside the viewport the list is let go and emptied (0x005156C7, 0x005156CD). A point with only one
+/// coordinate -1 is not `OUTSIDE`: it takes the hit-test path and becomes the hit list, while its move goes off-screen
+/// (`SendMouseMove` 0x00518860, 0x005188A0 and 0x005188A8).
+#[test]
+fn send_mouse_moves_0x00515680_leaves() {
+    let movies = [SHOWN; 3];
+    let mut p = Pointer::default();
+    assert!(p.send_mouse_moves((5, 5), vec![], &movies, [false; 3]).is_empty());
+    assert!(p.hits().is_empty());
+
+    let calls = p.send_mouse_moves((5, 5), vec![0, 1], &movies, [false; 3]);
+    assert_eq!(calls, vec![mv(1, (5, 5)), mv(0, (5, 5))]);
+    assert_eq!(p.front(), Some(1));
+
+    let calls = p.send_mouse_moves((6, 6), vec![1, 2], &movies, [false; 3]);
+    assert_eq!(calls, vec![mv(0, OFF_SCREEN), mv(2, (6, 6)), mv(1, (6, 6))]);
+
+    let calls = p.send_mouse_moves(OUTSIDE, vec![0], &movies, [false; 3]);
+    assert_eq!(calls, vec![mv(1, OFF_SCREEN), mv(2, OFF_SCREEN)]);
+    assert!(p.hits().is_empty());
+    assert_eq!(p.front(), None);
+
+    for cursor in [(-1, 4), (4, -1)] {
+        let calls = p.send_mouse_moves(cursor, vec![0], &movies, [false; 3]);
+        assert_eq!(calls, vec![mv(0, OFF_SCREEN)], "{cursor:?}");
+        assert_eq!(p.hits(), &[0], "{cursor:?}");
+    }
+}

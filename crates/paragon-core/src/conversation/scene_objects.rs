@@ -12,6 +12,7 @@
 //! Before that, a participant a line's cut had bound with an ambient pattern has its ambient behaviour restored
 //! ([`restore_ambient`], `Conversation::ReleaseParticipant` 0x007F0790).
 
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::frame;
 use crate::game::Game;
 use crate::game::effects::{animation, death};
@@ -151,14 +152,19 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     if game.world.get(area).is_some() {
         let to = if pooled {
             let probe = placement::safe_probe(game.world, game.tables, creature, false);
-            game.tables
-                .safe_location(
-                    game.world.area_grids().get(area),
-                    place,
-                    GET_SAFE_LOCATION_RADIUS,
-                    &probe,
-                )
-                .flatten()
+            let ask = SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: GET_SAFE_LOCATION_RADIUS,
+                reachable: true,
+                snap: true,
+            };
+            match game
+                .tables
+                .get_safe_location(game.world.area_grids().get(area), place, ask, &probe)
+            {
+                Some(placement::SafeSearch::Found(spot)) => Some(spot),
+                _ => None,
+            }
         } else if game.world.area(creature).is_some() {
             Some(Vec3::new(x, y, game.tables.ground_height(place).unwrap_or(z)))
         } else {

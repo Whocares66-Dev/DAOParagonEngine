@@ -71,7 +71,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
     }
     // Through the plan, a follower whose move is done included.
     let (mut w, follower, _) = with_a_finished_move();
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     assert_eq!(
         w.party_state().catch_up.get(&follower),
         Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
@@ -88,7 +88,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
         kind: MOVE_TO_LOCATION,
         ..CommandData::default()
     });
-    follow_update(&mut functions(&mut w).game, None);
+    follow_update(&mut functions(&mut w).game);
     let catch_up = w.party_state().catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
     assert_eq!(
@@ -107,7 +107,7 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
     let cases: [(&str, fn(&mut World, &[u32])); 2] = [
         ("a plan, in a conversation", |w, _| {
             w.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
-            follow_update(&mut functions(w).game, None);
+            follow_update(&mut functions(w).game);
         }),
         ("SetSelection", |w, f| {
             set_selection(w, f[0], false);
@@ -211,7 +211,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             (c.position, c.area)
         };
         let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
-        party_after_conversation(&mut crate::game::Game::bare(&mut w), None, &clear, &reaches);
+        party_after_conversation(&mut crate::game::Game::bare(&mut w), &clear, &reaches);
         let after = w.place(o).unwrap();
         if let Some(want) = destination {
             assert!(near(after.position, want), "{case}: {:?}", after.position);
@@ -238,8 +238,8 @@ fn a_member_caught_up_after_a_conversation_brings_its_aura() {
     w.aoe_mut(aura).unwrap().owner = member;
     crate::game::combat::aoe::carry_attached(&mut crate::game::Game::bare(&mut w), member);
     let leader = controlled(w.party_state());
-    let want = would_be_of(&mut w, member, leader, None).expect("a walking slot");
-    party_after_conversation(&mut crate::game::Game::bare(&mut w), None, &clear, &blocked);
+    let want = would_be_of(&mut w, member, leader).expect("a walking slot");
+    party_after_conversation(&mut crate::game::Game::bare(&mut w), &clear, &blocked);
     let at = w.place(member).unwrap().position;
     assert!(near(at, want), "{at:?}");
     assert_eq!(w.place(aura).unwrap().position, at, "the aura follows");

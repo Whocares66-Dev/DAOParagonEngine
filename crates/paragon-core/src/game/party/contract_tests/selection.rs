@@ -72,7 +72,8 @@ fn clicks(w: &mut World) -> usize {
 
 /// Whether the interface was told the selection changed since the last look, taken.
 fn told(w: &mut World) -> bool {
-    w.party_state_mut().selection.take_changed()
+    !w.take_told::<crate::game::party::selection::SelectionChanged>()
+        .is_empty()
 }
 
 /// How many `SetSelection`s that changed the selection were told the host since the last asked.
@@ -784,6 +785,7 @@ fn cycling_walks_the_bar() {
 
     let (mut w, _) = hero_alone();
     w.create_party();
+    told(&mut w); // the setup's own changes, told before the party was made anew
     select_next(&mut w, CYCLE_NEXT);
     assert!(selection(&w).is_empty() && !told(&mut w), "nobody controlled");
 }

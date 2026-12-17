@@ -397,6 +397,12 @@ pub(in crate::movement::walk) fn walk(
             }
 
             let mut root = snapshot.root;
+            // The record itself, for the stop band's root clip at its own time (`StopClipTravelLeft` 0x00A636B0).
+            let record = entry
+                .creature
+                .and_then(|e| writers.creatures.get(e).ok())
+                .and_then(|(c, _)| c)
+                .map(|c| &c.root_motion);
             let (updated, next) = run_controller_update(
                 &mut commands,
                 motions,
@@ -407,6 +413,7 @@ pub(in crate::movement::walk) fn walk(
                     tree,
                     snapshot: &snapshot,
                     aim_rings: &aim_rings,
+                    record,
                 },
                 WalkerBody {
                     root: &mut root,
@@ -509,9 +516,10 @@ pub(in crate::movement::walk) fn walk(
             }
 
             // The capsule moved to the frame's place (0x006B6880, at 0x006BBA39) where the controller answered and no
-            // clip holds the creature: a clip's root motion places it then, not the controller (core's
-            // `Updated::places`).
-            if !updated.places(held_now) {
+            // clip holds the creature (`IsRootMotionClipHeld` 0x00695670: a clip begun this frame or one the record
+            // holds; a root motion running with no clip, a lunge's, leaves the controller to place it): a clip's root
+            // motion places it then, not the controller (core's `Updated::places`).
+            if !updated.places(updated.clip_began || root.is_root_motion_clip_held()) {
                 // Reconcile a detached ground-snapped capsule once walking stops (unless held by
                 // root motion or manual placement) so a creature never freezes floating/sunk.
                 if !held_now
@@ -742,6 +750,7 @@ struct ControllerContext<'a> {
     tree: Option<&'a ClipTree>,
     snapshot: &'a WalkSnapshot,
     aim_rings: &'a [(CoreVec3, f32)],
+    record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
 }
 
 struct WalkerBody<'a> {
@@ -766,6 +775,7 @@ fn run_controller_update(
         tree,
         snapshot,
         aim_rings,
+        record,
     } = ctx;
     let WalkerBody {
         root,
@@ -800,6 +810,7 @@ fn run_controller_update(
         transitions,
         rows,
         root,
+        record,
         clips: MoveClips {
             walk: walk.or_else(|| performer.and_then(|p| p.walk.map(|(n, _)| n))),
             run: run.or_else(|| performer.and_then(|p| p.run.map(|(n, _)| n))),
@@ -810,8 +821,6 @@ fn run_controller_update(
         strafe,
         in_combat,
         run: controller.running && run.is_some(),
-        // The combat tree's (the anim controller's combat byte +0x6C): its run is not the exploring tree's.
-        combat: performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != *run),
     };
     let aim = |from: CoreVec3| match snapshot.aim_target {
         AimTarget::None => None,
@@ -984,6 +993,51 @@ mod tests {
             advanced > 0.0 && free > blocked,
             "leader {advanced}, follower {free}, blocked {blocked}"
         );
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BB890) places a moving creature by its controller unless a root-motion clip
+    /// holds it (`IsRootMotionClipHeld` 0x00695670, tested at 0x006BBA22): a root motion running with no clip (a
+    /// lunge's, the run-without-a-clip byte) does not keep the controller from placing it.
+    #[test]
+    fn a_clipless_root_motion_leaves_the_controller_to_place_a_walker() {
+        use paragon_core::ai::movement::root_motion::Record;
+        let mut rules = paragon_core::world::World::default();
+        let area = rules.add(ObjectType::Area, "area", "", rules.module(), CoreVec3::ZERO);
+        let id = rules.add(ObjectType::Creature, "c", "", area, CoreVec3::ZERO);
+        rules.activity_mut(id).unwrap().active = true;
+        let lunge = Record::lunge(CoreVec3::ZERO, CoreVec3::Y, CoreVec3::X, 1000, 1.0);
+        assert!(
+            lunge.runs() && !lunge.is_root_motion_clip_held(),
+            "fixture: a clipless root motion"
+        );
+        rules.creature_mut(id).unwrap().root_motion = lunge;
+        rules.set_walk_grid(
+            area,
+            paragon_core::ai::pathfinding::grid::WalkGrid::new(default()),
+            std::sync::Arc::new(NoPlaceableTypes),
+        );
+        let mut world = World::new();
+        rules.move_into(&mut world);
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        world.insert_resource(time);
+        world.insert_resource(super::Ground::test_slope(0.0));
+        world.insert_resource(crate::world::level::ShownArea(Some(area)));
+        world.init_resource::<ClipMotions>();
+        let walker = Walker {
+            controller: paragon_core::ai::movement::movement_controller::MovementController {
+                path: vec![CoreVec3::ZERO, CoreVec3::new(0.0, 8.0, 0.0)],
+                next: 1,
+                speed: 5.0,
+                motion: Motion::Moving,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        spawn_drawing(&mut world, id, (walker, Transform::IDENTITY));
+        world.run_system_once(walk).unwrap();
+        let rules = paragon_core::world::World::from_ecs_mut(&mut world);
+        assert!(rules.place(id).unwrap().position.y > 0.0, "the walker was not placed");
     }
 
     #[test]

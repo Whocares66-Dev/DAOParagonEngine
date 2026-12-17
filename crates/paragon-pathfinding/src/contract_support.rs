@@ -2,7 +2,7 @@
 pub(crate) use crate::Mover;
 pub(crate) use crate::grid::{Grid, WalkGrid};
 pub(crate) use crate::map_abstraction::{Entrance, GridLevel};
-pub(crate) use crate::placement::{SafeProbe, Scene};
+pub(crate) use crate::placement::{SafeProbe, SafeSearch, Scene};
 pub(crate) use crate::request_path::{Answer, PathSearch, Request};
 pub(crate) use crate::stopwatch::Clock;
 pub(crate) use paragon_math::math::{Vec2, Vec3};

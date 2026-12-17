@@ -4,23 +4,6 @@ use std::path::Path;
 use super::addins::offer_order;
 use super::{CopyRecord, InstallIndex, SourceKind, Unused, campaign_file_name, find_ci};
 
-/// Maps a 2-letter setup language code to the game's locale code (`CodeToLocaleName`, 0x00402390).
-#[cfg(any(test, windows))]
-pub(crate) fn setup_language_code(setup: &str) -> &'static str {
-    match setup.to_ascii_lowercase().as_str() {
-        "en" => "en-us",
-        "fr" => "fr-fr",
-        "de" => "de-de",
-        "it" => "it-it",
-        "es" => "es-es",
-        "cz" => "cs-cz",
-        "hu" => "hu-hu",
-        "pl" => "pl-pl",
-        "ru" => "ru-ru",
-        _ => "",
-    }
-}
-
 /// Settles `(locale, voice)` against the install's `packages/core/audio/vo` and
 /// `packages/core/data/talktables` folders (`EclipseGame::SetUpFileAliases`, 0x0040F000).
 pub(crate) fn settled_languages(game: &Path, locale: &str, voice: &str, setup: &str) -> (String, String) {

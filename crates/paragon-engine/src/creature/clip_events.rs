@@ -28,7 +28,7 @@ mod head;
 mod tests;
 
 use crate::creature::model_lod::ModelLods;
-use crate::movement::transition::{MvmtLock, SetOffset, SetTransition};
+use crate::movement::transition::MovementAnimEvent;
 use bevy::prelude::*;
 use std::sync::Arc;
 
@@ -67,9 +67,7 @@ pub struct ClipEventsPlugin;
 impl Plugin for ClipEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ClipEventCrossed>()
-            .add_message::<SetTransition>()
-            .add_message::<MvmtLock>()
-            .add_message::<SetOffset>()
+            .add_message::<MovementAnimEvent>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (the head of each creature's client
             // update, before its `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before
             // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here)
@@ -90,6 +88,11 @@ impl Plugin for ClipEventsPlugin {
 ///
 /// Left: a clip played by its share of the movement tree is weighed by its place in that tree, not by its own node's
 /// tween, so its marks are raised whatever its share.
+///
+/// The clip's Done (13), which no file holds, is raised as its playhead runs out at the clip's length (its curves'
+/// and marks' last time), whatever its weight: `SweepEvents` (0x00815990) raises it outside the marks' weight
+/// test, for an entry not looping. Bevy's clip cannot tell how it is played, so a looping play raises it at each
+/// loop; its one reader, the movement's animation, takes only the Done of the transition clip it holds, never a loop.
 pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut AnimationClip) {
     let raising: Arc<str> = Arc::from(file);
     for e in events {
@@ -106,4 +109,13 @@ pub fn add_events(file: &str, events: &[paragon_assets::ClipEvent], clip: &mut A
             });
         });
     }
+    let done = paragon_core::animation::clip_events::ClipEventKind::AnimationDone.id();
+    clip.add_event_fn(clip.duration(), move |commands, entity, _time, _weight| {
+        commands.write_message(ClipEventCrossed {
+            entity,
+            id: done,
+            clip: raising.clone(),
+            text: Arc::from(""),
+        });
+    });
 }

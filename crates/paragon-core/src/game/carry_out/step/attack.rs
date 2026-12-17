@@ -1,16 +1,16 @@
 //! An attack as steps of its command (`Commands::AttackStart` 0x00742FD0 and the handlers of its sub-actions 4 or 15,
-//! 50, 39 and 1, 2 or 13), and its end on the attacker's body (`Commands::AttackEnd` 0x00746B30).
+//! 50, 39 and 1, 2 or 13). Its end (`Commands::AttackEnd` 0x00746B30) is the command's end's
+//! (`crate::world::World::complete`).
 //!
 //! For the game: a creature told to attack walks into reach, draws, turns and strikes once; the rule of each step is
 //! the attack's ([`crate::game::swing::carry_out`]), but the approach's, which is the walks' own (sub-action 4 or 15). In
 //! order: the command's start puts the approach and the preparation on the list ([`attack_start`]); each run of one of
 //! its other steps asks the attacker's body through the host's
-//! attack questions ([`run`]); at the command's end, however it ended, the body stands, a ranged weapon's attacker
-//! whose attack did not succeed with its pause ([`attack_end`]).
+//! attack questions ([`run`]).
 
 use crate::game::carry_out::step::approach_ranged::ApproachRanged;
 use crate::game::carry_out::step::use_object::ApproachMelee;
-use crate::game::carry_out::step::{CommandHost, StepCx, stand};
+use crate::game::carry_out::step::{CommandHost, StepCx};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::swing::carry_out::{prepare_run, strike_run, turn_run};
 
@@ -64,26 +64,4 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         };
     });
     answer
-}
-
-/// `Commands::AttackEnd` (0x00746B30) on the attacker's body, at every end of the command, a clear's too
-/// (`CSCommandHandler::End` 0x00742190 stores the clear's -2 at the handler's +0x50 before the end handler runs): where
-/// the status is not 1 and the creature has a ranged weapon now (`HasRangedWeapon` 0x006A2AD0, asked at 0x00746B50) its
-/// pause (row 1 at the blend code -2.0, [`CommandHost::pause_at_end`]), else the shared end's stand. A command that has
-/// taken its place and plays its own clips at once (a use of an ability, an effect's pose) has only the path let go.
-pub(super) fn attack_end<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, status: i32, after: Option<i32>) {
-    use crate::game::commands::{EXECUTE_EFFECT, USE_ABILITY};
-    if after.is_some_and(|k| k == USE_ABILITY || k == EXECUTE_EFFECT) {
-        let walker = host.controller_mut();
-        walker.path.clear();
-        walker.next = 0;
-        return;
-    }
-    let ranged = crate::game::items::equipment::has_ranged_weapon(cx.game.world, cx.game.tables, cx.object);
-    if crate::game::combat::attack::swing::attack_end(status, ranged) {
-        // `Play(1, 1.0, -2.0, 1)` (0x00746B30).
-        let fifth = crate::game::performing::BLEND_CODE_FIFTH;
-        crate::animation::play::played(cx.game.world, cx.game.tables, cx.object, 1, 1.0, fifth, true);
-    }
-    stand(host);
 }

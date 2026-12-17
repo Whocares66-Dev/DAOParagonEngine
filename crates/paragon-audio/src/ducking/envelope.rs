@@ -25,6 +25,8 @@ pub struct DuckEnvelope {
     pub(super) stopped: bool,
     /// The gain it gives now (+0x38).
     pub(super) gain: f32,
+    /// The pitch it gives now (+0x3C).
+    pub(super) pitch: f32,
 }
 
 impl DuckEnvelope {
@@ -35,6 +37,7 @@ impl DuckEnvelope {
             t: 0.0,
             stopped: false,
             gain: 1.0,
+            pitch: 0.0,
         }
     }
 
@@ -54,6 +57,11 @@ impl DuckEnvelope {
 
     /// Steps it by dt with the event playing or not (not playing: `SoundDuck::OnStop` 0x005B6230 has set the stopped
     /// flag); its gain now, or none once released.
+    /// The pitch it gives now (`SoundDuck::Update` 0x005B6270's +0x3C).
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
     pub fn step(&mut self, dt: f32, playing: bool) -> Option<f32> {
         if !playing {
             self.stopped = true;
@@ -76,9 +84,11 @@ impl DuckEnvelope {
             DuckStage::Attack => {
                 self.t += dt;
                 self.gain = 1.0 - self.t * (1.0 - o.gain) / o.attack;
+                self.pitch = self.t * o.pitch / o.attack;
                 if o.attack < self.t {
                     self.stage = DuckStage::Hold;
                     self.gain = o.gain;
+                    self.pitch = o.pitch;
                     self.t = 0.0;
                 }
                 false
@@ -96,9 +106,12 @@ impl DuckEnvelope {
             DuckStage::Release => {
                 self.t += dt;
                 self.gain = o.gain + self.t * (1.0 - o.gain) / o.release;
+                // The exe's release divides the pitch's ramp by the attack (0x005B62A9), not the release.
+                self.pitch = (1.0 - self.t / o.attack) * o.pitch;
                 if o.release < self.t {
                     self.stage = DuckStage::Finished;
                     self.gain = 1.0;
+                    self.pitch = 0.0;
                     return true;
                 }
                 false

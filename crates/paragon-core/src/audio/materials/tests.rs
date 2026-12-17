@@ -158,7 +158,8 @@ fn set_sound_materials_reads_the_footstep_type_and_size_or_unknown() {
 }
 
 /// 0x006A09B0 and 0x006A0A44: the labels are cut of spaces and tabs at their ends only; a newline and what lies
-/// between are kept.
+/// between are kept, and a label of only spaces and tabs is the empty one (`ECString::Trim` 0x004C3310, whose
+/// `CheckedSubstring` 0x004C3250 gives it for an offset past the end), not the "Unknown" of a missing cell.
 #[test]
 fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
     let t = tables()
@@ -167,6 +168,11 @@ fn set_sound_materials_trims_only_spaces_and_tabs_from_the_labels() {
     let m = materials(&t, &creature(None, 0, 0xFF));
     assert_eq!(m.footstep, "Humanoid Large");
     assert_eq!(m.size, "Large\n");
+    let blank = tables()
+        .text("2", APPEARANCE, "Sound_Footstep_Type", " \t ")
+        .text("2", APPEARANCE, "Sound_Monster_Size", "");
+    let m = materials(&blank, &creature(None, 0, 0xFF));
+    assert_eq!((m.footstep.as_str(), m.size.as_str()), ("", ""));
 }
 
 /// 0x006A0B63 to 0x006A0BF9: a held item's InvSoundType, each hand from its own slot (3 the right, 4 the left), -1
@@ -360,7 +366,7 @@ fn impact_on(t: &Cells, chest_material: i32) -> Option<String> {
 /// - 0x006A02E1 to 0x006A035E: an empty label or one that is exactly "INVALID" is "Unknown";
 /// - 0x006A02E1 then 0x006A0382: the INVALID test is on the label as stored; only then are spaces and tabs cut from
 ///   its ends, so " INVALID" is the column "INVALID", not "Unknown"; what lies between and other blanks are kept;
-/// - 0x006A0382: a label of only spaces and tabs makes the trim throw; nothing plays.
+/// - 0x006A0382: a label of only spaces and tabs trims to the empty column, which the hits table lacks: nothing plays.
 #[test]
 fn the_impact_label_is_the_chest_materials_label_trimmed_or_unknown() {
     let labels = [
@@ -377,21 +383,21 @@ fn the_impact_label_is_the_chest_materials_label_trimmed_or_unknown() {
         .fold(tables(), |t, &(row, label)| t.text("153", row, "Label", label));
     let mut o = creature(None, CHAIN_MATERIAL, 0xFF);
     o.slot_looks.material[1] = 13;
-    assert_eq!(impact_armour_label(&t, &o).as_deref(), Some("Armor-Chain"));
+    assert_eq!(impact_armour_label(&t, &o), "Armor-Chain");
     for (material, label) in [
-        (CHAIN_MATERIAL, Some("Armor-Chain")),
-        (12, Some("Armor-Chain")),
-        (30, Some("Armor-Leather")),
-        (77, Some(UNKNOWN_LABEL)),
-        (33, Some(UNKNOWN_LABEL)),
-        (0, Some(UNKNOWN_LABEL)),
-        (34, Some(INVALID_LABEL)),
-        (31, Some("Armor-Chain")),
-        (32, Some("Armor Chain\n")),
-        (35, None),
+        (CHAIN_MATERIAL, "Armor-Chain"),
+        (12, "Armor-Chain"),
+        (30, "Armor-Leather"),
+        (77, UNKNOWN_LABEL),
+        (33, UNKNOWN_LABEL),
+        (0, UNKNOWN_LABEL),
+        (34, INVALID_LABEL),
+        (31, "Armor-Chain"),
+        (32, "Armor Chain\n"),
+        (35, ""),
     ] {
         let o = creature(None, material, 0xFF);
-        assert_eq!(impact_armour_label(&t, &o).as_deref(), label, "{material}");
+        assert_eq!(impact_armour_label(&t, &o), label, "{material}");
     }
     assert_eq!(impact_on(&t, 35), None);
 }
@@ -427,7 +433,7 @@ fn an_impact_the_hits_table_lacks_plays_nothing() {
 /// - 0x005BCB5E: a Label equal to "INVALID" is the "Unknown" column; the test is exact and before the trim, so a
 ///   padded INVALID is trimmed into the column "INVALID" itself;
 /// - 0x005BCBCC: any other Label is cut of spaces and tabs at both ends before it names the column; one of only
-///   spaces and tabs makes the trim throw: nothing plays, not even Unknown;
+///   spaces and tabs is the empty column, which the hits table lacks: nothing plays, not even Unknown;
 /// - 0x005BCBE1: the column is lowercased into its hash, so the Label's case does not matter;
 /// - 0x005B6BBC, 0x005BCC49: a negative row, a row the table lacks or a cell it lacks plays nothing;
 /// - 0x005BCC53: the event is played as the table holds it, not trimmed;
@@ -530,7 +536,8 @@ fn a_clips_sound_events_name_their_tables_rows_and_columns() {
 ///   newline stays in the column's name, which then names no column; only the ends are cut;
 /// - 0x0074C459, 0x0074C47A: the trimmed text is lowercased before it is hashed, so the column matches in any case;
 /// - 0x0074C3DD: an empty text returns before the table is read (though a column with an empty name, which only a
-///   text not refused could read, is there); one of only spaces and tabs makes the trim throw;
+///   text not refused could read, is there); one of only spaces and tabs passes the test and trims to that empty
+///   column (`ECString::Trim` 0x004C3310);
 /// - 0x0074C491: the table's read failing (no such cell in the row, or no such row) plays nothing.
 #[test]
 fn a_placeables_sound_is_its_placeable_types_row_under_the_column_the_text_names() {
@@ -548,7 +555,7 @@ fn a_placeables_sound_is_its_placeable_types_row_under_the_column_the_text_names
         (40, "CLOSEDTOOPENED", Some("door/open")),
         (40, "closedtoopened", Some("door/open")),
         (40, "", None),
-        (40, " \t ", None),
+        (40, " \t ", Some("door/none")),
         (40, "OpenedToClosed", None),
         (39, "ClosedToOpened", None),
     ] {
@@ -758,8 +765,8 @@ fn play_impact_sound_0x0074c110_plays_the_appearance_rows_cell_under_the_materia
 /// - 0x0074C1DF..0x0074C1EE: the trimmed label is lowercased into the column's hash, so the column is found
 ///   whatever the label's case;
 /// - 0x0074C1CB: the label is cut of spaces and tabs (0x00ADEE0C) at its ends, its inside kept; nothing else is cut
-///   (a newline is not in the set: the column is "\nWood"); a label of only spaces and tabs, or an empty one, makes
-///   the trim's `substr` throw: nothing plays, even where placeable_types has a column of that name;
+///   (a newline is not in the set: the column is "\nWood"); a label of only spaces and tabs, or an empty one, is the
+///   empty column (`ECString::Trim` 0x004C3310), which plays where placeable_types has a column of that name;
 /// - 0x0074C1B7: a material with no Label cell plays nothing;
 /// - 0x0074C230: no placeable_types cell at the appearance row under the label's column plays nothing: another
 ///   column, or the column on another row;
@@ -774,8 +781,8 @@ fn play_impact_sound_0x0074c110_plays_the_cell_under_the_trimmed_label_in_any_ca
         (Some("wood"), "Wood", "crate/wood", true),
         (Some(" \tWood Plank\t "), "Wood Plank", "crate/wood", true),
         (Some("\nWood"), "Wood", "crate/wood", false),
-        (Some(""), "", "crate/empty", false),
-        (Some(" \t "), "", "crate/empty", false),
+        (Some(""), "", "crate/empty", true),
+        (Some(" \t "), "", "crate/empty", true),
         (Some(" \t "), " \t ", "crate/blank", false),
         (None, "Wood", "crate/wood", false),
         (Some("Wood"), "Stone", "crate/stone", false),

@@ -1,6 +1,6 @@
 //! Path requests and their movement-update context.
 
-use super::{Data, Mover, PathSearch, Randoms, Request, SafeProbe, Scene, Vec2, Vec3, WalkGrid, World};
+use super::{Data, Mover, PathSearch, Randoms, Request, SafeProbe, Scene, Vec2, WalkGrid, World};
 
 /// One RequestPath call of a walk no creature makes, the far-goal byte clear.
 pub(crate) fn request_once(
@@ -82,17 +82,11 @@ pub(crate) fn grid_call(
     answer
 }
 
-/// No safe spot anywhere.
-pub(crate) fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &SafeProbe) -> Option<Vec3> {
-    None
-}
-
-/// A move update's context: no physics scene, no camera focus, `safe_spot` the safe-spot search.
-pub(crate) fn walk_context(safe_spot: crate::ai::move_update::SafeSpot<'_>) -> crate::ai::move_update::PathContext<'_> {
+/// A move update's context: no physics scene, no camera focus.
+pub(crate) fn walk_context() -> crate::ai::move_update::PathContext<'static> {
     crate::ai::move_update::PathContext {
         scene: None,
         focus: None,
-        safe_spot,
     }
 }
 

@@ -114,15 +114,6 @@ impl Location {
         }
     }
 
-    /// The same place with no orientation: a move `QueueMoveToLocation` (0x0069EF30) builds, a click's, a follow's or a
-    /// push aside's, sets vector 0 alone, as real saves show.
-    pub(crate) fn unoriented(self) -> Self {
-        Self {
-            orientation: Some(Vec3::ZERO),
-            ..self
-        }
-    }
-
     /// Where an object is, as `GetLocation` (0x0065B2A0) copies it: its position, its orientation vector (+0x130) as it
     /// is and its area. The facing is the vector's as `GetFacingFromLocation` (0x0065B630) reads it: normalized first,
     /// so a vector of squared length 1e-6 or less is (1, 0, 0), -90.
@@ -161,6 +152,14 @@ impl Location {
     pub fn turn(&self) -> Option<Vec3> {
         let v = self.vector();
         (v.length_squared() >= crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED).then_some(v)
+    }
+
+    /// Its position and orientation vector as a command's vectors 0 and 1, which `CommandMoveToLocation` (0x0066F080:
+    /// `SetVector(1, ..)` at 0x0066F1D2 of the location's +0x10), `CommandFly` (0x0066F5C0), `CommandJumpToLocation`
+    /// (0x00670010) and `CCObject::QueueJumpToLocation` (0x0073D080) set
+    /// whatever the vector is, the zero one too.
+    pub fn command_vectors(&self) -> Vec<Vec3> {
+        vec![self.position, self.vector()]
     }
 }
 
@@ -219,7 +218,7 @@ pub(crate) fn current_command_type(world: &World, o: u32) -> i32 {
 }
 
 /// A command: its type and its arguments, each kind by index as the constructor took them (an
-/// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
+/// animation's id, loops, play-next and blend-in; a wait's milliseconds; a move's place and run).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommandData {
     /// Which command this is, so `RemoveCommand` finds it in a queue: its sequence number, 1 to 65535
@@ -229,9 +228,6 @@ pub struct CommandData {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
-    pub location: Option<Location>,
-    /// A move through several places (CommandMoveToMultiLocations).
-    pub locations: Vec<Location>,
     pub strings: Vec<String>,
     /// Its flags by index, as the exe's parameter block keeps them (`CDataArrays` +0xC: a move's
     /// run in flag 1, ...: DAOLib dev/script_commands/commands.md); none set where none is given.
@@ -253,9 +249,24 @@ pub struct CommandData {
     /// `RecheckWeaponsDrawn` (0x006A865E), `EnterCombat` (0x006ABB0F) and `LeaveCombat` (0x006ABD15). A copy keeps it
     /// (0x00741F30); a save does not (`Command::Read` 0x00744DF0 reads no +8), so a loaded command sends one.
     pub silent: bool,
-    /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), where a constructor keeps one apart from its location:
-    /// a turn's direction ([`command_turn`]).
+    /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), each kept as set and a vector not set absent (a
+    /// reader's `GetVector` 0x00A59F10 answers the zero vector there): a turn's direction ([`command_turn`]); a move's,
+    /// a flight's and a jump's place, vector 0 its position and vector 1 its orientation ([`Location::command_vectors`]),
+    /// where a move `QueueMoveToLocation` (0x0069EF30) builds has vector 0 alone ([`Self::location`]); an ability's
+    /// point in vector 0; a move through places' places from vector [`POINTS_FIRST_VECTOR`] on ([`Self::points`]).
     pub vectors: Vec<Vec3>,
+}
+
+/// The first of a move through places' places among its vectors: vector 5 + i is place i, its position alone
+/// (`CommandMoveToMultiLocations` 0x00673280, `SetVector(i + 5, ..)`), the five before it never set.
+const POINTS_FIRST_VECTOR: usize = 5;
+
+/// A move through places' vectors: the places' positions from [`POINTS_FIRST_VECTOR`] on, the gap before them the
+/// zero vector (the resize's fill).
+pub(crate) fn points_vectors(places: impl IntoIterator<Item = Vec3>) -> Vec<Vec3> {
+    std::iter::repeat_n(Vec3::ZERO, POINTS_FIRST_VECTOR)
+        .chain(places)
+        .collect()
 }
 
 /// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
@@ -330,8 +341,7 @@ pub(crate) const FLAG_DEACTIVATE: usize = 10;
 impl CommandData {
     /// Whether two commands are equal as the script's EQUAL finds them (`Command::operator==`, daodecomp
     /// `src/Game/Command.cpp:80`): the same type, sequence number and static flag, then the same data as
-    /// `CDataArrays::Equals` (0x00A5A3A0) finds it, list by list ([`crate::game::data_arrays::script_lists_equal`];
-    /// a command's location and places are its data's vectors and objects there, compared here as they are held).
+    /// `CDataArrays::Equals` (0x00A5A3A0) finds it, list by list ([`crate::game::data_arrays::script_lists_equal`]).
     pub(crate) fn script_equals(&self, other: &Self) -> bool {
         use crate::game::data_arrays::script_lists_equal as same;
         self.kind == other.kind
@@ -343,8 +353,27 @@ impl CommandData {
             && same(&self.objects, &other.objects)
             && same(&self.strings, &other.strings)
             && same(&self.vectors, &other.vectors)
-            && self.location == other.location
-            && self.locations == other.locations
+    }
+
+    /// Its place, vector 0 the position and vector 1 the orientation vector as it is kept
+    /// ([`Location::with_vector`]); none without vector 0. A command keeps no area: a jump's is its object 0
+    /// ([`Self::object`]), so the place's is OBJECT_INVALID. A data with vector 0 alone (a move `QueueMoveToLocation`
+    /// 0x0069EF30 builds: a click's, a follow's, a push aside's) reads the zero vector as vector 1 (`GetVector`
+    /// 0x00A59F10's default, which `MoveToLocationStart` 0x00745630 copies), so it turns not at all, as a zero one set
+    /// does; the two stay apart in the data and so in a save.
+    pub fn location(&self) -> Option<Location> {
+        let position = *self.vectors.first()?;
+        let place = Location {
+            area: OBJECT_INVALID,
+            position,
+            ..Location::default()
+        };
+        Some(place.with_vector(self.vectors.get(1).copied().unwrap_or(Vec3::ZERO)))
+    }
+
+    /// A move through places' places, vector [`POINTS_FIRST_VECTOR`] on (0x00673280).
+    pub fn points(&self) -> &[Vec3] {
+        self.vectors.get(POINTS_FIRST_VECTOR..).unwrap_or_default()
     }
 
     /// Its flag `index`, false where none is given.
@@ -402,28 +431,21 @@ impl CommandData {
     /// Its object `index`, OBJECT_INVALID where none is given. A jump to a location's object 0 is its location's area:
     /// `CommandJumpToLocation` (`ScriptCommand::COMMANDJUMPTOLOCATION` 0x00670010) sets it (`CDataArrays::SetObject(0,
     /// ..)` at 0x0067012A, of the location's +0x20) and `CSSubActionHandler::JumpToLocation` (0x007A4100) reads its
-    /// area back from it (`GetObject(0)`); here the area is kept once, in the location.
+    /// area back from it (`GetObject(0)`).
     pub fn object(&self, index: usize) -> u32 {
-        match (self.kind, index, self.location) {
-            (JUMP_TO_LOCATION, 0, Some(l)) => l.area,
-            _ => self.objects.get(index).copied().unwrap_or(OBJECT_INVALID),
-        }
+        self.objects.get(index).copied().unwrap_or(OBJECT_INVALID)
     }
 
     /// Sets its object `index` (`CDataArrays::SetObject` 0x00A5B950): an index past the end grows the list to index + 1
     /// (`resize` at 0x00A5B9CF), the gap the id 0 (`EVENT_OBJECT_FILL`, the same `vector<unsigned int>` resize), not
-    /// OBJECT_INVALID; a jump to a location's object 0 is its location's area ([`Self::object`]), which the jump then
-    /// goes to.
+    /// OBJECT_INVALID; a jump to a location's object 0 is its area ([`Self::object`]), which the jump then goes to.
     pub(crate) fn set_object(&mut self, index: usize, value: u32) {
-        match (self.kind, index, self.location.as_mut()) {
-            (JUMP_TO_LOCATION, 0, Some(l)) => l.area = value,
-            _ => put(
-                &mut self.objects,
-                index,
-                crate::scripting::commands::EVENT_OBJECT_FILL,
-                value,
-            ),
-        }
+        put(
+            &mut self.objects,
+            index,
+            crate::scripting::commands::EVENT_OBJECT_FILL,
+            value,
+        );
     }
 
     /// `CDataArrays::SetObject` (0x00A5B950) given the index -1: the unsigned compare (`JC` at 0x00A5B9C9) takes it as
@@ -433,14 +455,8 @@ impl CommandData {
     ///
     /// Left: an index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand million ids
     /// (`LEA EAX, [EDI + 0x1]` at 0x00A5B9CB), more than its process can hold: the objects are cleared here as for -1.
-    /// A jump emptied this way and then grown again by [`Self::set_object`] past index 0 has the id 0 as its object 0
-    /// in the exe (the resize's fill); here its area stays OBJECT_INVALID, which a jump made to a location of no area
-    /// also has and keeps. Neither is an area, so the jump goes nowhere either way.
     pub(crate) fn clear_objects(&mut self) {
         self.objects.clear();
-        if let (JUMP_TO_LOCATION, Some(l)) = (self.kind, self.location.as_mut()) {
-            l.area = OBJECT_INVALID;
-        }
     }
 }
 

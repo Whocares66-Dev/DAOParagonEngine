@@ -1,6 +1,7 @@
 //! Ground snapping and position-change bookkeeping.
 
-use super::{SafeProbe, has_controller, placement_overlaps, safe_probe};
+use super::{SafeProbe, SafeSearch, has_controller, placement_overlaps, safe_probe};
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 use crate::world::World;
@@ -181,20 +182,26 @@ pub fn snap_ground(
     if let Some(z) = tables.ground_height(at) {
         ground.z = z;
     }
-    if search_needed(ground)
-        && let Some(Some(spot)) = {
-            let toward = direction.map(toward);
-            let reach = if toward.is_some() {
-                NEAREST_FREE_REACH
-            } else {
-                SNAP_REACH
-            };
-            tables.snap_location(grid, ground, reach, toward, &probe())
-        }
-    {
-        return spot;
+    if !search_needed(ground) {
+        return ground;
     }
-    ground
+    // A moving creature: NearestFree within 1 m (0x006B18A9); else GetSafeLocation within 10 m, reachable 0, snap 1,
+    // from radius 0 (0x006B18E0). Only an answer 1 moves it.
+    let found = if let Some(direction) = direction {
+        tables.nearest_free(grid, ground, toward(direction), NEAREST_FREE_REACH, &probe())
+    } else {
+        let ask = SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: SNAP_REACH,
+            reachable: false,
+            snap: true,
+        };
+        tables.get_safe_location(grid, ground, ask, &probe())
+    };
+    match found {
+        Some(SafeSearch::Found(spot)) => spot,
+        _ => ground,
+    }
 }
 
 /// `CCCreature::OnPositionChanged` (0x006B5EF0)'s gate before the snap: the creature has a physics controller (+0x770,

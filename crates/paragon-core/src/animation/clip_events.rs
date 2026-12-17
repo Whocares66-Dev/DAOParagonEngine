@@ -80,8 +80,9 @@ pub enum ClipEventKind {
     /// movement's start and stop clips). The reader every object has hands it to the body
     /// ([`ClipEventBody::blend_start`]), whose clip it is, under [`crate::animation::clip_end`]'s rules.
     BlendStart,
-    /// 13: a one-shot clip is done. The animation task makes it at the clip's end, no clip's file holds it; the body
-    /// applies [`crate::animation::clip_end::clip_done`] as its clip ends, and raises none here.
+    /// 13: a one-shot clip is done. The animation task makes it at the clip's end, no clip's file holds it. The body
+    /// applies [`crate::animation::clip_end::clip_done`] as its main clip ends; here it reaches the movement's
+    /// animation alone, which ends the transition clip it holds on it.
     AnimationDone,
     /// 16: an emitter is detonated (`OnAnimEventDetonateEmitter` 0x006958A0). Not handed out here: it only draws.
     DetonateEmitter,

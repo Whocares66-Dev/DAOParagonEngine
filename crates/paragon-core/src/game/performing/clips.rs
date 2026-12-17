@@ -238,40 +238,6 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
     }
 }
 
-/// The lengths in milliseconds of the clips of a death's row and what its `TransitionTo`s lead on to (up to six rows),
-/// for `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4), each `AnimBase::GetNodeLengthById`'s
-/// (0x00A5F7A0): `seconds` is a row's clip length, none for a row the creature has no clip for.
-pub fn death_chain_lengths(
-    data: &dyn Data,
-    shown: i32,
-    mut seconds: impl FnMut(i32) -> Option<f32>,
-) -> HashMap<i32, i32> {
-    let mut lengths = HashMap::new();
-    let mut at = shown;
-    for _ in 0..6 {
-        if let Some(seconds) = seconds(at) {
-            lengths.insert(at, crate::animation::get_node_length_by_id(at, Some(seconds), false));
-        }
-        at = row_transition(data, at);
-        if at <= 0 {
-            break;
-        }
-    }
-    lengths
-}
-
-/// A death clip's hand-over: its row's TransitionTo, the dead loop (3) where there is none. Not Done's own: a death row
-/// is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0, 0x00694E90: weight 0, the clip stopped,
-/// nothing played). The dead loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib
-/// COMBAT.md). INFERRED: the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead
-/// (0x007A47D3), the lead set at runtime.
-pub fn death_transition(data: &dyn Data, row: i32) -> i32 {
-    match row_transition(data, row) {
-        0 => DEAD,
-        n => n,
-    }
-}
-
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
 /// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
 /// (249) and `Fire` (243).

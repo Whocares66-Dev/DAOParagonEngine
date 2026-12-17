@@ -8,7 +8,6 @@ use crate::audio::reverb::{NO_SEND, ReverbBuses};
 use crate::audio::soundbank::{PcmData, Wave};
 use bevy::prelude::*;
 use bevy::tasks::Task;
-use paragon_core::audio::categories::ALL_CATEGORIES;
 use paragon_core::audio::occlusion::OcclusionState;
 use paragon_core::audio::reverb_groups::ReverbGroups;
 use paragon_core::audio::voice;
@@ -97,10 +96,20 @@ impl State {
     }
 }
 
+/// What the frame's categories hold for a voice: the ducks' gains and pitches as `SetCategory` (0x005C3A80) stored
+/// them, the project's authored volumes, the names paused (`EventCategory::setPaused`) and the project's tree
+/// (`AddCategory` 0x005C4980).
+pub(super) struct CategoryFrame<'a> {
+    pub(super) ducks: &'a HashMap<String, f32>,
+    pub(super) pitches: &'a HashMap<String, f32>,
+    pub(super) volumes: &'a HashMap<String, f32>,
+    pub(super) paused: &'a HashSet<String>,
+    pub(super) tree: &'a paragon_core::audio::categories::CategoryTree,
+}
+
 pub(super) struct Entry {
     pub(super) modulation: super::timeline::Modulation,
     pub(super) spec: VoiceSpec,
-    pub(super) parent_category: Option<&'static str>,
     /// The normalized lookup key for pauses when a caller supplied a mixed-case category.
     pub(super) pause_key: Option<String>,
     pub(super) occlusion: OcclusionState,
@@ -185,25 +194,26 @@ impl Entry {
         Some(category.as_str())
     }
 
-    pub(super) fn category_gain(
-        &self,
-        volumes: &Volumes,
-        ducks: &HashMap<String, f32>,
-        category_volumes: &HashMap<String, f32>,
-    ) -> f32 {
+    /// Its category's gain this frame (`ApplyVolumeAndPitch` 0x005C3D10: the category node's volume and duck, which
+    /// `SetCategory` 0x005C3A80 wrote to it and its direct children), with the project's authored volume.
+    pub(super) fn category_gain(&self, volumes: &Volumes, c: &CategoryFrame) -> f32 {
         let category = &self.spec.category;
-        let gain = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
-        let duck = gain(category)
-            .min(self.parent_category.map_or(1.0, gain))
-            .min(gain(ALL_CATEGORIES));
-        let authored = category_volumes.get(category).copied().unwrap_or(1.0);
-        volumes.of(self.spec.music, self.parent_category.unwrap_or(category)) * authored * duck
+        let duck = paragon_core::audio::categories::duck_gain(category, c.ducks, c.tree);
+        let authored = c.volumes.get(category).copied().unwrap_or(1.0);
+        volumes.of(self.spec.music, category, c.tree) * authored * duck
+    }
+
+    /// Whether its category is held: paused itself or under a paused parent (`EventCategory::setPaused`).
+    pub(super) fn category_held(&self, c: &CategoryFrame) -> bool {
+        let own = self.pause_key.as_deref().unwrap_or(&self.spec.category);
+        c.paused.contains(own) || c.tree.parent(own).is_some_and(|p| c.paused.contains(p))
     }
 
     pub(super) fn finish_loading(
         &mut self,
         done: Result<Arc<PcmData>, String>,
         buses: &Arc<ReverbBuses>,
+        speakers: voice::SpeakerMode,
         commands: &mut Commands,
         clips: &mut ResMut<Assets<Clip>>,
     ) -> bool {
@@ -215,7 +225,7 @@ impl Entry {
             }
         };
         let spec = &self.spec;
-        let controls = Arc::new(Controls::default());
+        let controls = Arc::new(Controls::new(speakers));
         let rate = pcm.rate.max(1) as f32;
         let (start, lead) = (spec.start, spec.lead);
         controls.set_modulation(self.playback_modulation());
@@ -266,23 +276,21 @@ impl Entry {
         dt: f32,
         listener: &Listener,
         volumes: &Volumes,
-        ducks: &HashMap<String, f32>,
-        category_volumes: &HashMap<String, f32>,
-        paused_categories: &HashSet<String>,
+        c: &CategoryFrame,
         groups: Option<&ReverbGroups>,
     ) -> Option<Entity> {
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
-        let category = self.category_gain(volumes, ducks, category_volumes) * self.volume;
-        let modulation = self.playback_modulation();
+        let category = self.category_gain(volumes, c) * self.volume;
+        let held_by_category = self.category_held(c);
+        let mut modulation = self.playback_modulation();
+        // The category's duck pitch, added to the event's (`ApplyVolumeAndPitch` 0x005C3D10).
+        let own = self.pause_key.as_deref().unwrap_or(&self.spec.category);
+        modulation.speed *= 2f32.powf(paragon_core::audio::categories::duck_pitch(own, c.pitches, c.tree));
         let State::Live(live) = &mut self.state else {
             return None;
         };
         // A paused voice holds its time and its fade; one being stopped is not held (it ends).
-        let held = (self.paused
-            || (self.limited && live.fade <= 0.0)
-            || paused_categories.contains(self.pause_key.as_deref().unwrap_or(&self.spec.category))
-            || self.parent_category.is_some_and(|c| paused_categories.contains(c)))
-            && !live.stopping;
+        let held = (self.paused || (self.limited && live.fade <= 0.0) || held_by_category) && !live.stopping;
         live.controls.set_paused(held);
         if !held {
             let lead = dt.min((live.lead - live.age).max(0.0));
@@ -292,23 +300,24 @@ impl Entry {
         let spec = &self.spec;
         live.controls.set_modulation(modulation);
         let gain = spec.gain * self.modulation.gain * live.fade * category;
-        let (mut left, mut right) = (gain, gain);
         let wet = gain * modulation.wet;
         let (mut wet_left, mut wet_right) = (wet, wet);
         let mut dry_lp = 0.0;
         if let Some(s) = &spec.spatial {
-            let (l, r, d) = spatial_gains(listener, s);
+            let speakers = live.controls.speakers;
+            let (dry, d) = spatial_gains(listener, s, speakers);
+            // The reverb's buses are stereo: the wet send is panned over two speakers whatever the layout.
+            let stereo = spatial_gains(listener, s, voice::SpeakerMode::Stereo).0;
             // Dry gain + dry-only low-pass under direct occlusion and distance air absorption (INFERRED, occlusion.rs);
             // the reverb occlusion is always 0 so wet sends remain un-muffled.
             let occ = self.occlusion.applied();
-            let open = 1.0 - occ;
-            left *= l * open;
-            right *= r * open;
-            wet_left *= l;
-            wet_right *= r;
+            live.controls.set_speakers(dry.map(|g| g * gain * (1.0 - occ)));
+            wet_left *= stereo[0];
+            wet_right *= stereo[1];
             dry_lp = voice::dry_lowpass_hz(occ, d);
+        } else {
+            live.controls.set(gain, gain);
         }
-        live.controls.set(left, right);
         live.controls.set_dry_lowpass(dry_lp);
         let send = groups.map_or(NO_SEND, |g| {
             send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, g)

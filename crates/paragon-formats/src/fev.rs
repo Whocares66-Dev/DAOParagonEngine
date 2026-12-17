@@ -38,9 +38,7 @@ use self::event::read_group;
 use self::sound::{read_definition, read_reverb, read_template};
 use crate::bytes::{Cursor, ReadError};
 
-pub use self::event::{
-    Directive, Envelope, EnvelopePoint, Event, Group, Instance, Layer, Parameter, Property, PropertyValue, directive_of,
-};
+pub use self::event::{Envelope, EnvelopePoint, Event, Group, Instance, Layer, Parameter, Property, PropertyValue};
 pub use self::sound::{Entry, Reverb, Sound, SoundDefinition, Template};
 
 /// The version every project of the game has; another is refused.

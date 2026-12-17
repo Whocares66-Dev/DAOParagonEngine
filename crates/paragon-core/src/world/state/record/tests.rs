@@ -158,17 +158,18 @@ fn a_get_by_path_answers_the_fields_value() {
         inner: Inner { name_set: true },
         ..Outer::default()
     };
-    // Remote inspection consumes the view as a dictionary, including nested records.
-    let fields = view(&r);
-    for (key, expected) in [
+    // The view gives every declared field by its name, once each, in the declaration's order, a held record as its
+    // own named list; a path reads the same values.
+    let fields = [
         ("flag", Value::Flag(true)),
         ("int", Value::Int(5)),
         ("object", Value::Object(Some(3))),
         ("maybe", Value::MaybeInt(None)),
         ("inner", Value::Record(vec![("name_set", Value::Flag(true))])),
         ("name", Value::Tlk(Default::default())),
-    ] {
-        assert!(fields.contains(&(key, expected.clone())), "{key}");
+    ];
+    assert_eq!(view(&r), fields);
+    for (key, expected) in fields {
         assert_eq!(get(&r, key), Some(expected), "{key}");
     }
     assert_eq!(get(&r, "inner.name_set"), Some(Value::Flag(true)));

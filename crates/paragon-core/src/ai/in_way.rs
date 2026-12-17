@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use crate::ai::movement::creature_stamps::is_ghost;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
@@ -484,7 +485,15 @@ fn push(
     let reach = PUSH_REACH * b_space;
     let probe_b = placement::safe_probe(game.world, game.tables, b, false);
     let grid = game.world.area_grids().get(area);
-    let Some(Some(found)) = game.tables.snap_location(grid, spot, reach, None, &probe_b) else {
+    // GetSafeLocation for the pushed creature's mover within five of its personal spaces, reachable 0, snap 1, no
+    // creature check, from radius 0; only its answer 1 moves it.
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: reach,
+        reachable: false,
+        snap: true,
+    };
+    let Some(placement::SafeSearch::Found(found)) = game.tables.get_safe_location(grid, spot, ask, &probe_b) else {
         return false;
     };
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6

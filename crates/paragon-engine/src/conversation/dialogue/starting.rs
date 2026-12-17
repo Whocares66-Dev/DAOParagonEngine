@@ -204,7 +204,6 @@ pub(super) fn ask_talk(In(asked): In<Option<StartConversation>>, mut starts: Mes
 
 #[cfg(test)]
 mod tests {
-    use paragon_core::ai::movement::anim_controller::MovementEvent;
 
     use super::*;
     #[cfg(feature = "gui")]
@@ -269,7 +268,12 @@ mod tests {
                 ..Default::default()
             };
             // A clip outside the loop rows names its stop in any mode (0x00A6C1CB); the walk's weights stand.
-            walker.anim.on_anim_event(MovementEvent::SetTransition(0, 4));
+            walker.anim.on_anim_event(
+                paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+                "",
+                |row| row == 0,
+                |_| 4,
+            );
             walker.anim.set_move_weights(true, 0.0, None, None);
             walker
         };

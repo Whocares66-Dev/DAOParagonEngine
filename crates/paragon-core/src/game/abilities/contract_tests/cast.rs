@@ -3,45 +3,17 @@
 //! order, the use's end. The conjure's own are conjure.rs's.
 
 use super::*;
-use crate::game::carrier::CarrierHost;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::Impacts;
-use crate::game::cast::use_ability::{CastPhase, Casting, OwnCast, UseHost};
-use crate::game::commands::{ATTACK, SUBACTION_CONJURE, USE_ABILITY};
+use crate::game::cast::use_ability::{CastPhase, Casting};
+use crate::game::commands::{SUBACTION_CONJURE, USE_ABILITY};
 use crate::game::swing::{AIM, AIM_LOOP, FIRE, WITHDRAW};
 use crate::scripting::events::EventData;
 use crate::test_support::Tables;
 
 // The use's host and its situations.
 
-impl UseHost for Recorded {
-    fn plays_clips(&self) -> bool {
-        false
-    }
-    fn then_once(&mut self, _row: i32) {
-        self.asked.push("then_once");
-    }
-    fn stand(&mut self) {
-        self.asked.push("stand");
-    }
-    fn drop_walk(&mut self) {
-        self.asked.push("drop_walk");
-    }
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
-        self.asked.push("hand_back");
-        self.handed_back = Some((finished, until));
-    }
-    fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<OwnCast> {
-        None
-    }
-    fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
-        crate::game::cast::cast_command_seconds(self.step_ms)
-    }
-    fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
-        self.clip(row).unwrap_or(0.0)
-    }
-}
 
 /// An aim's phase with its loop, Fire and Withdraw steps due at `steps` (none for a step let go), its impact at 10 s
 /// and its end at 20 s.
@@ -445,28 +417,12 @@ fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
         if row.handed_back_finished {
             assert_eq!(
                 host.handed_back,
-                Some((true, None)),
+                Some(None),
                 "{}: as the last sub-action is done",
                 row.case
             );
         }
     }
-}
-
-/// When a use stands aside before its end, the use-ability command shall immediately hand the body back not finished
-/// with no end clip, or, an attack having taken its place, only let its path go. [UseAbilityEnd 0x00746BA0]
-#[test]
-fn a_use_no_longer_current_gives_its_body_back_or_only_its_path() {
-    let mut host = Recorded::default();
-    Casting::end_on_body(&mut host, None);
-    assert_eq!(
-        host.handed_back,
-        Some((false, None)),
-        "nothing after it: handed back not finished"
-    );
-    let mut host = Recorded::default();
-    Casting::end_on_body(&mut host, Some(ATTACK));
-    assert_eq!(host.asked, ["drop_path"], "an attack after it: the path alone");
 }
 
 /// While a use's sub-action answers 0, the use-ability command shall run none after it until it is done, in this order:

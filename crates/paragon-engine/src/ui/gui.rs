@@ -31,7 +31,7 @@ use crate::ui::gui::scene_host::{
 };
 use crate::ui::gui::screen_messages::{levelup_chains, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{
-    SelectionChanged, announce_selection_change, quickbars_update, refresh_tree, refreshed, write_back_newly_acquired,
+    quickbars_update, refresh_tree, refreshed, selection_changed, write_back_newly_acquired,
 };
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -181,7 +181,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::creature::character::HeroMorphs>()
             .insert_resource(MovieNames(names.clone()))
             .init_resource::<GuiCalls>()
-            .add_message::<SelectionChanged>()
             .init_resource::<Messages>()
             .init_resource::<QuickSaveKey>()
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
@@ -222,10 +221,16 @@ impl Plugin for GuiPlugin {
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
                     quickbars_update,
-                    announce_selection_change,
                 )
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Views),
+            )
+            // The selection's changes the world's frame made, before any screen sets its creature.
+            .add_systems(
+                Update,
+                selection_changed
+                    .in_set(crate::frame::InterfaceUpdateSet)
+                    .before(crate::frame::InterfacePhase::LoadScreen),
             )
             .add_systems(
                 Update,
@@ -336,6 +341,7 @@ impl Plugin for GuiPlugin {
                     screens,
                     scene_events.after(write_back_newly_acquired),
                     (book_scene, book_blur).chain(),
+                    selection_changed,
                     screen_pause,
                     saving_scene,
                     quit_asked,

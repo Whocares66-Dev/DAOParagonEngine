@@ -2,8 +2,8 @@
 //! exe's record: its type, its two bytes and its parameter block (`Command::Write` 0x007439C0 and `Command::Read`
 //! 0x00744DF0, the block by `CDataArrays::WriteToSave` 0x00A5AA60 and `CDataArrays::ReadFromSave` 0x00A5BAD0, each
 //! array whole and by index; DAOLib dev/script_commands/commands.md). The script world keeps a command as its
-//! constructors make it ([`CommandData`]), which differs for a few kinds: a wait's milliseconds are seconds here, an
-//! animation's ints are the script's arguments in their order, a move's two vectors are a [`Location`].
+//! constructors make it ([`CommandData`]), which differs for a few kinds: an animation's ints are the script's
+//! arguments in their order, a move's run is its int 0 too. Its objects and vectors are the block's as they are.
 //!
 //! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's commands
 //! and action queue only on a saved game's load, not when an area comes back from the kept list. The restore
@@ -11,10 +11,7 @@
 //! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
 use super::animation::{BLEND_CODE_INSTANT, PlayingAnimation};
-use super::{
-    ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
-    TURN, USE_ABILITY,
-};
+use super::{ATTACK, CommandData, FLY, JUMP_TO_LOCATION, MOVE_TO_LOCATION, PLAY_ANIMATION, Subaction, USE_ABILITY};
 use crate::game::combat::modal::TREE_KIND_INT;
 use crate::game::data_arrays::{DataArrays, Lists};
 use crate::math::Vec3;
@@ -30,35 +27,17 @@ pub struct SavedCommand {
     pub data: DataArrays,
 }
 
-/// The first of a move through points' places among its vectors: vector 5 + i is place i (0x00673280).
-const POINTS_FIRST_VECTOR: usize = 5;
-
 impl CommandData {
-    /// A command of a save as the script world keeps it. `area` is the owner's, and `facing` its own: the exe's command
-    /// keeps no area, and a move that saved no orientation does not turn.
-    ///
-    /// A move's, a flight's and a jump's vector 1 is the location's orientation vector as the constructor copied it
-    /// (`CommandMoveToLocation` 0x0066F080: `CDataArrays::SetVector(1, ..)` at 0x0066F1D2 of the location's +0x10 to
-    /// +0x18), which the save writes and reads back raw: it is kept as it is ([`Location::with_vector`]), not made a
-    /// facing and a vector again.
-    pub fn from_saved(c: &SavedCommand, area: u32, facing: f32) -> Self {
+    /// A command of a save as the script world keeps it. Its objects and vectors are the block's as they are: a move's,
+    /// a flight's and a jump's vector 1 the orientation vector the constructor copied (`CommandMoveToLocation`
+    /// 0x0066F080: `CDataArrays::SetVector(1, ..)` at 0x0066F1D2), which the save writes and reads back raw, and none
+    /// where the move had none ([`CommandData::location`]); a jump's object 0 its area (0x00670010).
+    pub fn from_saved(c: &SavedCommand) -> Self {
         let d = &c.data;
         let int = |i: usize| d.ints().get(i).copied().unwrap_or(0);
         let flag = |i: usize| d.flags().get(i).is_some_and(|b| *b != 0);
-        let at = |position: Vec3, toward: Option<Vec3>| {
-            let place = Location {
-                area,
-                position,
-                facing,
-                orientation: None,
-            };
-            match toward {
-                Some(v) => place.with_vector(v),
-                None => place.unoriented(),
-            }
-        };
         let kind = i32::from(c.kind);
-        let mut out = Self {
+        Self {
             kind,
             ints: match kind {
                 PLAY_ANIMATION => {
@@ -83,51 +62,16 @@ impl CommandData {
                 USE_ABILITY if d.floats().is_empty() => vec![-1.0],
                 _ => d.floats().to_vec(),
             },
-            objects: match kind {
-                JUMP_TO_LOCATION => Vec::new(),
-                _ => d.objects().to_vec(),
-            },
+            objects: d.objects().to_vec(),
             strings: d.strings().to_vec(),
             flags: d.flags().iter().map(|b| *b != 0).collect(),
             is_static: c.is_static,
             // The record's player-issued word, field 0x4156 where the save has it (`Command::Read` 0x00744DF0, read at
             // 0x00744E6C).
             player_issued: c.player_issued,
+            vectors: d.vectors().to_vec(),
             ..Self::default()
-        };
-        match kind {
-            // Vector 0 the direction (0x0066E9D0).
-            TURN => out.vectors = d.vectors().to_vec(),
-            // A use keeps vector 0 alone. Moves and flights also keep the orientation in vector 1.
-            USE_ABILITY => out.location = d.vectors().first().map(|p| at(*p, None)),
-            MOVE_TO_LOCATION | FLY => {
-                out.location = d.vectors().first().map(|p| at(*p, d.vectors().get(1).copied()));
-            }
-            // The same, and object 0 the location's area (0x00670010).
-            JUMP_TO_LOCATION => {
-                let area = d.objects().first().copied().unwrap_or(area);
-                out.location = d.vectors().first().map(|p| Location {
-                    area,
-                    ..at(*p, d.vectors().get(1).copied())
-                });
-            }
-            // Vector 5 + i the places' positions alone (0x00673280).
-            MOVE_TO_POINTS => {
-                out.locations = d
-                    .vectors()
-                    .iter()
-                    .skip(POINTS_FIRST_VECTOR)
-                    .map(|p| Location {
-                        area,
-                        position: *p,
-                        facing: 0.0,
-                        orientation: None,
-                    })
-                    .collect();
-            }
-            _ => {}
         }
-        out
     }
 
     /// Read the integers in save order without allocating a parameter block.
@@ -148,17 +92,10 @@ impl CommandData {
         }
     }
 
-    /// The command as a save keeps it: the exe's layout, which [`Self::from_saved`] reads back.
-    ///
-    /// A place's vector 1 is its orientation vector as the location holds it ([`Location::vector`]: the vector kept,
-    /// else the flat unit direction of its facing). A place with no orientation at all (the empty vector of
-    /// [`Location::unoriented`]: a click's move, which `QueueMoveToLocation` 0x0069EF30 builds with vector 0 alone)
-    /// writes none.
+    /// The command as a save keeps it: the exe's layout, which [`Self::from_saved`] reads back. Its objects and vectors
+    /// are written as they are: a move's vector 1 where it has one (none for a click's, which `QueueMoveToLocation`
+    /// 0x0069EF30 builds with vector 0 alone), a zero one too.
     pub fn to_saved(&self) -> SavedCommand {
-        let place = |l: Location| {
-            let toward = (l.orientation != Some(Vec3::ZERO)).then(|| l.vector());
-            std::iter::once(l.position).chain(toward)
-        };
         SavedCommand {
             kind: self.kind as u8,
             is_static: self.is_static,
@@ -171,21 +108,13 @@ impl CommandData {
                 } else {
                     self.flags.iter().map(|b| i32::from(*b)).collect()
                 },
-                objects: match self.kind {
-                    JUMP_TO_LOCATION => self.location.iter().map(|l| l.area).collect(),
-                    _ => self.objects.clone(),
-                },
+                objects: self.objects.clone(),
                 strings: self.strings.clone(),
+                // `COMMANDUSEABILITY` (0x006701B0) always sets vector 0, the point (0x00670315): a use made with none
+                // (an item's, `explore_actions`) writes the zero vector.
                 vectors: match self.kind {
-                    TURN => self.vectors.clone(),
-                    USE_ABILITY => vec![self.location.map_or(Vec3::ZERO, |l| l.position)],
-                    MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
-                        self.location.map_or_else(Vec::new, |l| place(l).collect())
-                    }
-                    MOVE_TO_POINTS => std::iter::repeat_n(Vec3::ZERO, POINTS_FIRST_VECTOR)
-                        .chain(self.locations.iter().map(|l| l.position))
-                        .collect(),
-                    _ => Vec::new(),
+                    USE_ABILITY if self.vectors.is_empty() => vec![Vec3::ZERO],
+                    _ => self.vectors.clone(),
                 },
                 ..Lists::default()
             }),
@@ -200,8 +129,7 @@ impl World {
     /// An object's saved commands put back (a saved game's load): the queue in order, and the command under way as the
     /// current one with its saved sub-actions (`subactions` none where the save has no list: it stays current with an
     /// empty list, which its first step ends, as 0x00747199 reads the two apart). The restore itself is
-    /// [`World::restore_commands`] (0x00744DF0, 0x00747100; DAOLib dev/SAVES.md :92); a move that saved no orientation
-    /// takes the object's own facing.
+    /// [`World::restore_commands`] (0x00744DF0, 0x00747100; DAOLib dev/SAVES.md :92).
     pub fn load_commands(
         &mut self,
         object: u32,
@@ -209,18 +137,13 @@ impl World {
         queued: &[SavedCommand],
         subactions: Option<Vec<Subaction>>,
     ) {
-        let Some(o) = self.place(object) else { return };
-        let (area, facing) = (o.area, o.facing());
-        if current.is_none() && queued.is_empty() {
+        if self.place(object).is_none() || (current.is_none() && queued.is_empty()) {
             return;
         }
         self.restore_command_queue(
             object,
-            current.map(|c| CommandData::from_saved(c, area, facing)),
-            queued
-                .iter()
-                .map(|c| CommandData::from_saved(c, area, facing))
-                .collect(),
+            current.map(CommandData::from_saved),
+            queued.iter().map(CommandData::from_saved).collect(),
             subactions,
         );
     }

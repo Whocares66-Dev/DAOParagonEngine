@@ -582,11 +582,12 @@ fn engine_and_loaded_locals_survive_the_next_save() {
     let (mut w, c) = declared_creature();
     local_loaded(&mut w, c, "LOADED", SavedVar::Int(2));
     ambient_restored(&mut w, c);
-    let saved = saved_vars(&w, c);
-    assert_eq!(saved.len(), 3);
-    for (name, value) in [("LOADED", 2), ("AMBIENT_SYSTEM_STATE", 1), ("AMBIENT_ANIM_PATTERN", 4)] {
-        assert!(saved.contains(&(name.to_owned(), SavedVar::Int(value))), "{saved:?}");
-    }
+    // In the order made (`ScriptVariableTable::WriteToSave` 0x00705A70), the ambient pair as the restore writes it
+    // (0x007F0790).
+    let want: Vec<(String, SavedVar)> = [("LOADED", 2), ("AMBIENT_SYSTEM_STATE", 1), ("AMBIENT_ANIM_PATTERN", 4)]
+        .map(|(name, value)| (name.to_owned(), SavedVar::Int(value)))
+        .into();
+    assert_eq!(saved_vars(&w, c), want);
 }
 
 /// When a script asks a local by its name, the variable table shall immediately answer the one set under exactly that

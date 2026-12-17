@@ -40,7 +40,6 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
         assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)], "{case}");
     }
     let (mut s, c) = alone();
-    s.bodies.get_mut(&c).unwrap().landing = Some(THERE);
     let place = Location {
         area: s.area,
         position: THERE,

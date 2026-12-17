@@ -2252,7 +2252,7 @@ fn play_animation_0x007a4390_float_3_is_the_set_ups_speed() {
 #[test]
 fn play_row_chain_rounds_the_product_to_a_float_before_truncating() {
     let seconds = 0.7_f32;
-    let lengths = death_chain_lengths(&crate::game::NoTables, 250, |_| Some(seconds));
-    assert_eq!(lengths[&250], (seconds * 1000.0) as i32);
-    assert_eq!(lengths[&250], 700);
+    let length = crate::animation::get_node_length_by_id(250, Some(seconds), false);
+    assert_eq!(length, (seconds * 1000.0) as i32);
+    assert_eq!(length, 700);
 }

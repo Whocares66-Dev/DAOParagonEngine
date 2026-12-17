@@ -329,9 +329,9 @@ pub enum PartyPlacing<'a> {
 /// 3. Its place. On an arrival ([`PartyPlacing::Arrival`]) a member of the active party takes the arrival point where
 ///    it is the controlled creature (its id against `GetControlledCreatureId`'s, 0x006C7588), else its slot of the
 ///    arrival formation about the point (`PartyFollow::SlotLocation` 0x007605B0 at 0x006C75BF,
-///    [`follow::arrival_slot_location`]: the slot `GetFollowerSlot` counts from the controlled creature, 0x00631D90,
-///    its offset turned to the waypoint's way, moved to free ground, about the point where it has no straight walk to
-///    it), and the waypoint's facing; any other pool member is deactivated (`SetActive(0)`) and keeps its own place and
+///    [`follow::slot_location`] with its arrival flag: the slot `GetFollowerSlot` counts from the controlled creature,
+///    0x00631D90, its offset turned to the waypoint's way, moved to free ground, about the point where it has no
+///    straight walk to it), and the waypoint's facing; any other pool member is deactivated (`SetActive(0)`) and keeps its own place and
 ///    facing. On a saved game's load ([`PartyPlacing::Loaded`]) each keeps its own, and nobody is deactivated.
 /// 4. On an arrival, for a creature that `IsActive` (slot 0x6C, 0x006C762F), the nearest safe place within 20 m of
 ///    that place (`GetSafeLocation`), the place itself where none is found.
@@ -399,8 +399,9 @@ pub fn place_party(world: &mut World, area: u32, mut placing: PartyPlacing<'_>) 
                 spot = if m == controlled {
                     arrival.at
                 } else {
+                    let slot = follow::slot_raw(world, m, controlled); // CALL 0x00631D90
                     world.with_installed_tables(|g| {
-                        follow::arrival_slot_location(g, controlled, arrival.at, arrival.ahead, m, area)
+                        follow::slot_location(g, controlled, (arrival.at, arrival.ahead), slot, m, area, true)
                     })
                 };
                 facing = Some(arrival.facing);

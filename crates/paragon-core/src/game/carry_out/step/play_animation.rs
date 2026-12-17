@@ -322,7 +322,6 @@ mod tests {
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
-                safe_spot: &crate::game::carry_out::tests::nowhere,
             },
             object,
             now: 0.0,

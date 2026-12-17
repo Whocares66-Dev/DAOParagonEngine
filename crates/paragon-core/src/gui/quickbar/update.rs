@@ -174,7 +174,7 @@ pub fn update_quickbar_usable(f: &mut Game<'_>, o: u32) {
     f.world.interface_mut().quickbar_cursor.insert(o, next);
 }
 
-/// `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830) as the world takes it: the GUI system's `SelectedChar`
+/// Part of `GUI::DragonAgeGUISystem::SetSelectedChar` (0x0060C830), the world's half: the GUI system's `SelectedChar`
 /// attribute (+0x15C, set through its slot 0x54 at 0x0060C847) made `creature`, the interface's selected character;
 /// then, for a creature the app has (`GetCreatureById` 0x005D58C0, JZ at 0x0060C85E), its stats' quickbar: one step of
 /// the usable marks ([`update_quickbar_usable`], 0x0060C873, which the new selection lets through) and the bar's

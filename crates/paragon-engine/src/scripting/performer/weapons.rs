@@ -2,7 +2,7 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
-use crate::scripting::performer::combat_moves::play_overlay_animation;
+use crate::scripting::performer::combat_moves::play_overlay_for_weapons;
 use crate::scripting::performer::{BLEND, Performer};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
@@ -135,50 +135,35 @@ pub(in crate::scripting) fn play_stance(
 }
 
 /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as `Drive` (0x007A8C20) calls it on its
-/// first run: a `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where
+/// first run, a walk on its first (core's `CommandHost::set_weapon_state`) and a use's conjure (`CarrierHost::
+/// overlay_stance`): a `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where
 /// the movement controller's combat flag (`CCCreature` +0xB29, +0xF9 of the controller at +0xA30: `stance_wanted`)
 /// already is, nothing where the creature has a weapon set (`CCCombatData` +0x1C, not `s_weaponSetNone`, -1), else the
 /// combat trees follow (`SetCombatTrees` 0x006A7F30). With them not as asked, the overlay: row 108 or 109 on the upper
 /// body at a 3.0 blend, no command, the weapons moving at its events; with no such clip the combat trees change at
 /// once.
 pub(crate) fn set_weapon_state(
-    world: &paragon_core::world::World,
-    performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    object: u32,
-    mode: i32,
-    now: f32,
-) {
-    let Some(creature) = world.creature(object) else {
-        return;
-    };
-    set_weapon_state_with(creature, performer, player, mode, |performer, player, wanted| {
-        play_overlay_animation(world, performer, player, object, wanted, now);
-    });
-}
-
-fn set_weapon_state_with(
     creature: &CreatureData,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
     mode: i32,
-    play_overlay: impl FnOnce(&mut Performer, &mut AnimationPlayer, bool),
+    now: f32,
 ) {
     // 0x007A4FBD: a mode of 0 returns; 0x007A4FC8: 2 sheathes.
     let Some(wanted) = paragon_core::game::performing::weapon_state_wanted(mode) else {
         return;
     };
-    if creature.combat.weapons_drawn() != wanted {
+    let drawn = creature.combat.weapons_drawn();
+    if drawn != wanted {
         // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played
-        // over the legs unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by
+        // over the legs unless `PlayOverlayAnimation` declines (0x007A5013, 3.0 blend, not forced); the combat trees by
         // `overlay_path_trees` (0x007A5002, 0x007A502E, 0x007A5036). A declined overlay changes nothing.
         let in_combat = creature.combat.state().is_in_combat();
         let has_clip = performer
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));
-        // The `PlayOverlayAnimation` call (0x007A5013, 3.0 blend, not forced) is the clip's play.
         if has_clip {
-            play_overlay(performer, player, wanted);
+            play_overlay_for_weapons(performer, player, drawn, wanted, now);
         }
         if let Some(on) = paragon_core::game::performing::overlay_path_trees(has_clip, in_combat, wanted) {
             performer.stance_wanted = on;
@@ -335,10 +320,7 @@ mod figure_tests {
         );
         let mut player = std::mem::take(&mut *world.get_mut::<AnimationPlayer>(entity).unwrap());
         let creature = world.get::<CreatureData>(object).unwrap();
-        let drawn = creature.combat.weapons_drawn();
-        set_weapon_state_with(creature, &mut performer, &mut player, 1, |performer, player, wanted| {
-            crate::scripting::performer::combat_moves::play_overlay_for_weapons(performer, player, drawn, wanted, 0.0);
-        });
+        set_weapon_state(creature, &mut performer, &mut player, 1, 0.0);
         *world.get_mut::<Performer>(entity).unwrap() = performer;
         *world.get_mut::<AnimationPlayer>(entity).unwrap() = player;
     }

@@ -123,4 +123,12 @@ mod tests {
         assert_eq!(named_or(Some(OsString::new()), default), PathBuf::from("default"));
         assert_eq!(named_or(None, default), PathBuf::from("default"));
     }
+
+    /// The folders recorded end with the expected one, so the default is a real path even where nothing is recorded,
+    /// and what is detected is always an install.
+    #[test]
+    fn the_expected_folder_is_the_last_looked_in_and_only_an_install_is_detected() {
+        assert_eq!(recorded_installs().last(), Some(&expected_install()));
+        assert!(detect_install().is_none_or(|dir| is_install(&dir)));
+    }
 }

@@ -140,7 +140,7 @@ fn hit_sound<'a>(
     let lookup = |table, row, material| {
         let label = data.m2da_string(-1, "Label", material, "sound_item_materials");
         let column = match label.as_deref() {
-            Some(label) if !label.is_empty() => paragon_core::trim(label, &paragon_core::SPACE_AND_TAB)?,
+            Some(label) if !label.is_empty() => paragon_core::trim(label, &paragon_core::SPACE_AND_TAB),
             _ => "Unknown",
         };
         data.m2da_string(-1, column, row, table)

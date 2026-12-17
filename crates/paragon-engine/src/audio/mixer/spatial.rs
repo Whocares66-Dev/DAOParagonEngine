@@ -76,14 +76,20 @@ pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -
     voice::audibility(gain, level, occlusion)
 }
 
-/// The left and right gains of a voice heard from `at`, and its distance ([`voice::pan_gains`] at its rolloff and
-/// directional cone attenuation).
-pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
+/// The gains of a voice heard from `at` over the layout's speakers, and its distance ([`voice::speaker_gains`] at its
+/// rolloff and directional cone attenuation).
+pub fn spatial_gains(
+    listener: &Listener,
+    s: &Spatial,
+    speakers: voice::SpeakerMode,
+) -> ([f32; voice::MAX_SPEAKERS], f32) {
     let to = s.offset(listener);
     let d = to.length();
     let level = rolloff(s, d) * voice::cone_gain(&s.cone, to.core());
-    let (l, r) = voice::pan_gains(to.core(), listener.right.core());
-    (level * l, level * r, d)
+    (
+        voice::speaker_gains(speakers, to.core(), listener.right.core()).map(|g| g * level),
+        d,
+    )
 }
 /// FMOD's listener, placed as `CClientExoApp::UpdateSoundListener` (0x005D6610) and a playing cut place it
 /// ([`paragon_core::audio::listener::update_sound_listener`]): outside a conversation or a cutscene 0.17 of the way

@@ -396,14 +396,14 @@ impl Mixer {
                 .as_ref()
                 .filter(|_| listener.placed)
                 .map(|s| s.offset(listener).length() / s.scale.max(f32::EPSILON));
-            let held = first.paused
-                || first.limited
-                || self
-                    .paused_categories
-                    .contains(first.pause_key.as_deref().unwrap_or(&first.spec.category))
-                || first
-                    .parent_category
-                    .is_some_and(|c| self.paused_categories.contains(c));
+            let frame = super::voice::CategoryFrame {
+                ducks: &self.ducks,
+                pitches: &self.pitches,
+                volumes: &self.category_volumes,
+                paused: &self.paused_categories,
+                tree: &self.categories,
+            };
+            let held = first.paused || first.limited || first.category_held(&frame);
 
             for (p, file) in t.parameters.iter_mut().zip(&event.parameters) {
                 if distance_parameter(&file.name)

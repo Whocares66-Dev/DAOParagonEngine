@@ -14,8 +14,8 @@ mod talk;
 mod use_object;
 mod walk;
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;
 
 pub use carrying::Carrying;
 pub(crate) use fly::fly_at;
@@ -103,16 +103,11 @@ pub fn parse_move(spec: &str) -> Option<(&str, f32, f32)> {
 }
 
 /// The CommandMoveToLocation PARAGON_MOVE gives the creature, for trying moves where no script asks for one.
-pub(crate) fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
+pub(crate) fn test_move_command(x: f32, y: f32) -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0],
-        location: Some(crate::game::commands::Location {
-            area,
-            position: Vec3::new(x, y, 0.0),
-            facing: 0.0,
-            orientation: Some(Vec3::ZERO),
-        }),
+        vectors: vec![Vec3::new(x, y, 0.0)],
         ..CommandData::default()
     }
 }

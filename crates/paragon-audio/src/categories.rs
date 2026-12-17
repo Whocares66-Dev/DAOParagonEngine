@@ -14,30 +14,52 @@ pub const PAUSE_SPEECH_CATEGORIES: [&str; 3] = ["VOambient", "VOconversation", "
 /// under the picker's stage (0x0076C0B8, 0x0076C0F0, 0x0076CFD5, 0x0076D00B).
 pub const PARTY_PICKER_CATEGORIES: [&str; 2] = ["ambient", "vfxamb_combat"];
 
-/// The category a category sits under, below `master`'s own (`audio_categories.fev`: of `master`'s 20 children three
-/// have one each, nothing is deeper), by lower-case name. `EventCategoryI::setPaused` (`fmod_event.dll` 0x10008D10)
-/// pauses the category's own channel group, which was added under its parent's (0x10008555), so a pause reaches the
-/// children (that FMOD Ex's `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib dev/AUDIO.md).
-pub fn parent_category(category: &str) -> Option<&'static str> {
-    match category.to_ascii_lowercase().as_str() {
-        "vfxamb_combat" => Some("vfxambient"),
-        "rat_ambient" => Some("crambient_ss"),
-        "dog_ambient" => Some("dog_main"),
-        _ => None,
+/// The project's categories as `CContentRenderer_FMOD::AddCategory` (0x005C4980) keeps them for the renderer (the
+/// category table, each node with its direct children at +0x2C), by lower-case name: each category's parent. Built from
+/// the loaded `audio_categories` project, whatever its tree holds. `EventCategoryI::setPaused` (`fmod_event.dll`
+/// 0x10008D10) pauses the category's own channel group, which was added under its parent's (0x10008555), so a pause
+/// reaches the children (that FMOD Ex's `ChannelGroup::setPaused` holds the groups beneath is inferred, DAOLib
+/// dev/AUDIO.md).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CategoryTree {
+    parents: std::collections::HashMap<String, String>,
+}
+
+impl CategoryTree {
+    /// `AddCategory` (0x005C4980) of `child` under `parent`.
+    pub fn add(&mut self, parent: &str, child: &str) {
+        self.parents
+            .insert(child.to_ascii_lowercase(), parent.to_ascii_lowercase());
+    }
+
+    /// The category a category (lower case) sits under, none for the root and for a name the project lacks.
+    pub fn parent(&self, category: &str) -> Option<&str> {
+        self.parents.get(category).map(String::as_str)
     }
 }
 
 /// The gain a category's voices take from the ducks standing, by lower-case category name
 /// (`CContentRenderer_FMOD::SetCategory` 0x005C3A80): a duck on a named category is stored on it and, the same update,
-/// on each of its direct children and no deeper (the child set at +0x2C, 0x005C3BF7; [`parent_category`] has the tree),
-/// the lesser gain standing (0x005C3BB3); a duck with no category name is stored on every category (the empty-name
-/// walk, 0x005C3A90, under [`ALL_CATEGORIES`]). `ducks` is what [`set_category`] stored, where no named gain is above
-/// the empty name's.
-pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>) -> f32 {
+/// on each of its direct children and no deeper (the child set at +0x2C, 0x005C3BF7; `tree` has it), the lesser gain
+/// standing (0x005C3BB3); a duck with no category name is stored on every category (the empty-name walk, 0x005C3A90,
+/// under [`ALL_CATEGORIES`]). `ducks` is what [`set_category`] stored, where no named gain is above the empty name's.
+pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>, tree: &CategoryTree) -> f32 {
     let held = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
     held(category)
-        .min(parent_category(category).map_or(1.0, held))
+        .min(tree.parent(category).map_or(1.0, held))
         .min(held(ALL_CATEGORIES))
+}
+
+/// The pitch a category's voices take from the ducks standing (`SetCategory` 0x005C3A80's pitch, the category node's
+/// +0x28, which `ApplyVolumeAndPitch` 0x005C3D10 adds to the event's own): the one of largest magnitude stored on the
+/// category or written to it through its parent (`ApplyCategoryVolumeAndPitch`, `fabs` compare), else the empty name's.
+pub fn duck_pitch(category: &str, pitches: &std::collections::HashMap<String, f32>, tree: &CategoryTree) -> f32 {
+    let held = |name: &str| pitches.get(name).copied();
+    let all = held(ALL_CATEGORIES).unwrap_or(0.0);
+    [held(category), tree.parent(category).and_then(held)]
+        .into_iter()
+        .flatten()
+        .fold(all, |kept, p| if kept.abs() < p.abs() { p } else { kept })
 }
 
 /// The name a duck gives for every category at once: the empty name `SetCategory` takes (the name's length at +0x14
@@ -74,9 +96,9 @@ pub fn set_category(ducks: &mut std::collections::HashMap<String, f32>, name: &s
 }
 
 /// Whether a category is paused given the categories paused by name (lower case): by its own pause or its parent's.
-pub fn category_is_paused(category: &str, paused: impl Fn(&str) -> bool) -> bool {
+pub fn category_is_paused(category: &str, tree: &CategoryTree, paused: impl Fn(&str) -> bool) -> bool {
     let lower = category.to_ascii_lowercase();
-    paused(&lower) || parent_category(&lower).is_some_and(&paused)
+    paused(&lower) || tree.parent(&lower).is_some_and(&paused)
 }
 
 /// What `SetPaused(paused)` does to the sound manager's categories when the game's pause flag really changes (a call
@@ -106,6 +128,7 @@ mod tests {
     use super::*;
     use crate::ducking::Ducking;
     use crate::ducking::parse_duck_order;
+    use crate::tests_support::categories;
 
     // SetCategory 0x005C3A80 keeps the lowest named gain. The empty name resets
     // every category. Mixer::category_gain reads these entries by name.
@@ -200,20 +223,20 @@ mod tests {
             ("rat_ambient", "CRambient_ss"),
             ("dog_ambient", "dog_main"),
         ] {
-            assert_eq!(parent_category(child), Some(&parent.to_ascii_lowercase()[..]));
+            assert_eq!(categories().parent(child), Some(&parent.to_ascii_lowercase()[..]));
             let parent_lower = parent.to_ascii_lowercase();
             assert!(
-                category_is_paused(child, |c| c == parent_lower),
+                category_is_paused(child, &categories(), |c| c == parent_lower),
                 "{child} under {parent}"
             );
             assert!(
-                !category_is_paused(parent, |c| c == child),
+                !category_is_paused(parent, &categories(), |c| c == child),
                 "a child's pause does not reach its parent"
             );
-            assert!(category_is_paused(child, |c| c == child));
+            assert!(category_is_paused(child, &categories(), |c| c == child));
         }
-        assert_eq!(parent_category("ambient"), None);
-        assert!(!category_is_paused("ambient", |c| c == "vfxambient"));
+        assert_eq!(categories().parent("ambient"), None);
+        assert!(!category_is_paused("ambient", &categories(), |c| c == "vfxambient"));
     }
 
     // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children
@@ -225,16 +248,16 @@ mod tests {
             entries.iter().map(|&(n, g)| (n.to_owned(), g)).collect()
         };
         let parent = ducks(&[("vfxambient", 0.1)]);
-        assert_eq!(duck_gain("vfxambient", &parent), 0.1);
-        assert_eq!(duck_gain("vfxamb_combat", &parent), 0.1);
-        assert_eq!(duck_gain("music", &parent), 1.0);
+        assert_eq!(duck_gain("vfxambient", &parent, &categories()), 0.1);
+        assert_eq!(duck_gain("vfxamb_combat", &parent, &categories()), 0.1);
+        assert_eq!(duck_gain("music", &parent, &categories()), 1.0);
         // A child's own duck does not reach its parent.
         let child = ducks(&[("vfxamb_combat", 0.1)]);
-        assert_eq!(duck_gain("vfxambient", &child), 1.0);
+        assert_eq!(duck_gain("vfxambient", &child, &categories()), 1.0);
         // The lesser gain stands.
         let both = ducks(&[("vfxambient", 0.5), ("vfxamb_combat", 0.1)]);
-        assert_eq!(duck_gain("vfxamb_combat", &both), 0.1);
-        assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, 0.5)])), 0.5);
+        assert_eq!(duck_gain("vfxamb_combat", &both, &categories()), 0.1);
+        assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, 0.5)]), &categories()), 0.5);
     }
     /// `CContentRenderer_FMOD::SetCategory` 0x005C3A80, a row each (the writes in order, then the categories' gains):
     /// - 0x005C3BA6..0x005C3BB8 (`TEST AH,0x5; JP`): a named category takes a gain only where it is below the one it
@@ -297,14 +320,26 @@ mod tests {
                 set_category(&mut ducks, name, gain);
             }
             for &(category, gain) in gains {
-                assert_eq!(duck_gain(category, &ducks), gain, "{writes:?}: {category}");
+                assert_eq!(
+                    duck_gain(category, &ducks, &categories()),
+                    gain,
+                    "{writes:?}: {category}"
+                );
             }
         }
         let mut ducks = std::collections::HashMap::new();
         set_category(&mut ducks, all, 0.5);
         set_category(&mut ducks, "music", 0.75);
-        assert_eq!(duck_gain("music", &ducks), 0.5, "a gain above it changes nothing");
+        assert_eq!(
+            duck_gain("music", &ducks, &categories()),
+            0.5,
+            "a gain above it changes nothing"
+        );
         set_category(&mut ducks, all, 0.75);
-        assert_eq!(duck_gain("music", &ducks), 0.75, "the later write, not the smaller");
+        assert_eq!(
+            duck_gain("music", &ducks, &categories()),
+            0.75,
+            "the later write, not the smaller"
+        );
     }
 }

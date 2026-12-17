@@ -4,6 +4,17 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::state::object::ObjectType;
 
+/// A world whose slice clock stands still, so every object of a level is taken in a frame however long the machine
+/// takes over it: `AIMaster::UpdateObjects` (0x0064B010) takes an object past a level's first only while the
+/// microseconds since the level opened are within its budget (the clock read at 0x0064B0C0), and on a loaded machine the real clock
+/// runs past a budget between two objects and leaves the second for the next frame. A test of the budget sets a clock
+/// of its own.
+fn world() -> World {
+    let mut w = World::default();
+    w.slice_mut().set_clock(|| 0);
+    w
+}
+
 fn creature(w: &mut World, tag: &str, level: i32) -> u32 {
     let area = w.place(w.hero()).unwrap().area;
     let id = w.add(ObjectType::Creature, tag, "", area, Vec3::ZERO);
@@ -28,7 +39,7 @@ const CURSOR_OFF_START: usize = 1;
 /// world held in a mode that runs the world, no object is updated and the module's area list does not step.
 #[test]
 fn world_update_0x0064b010_does_nothing_while_the_world_is_held() {
-    let mut w = World::default();
+    let mut w = world();
     let c = creature(&mut w, "c", 1);
     w.ask_and_take(crate::gui::GameMode::Explore, true);
     w.ask_and_take(crate::gui::GameMode::Cutscene, true);
@@ -52,7 +63,7 @@ fn world_update_0x0064b010_does_nothing_while_the_world_is_held() {
 /// 0x0064B203): while the objects update, the list has not stepped; after them, it has.
 #[test]
 fn world_update_0x0064b010_steps_the_area_list_after_the_levels() {
-    let mut w = World::default();
+    let mut w = world();
     let c = creature(&mut w, "c", 0);
     w.module_lists_mut().area_cursor = CURSOR_OFF_START;
     let mut during = Vec::new();
@@ -70,7 +81,7 @@ fn world_update_0x0064b010_steps_the_area_list_after_the_levels() {
 /// B's statue block, after A's step) clears B's target on C in the same frame.
 #[test]
 fn a_creature_killed_by_an_earlier_step_does_not_step_and_its_attackers_see_it_dead() {
-    let mut w = World::default();
+    let mut w = world();
     let a = creature(&mut w, "a", 4);
     let b = creature(&mut w, "b", 3);
     let c = creature(&mut w, "c", 1);
@@ -98,7 +109,7 @@ fn a_creature_killed_by_an_earlier_step_does_not_step_and_its_attackers_see_it_d
 /// always-run first creature, from the cursor (LevelList::NextObject 0x0064AC10, +0x10).
 #[test]
 fn a_creature_past_the_budget_is_untouched_and_runs_next_frame() {
-    let mut w = World::default();
+    let mut w = world();
     let clock = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
     let c = clock.clone();
     w.slice_mut()
@@ -135,7 +146,7 @@ fn a_creature_past_the_budget_is_untouched_and_runs_next_frame() {
 /// step finished ends at its step's head, and an effect whose time is up ends then, not before its turn.
 #[test]
 fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
-    let mut w = World::default();
+    let mut w = world();
     let p = placeable(&mut w);
     finish_a_command(&mut w, p);
     frame(&mut w, 16.0);
@@ -162,8 +173,7 @@ fn frame(w: &mut World, ms: f32) {
 /// turn: the pass then updates the creature again at its own turn, with the time since the call.
 #[test]
 fn update_0x006be4b0_called_out_of_turn_runs_whole_with_the_held_time_before_the_pass_takes_the_creature() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let c = creature(&mut w, "c", 1);
     w.creature_data_mut(c).heartbeat = Some(1000.0);
     for _ in 0..2 {
@@ -231,8 +241,7 @@ fn finish_a_command(w: &mut World, id: u32) {
 /// since the placeable's own last update.
 #[test]
 fn update_0x0074da40_the_first_update_sets_the_timer_and_the_next_are_given_the_time_since() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let p = placeable(&mut w);
     let mut given = Vec::new();
     for ms in [16.0, 100.0, 40.0] {
@@ -247,8 +256,7 @@ fn update_0x0074da40_the_first_update_sets_the_timer_and_the_next_are_given_the_
 /// turn after it is.
 #[test]
 fn update_0x0074da40_a_timed_effect_ends_at_the_placeables_turn_once_its_time_is_up() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let p = placeable(&mut w);
     let ends = w.clock().now + 10.0;
     w.effects_mut(p).unwrap().push(scripted_effect(10000));
@@ -292,8 +300,7 @@ fn update_0x0074da40_and_0x00752b40_the_effects_end_before_the_finished_command_
     )));
     let makers: [fn(&mut World) -> u32; 2] = [placeable, |w| item(w, Some(0))];
     for make in makers {
-        let mut w = World::default();
-        w.slice_mut().set_clock(|| 0);
+        let mut w = world();
         let id = make(&mut w);
         finish_a_command(&mut w, id);
         w.script_state_mut(id).unwrap().script = "object_events".into();
@@ -318,8 +325,7 @@ fn update_0x0074da40_and_0x00752b40_the_effects_end_before_the_finished_command_
 /// they were and nothing sent to it.
 #[test]
 fn update_0x0074da40_the_tail_leaves_a_placeables_items_as_they_were() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let p = placeable(&mut w);
     let area = w.place(p).unwrap().area;
     let item = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
@@ -354,8 +360,7 @@ fn item(w: &mut World, level: Option<i32>) -> u32 {
 /// update run (`CCItem::Update` 0x00752B40, slot 87); an item with no level (-1) is in no list.
 #[test]
 fn update_0x00752b40_an_item_a_script_levelled_stays_listed_and_one_without_is_in_none() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let levelled = item(&mut w, Some(2));
     let plain = item(&mut w, None);
     for ms in [16.0, 40.0] {
@@ -371,8 +376,7 @@ fn update_0x00752b40_an_item_a_script_levelled_stays_listed_and_one_without_is_i
 /// stays.
 #[test]
 fn update_0x00752b40_a_levelled_items_timed_effect_ends_at_its_turn() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let levelled = item(&mut w, Some(0));
     let plain = item(&mut w, None);
     let ends = w.clock().now + 10.0;
@@ -398,7 +402,7 @@ fn finished_item(w: &mut World, level: Option<i32>) -> u32 {
 /// item's command finished at an earlier step ends at its turn; an unlevelled item's stays current.
 #[test]
 fn update_0x00752b40_a_levelled_item_ends_its_finished_command_at_its_turn() {
-    let mut w = World::default();
+    let mut w = world();
     let levelled = finished_item(&mut w, Some(1));
     let plain = finished_item(&mut w, None);
     frame(&mut w, 16.0);
@@ -414,8 +418,7 @@ fn update_0x00752b40_a_levelled_item_ends_its_finished_command_at_its_turn() {
 /// time is up stays and a command a past step finished stays current.
 #[test]
 fn update_0x00752b40_an_item_no_script_levelled_is_never_updated() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let plain = finished_item(&mut w, None);
     w.effects_mut(plain).unwrap().push(scripted_effect(0));
     for ms in [16.0, 40.0, 16.0] {
@@ -451,7 +454,7 @@ fn finished_trigger(w: &mut World, active: bool) -> u32 {
 /// head.
 #[test]
 fn update_0x00798db0_an_active_trigger_ends_its_finished_command_at_its_turn() {
-    let mut w = World::default();
+    let mut w = world();
     let active = finished_trigger(&mut w, true);
     let inactive = finished_trigger(&mut w, false);
     frame(&mut w, 16.0);
@@ -467,7 +470,7 @@ fn update_0x00798db0_an_active_trigger_ends_its_finished_command_at_its_turn() {
 /// placeable's slot +0x10, 0x0074DA72), so a trigger's effects do not age at its turn while a placeable's do.
 #[test]
 fn update_0x00798db0_a_trigger_ages_no_effects() {
-    let mut w = World::default();
+    let mut w = world();
     let area = w.place(w.hero()).unwrap().area;
     let with_instant = |w: &mut World, kind: ObjectType| {
         let id = w.add(kind, "o", "", area, Vec3::ZERO);
@@ -491,7 +494,7 @@ fn update_0x00798db0_a_trigger_ages_no_effects() {
 /// stepping it on first, starts at B.
 #[test]
 fn a_level_changed_in_a_turn_moves_the_creature_in_the_pass_under_way() {
-    let mut w = World::default();
+    let mut w = world();
     let a = creature(&mut w, "a", 4);
     let c = creature(&mut w, "c", 2);
     let b = creature(&mut w, "b", 1);
@@ -544,7 +547,7 @@ fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
         w.effects_mut(id).unwrap().push(instant_effect());
         id
     };
-    let mut w = World::default();
+    let mut w = world();
     let lasting = aoe(&mut w, 60_000);
     let spent = aoe(&mut w, 0);
     // Two frames: the first update of each only sets its ObjectTimer.
@@ -593,7 +596,7 @@ fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on()
         w.complete(&crate::game::NoTables, id, crate::game::commands::SUCCESSFUL);
         id
     };
-    let mut w = World::default();
+    let mut w = world();
     let lasting = aoe(&mut w, 60_000);
     let spent = aoe(&mut w, 0);
     frame(&mut w, 16.0);
@@ -610,8 +613,7 @@ fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on()
 #[test]
 fn the_frame_walks_levels_high_to_low_starting_after_each_cursor() {
     for _ in 0..9 {
-        let mut w = World::default();
-        w.slice_mut().set_clock(|| 0);
+        let mut w = world();
         // The hero already occupies the first slot of level 4 (RestoreState, 0x006A8AC0).
         let ids = [1, 4, 2, 1, 3, 0, 2]
             .into_iter()
@@ -637,7 +639,7 @@ fn turn_of_0x006be4b0_decides_each_block_once_at_the_head() {
     /// Fixture: the controlled creature's AI level (`CSERVERAIMASTER_AI_LEVEL_VERY_HIGH`).
     const CONTROLLED_LEVEL: i32 = 4;
 
-    let mut w = World::default();
+    let mut w = world();
     let c = creature(&mut w, "c", 1);
     let turn = turn_of(&w, c).expect("an active creature in a level list is updated");
     assert!(turn.combatant_block && turn.statue_block && !turn.ambient && !turn.controlled);
@@ -676,8 +678,7 @@ fn turn_of_0x006be4b0_decides_each_block_once_at_the_head() {
 /// (0x006BE89C).
 #[test]
 fn update_0x006be4b0_a_participant_runs_nothing_and_is_given_all_its_time_after() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let c = creature(&mut w, "c", 1);
     w.creature_data_mut(c).heartbeat = Some(1000.0);
     let frame = |w: &mut World, ms: f32| {
@@ -704,8 +705,7 @@ fn update_0x006be4b0_a_participant_runs_nothing_and_is_given_all_its_time_after(
 /// (0x006BE90B), the creature its creator and delivery recipient, and the sum reset to 0 (0x006BE946).
 #[test]
 fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let statue = creature(&mut w, "s", 1);
     let idle = creature(&mut w, "n", 1);
     w.creature_data_mut(statue).statue.is_statue = true;
@@ -737,8 +737,7 @@ fn update_0x006be4b0_a_statue_and_a_non_combatant_beat_with_the_sum_as_float_0()
 /// sum), and an interval of 0 counts nothing (0x006BE896).
 #[test]
 fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let at = creature(&mut w, "a", 1);
     let off = creature(&mut w, "o", 1);
     w.creature_data_mut(at).heartbeat = Some(0.25);
@@ -759,8 +758,7 @@ fn update_0x006be4b0_the_heartbeat_beats_only_strictly_past_a_positive_interval(
 /// the step the heartbeat has counted this update's seconds.
 #[test]
 fn update_0x006be4b0_the_step_runs_after_the_heartbeat() {
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let c = creature(&mut w, "c", 1);
     w.creature_data_mut(c).heartbeat = Some(1000.0);
     let mut seen = Vec::new();
@@ -781,8 +779,7 @@ fn a_creature_whose_update_returns_at_its_head_does_not_step() {
     /// Fixture: one frame's milliseconds.
     const FRAME_MS: f32 = 16.0;
 
-    let mut w = World::default();
-    w.slice_mut().set_clock(|| 0);
+    let mut w = world();
     let a = creature(&mut w, "a", 1);
     let b = creature(&mut w, "b", 1);
     w.activity_mut(b).unwrap().active = false;

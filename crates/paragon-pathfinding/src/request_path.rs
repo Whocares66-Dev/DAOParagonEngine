@@ -4,8 +4,8 @@ use crate::grid::WalkGrid;
 use crate::path_search::Mover;
 use crate::pathfinder::Driver;
 use crate::pathfinder::Slice;
-use crate::placement::SafeProbe;
 use crate::placement::Scene;
+use crate::placement::{SafeProbe, SafeSearch};
 use paragon_math::math::Vec2;
 use paragon_math::math::Vec3;
 use paragon_math::random::Randoms;
@@ -78,8 +78,11 @@ impl WalkGrid {
         // where the two are one point.
         let dir = (goal.xy() - start.xy()).normalized();
         // NearestFree about an end (0x0073E7F0, [`WalkGrid::nearest_free`]) writes the end with its height (0x0073ECB3,
-        // 0x0073ED20).
-        let nearest = |p: Vec3, dir: Vec2, reach: f32| self.nearest_free(scene, p, dir, reach, probe);
+        // 0x0073ED20); RequestPath ignores what a search that found nothing wrote.
+        let nearest = |p: Vec3, dir: Vec2, reach: f32| match self.nearest_free(scene, p, dir, reach, probe) {
+            SafeSearch::Found(found) => Some(found),
+            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
+        };
         if !self.is_free(goal.xy(), m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
             if let Some(g) = nearest(goal, -dir, GOAL_REACH) {

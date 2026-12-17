@@ -32,7 +32,7 @@ fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
         .or_else(|| o.current.as_ref().filter(|c| c.kind == MOVE_TO_LOCATION))?;
     command
         .flag(FLAG_PLAYER)
-        .then(|| command.location.as_ref().map(|l| l.position))
+        .then(|| command.location().map(|l| l.position))
         .flatten()
 }
 
@@ -47,15 +47,12 @@ pub fn destinations(world: &World) -> impl Iterator<Item = (u32, Vec3)> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::commands::{CommandData, Location};
+    use crate::game::commands::CommandData;
 
     fn order(w: &mut World, creature: u32, at: Vec3, player: bool) {
         let mut c = CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(Location {
-                position: at,
-                ..Location::default()
-            }),
+            vectors: vec![at],
             flags: vec![false; FLAG_PLAYER + 1],
             ..CommandData::default()
         };

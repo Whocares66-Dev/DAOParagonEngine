@@ -415,3 +415,24 @@ fn own_cast_event7_preserves_per_hit_not_left() {
     // (`OnAnimationEvent` 0x006C0BF0; `OnAnimEventProjectileLoad` 0x006B6F60, CCCreature.cpp:9618-9619).
     assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, Some(0)), (2, None)]);
 }
+
+/// When a body with no clips is asked to draw over its legs (SetWeaponState with its overlay set) while its weapons
+/// are sheathed, its drawn bytes shall stay as they are: with no overlay clip the handler only changes the combat
+/// trees, which the weapons' own clips' events then follow. [CSSubActionHandler::SetWeaponState 0x007A4F90
+/// (`HasAnimation` at 0x007A5002, `SetCombatTrees` at 0x007A502E-0x007A5036)]
+#[test]
+fn an_overlay_draw_with_no_clip_leaves_the_weapons_sheathed() {
+    use paragon_core::game::carrier::CarrierHost;
+    let index =
+        paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-overlay-draw"), None, None).unwrap();
+    let mut world = World::default();
+    let caster = world.add(ObjectType::Creature, "caster", "", world.module(), CoreVec3::ZERO);
+    assert!(!world.creature(caster).unwrap().combat.weapons_drawn());
+    hosted(&mut world, &index, |f, host| {
+        host.overlay_stance(f.game.world, caster, true);
+    });
+    assert!(
+        !world.creature(caster).unwrap().combat.weapons_drawn(),
+        "the weapons still sheathed"
+    );
+}

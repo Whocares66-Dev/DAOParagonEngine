@@ -15,8 +15,9 @@
 //! The command is its steps on its owner's list ([`crate::game::carry_out::sub_actions`]), each a [`UseAbility`]: the
 //! approach, the turn and COMMAND_PENDING the start adds ([`UseAbility::started`], byte 0), then the conjure and the
 //! use the pending step adds ([`UseAbility::queued_by_pending`], byte 1). A step's failure is its answer, with which
-//! the runner ends the command; a use that did not succeed hands its body back at the command's end
-//! ([`Casting::end_on_body`]), one that did as its cast is done.
+//! the runner ends the command; a use that did not succeed has its pause played by the command's end
+//! (`Commands::UseAbilityEnd` 0x00746BA0, `crate::world::World::complete`), one that did hands its body back as its
+//! cast is done.
 //!
 //! The rule is [`Casting`]'s; what it asks of the caster's body (its clips, its walk, its turn) and of the scene (the
 //! level's rays, the walk grid, the clips' files) it asks of its [`UseHost`], which the app answers with Bevy's players
@@ -30,7 +31,7 @@ mod impact;
 use super::Impacts;
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
-use crate::game::commands::{ATTACK, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING};
+use crate::game::commands::{SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING};
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
@@ -61,10 +62,9 @@ pub trait UseHost: CarrierHost {
     fn stand(&mut self);
     /// The walk dropped where it stands (the conjure's first run with a ConjureAnim).
     fn drop_walk(&mut self);
-    /// The body handed back at the use's end: with `until` (a time and a row) that end clip handing to the pause when
-    /// it is done; else, for a use whose sub-actions are `finished`, its cast clip left to play out where one still
-    /// plays; else the pause now.
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>);
+    /// The body handed back as the use's cast is done: with `until` (a time and a row) that end clip handing to the
+    /// pause when it is done; else its cast clip left to play out where one still plays; else the pause now.
+    fn hand_back(&mut self, until: Option<(f32, i32)>);
     /// A cast row the creature has no clip loaded for, timed from the files of its own trees; none where its trees have
     /// no clip of their own for the row.
     fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast>;
@@ -356,9 +356,9 @@ impl Casting {
 
     /// The use fails with a status (a sub-action's answer other than 0 or 1): the trace told; the runner ends the
     /// command with the answer (StepCommands 0x0073D3C3-0x0073D436), whose shared end lets go of its melee place
-    /// ([`crate::game::combat::melee_ring::release_melee_ring_claim`]), and the use's end on the body is the command's
-    /// end's ([`Casting::end_on_body`]). The end handler's clearing of a party member's target (0x00746D32) is the
-    /// world's, at every end of a use (`World::command_completed`).
+    /// ([`crate::game::combat::melee_ring::release_melee_ring_claim`]), and whose end handler plays the pause and
+    /// clears a party member's target (0x00746D07, 0x00746D32), the world's at every end of a use
+    /// (`World::command_completed`).
     fn end(&self, host: &mut dyn UseHost, object: u32, status: i32) -> Answer {
         let now = host.now();
         host.say(format!(
@@ -366,18 +366,6 @@ impl Casting {
             self.ability
         ));
         Answer::Failed(status)
-    }
-
-    /// The end of a use that did not succeed on its body (`Commands::UseAbilityEnd` 0x00746BA0, run by the command's
-    /// end whatever ended it): its body handed on: to `after`, a command that has taken over and plays its own clips
-    /// (an attack's walk or swing, an ExecuteEffect's pose), with only its path dropped; else back to the host, its
-    /// pause played ([`UseHost::hand_back`]).
-    pub fn end_on_body(host: &mut dyn UseHost, after: Option<i32>) {
-        if after.is_some_and(|k| k == ATTACK || k == crate::game::commands::EXECUTE_EFFECT) {
-            host.drop_path();
-            return;
-        }
-        host.hand_back(false, None);
     }
 
     /// What every run of the conjure and the cast does first: the clip's events (a cast's impact, its projectile's load

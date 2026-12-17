@@ -1,8 +1,9 @@
 //! Scene frames, physics-scene trait, bound attachment shapes, and the shared MSVC LCG stream.
 
 use super::super::blueprint::{Emitter, ShapeKind};
-use super::super::spawn_count::{SpawnDraws, random_signed_unit_float, random_unit_float};
+use super::super::spawn_count::SpawnDraws;
 use paragon_math::math::{Mat4, Quat, Vec3};
+use paragon_math::random::{random_signed_unit_float, random_unit_float};
 
 /// An emitter node's place in the level: its world matrix (scale and all) and its orientation, which the exe keeps
 /// beside the matrix and reads for the node's turned axes.

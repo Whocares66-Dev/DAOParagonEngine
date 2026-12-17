@@ -4,11 +4,11 @@
 //! drawn until the next pair). Bevy's space throughout but where the grid is asked,
 //! the game's (x, y, z) being Bevy's (x, z, -y).
 
-use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
+use crate::movement::transition::{ClipMotions, MovementAnimEvent};
 use crate::movement::walk::grid_overlay::{
     Route, click_route, draw_route, overlay_cells, read_grid, refresh_overlay, toggle_overlay,
 };
-use crate::movement::walk::start_stop::{set_locks, set_offsets, set_transitions};
+use crate::movement::walk::start_stop::hear_anim_events;
 use crate::movement::walk::walk_system::{route_to_walker, step_move_weights, walk};
 use crate::world::level::ShownArea;
 use bevy::prelude::*;
@@ -28,9 +28,7 @@ impl Plugin for WalkPlugin {
         app.init_resource::<Route>()
             .init_resource::<LevelGrid>()
             .init_resource::<ClipMotions>()
-            .add_message::<SetTransition>()
-            .add_message::<SetOffset>()
-            .add_message::<MvmtLock>()
+            .add_message::<MovementAnimEvent>()
             .add_systems(
                 Startup,
                 (
@@ -73,7 +71,7 @@ impl Plugin for WalkPlugin {
             // give it the moves and turns it carries out from the next frame on, as the exe's controller first steps a
             // command's move in the frame after the step that set it. The root motion of its clips places the creatures
             // after it (creature/root_motion.rs, `UpdateMovement`'s own). The movement controller's clip events
-            // (`OnAnimEvent` 0x00A6BFA0 cases 0x19 and 0x1A) are delivered at V3b (`DispatchAnimationEvents`
+            // (`OnAnimEvent` 0x00A6BFA0) are delivered at V3b (`DispatchAnimationEvents`
             // 0x0069A600) before the controller (V3c). `UpdateMovement` 0x006BB890 counts the creature's in-the-way
             // wait at its head (0x006BB8C6-0x006BB909, `carry_out_frame`), before it asks `IsMoving` 0x00A630E0
             // (0x006BB911) and updates the controller (0x006BB9CA): a wait set in the last world update drops the walk
@@ -90,7 +88,7 @@ impl Plugin for WalkPlugin {
                         .chain()
                         .after(crate::creature::update_gate::UpdateGateSet)
                         .before(crate::creature::root_motion::RootMotionSet),
-                    (set_transitions, set_offsets, set_locks)
+                    hear_anim_events
                         .after(crate::creature::clip_events::hand_out)
                         .in_set(crate::frame::ClipEventSet),
                 ),

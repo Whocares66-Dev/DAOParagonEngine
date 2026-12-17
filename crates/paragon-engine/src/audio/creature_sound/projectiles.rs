@@ -133,12 +133,12 @@ pub(super) fn projectile_sounds(
                     let material = data.m2da_int(PROJECTILES, "SoundMatType", ev.row, "")?;
                     match target.kind {
                         ObjectType::Creature => {
-                            let column = sound_tables::impact_armour_label(&data, creature?)?;
+                            let column = sound_tables::impact_armour_label(&data, creature?);
                             sound_tables::cell_text(&data, "sound_weapon_hits", material, &column)
                         }
                         ObjectType::Placeable => {
                             let label = data.m2da_string(-1, "Label", material, "sound_item_materials")?;
-                            let column = paragon_core::trim(&label, &paragon_core::SPACE_AND_TAB)?;
+                            let column = paragon_core::trim(&label, &paragon_core::SPACE_AND_TAB);
                             data.m2da_string(-1, column, model?.appearance, "placeable_types")
                                 .filter(|event| !event.is_empty())
                         }

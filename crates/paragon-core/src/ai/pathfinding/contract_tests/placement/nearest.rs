@@ -12,10 +12,12 @@ fn blocked_but(free: &[(i32, i32)]) -> WalkGrid {
     g
 }
 
-/// NearestFree about `at` (on the ground at 0) over `scene` for the default mover, in x and y.
+/// NearestFree about `at` (on the ground at 0) over `scene` for the default mover, in x and y where it finds one.
 fn nearest(g: &WalkGrid, scene: Option<&dyn Scene>, at: Vec2, dir: Vec2, reach: f32) -> Option<Vec2> {
-    g.nearest_free(scene, at.extend(0.0), dir, reach, &mover_probe())
-        .map(crate::math::Vec3::xy)
+    match g.nearest_free(scene, at.extend(0.0), dir, reach, &mover_probe()) {
+        crate::world::placement::SafeSearch::Found(found) => Some(found.xy()),
+        _ => None,
+    }
 }
 
 /// When the grid's height is asked at a point, the area shall immediately answer the cell's height, the first row's and
@@ -154,16 +156,18 @@ fn nearest_frees_first_probe_stands_on_the_ground_under_the_points_own_height() 
     let g = open_of(GRID_SIDE);
     let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
     let floors = Floors(Default::default());
-    let found = g
-        .nearest_free(
-            Some(&floors),
-            at.extend(Floors::UPPER + 0.2),
-            Vec2::X,
-            3.0,
-            &mover_probe(),
-        )
-        .expect("the first probe");
+    let found = g.nearest_free(
+        Some(&floors),
+        at.extend(Floors::UPPER + 0.2),
+        Vec2::X,
+        3.0,
+        &mover_probe(),
+    );
     let probe = (at + Vec2::X * (g.cell * 0.5)).extend(Floors::UPPER);
-    assert_eq!(found, probe, "on the upper floor, as found");
+    assert_eq!(
+        found,
+        crate::world::placement::SafeSearch::Found(probe),
+        "on the upper floor, as found"
+    );
     assert_eq!(*floors.0.borrow(), [probe], "the ray asked there alone");
 }

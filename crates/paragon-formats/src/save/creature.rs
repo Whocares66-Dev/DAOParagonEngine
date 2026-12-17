@@ -125,6 +125,19 @@ pub struct SavedPortrait {
 }
 
 impl SavedPortrait {
+    /// A creature's record as `PortraitProperties`' constructor (0x006A9F10) makes it: the distance 0.6 (0x00B0F27C), the
+    /// rest 0. `CCCreature::SaveToStruct` (0x006B2470) writes the record whatever it holds, so a hero no save gave a
+    /// portrait saves this one.
+    pub const CONSTRUCTED: Self = Self {
+        pitch: Some(0.0),
+        yaw: Some(0.0),
+        tint: Some(0.0),
+        expression: Some(0.0),
+        distance: Some(0.6),
+        position_h: Some(0.0),
+        position_v: Some(0.0),
+    };
+
     /// The portrait of a creature's struct; none where it holds none of the seven fields.
     fn read(s: &Struct<'_>) -> Option<Self> {
         let f = |label| fields::unset_aware(s, label, fields::float);

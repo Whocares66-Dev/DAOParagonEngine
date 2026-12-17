@@ -25,7 +25,7 @@ mod reverb;
 mod tests;
 
 pub(crate) use reverb::listener_reverb;
-pub use reverb::{ListenerReverbState, area_reverb_preset_at, reverb_preset_at};
+pub use reverb::{ListenerReverbState, area_reverb_preset_at};
 
 use crate::audio::mixer::{Listener, Mixer, VoiceId};
 use bevy::prelude::*;

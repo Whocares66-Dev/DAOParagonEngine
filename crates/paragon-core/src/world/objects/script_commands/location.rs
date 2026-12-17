@@ -63,14 +63,9 @@ impl World {
         };
         let mut command = CommandData {
             kind: JUMP_TO_LOCATION,
-            location: Some(
-                Location {
-                    area,
-                    position,
-                    ..Location::default()
-                }
-                .with_vector(orientation),
-            ),
+            // Vector 0 the position, vector 1 the object's orientation, object 0 the area (0x0073D080).
+            vectors: vec![position, orientation],
+            objects: vec![area],
             is_static,
             ..CommandData::default()
         };

@@ -11,8 +11,8 @@ pub fn stop_row(named: i32) -> Option<i32> {
 /// The least a stop's travel is scaled to, and the part of it the stop band counts from (double 0x00AE7FE8).
 const STOP_TRAVEL_FLOOR: f32 = 0.25;
 
-/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8, [`STOP_TRAVEL_FLOOR`]) of
-/// the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
+/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter (the double 0x00AE7FE8,
+/// [`STOP_TRAVEL_FLOOR`]) of the length of `end`, the end translation (the clip node's +0x20..+0x28) of the clip `GetTransitionClipId`
 /// (0x00A69BA0, argument
 /// 0) names; 0 with no such clip (`GetNodeById` 0x00A5E390 answering none, 0x00A6AD09). The squares are summed x, y
 /// then z on the x87 stack and rounded to a float once (0x00A6AD24), the root rounded to a float (0x00A6AD2F) before
@@ -135,14 +135,16 @@ pub fn get_transition_clip_id(
     if id == PAUSE_CLIP_ID { 0 } else { id }
 }
 
-/// The travel a stop or start clip has left (`MovementController::StopClipTravelLeft` 0x00A636B0): the distance from
+/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0): the travel a stop or start clip has left, the
+/// distance from
 /// the clip's gob translation at its playhead (`AnimClip::GetGobTranslation`; the clip's start, time 0, for the clip
 /// the anim controller names by id, `GetTransitionClipId` 0x00A69BA0, else the held clip's own time when the controller
 /// is stopping, state 3) to its end translation (the clip node's +0x20, the gob translation at its length), a 4-vector
 /// distance with w 0, so metres. `end` and `at` are those two translations; `at` is `None` where the clip has no gob
 /// track (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above
 /// 0 (a stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the
-/// clip has no gob track. The caller picks the clip and the playhead; the controller's approach tests
+/// clip has no gob track. The controller picks the clip and the playhead
+/// ([`crate::ai::movement::movement_controller::MovementController::stop_clip_travel_left`]); the approach tests
 /// (ApproachGoalMoved 0x007A50F0, FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place
 /// of 0. The speed test is `0 < speed` (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a
 /// NaN speed is 0 too.

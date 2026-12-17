@@ -9,14 +9,15 @@ use crate::world::World;
 
 /// A body that has no clips, poses or level: the step's rule alone.
 #[derive(Default)]
-pub(crate) struct Bare {
+#[cfg_attr(not(test), allow(dead_code, reason = "fields core's own tests read"))]
+pub struct Bare {
     pub(crate) carrying: Carrying,
     /// The clock's time of the harness's last step of it ([`step_with_tables`]): its next step is told the time since,
     /// as the owner's timer tells it.
     pub(crate) stepped_at: Option<f32>,
     pub(crate) controller: MovementController<()>,
     /// Where it is drawn: the origin by default.
-    pub(crate) here: Vec3,
+    pub here: Vec3,
     /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
     pub(crate) sheathed: Vec<(Vec<i32>, f32)>,
     /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
@@ -35,9 +36,9 @@ pub(crate) struct Bare {
     pub(crate) combat_speed: bool,
     /// The modes its weapon state was set with (`SetWeaponState`'s second argument), in order.
     pub(crate) weapon_modes: Vec<i32>,
-    /// The safe spot it finds for a jump: none by default.
+    /// The safe spot a jump finds where the step is given no tables ([`Landing`]): none by default.
     pub(crate) landing: Option<Vec3>,
-    /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures'
+    /// What the last jump's safe spot was asked there: the centre, the reach, whether reachable, and the creatures'
     /// discs.
     pub(crate) jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
     /// The rows it has clips for, and their seconds: its own nodes' lengths and its rows' step lengths.
@@ -147,25 +148,12 @@ impl CommandHost<()> for Bare {
             self.spot
         }
     }
-    fn jump_spot(
-        &self,
-        _: &WalkGrid,
-        at: Vec3,
-        reach: f32,
-        reachable: bool,
-        probe: &crate::world::placement::SafeProbe,
-    ) -> Option<Vec3> {
-        let discs = probe.discs.iter().map(|d| d.id).collect();
-        *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
-        self.landing
-    }
     fn sees(&self, _: Option<crate::game::combat::attack::line_of_sight::SightRay>, _: u32) -> bool {
         true
     }
     fn views(&self, _: &World, _: u32, _: u32) -> bool {
         true
     }
-    fn enter_idle(&mut self, _: &mut World) {}
     fn begin_move(&mut self, _: &mut World) {}
     fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
         self.weapon_modes.push(mode);
@@ -198,7 +186,8 @@ impl CommandHost<()> for Bare {
         self.sheathed.push((command.ints.clone(), now));
         let set = world
             .get(object)
-            .map(|_| world.creature_data(object).gear.active_weapon_set);
+            .and_then(|_| world.creature(object))
+            .map(|c| c.gear.active_weapon_set);
         self.drew.push((command.clone(), set));
         // The draw's clip runs a second.
         Some(DRAW_SECONDS)
@@ -239,17 +228,54 @@ impl CommandHost<()> for Bare {
 /// The seconds of the [`Bare`] body's draw or sheathe clip.
 const DRAW_SECONDS: f32 = 1.0;
 
-pub(crate) fn nowhere(
-    _: &WalkGrid,
-    _: Vec3,
-    _: f32,
-    _: Option<Vec2>,
-    _: &crate::world::placement::SafeProbe,
-) -> Option<Vec3> {
-    None
+/// The tables of a [`Bare`] body's step given none: the jumps' GetSafeLocation over a walk grid finds the body's
+/// `landing`, else nothing, and keeps what it was asked for the body's `jump_asked` (snap 1 and a least radius of 0
+/// asserted, as both jumps ask).
+#[cfg(test)]
+pub(crate) struct Landing {
+    landing: Option<Vec3>,
+    asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
 }
 
-/// Steps `c`'s commands with the game's tables as `data` gives them.
+#[cfg(test)]
+impl Landing {
+    pub(crate) fn of(host: &Bare) -> Self {
+        Self {
+            landing: host.landing,
+            asked: Default::default(),
+        }
+    }
+
+    /// What it was asked, handed to `host`'s `jump_asked`.
+    pub(crate) fn tell(self, host: &Bare) {
+        if let Some(asked) = self.asked.into_inner() {
+            *host.jump_asked.borrow_mut() = Some(asked);
+        }
+    }
+}
+
+#[cfg(test)]
+impl crate::world::game::Data for Landing {
+    fn has_install(&self) -> bool {
+        false
+    }
+    fn get_safe_location(
+        &self,
+        grid: Option<&WalkGrid>,
+        at: Vec3,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        grid?;
+        assert!(ask.snap && ask.min_radius == 0.0, "{ask:?}");
+        let discs = probe.discs.iter().map(|d| d.id).collect();
+        *self.asked.borrow_mut() = Some((at, ask.max_radius, ask.reachable, discs));
+        Some(crate::test_support::found_or_nothing(self.landing))
+    }
+}
+
+/// Steps `c`'s commands with the game's tables as `data` gives them, a [`Landing`] where it gives none.
+#[cfg(test)]
 pub(crate) fn step_with_tables(
     w: &mut World,
     host: &mut Bare,
@@ -257,19 +283,25 @@ pub(crate) fn step_with_tables(
     now: f32,
     data: Option<&dyn crate::world::game::Data>,
 ) {
+    let landing = Landing::of(host);
     let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
+    f.game.tables = data.unwrap_or(&landing);
+    step_in(&mut f.game, host, c, now);
+    landing.tell(host);
+}
+
+/// Steps `c`'s commands over `game`, its tables and scripts.
+pub fn step_in(game: &mut crate::game::Game<'_>, host: &mut Bare, c: u32, now: f32) {
     // The owner's timer step: the time since its last step here, a frame's for its first.
     let update_ms = host
         .stepped_at
         .replace(now)
         .map_or(FRAME_MS, |then| (now - then) * 1000.0);
     let mut cx = StepCx {
-        game: &mut f.game,
+        game,
         ctx: crate::ai::move_update::PathContext {
             scene: None,
             focus: None,
-            safe_spot: &nowhere,
         },
         object: c,
         now,

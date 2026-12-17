@@ -155,19 +155,16 @@ pub struct CommandEnd {
     /// 0x006A2A20) before `EndShared`, whose stop then finds the state 0
     /// ([`crate::ai::movement::movement_controller::MovementController::drop_walk`]).
     pub drop_walk: bool,
-    /// The command's kind and its result, which an attack's end (`Commands::AttackEnd` 0x00746B30: the pause for a
-    /// ranged weapon's attacker whose status is not 1) and a use's (`Commands::UseAbilityEnd` 0x00746BA0) read on the
-    /// body (`crate::game::carry_out::step`).
+    /// The command's kind and its result.
     pub kind: i32,
     pub status: i32,
 }
 
 /// The ends of a creature's commands that its walker has yet to be given, in the order they ended (each
-/// `Commands::EndShared` 0x00746900's movement half, [`CommandEnd`]): the creature's step reads them (an attack's and a
-/// use's end on the body, `crate::game::carry_out::step`) and its host gives them to the walker right after
-/// (`CommandHost::end_commands`); those no step took, the host gives in the client pass, before the walk, and lets go
-/// the rest. A component of the creature's entity while any waits ([`World::command_ends`]); the exe makes each call on
-/// the controller inside the end, which the rules cannot reach here (the walker is the host's).
+/// `Commands::EndShared` 0x00746900's movement half, [`CommandEnd`]): the creature's step has its host give them to the
+/// walker (`CommandHost::end_commands`); those no step took, the host gives in the client pass, before the walk, and
+/// lets go the rest. A component of the creature's entity while any waits ([`World::command_ends`]); the exe makes each
+/// call on the controller inside the end, which the rules cannot reach here (the walker is the host's).
 #[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct CommandEnds(pub Vec<CommandEnd>);
 

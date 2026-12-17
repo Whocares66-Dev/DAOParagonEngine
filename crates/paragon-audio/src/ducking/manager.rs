@@ -18,6 +18,9 @@ use super::{DuckEnvelope, DuckOrder, ON_CUTSCENE, ON_DEATH, ON_GAME_LOADING, ON_
 pub struct Ducking<K> {
     pub(super) running: HashMap<K, (bool, Vec<DuckEnvelope>)>,
     pub music: MusicDucks,
+    /// The pitches the last [`Ducking::step`] stored by category (the category nodes' +0x28, `SetCategory` 0x005C3A80):
+    /// of several on a category the largest in magnitude.
+    pub pitches: HashMap<String, f32>,
     /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any,
     /// the mode the mixer's own starts at.
     last_mode: GameMode,
@@ -31,6 +34,7 @@ impl<K> Default for Ducking<K> {
         Self {
             running: HashMap::new(),
             music: MusicDucks::default(),
+            pitches: HashMap::new(),
             last_mode: GameMode::default(),
             game_paused: false,
         }
@@ -167,6 +171,9 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     pub fn step(&mut self, on: &[K], dt: f32) -> HashMap<String, f32> {
         let mut gains: HashMap<String, f32> = HashMap::with_capacity(self.running.len().min(16) + 1);
         set_category(&mut gains, ALL_CATEGORIES, 1.0); // 0x005BD56C
+        let pitches = &mut self.pitches;
+        pitches.clear();
+        pitches.insert(ALL_CATEGORIES.to_owned(), 0.0); // 0x005BD56C's pitch 0
         self.running.retain(|source, (playing, envelopes)| {
             *playing = on.contains(source);
             let still = *playing;
@@ -176,6 +183,10 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
                 if let Some(g) = e.step(dt, still) {
                     any_unfinished = true;
                     let category = &e.order.category;
+                    let pitch = pitches.entry(category.clone()).or_insert(0.0);
+                    if pitch.abs() < e.pitch().abs() {
+                        *pitch = e.pitch(); // `ApplyCategoryVolumeAndPitch`'s `fabs` compare
+                    }
                     if category != ALL_CATEGORIES
                         && let Some(held) = gains.get_mut(category)
                     {

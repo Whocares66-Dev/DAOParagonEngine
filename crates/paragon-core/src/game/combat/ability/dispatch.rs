@@ -179,11 +179,8 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
     let item_ability = is_item_ability(game.tables, record.ability);
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
-    let e = crate::scripting::event_types::ability_cast_impact::direct(cast_event_payload(
-        caster,
-        &record,
-        item_object,
-    ));
+    let e =
+        crate::scripting::event_types::ability_cast_impact::direct(cast_event_payload(caster, &record, item_object));
     let item_active = item_ability && membership::is_active_party_member(game.world, caster);
     if !item_active || game.scripts.is_none() {
         queue_impact(game.world, caster, e);

@@ -286,10 +286,9 @@ impl Builder {
         }
     }
 
+    /// A string as `Gff4::Block::SetString` (0x00478A40) stores one: its count of UTF-16 units, the NUL counted, then
+    /// the units; an empty string is the NUL alone, never a null offset.
     fn store_string(&mut self, text: &str) -> u32 {
-        if text.is_empty() {
-            return NULL;
-        }
         let off = self.alloc_zero(4);
         let at = self.data_start + off as usize;
         for unit in text.encode_utf16() {

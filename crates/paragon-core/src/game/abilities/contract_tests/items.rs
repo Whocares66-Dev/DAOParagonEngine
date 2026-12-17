@@ -728,10 +728,7 @@ fn a_member_losing_an_ability_works_the_tracking_out_again() {
 // Run the command through the same pending and ability_core scripts for both item sources.
 // Keep each event under its type so that an instant impact cannot overwrite the start.
 fn run_item_command(allow: bool) -> (World, u32, u32, u32, TableRows) {
-    use crate::game::carry_out::{
-        StepCx, step_commands,
-        tests::{Bare, nowhere},
-    };
+    use crate::game::carry_out::{StepCx, step_commands, tests::Bare};
     use crate::game::combat::ability::ABILITY_CORE;
     use crate::gui::explore_actions::{AbilityOrder, use_ability};
     use crate::scripting::commands::names::{
@@ -825,7 +822,6 @@ fn run_item_command(allow: bool) -> (World, u32, u32, u32, TableRows) {
                     ctx: crate::ai::move_update::PathContext {
                         scene: None,
                         focus: None,
-                        safe_spot: &nowhere,
                     },
                     object: hero,
                     now: i as f32 * 0.1,

@@ -18,30 +18,6 @@ pub struct SizedModel {
     pub size: f32,
 }
 
-impl SizedModel {
-    /// Returns the model's file, e.g. `"fxc_wisp_c.mmh"`; empty if [`SizedModel::model`] is empty.
-    pub fn file(&self) -> String {
-        with_extension(&self.model, ".mmh")
-    }
-}
-
-/// The model an effect is drawn with and how much it is scaled.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Chosen {
-    pub model: SizedModel,
-    /// The owner's size over the model's: 1 where either is 0.
-    pub scale: f32,
-}
-
-impl Default for Chosen {
-    fn default() -> Self {
-        Self {
-            model: SizedModel::default(),
-            scale: 1.0,
-        }
-    }
-}
-
 /// An effect's row of the visual effects table (`vfx_base.gda`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
@@ -66,40 +42,6 @@ pub struct Row {
     pub pause_animate: bool,
     pub priority: i64,
     pub show_in_paper_doll: bool,
-}
-
-impl Row {
-    /// Returns the model the engine takes for an owner of a size (0x007EA550): with a size and `Size1` above 0 and
-    /// several models, the one whose size is nearest the owner's (a tie the smaller, one past the last size the last),
-    /// else the first; scaled by owner size over its size. `None` for a row with no model.
-    pub fn model_for(&self, owner_size: f32) -> Option<Chosen> {
-        if self.sizes.is_empty() {
-            return None;
-        }
-        let mut at = 0;
-        if owner_size > 0.0 && self.sizes[0].size > 0.0 && self.sizes.len() > 1 && owner_size > self.sizes[0].size {
-            at = self.sizes.len() - 1;
-            for i in 1..self.sizes.len() {
-                if owner_size <= self.sizes[i].size {
-                    let upper = self.sizes[i].size - owner_size < owner_size - self.sizes[i - 1].size;
-                    at = if upper { i } else { i - 1 };
-                    break;
-                }
-            }
-        }
-        let taken = self.sizes[at].clone();
-        let scale = if owner_size > 0.0 && taken.size > 0.0 {
-            owner_size / taken.size
-        } else {
-            1.0
-        };
-        Some(Chosen { model: taken, scale })
-    }
-
-    /// Returns the tree's file, e.g. `"fxc_wisp_c.anb"`; empty for a row with no tree.
-    pub fn tree_file(&self) -> String {
-        with_extension(&self.tree, ".anb")
-    }
 }
 
 /// Returns an effect's row from the merged visual effects table (`vfx_`), or `None` if `id` is absent.
@@ -180,13 +122,5 @@ fn sound_of(table: &m2da::Merged, row: usize, [name, volume, pitch]: [&str; 3]) 
         name: cell_text(table, row, name),
         volume: cell_number(table, row, volume) as f32,
         pitch: cell_number(table, row, pitch) as f32,
-    }
-}
-
-fn with_extension(stem: &str, extension: &str) -> String {
-    if stem.is_empty() {
-        String::new()
-    } else {
-        format!("{stem}{extension}")
     }
 }

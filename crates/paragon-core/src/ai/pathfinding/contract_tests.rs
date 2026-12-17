@@ -42,8 +42,8 @@
 //! none of them is a test until it is settled. Items are numbered G, the grid's and searches'.
 //!
 //! - G2. `NearestFree` and `GetSafeLocation` are core's whole (`WalkGrid::nearest_free`,
-//!   `WalkGrid::get_safe_location`); the app gives them its physics scene alone
-//!   (paragon/src/movement/walk/safe_location.rs `safe_spot`).
+//!   `WalkGrid::get_safe_location`); the app gives them its physics scene alone (`Data::get_safe_location` and
+//!   `Data::nearest_free`, each caller stating the exe's arguments).
 //! - G3. `MapAbstractionBuilder` is not ported (its ledger rows not-needed): a layout without its baked coarse levels
 //!   gets none here, where the exe builds them.
 

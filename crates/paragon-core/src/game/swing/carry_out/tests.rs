@@ -17,20 +17,6 @@ use crate::scripting::delivery::functions;
 use crate::world::resources::ClipEvents;
 use crate::world::state::object::ObjectType;
 
-impl AttackHost for Recorded {
-    fn built_dual_wield(&self) -> bool {
-        false
-    }
-    fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
-        self.clips.get(&row).copied().unwrap_or(0.0)
-    }
-    fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: Placement) {
-        self.placed.push((row, seconds, placement));
-    }
-    fn arrow_launched(&mut self, _shooter: u32, _target: u32, _row: i32, from: Vec3, to: Vec3, _seconds: f32) {
-        self.launched.push((from, to));
-    }
-}
 
 /// The attacker's side of the runner for these tests: its attack's steps over the recorded host, the standing draw
 /// (48) as long as the host's `stance` (none: done at once).

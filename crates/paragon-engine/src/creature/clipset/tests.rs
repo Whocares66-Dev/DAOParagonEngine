@@ -438,6 +438,38 @@ fn a_clip_a_play_fades_is_releasing_until_out() {
     assert!(set.is_releasing(a) && !set.is_releasing(b));
 }
 
+/// A clip played once that a play fades out plays on at no weight to its end, and leaves the player then; a loop
+/// faded out leaves it at once. [`Entry::FireEvents` 0x00811D10 sweeps an entry whatever its weight, so the clip's
+/// Done is raised at its end, 0x00815990]
+#[test]
+fn a_one_shot_faded_out_plays_on_to_its_end() {
+    use bevy::ecs::system::RunSystemOnce;
+    let (a, b) = nodes();
+    let (mut set, mut player) = body();
+    set.play(&mut player, ROW_A, a, Duration::ZERO);
+    set.play(&mut player, ROW_B, b, Duration::ZERO).repeat();
+    let mut world = World::new();
+    let entity = world.spawn((set.set, player)).id();
+    let expire_now = |world: &mut World| world.run_system_once(super::expire).unwrap();
+    expire_now(&mut world);
+    assert!(
+        world.get::<AnimationPlayer>(entity).unwrap().animation(a).is_some(),
+        "stopped before its end"
+    );
+    assert!(world.get::<ClipSet>(entity).unwrap().is_releasing(a));
+    world
+        .get_mut::<AnimationPlayer>(entity)
+        .unwrap()
+        .animation_mut(a)
+        .unwrap()
+        .set_repeat(RepeatAnimation::Forever);
+    expire_now(&mut world);
+    assert!(
+        world.get::<AnimationPlayer>(entity).unwrap().animation(a).is_none(),
+        "a loop plays on"
+    );
+}
+
 /// A player playing the nodes 1, 2 and 3, with nothing released yet.
 fn three_playing() -> (ClipSet, AnimationPlayer, [AnimationNodeIndex; 3]) {
     let nodes = [1, 2, 3].map(AnimationNodeIndex::new);

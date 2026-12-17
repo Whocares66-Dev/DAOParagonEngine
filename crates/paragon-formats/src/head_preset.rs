@@ -1,4 +1,4 @@
-//! A head preset (`.mop`): a recipe for a head in character creation (listed by [`crate::morph_config`]) — no vertices
+//! A head preset (`.mop`): a recipe for a head in character creation (paragon-assets' `MorphConfig` lists them) — no vertices
 //! and no bones, only morph target weights over the head's base models, material values, and the parts and tint files
 //! a morph ([`crate::morph`]) also names. [`compose_head`] blends a preset into a [`morph::Morph`].
 //!

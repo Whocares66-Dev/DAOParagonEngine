@@ -54,7 +54,8 @@ pub trait AttackHost: CarrierHost {
     fn built_dual_wield(&self) -> bool;
     /// The row's step length in seconds, which the host answers with the one step length it times every step by
     /// (`CCObject::AnimationStepLength` 0x006957A0: [`crate::animation::animation_step_length`] over the creature's
-    /// own rows, the engine's `stepping::rows_step_seconds`): the clip and what it runs on into, up to the first loop.
+    /// own rows, the engine's one builder `stepping::step_length_ms`): the clip and what it runs on into, up to the
+    /// first loop.
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The row's clip, of `seconds`, given an animation placement (`ApplyAnimationPlacement` 0x007A3370).
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);

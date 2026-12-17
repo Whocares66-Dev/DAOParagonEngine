@@ -245,13 +245,6 @@ impl<T> Vars<T> {
         entry.2 = true;
         Some(&mut entry.1)
     }
-    /// The variable taken out, those made after it keeping their order.
-    pub fn remove(&mut self, name: &str) -> Option<T> {
-        let at = self.index.remove(name)?;
-        let (_, value, _) = self.entries.remove(at);
-        self.index.values_mut().filter(|i| **i > at).for_each(|i| *i -= 1);
-        Some(value)
-    }
     pub fn clear(&mut self) {
         self.entries.clear();
         self.index.clear();

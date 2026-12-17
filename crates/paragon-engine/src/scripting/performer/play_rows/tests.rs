@@ -302,10 +302,16 @@ fn awakening_statue_switching_stance_and_dying_leaves_only_dead_clip() {
         .advance_by(Duration::from_millis(500));
     app.update();
 
+    // The die clip, played once and faded out, plays on at no weight to its end (the clip set's `expire`; no player
+    // advances it here): the dead clip alone has weight.
     let player = app.world().get::<AnimationPlayer>(entity).unwrap();
-    let playing: Vec<_> = player.playing_animations().map(|(&n, _)| n).collect();
+    let drawn: Vec<_> = player
+        .playing_animations()
+        .filter(|&(&n, a)| n != die_clip || crate::creature::anim::sampling::marks_raised(a.weight()))
+        .map(|(&n, _)| n)
+        .collect();
     assert_eq!(
-        playing,
+        drawn,
         vec![dead_clip],
         "only the dead clip may remain active after death"
     );

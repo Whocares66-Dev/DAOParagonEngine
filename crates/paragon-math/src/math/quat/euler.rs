@@ -31,8 +31,7 @@ impl Quat {
     /// with no roll.
     #[inline]
     pub fn from_yaw_pitch(yaw: f32, pitch: f32) -> Self {
-        let degrees = |radians: f32| (f64::from(radians) * DEGREES_PER_RADIAN) as f32;
-        Self::from_yaw_pitch_roll(degrees(yaw), degrees(pitch), 0.0)
+        Self::from_yaw_pitch_roll(yaw * DEGREES_PER_RADIAN as f32, pitch * DEGREES_PER_RADIAN as f32, 0.0)
     }
 
     /// `Quaternion::GetXAxis` (0x004CBCE0): +X turned by the quaternion, not normalized first:
@@ -100,7 +99,6 @@ impl Quat {
         let unyawed = Self::from_axis_angle(Vec3::Z, degrees_to_radians(-self.yaw())) * self;
         let level = Self::from_axis_angle(Vec3::X, degrees_to_radians(-unyawed.pitch())) * unyawed;
         let x_axis = level.x_axis();
-        let radians = f64::from(-x_axis.z).atan2(f64::from(x_axis.x)) as f32;
-        (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+        f64::from(-x_axis.z).atan2(f64::from(x_axis.x)) as f32 * DEGREES_PER_RADIAN as f32
     }
 }

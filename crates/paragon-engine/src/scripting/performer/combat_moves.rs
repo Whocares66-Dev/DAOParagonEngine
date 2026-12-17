@@ -5,6 +5,7 @@ use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::objects::{Naming, named_in};
 use crate::scripting::performer::Performer;
 use crate::scripting::performer::stops::hard_stop;
+use crate::scripting::performer::weapons::set_weapon_state;
 use crate::scripting::{Draws, ObjectDrawings};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -18,20 +19,6 @@ use paragon_core::world::state::timer::WorldClock;
 /// at a 3.0 blend, not forced, as the rule allows (`paragon_core::game::performing::play_overlay_animation`): played
 /// only where the weapons are not as asked, the creature has the clip, an override or additive one, and the clip has
 /// no weight (`GetWeightById` at 0x00696B99, whoever played it). Whether the clip was played.
-pub(in crate::scripting) fn play_overlay_animation(
-    world: &paragon_core::world::World,
-    performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    object: u32,
-    drawn: bool,
-    now: f32,
-) -> bool {
-    let Some(was) = world.creature(object).map(|o| o.combat.weapons_drawn()) else {
-        return false;
-    };
-    play_overlay_for_weapons(performer, player, was, drawn, now)
-}
-
 pub(in crate::scripting) fn play_overlay_for_weapons(
     performer: &mut Performer,
     player: &mut AnimationPlayer,
@@ -53,40 +40,20 @@ pub(in crate::scripting) fn play_overlay_for_weapons(
     false
 }
 
-/// Apply the drive's weapon overlay after its rules have released the world.
+/// [`set_weapon_state`] of the object `object` drawn by `stance`, from a system holding the world (the drive's first run,
+/// the command step's walks).
 pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32, mode: i32, now: f32) {
-    use paragon_core::game::combat::combat_data::WeaponSet;
-    use paragon_core::game::performing;
-
-    let Some(wanted) = performing::weapon_state_wanted(mode) else {
+    let Some(holder) = world.get_resource::<Objects>().and_then(|table| table.entity(object)) else {
         return;
     };
-    let Some(creature) = paragon_core::world::World::from_ecs(world).creature(object) else {
+    let Ok([holder, mut drawing]) = world.get_entity_mut([holder, stance]) else {
         return;
     };
-    let combat = &creature.combat;
-    let (drawn, in_combat, has_weapon_set) = (
-        combat.weapons_drawn(),
-        combat.state().is_in_combat(),
-        combat.weapon_set() != WeaponSet::None,
-    );
-    let Ok(mut drawing) = world.get_entity_mut(stance) else {
-        return;
-    };
-    let Ok((mut performer, mut player)) = drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>() else {
-        return;
-    };
-    let trees = if drawn == wanted {
-        performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set)
-    } else {
-        let has_clip = performer.clips.contains_key(&performing::overlay_row(wanted));
-        if has_clip {
-            play_overlay_for_weapons(&mut performer, &mut player, drawn, wanted, now);
-        }
-        performing::overlay_path_trees(has_clip, in_combat, wanted)
-    };
-    if let Some(on) = trees {
-        performer.stance_wanted = on;
+    if let (Some(creature), Ok((mut performer, mut player))) = (
+        holder.get::<CreatureData>(),
+        drawing.get_components_mut::<(&mut Performer, &mut AnimationPlayer)>(),
+    ) {
+        set_weapon_state(creature, &mut performer, &mut player, mode, now);
     }
 }
 

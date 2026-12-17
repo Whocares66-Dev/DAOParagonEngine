@@ -214,7 +214,11 @@ fn apply_overrides<P: DerefMut<Target = AnimationPlayer>>(set: &ClipSet, player:
     }
 }
 
-/// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
+/// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0. A clip
+/// played once and not yet run out plays on at no weight to its end and is stopped then: the exe's entry is swept to
+/// its end whatever its weight, its marks unraised and its Done raised (`Entry::FireEvents` 0x00811D10,
+/// `SweepEvents` 0x00815990), which the movement's animation waits for to end the transition clip it holds; a paused
+/// one is stopped at once.
 pub(crate) fn expire(
     mut sets: Query<(&mut ClipSet, &mut AnimationPlayer), Without<crate::creature::pose_gate::DormantAnimation>>,
 ) {
@@ -230,7 +234,10 @@ pub(crate) fn expire(
         let set = &mut *set;
         let tweens = &set.tweens;
         set.releasing.retain(|&node| {
-            let out = tweens.get(&node).is_none_or(WeightTween::is_out);
+            let runs_on = player.animation(node).is_some_and(|a| {
+                a.repeat_mode() != bevy::animation::RepeatAnimation::Forever && !a.is_finished() && !a.is_paused()
+            });
+            let out = tweens.get(&node).is_none_or(WeightTween::is_out) && !runs_on;
             if out {
                 player.stop(node);
             }

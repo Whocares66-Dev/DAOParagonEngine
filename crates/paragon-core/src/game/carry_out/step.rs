@@ -22,8 +22,7 @@
 //! clip played and a tree changed ([`play_animation`]), the flight ([`fly`]), the jumps ([`jump`]) and the weapon
 //! switch ([`switch_weapon_sets`]), an attack's steps ([`attack`]) and a use of an ability's ([`use_ability`]); the
 //! starts that read the body or the scripts' functions run as the command starts ([`start_next`]): a deathblow's adds
-//! its cast's play ([`deathblow`]), an attack's and a use's their first steps. The ends an attack and a use leave on
-//! the body (`Commands::AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0) run there too, before the shared end's.
+//! its cast's play ([`deathblow`]), an attack's and a use's their first steps.
 //!
 //! What the command asks of the creature's body (its clips, its root motion, its drawn place) and of the level (the use
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`], an attack's and a use's own questions of
@@ -44,7 +43,6 @@ use crate::game::combat::attack::line_of_sight::SightRay;
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
 use crate::game::commands::DEATHBLOW;
-use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::USE_ABILITY;
 use crate::game::commands::animation::Blend;
 use crate::game::swing::carry_out::AttackHost;
@@ -144,7 +142,7 @@ pub trait CommandHost<N> {
     fn fly_clip(&self, world: &World, row: i32) -> Option<FlyClip>;
     /// The row's step length in seconds, which the host answers with the one step length it times every step by
     /// (`CCObject::AnimationStepLength` 0x006957A0: [`crate::animation::animation_step_length`] over the creature's
-    /// own rows, the engine's `stepping::rows_step_seconds`).
+    /// own rows, the engine's one builder `stepping::step_length_ms`).
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
@@ -172,21 +170,17 @@ pub trait CommandHost<N> {
         retry: bool,
         probe: &SafeProbe,
     ) -> Option<Vec2>;
-    /// `CCArea::GetSafeLocation` (0x0073E370) about `at` within `reach`, `reachable` its flag, for the jumps.
-    fn jump_spot(&self, grid: &WalkGrid, at: Vec3, reach: f32, reachable: bool, probe: &SafeProbe) -> Option<Vec3>;
     /// `Combat::LineOfSight` (0x0067C750) along `ray`, `target` ignored; clear where the level has no collision.
     fn sees(&self, ray: Option<SightRay>, target: u32) -> bool;
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
     fn views(&self, world: &World, a: u32, b: u32) -> bool;
 
-    /// The movement controller goes idle: the pause the rule [`crate::ai::movement::transition::enter_idle`] asks over
-    /// the movement tree.
-    fn enter_idle(&mut self, world: &mut World);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self, world: &mut World);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its
-    /// int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws):
-    /// weapons not as asked are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
+    /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, as a
+    /// walk's first run calls it with its int 2, `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing,
+    /// 2 sheathes, any other draws): weapons not as asked are drawn or sheathed over the legs' clip, as asked only the
+    /// combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
     /// A clip left as a command's end leaves it (`Commands::PlayAnimationEnd` 0x00746E80 stops none): a loop goes on, a
     /// one-shot runs to its end and hands on to what follows `row` in the animation table (`CCObject::
@@ -364,14 +358,13 @@ fn whole_ms(update_ms: f32) -> i32 {
 }
 
 /// With nothing under way, the queue's head started (`StartNextCommand` 0x0073C7D0: the command made current and its
-/// steps put on the list, [`crate::world::World::start_next`]); the commands ended before are ended on the body first,
-/// an attack's and a use's own end before the shared one (`AttackEnd` 0x00746B30, `UseAbilityEnd` 0x00746BA0, then
-/// `EndShared` 0x00746900, then the start). The starts that read the body or the scripts' functions run here: a
-/// deathblow's ([`begin_deathblow`]), an attack's ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
+/// steps put on the list, [`crate::world::World::start_next`]); the walker given the shared ends of the commands ended
+/// before (`EndShared` 0x00746900's stop, [`CommandHost::end_commands`]) before the start is carried out. The starts
+/// that read the body or the scripts' functions run here: a deathblow's ([`begin_deathblow`]), an attack's
+/// ([`attack::attack_start`]) and a use's ([`use_ability::use_start`]).
 fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let (object, now) = (cx.object, cx.now);
     cx.game.world.start_next(object, cx.game.tables);
-    end_on_body(cx, host);
     host.end_commands(cx.game.world, object);
     let Some(command) = cx.current() else {
         return;
@@ -414,42 +407,11 @@ fn start_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
                         .first()
                         .copied()
                         .filter(|&id| id != crate::scripting::value::OBJECT_INVALID),
-                    location: command.location.as_ref().map(|loc| loc.position),
+                    location: command.location().map(|loc| loc.position),
                 });
             use_ability::use_start(cx, host, &command);
         }
         _ => {}
-    }
-}
-
-/// The ends of the creature's commands ended since its last step that an attack and a use leave on its body
-/// ([`attack::attack_end`], [`use_ability::use_end`]), told what has taken their place (the command just started, if
-/// any).
-fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
-    let object = cx.object;
-    let mut stack = [(0i32, 0i32); 4];
-    let mut stack_len = 0usize;
-    let mut overflow = Vec::new();
-    for e in cx.game.world.command_ends(object) {
-        if matches!(e.kind, ATTACK | USE_ABILITY) {
-            if stack_len < stack.len() {
-                stack[stack_len] = (e.kind, e.status);
-                stack_len += 1;
-            } else {
-                overflow.push((e.kind, e.status));
-            }
-        }
-    }
-    if stack_len == 0 {
-        return;
-    }
-    let after = cx.current().map(|c| c.kind);
-    for (kind, status) in stack[..stack_len].iter().copied().chain(overflow) {
-        match kind {
-            ATTACK => attack::attack_end(cx, host, status, after),
-            _ if status != SUCCESSFUL => use_ability::use_end(cx, host, after),
-            _ => {}
-        }
     }
 }
 

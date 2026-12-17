@@ -55,14 +55,7 @@ pub(super) fn play_media(
                     .and_then(|a| a.position.glam())
                     .unwrap_or(Vec3::ZERO);
                 f.shown.0.as_ref().map_or_else(String::new, |area| {
-                    crate::audio::ambience::reverb_preset_at(
-                        &area.reverb_preset,
-                        area.triggers
-                            .iter()
-                            .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
-                        Vec2::new(at.x, at.y),
-                    )
-                    .to_owned()
+                    crate::audio::ambience::area_reverb_preset_at(area, Vec2::new(at.x, at.y)).to_owned()
                 })
             };
             // A line cut's voice: in the conversation's slot, started in the call of its action's first run

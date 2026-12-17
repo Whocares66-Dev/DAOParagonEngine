@@ -1098,7 +1098,7 @@ fn an_unfinished_singleton_does_not_complete_a_move() {
 fn multi_location_stall_uses_the_creatures_update_clock() {
     for update_ms in [200.0, 300.0] {
         let mut command = through_points();
-        command.locations.remove(0);
+        command.vectors = crate::game::commands::points_vectors(command.points()[1..].to_vec());
         command.ints[4] = 1;
         let (mut w, c) = mover(command);
         w.activity_mut(c).unwrap().ai_level.level = 2;
@@ -1121,6 +1121,67 @@ fn multi_location_stall_uses_the_creatures_update_clock() {
             assert!(w.under_way(c).is_some() && !w.finished(c));
         }
     }
+}
+
+/// A walk through `places` on the x axis, metres from the origin.
+fn through_xs(places: &[f32]) -> CommandData {
+    let mut command = through_points();
+    command.vectors = crate::game::commands::points_vectors(places.iter().map(|&x| Vec3::new(x, 0.0, 0.0)));
+    command.ints[4] = places.len() as i32;
+    command
+}
+
+/// When a walk through places runs its move update (the walks' one, with 7), the move update shall answer 0 with
+/// nothing searched while its walker waits out a creature in its way, answer -4 with no path (flag 4 still set: the
+/// walk's failure) and 1 within the last place's band in the update that searched (the walk done). [MoveUpdate
+/// 0x007A9130: 0x007A9190, 0x007A9310, 0x007A935F-0x007A93D5, WithinBand at 0x007A964C; MoveToMultiLocations
+/// 0x007A9BD0: 0x007A9E46, 0x007A9E5D]
+#[test]
+fn a_walk_through_places_move_update_waits_fails_or_arrives() {
+    let (mut w, c) = mover(through_points());
+    let mut host = Bare::default();
+    host.carrying.blocked = Blocked::Waiting(300);
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let walk = &points_walk(&w, c).expect("waiting").points.walk;
+    assert!(!walk.begun && walk.new_goal, "waiting: nothing searched, flag 3 kept");
+    assert!(host.controller.path.is_empty() && completes(&mut w, c).is_empty());
+    // No walk grid: no path, the walker stopped and the walk failed.
+    let (mut w, c) = mover(through_points());
+    let mut host = Bare::default();
+    step_elapsed(&mut w, &mut host, c, 0.0, None, None, BENCH_MS);
+    assert!(host.controller.path.is_empty());
+    assert_eq!(completes(&mut w, c), [(MOVE_TO_POINTS, INVALID_PATH)]);
+    // A last place where the walker stands: searched and found within its band in the same update, done.
+    let (mut w, c) = mover(through_xs(&[0.0]));
+    step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+    assert_eq!(ends_by_next(&mut w, c), [(MOVE_TO_POINTS, SUCCESSFUL)]);
+}
+
+/// While a walk through places searches ahead (the move update with 9), the move update shall search the next leg on
+/// the alternate path and neither walk nor end there, even with the walker within the next place's band; the walker
+/// keeps its own path. [MoveUpdate 0x007A9130: 0x007A93D5 (bit 2); MoveToMultiLocations 0x007A9BD0: 0x007AA05D]
+#[test]
+fn a_walk_through_places_look_ahead_never_walks() {
+    let (mut w, c) = mover(through_xs(&[3.0, 0.0, 4.0]));
+    let mut host = Bare::default();
+    step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+    let points = &points_walk(&w, c).expect("under way").points;
+    assert_eq!(
+        (points.walk.ahead, points.walk.ahead_ready),
+        (1, false),
+        "the next leg searched"
+    );
+    let mut slots = points.slots.clone();
+    assert!(slots.has_alternate_path());
+    slots.create_alternate_path();
+    let ahead = slots.current().path.clone();
+    assert_eq!(
+        ahead.last().map(|p| p.x.round()),
+        Some(0.0),
+        "the next leg kept: {ahead:?}"
+    );
+    assert_eq!(host.controller.path.last().map(|p| p.x.round()), Some(3.0));
+    assert!(!w.finished(c) && completes(&mut w, c).is_empty());
 }
 
 #[test]

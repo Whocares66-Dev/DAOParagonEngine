@@ -89,19 +89,19 @@ fn follow(w: &mut World, seconds: f32) {
     if !crate::frame::turn_of(w, leader).is_some_and(|t| t.party_update()) {
         return;
     }
-    party_follow(&mut commands(w).game, seconds, None);
+    party_follow(&mut commands(w).game, seconds);
 }
 
 /// [`follow`] over a walk grid of the test's own.
 fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
-    party_follow(&mut functions_with(w, grid).game, 0.6, None);
+    party_follow(&mut functions_with(w, grid).game, 0.6);
 }
 
 /// What a creature is doing or is to do first: its kind, its place, whether it runs.
 fn goal(w: &World, o: u32) -> Option<(i32, Vec3, bool)> {
     let o = w.orders(o)?;
     let c = o.current.as_ref().or(o.commands.front())?;
-    Some((c.kind, c.location?.position, c.ints.first() == Some(&1)))
+    Some((c.kind, c.location()?.position, c.ints.first() == Some(&1)))
 }
 
 /// Within 1e-4 m on each axis.
@@ -110,8 +110,47 @@ fn near(a: Vec3, b: Vec3) -> bool {
 }
 
 /// `get_follower_would_be_location` with a host-less `Functions` over `w`.
-fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<Ground>) -> Option<Vec3> {
-    get_follower_would_be_location(&mut functions(w).game, o, leader, ground)
+fn would_be_of(w: &mut World, o: u32, leader: u32) -> Option<Vec3> {
+    get_follower_would_be_location(&mut functions(w).game, o, leader)
+}
+
+/// `would_be_location` with a host-less `Functions` over `w`.
+fn would_be(w: &mut World, follower: u32, leader: u32, slot: i32, arrival: bool) -> Option<Vec3> {
+    would_be_location(&mut functions(w).game, follower, leader, slot, arrival)
+}
+
+/// A walk grid's NearestFree as a slot's free ground asks it (`SlotLocation` 0x007605B0 at 0x00760703), with
+/// commands.gda's add behaviours: `found` answers each spot, and each ask is kept (the spot, the direction, the reach,
+/// the mover's radius).
+struct FreeGround<'a> {
+    found: &'a dyn Fn(Vec3) -> SafeSearch,
+    asked: std::cell::RefCell<Vec<(Vec3, Vec2, f32, f32)>>,
+}
+
+impl<'a> FreeGround<'a> {
+    fn new(found: &'a dyn Fn(Vec3) -> SafeSearch) -> Self {
+        Self {
+            found,
+            asked: Default::default(),
+        }
+    }
+}
+
+impl crate::world::game::Data for FreeGround<'_> {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, label: &str) -> Option<i32> {
+        crate::world::game::Data::m2da_int(&crate::game::commands::queue::CommandsGda, table, column, row, label)
+    }
+    fn nearest_free(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        at: Vec3,
+        dir: Vec2,
+        reach: f32,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<SafeSearch> {
+        self.asked.borrow_mut().push((at, dir, reach, probe.half));
+        Some((self.found)(at))
+    }
 }
 
 /// The creature's party byte (+0xC95, `InPartyByte` 0x0069F140) set, as its update sets it for a party member.
@@ -133,7 +172,7 @@ fn set_combat(w: &mut World, o: u32, state: CombatState) {
     w.creature_data_mut(o).combat.set_state(state);
 }
 
-/// A walk grid as `SlotLocation` asks it: the free spot `free_formation_spot` gives, whether the straight walk passes,
+/// A walk grid as `SlotLocation` asks it: the free spot NearestFree finds, whether the straight walk passes,
 /// what GetSafeLocation writes, and what it was asked (the centre, minimum and maximum radius); and the straight walk's
 /// start and goal as it was asked.
 struct SlotGrid {
@@ -161,13 +200,15 @@ impl crate::world::game::Data for SlotGrid {
         // commands.gda's add behaviours, as the follow's commands are queued with them.
         crate::world::game::Data::m2da_int(&crate::game::commands::queue::CommandsGda, table, column, row, label)
     }
-    fn free_formation_spot(
+    fn nearest_free(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
-        _: Vec3,
-    ) -> Option<Vec3> {
-        self.free
+        _: Vec2,
+        _: f32,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<SafeSearch> {
+        Some(crate::test_support::found_or_nothing(self.free))
     }
     fn walk_straight(
         &self,
@@ -179,15 +220,16 @@ impl crate::world::game::Data for SlotGrid {
         self.walked.set(Some((from, to)));
         Some(self.straight)
     }
-    fn safe_search_beyond(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
-        min: f32,
-        max: f32,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
     ) -> Option<SafeSearch> {
-        self.asked.set(Some((at, min, max)));
+        // `SlotLocation` and `WouldBeLocation` ask reachable 1, snap 0 (0x007607CD, 0x0076092B).
+        assert!(ask.reachable && !ask.snap, "{ask:?}");
+        self.asked.set(Some((at, ask.min_radius, ask.max_radius)));
         Some(self.safe)
     }
 }
@@ -204,7 +246,7 @@ fn script_move() -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0],
-        location: Some(Location::default()),
+        vectors: Location::default().command_vectors(),
         ..CommandData::default()
     }
 }

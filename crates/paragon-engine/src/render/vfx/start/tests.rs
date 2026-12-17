@@ -20,16 +20,13 @@ use std::sync::Arc;
 /// 0x006AE780]
 #[test]
 fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
     use paragon_core::gui::GameMode;
     let mut world = paragon_core::world::World::default();
     let hero = world.hero();
     let mut order = CommandData {
         kind: MOVE_TO_LOCATION,
-        location: Some(Location {
-            position: paragon_core::math::Vec3::new(1.0, 2.0, 0.0),
-            ..Location::default()
-        }),
+        vectors: vec![paragon_core::math::Vec3::new(1.0, 2.0, 0.0)],
         ..CommandData::default()
     };
     order.set_flag(FLAG_PLAYER, true);
@@ -63,14 +60,14 @@ fn a_scenes_switch_lets_the_partys_area_slots_go_in_its_frame() {
 
 #[test]
 fn move_slots_follow_entities_and_allocate_in_object_order() {
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
     use paragon_core::game::party::{membership, selection};
     use paragon_core::math::Vec3 as Position;
     use paragon_core::world::{properties::PropertyValue, state::object::ObjectType};
     let order = |w: &mut paragon_core::world::World, id, position| {
         let mut order = CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(Location { position, ..default() }),
+            vectors: vec![position],
             ..default()
         };
         order.set_flag(FLAG_PLAYER, true);
@@ -277,7 +274,7 @@ fn spawn_picture(app: &mut App, c: u32, drawing: Entity) -> Entity {
 #[test]
 fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     use bevy::ecs::system::RunSystemOnce;
-    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, Location, MOVE_TO_LOCATION};
+    use paragon_core::game::commands::{CommandData, FLAG_PLAYER, MOVE_TO_LOCATION};
 
     let (mut app, _, _) = planned_frames();
     let world = rules::rules_mut(app.world_mut());
@@ -285,7 +282,7 @@ fn a_missing_marker_is_planned_again_with_an_unchanged_reservation() {
     let area = world.module();
     let mut order = CommandData {
         kind: MOVE_TO_LOCATION,
-        location: Some(Location::default()),
+        vectors: vec![paragon_core::math::Vec3::ZERO],
         ..Default::default()
     };
     order.set_flag(FLAG_PLAYER, true);

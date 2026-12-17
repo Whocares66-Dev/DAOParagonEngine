@@ -68,12 +68,11 @@ fn from_to_is_the_shortest_arc_taking_from_onto_to() {
         let turned = q.rotate(f);
         assert!((turned - t).length() < 1e-5, "{from:?} {to:?}: {turned:?}");
         assert!((q.dot(q) - 1.0).abs() < 1e-5, "unit: {q:?}");
-        let d = f64::from(f.dot(t));
-        let scale = (2.0 * (d + 1.0)).sqrt();
-        assert!((f64::from(q.w) - scale / 2.0).abs() < 1e-6, "w: {q:?}");
+        let scale = (2.0 * (f.dot(t) + 1.0)).sqrt();
+        assert!((q.w - scale / 2.0).abs() < 1e-6, "w: {q:?}");
         let cross = f.cross(t);
         for (got, c) in [(q.x, cross.x), (q.y, cross.y), (q.z, cross.z)] {
-            assert!((f64::from(got) - f64::from(c) / scale).abs() < 1e-6, "{q:?}");
+            assert!((got - c / scale).abs() < 1e-6, "{q:?}");
         }
     }
 }

@@ -1,9 +1,8 @@
 use super::order_received;
 use crate::game::Game;
 use crate::game::combat::is_creature;
-use crate::game::commands::{CommandData, Location, USE_ABILITY};
+use crate::game::commands::{CommandData, USE_ABILITY};
 use crate::scripting::event_types::process_with_event;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::abi_base;
 use crate::world::state::object::ObjectType;
 
@@ -63,16 +62,11 @@ pub fn use_ability(
         crate::scripting::delivery::run_event_script(f, creature, event);
         return AbilityOrder::Event;
     }
-    let area = f.world.place(creature).map_or(OBJECT_INVALID, |o| o.area);
     let order = CommandData {
         kind: USE_ABILITY,
         ints: vec![ability],
         objects: vec![target, item],
-        location: point.map(|position| Location {
-            area,
-            position,
-            ..Location::default()
-        }),
+        vectors: point.into_iter().collect(),
         ..CommandData::default()
     };
     crate::game::commands::queue::queue_player_command(f, creature, order, false);

@@ -1,7 +1,7 @@
 //! MSVC linear congruential generator streams (`rand`, `RandomFloat`, `RandomBelow`, `RandomSymmetric`, wait, look-at,
 //! and away-goal draws) on [`Randoms`].
 
-use super::{Randoms, UNIT_SCALE};
+use super::{Randoms, random_unit_float};
 
 /// The MSVC generator's multiplier (`IMUL EAX, EAX, 0x343fd` at 0x00A62AEB in `MovementPath::RandomWaitMs` 0x00A62AE0).
 pub(super) const LCG_MULTIPLIER: u32 = 0x343FD;
@@ -51,18 +51,18 @@ impl Randoms {
         lcg_draw(&mut self.shared) % n
     }
 
-    /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times [`UNIT_SCALE`] (`FMUL` at 0x0053DF14),
-    /// 0 to 1.
+    /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times [`super::UNIT_SCALE`] (`FMUL` at
+    /// 0x0053DF14), 0 to 1.
     #[inline]
     pub fn random_unit_float(&mut self) -> f32 {
-        (f64::from(lcg_draw(&mut self.shared)) * UNIT_SCALE) as f32
+        random_unit_float(lcg_draw(&mut self.shared))
     }
 
-    /// The look-at's own stream (`LookAt::Update`'s `s_randomSeed`, 0x00C35780): the next 15 bits times [`UNIT_SCALE`]
-    /// (`AND EDI, 0x7fff` at 0x006CB20A, `FMUL` at 0x006CB21B).
+    /// The look-at's own stream (`LookAt::Update`'s `s_randomSeed`, 0x00C35780): the next 15 bits times
+    /// [`super::UNIT_SCALE`] (`AND EDI, 0x7fff` at 0x006CB20A, `FMUL` at 0x006CB21B).
     #[inline]
     pub fn look_at_unit(&mut self) -> f32 {
-        (f64::from(lcg_draw(&mut self.look_at)) * UNIT_SCALE) as f32
+        random_unit_float(lcg_draw(&mut self.look_at))
     }
 
     /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to
@@ -108,10 +108,10 @@ impl Randoms {
         lcg_draw(&mut self.away_goal) % n
     }
 
-    /// `RandomFloat()` (0x0064EB20): MSVC's `rand` on its own state, bits 16 to 30 times [`UNIT_SCALE`] (`FMUL` at
-    /// 0x0064EB4C), so 0 to 1 inclusive.
+    /// `RandomFloat()` (0x0064EB20): MSVC's `rand` on its own state, bits 16 to 30 times [`super::UNIT_SCALE`] (`FMUL`
+    /// at 0x0064EB4C), so 0 to 1 inclusive.
     #[inline]
     pub fn unit(&mut self) -> f32 {
-        (f64::from(lcg_draw(&mut self.float)) * UNIT_SCALE) as f32
+        random_unit_float(lcg_draw(&mut self.float))
     }
 }

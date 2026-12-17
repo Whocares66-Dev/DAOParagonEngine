@@ -11,11 +11,13 @@ pub(super) fn restore_cheat(interface: &mut Interface, save: &Save) {
 }
 
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
-/// set); a save with none leaves the world's default.
+/// set); a save with none, or with the field unset, sets the default 60000 over whatever was there
+/// (`CCModule::ReadFromSave` 0x005FF8B0).
 pub(super) fn restore_decay(deaths: &mut Deaths, save: &Save) {
-    if let Some(ms) = save.campaign.creature_time_before_decay {
-        deaths.decay.total_ms = f64::from(ms);
-    }
+    deaths.decay.total_ms = save
+        .campaign
+        .creature_time_before_decay
+        .map_or(paragon_core::game::combat::decay::TOTAL_MS, f64::from);
 }
 
 /// Step 7: set the host clocks and restore the module's saved id.

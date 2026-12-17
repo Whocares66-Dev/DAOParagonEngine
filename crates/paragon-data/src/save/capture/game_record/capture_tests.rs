@@ -188,6 +188,34 @@ fn unloaded_creatures_keep_their_commands_and_positions() {
     check_unloaded_creatures(2.0);
 }
 
+#[test]
+fn unloaded_creatures_keep_distinct_nearby_positions_for_duplicate_ids() {
+    check_unloaded_creatures(1.000_01);
+}
+
+/// `PortraitProperties` (0x006A9F10) starts with distance 0.6 and all other settings zero.
+/// `CCCreature::SaveToStruct` (0x006B2470) writes all seven fields in the player's CRP1 template.
+#[test]
+fn a_fresh_hero_saves_the_default_portrait_camera() {
+    use crate::save::test_support::{captured, party_area};
+    use paragon_formats::save::SavedPortrait;
+
+    let (world, _) = party_area();
+    let saved = through_das(&captured(&world));
+    assert_eq!(
+        saved.hero.unwrap().portrait,
+        Some(SavedPortrait {
+            pitch: Some(0.0),
+            yaw: Some(0.0),
+            tint: Some(0.0),
+            expression: Some(0.0),
+            distance: Some(0.6),
+            position_h: Some(0.0),
+            position_v: Some(0.0),
+        })
+    );
+}
+
 /// A loaded hero's portrait camera survives capture and repeated .das saves (0x006B2470).
 #[test]
 fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {

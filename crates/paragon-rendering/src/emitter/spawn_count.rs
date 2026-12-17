@@ -18,16 +18,6 @@ pub trait SpawnDraws {
     fn unit(&mut self) -> f32;
 }
 
-/// The signed draw of 15 random bits (0 to 32767): the bits times 2 / 32767, less 1 (0x0053DF30).
-pub fn random_signed_unit_float(bits: u32) -> f32 {
-    bits as f32 * paragon_math::random::SIGNED_UNIT_SCALE as f32 - 1.0
-}
-
-/// The unit draw of 15 random bits: the bits over 32767 (0x0053DEF0).
-pub fn random_unit_float(bits: u32) -> f32 {
-    bits as f32 * paragon_math::random::UNIT_SCALE as f32
-}
-
 /// What the count reads of its emitter: its emit type and its live rate.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpawnRates {
@@ -389,12 +379,5 @@ mod tests {
             ),
             (1, 0.0, false, 1, 0)
         );
-    }
-
-    #[test]
-    fn the_unit_draw_is_the_bits_over_32767() {
-        assert_eq!(random_unit_float(0), 0.0);
-        assert_eq!(random_unit_float(32767), 1.0);
-        assert_eq!(random_unit_float(16384), (16384.0_f64 / 32767.0) as f32);
     }
 }

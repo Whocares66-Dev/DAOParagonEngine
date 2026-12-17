@@ -1,11 +1,11 @@
 //! The creature's requirements: shown in its room or not, the client update's flag from the room's darkness, what is
-//! drawn, and a cut's suspend and resume of an area's objects (`CCCreature::GetShownInRoom`,
+//! drawn and what emits by it, and a cut's suspend and resume of an area's objects (`CCCreature::GetShownInRoom`,
 //! `SetShownInRoom`, `RefreshIsInParty`, `CCObject::ApplyShownInRoomFlag`, `CCArea::SuspendForCutscene`,
 //! `ResumeAfterCutscene`).
 
 use super::*;
 use crate::world::creature::room_visibility::{
-    refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, shown_in_its_room, shown_in_room,
+    holder_emits, refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, shown_in_its_room, shown_in_room,
     suspend_for_cutscene,
 };
 use crate::world::rooms::{DARK_HIDDEN, DARK_SEEN_BEFORE, RoomVisibility};
@@ -303,4 +303,47 @@ fn a_cut_files_the_creatures_it_turns_on() {
     resume_after_cutscene(&mut w, area);
     assert_eq!(throttles_woken(&mut w), [hero], "the resume: the member it turned on");
     assert!(w.model_state(p).unwrap().shown_in_room);
+}
+
+/// Whenever an effect's visuals would give birth to particles, the creature shall let them emit as its holder's room
+/// showing says (a creature's GetShownInRoom, a placeable's flag), and always for no holder.
+/// [CCObject::ApplyShownInRoomFlag 0x0069A7A0: 0x0069A7CF, 0x0069A81C; VfxManager::CollectEffectsOfObject 0x0079E4C0;
+/// the emit bit's test 0x005530DC]
+#[test]
+fn an_effect_emits_as_its_holders_room_showing_says() {
+    struct Row {
+        case: &'static str,
+        holder: Option<bool>,
+        darkness: Option<f32>,
+        emits: bool,
+    }
+    // holder: Some(true) a creature, Some(false) a placeable, None no holder.
+    #[rustfmt::skip]
+    let rows = [
+        Row { case: "a creature in view", holder: Some(true), darkness: Some(0.0), emits: true },
+        Row { case: "a creature in a room fading in", holder: Some(true), darkness: Some(FADING_IN), emits: true },
+        Row { case: "a creature in a room seen before", holder: Some(true), darkness: Some(DARK_SEEN_BEFORE), emits: false },
+        Row { case: "a creature in a room never seen", holder: Some(true), darkness: Some(DARK_HIDDEN), emits: false },
+        Row { case: "a creature with no room", holder: Some(true), darkness: None, emits: false },
+        Row { case: "a placeable with its flag set", holder: Some(false), darkness: Some(0.0), emits: true },
+        Row { case: "a placeable with its flag clear", holder: Some(false), darkness: None, emits: false },
+        Row { case: "no holder", holder: None, darkness: None, emits: true },
+    ];
+    for row in rows {
+        let (mut w, area) = world();
+        let holder = match row.holder {
+            Some(true) => {
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                refresh_shown_in_room(&mut w, c, row.darkness);
+                Some(c)
+            }
+            Some(false) => {
+                let p = placeable(&mut w, area, Vec3::ZERO);
+                set_shown_in_room(&mut w, p, row.darkness.is_some());
+                Some(p)
+            }
+            None => None,
+        };
+        assert_eq!(holder_emits(&w, holder), row.emits, "{}", row.case);
+    }
 }

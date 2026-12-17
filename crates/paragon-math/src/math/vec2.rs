@@ -61,8 +61,7 @@ impl Vec2 {
     /// `Vector3::LengthSquared2D` (0x004EADB0): y*y + x*x (`FADDP` at 0x004EADD7), plus the square of a zero z
     /// (0x004EADD9), stored as a float.
     pub fn length_squared(self) -> f32 {
-        let (x, y) = (f64::from(self.x), f64::from(self.y));
-        (y * y + x * x) as f32
+        self.y * self.y + self.x * self.x
     }
 
     /// `Vector3::Magnitude` (0x00451990) with z 0: the square root of y*y + x*x, as `Vector3::Elevation` takes the
@@ -75,8 +74,7 @@ impl Vec2 {
     /// then dx*dx + dy*dy (`FADDP` at 0x004EAE1B) plus the square of a zero (0x004EAE1D).
     pub fn distance_squared(self, o: Self) -> f32 {
         let d = self - o;
-        let (x, y) = (f64::from(d.x), f64::from(d.y));
-        (x * x + y * y) as f32
+        d.x * d.x + d.y * d.y
     }
 
     /// `Math::Vector4f::Distance` (0x004519D0) with both z equal: the square root of [`Self::distance_squared`]'s sum.
@@ -86,15 +84,13 @@ impl Vec2 {
 
     /// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `self` and one of `rb` about `b`
     /// meet on the ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355);
-    /// dy² + dx² is summed on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a
-    /// float (0x004EB37F); the radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389).
-    /// In when the stored sum is at most that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a
-    /// NaN is out.
+    /// dy² + dx² is summed on the x87 stack plus 0² (`FLDZ`, 0x004EB377) and stored (0x004EB37F), against the square of
+    /// the radii's sum (0x004EB365 to 0x004EB389). In when the sum is at most that square (`FCOMPP`, `TEST AH, 0x41`,
+    /// `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
     pub fn within_radius(self, ra: f32, b: Self, rb: f32) -> bool {
-        let (dx, dy) = (f64::from(self.x - b.x), f64::from(self.y - b.y));
-        let squared = (dy * dy + dx * dx) as f32;
-        let reach = f64::from(ra) + f64::from(rb);
-        f64::from(squared) <= reach * reach
+        let (dx, dy) = (self.x - b.x, self.y - b.y);
+        let reach = ra + rb;
+        dy * dy + dx * dx <= reach * reach
     }
 }
 
@@ -159,7 +155,7 @@ mod tests {
         assert_eq!(a.dot(b), 22_497.75);
         assert_eq!(a.length(), 10_000.0);
         assert_eq!(a.distance(b).to_bits(), 0x461C_3703);
-        assert_eq!(a.distance_squared(b).to_bits(), 0x4CBE_A62F);
+        assert_eq!(a.distance_squared(b).to_bits(), 0x4CBE_A630);
         assert_eq!((a + b).extend(0.0), Vec3::new(-7.2, 10_002.25, 0.0));
         assert_eq!(a - b, Vec2::new(7.8, 9997.75));
         assert_eq!(a * 3.0, Vec2::new(0.900_000_04, 30_000.0));

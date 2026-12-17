@@ -402,7 +402,7 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
     assert!(ambience.objects.iter().all(|o| !o.voices.is_empty()));
     let mut gains = vec![];
     mixer.each_spatial(&Default::default(), |s, _, gain| {
-        let (l, r, _) = spatial_gains(&listener, s);
+        let ([l, r, ..], _) = spatial_gains(&listener, s, paragon_core::audio::voice::SpeakerMode::Stereo);
         gains.push((l + r) * gain);
     });
     assert_eq!(gains.len(), 2);

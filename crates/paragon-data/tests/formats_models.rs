@@ -523,22 +523,19 @@ fn installed_clip_events_retain_their_authored_fields() {
 /// The `.gad` files the install reads, at the least: one beside most creatures' clips.
 const ROOT_MOTIONS_AT_LEAST: usize = 1_000;
 
-/// How far the sampled turn at a key's time may be from the key: slerp at a fraction of 0 weighs the key by a sine's
-/// ratio, which is 1 to a float's last places.
+/// How far the sampled value at a key's time may be from the key, relative to its size where that is past 1: slerp at a
+/// fraction of 0 weighs the key by a sine's ratio, and `InterpolateVectorKeys` (0x00A38C60) by the span times its
+/// reciprocal, each 1 to a float's last places.
 const SLERP_TOLERANCE: f32 = 1e-5;
 
-/// The key at a sample time (0x00A38DE0): the first key up to
-/// its time, else the last key before the first one past the time, else the last.
+/// The key at a sample time (0x00A38DE0): the last key at or before the time, the first before it.
 fn key_at(times: &[f32], time: f32) -> usize {
-    if times.first().is_none_or(|first| time <= *first) {
-        return 0;
-    }
-    times.iter().skip(1).position(|t| *t > time).unwrap_or(times.len() - 1)
+    times.iter().rposition(|t| *t <= time).unwrap_or(0)
 }
 
 /// Every root motion the install reads shall be read alike by both readers: the same length, the same flag, the same
-/// travel (the last translation key less the first), and at each key's time the same place, bit for bit, and the
-/// same turn, within [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
+/// travel (the last translation key less the first), and at each key's time the same place and the same turn, within
+/// [`SLERP_TOLERANCE`]; none where there are no keys. A file one refuses the other shall refuse.
 #[test]
 fn installed_root_motions_retain_their_authored_fields() {
     let Some(index) = install() else { return };
@@ -573,7 +570,12 @@ fn installed_root_motions_retain_their_authored_fields() {
         let times: Vec<f32> = ours.translation.iter().map(|k| k.time).collect();
         for key in &ours.translation {
             let expected = ours.translation[key_at(&times, key.time)].position;
-            if theirs.position_at(key.time).map(|p| p.map(f32::to_bits)) != Some(expected.map(f32::to_bits)) {
+            let near = theirs.position_at(key.time).is_some_and(|p| {
+                p.iter()
+                    .zip(expected)
+                    .all(|(a, b)| (a - b).abs() <= SLERP_TOLERANCE * b.abs().max(1.0))
+            });
+            if !near {
                 t.fault(&name, format!("place at {}", key.time));
                 break;
             }

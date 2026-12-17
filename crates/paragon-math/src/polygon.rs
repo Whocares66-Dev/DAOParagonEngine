@@ -52,12 +52,12 @@ pub fn contains_point(p: Vec2, outline: &[Vec2]) -> bool {
 /// `(p - a).cross(b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
 /// inside; only one winding can hold a point). The melee ring's places run clockwise from +Y, so centre, vertex, next
 /// vertex is the winding that does. Only a product below 0 is outside: a product that is not a number passes each test
-/// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). The products stay on
-/// the x87 stack unrounded: f64 here. Also the walk grid's `TriangleClear` test (`Pathfinding::Grid::TriangleClear`
-/// 0x00A471E0, 0x00A47353).
+/// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). Also the walk grid's
+/// `TriangleClear` test (`Pathfinding::Grid::TriangleClear` 0x00A471E0, 0x00A47353).
 pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let d = |x: f32, y: f32| f64::from(x) - f64::from(y);
-    let cross = |o: Vec2, u: Vec2, v: Vec2| d(p.x, o.x) * d(v.y, u.y) - d(v.x, u.x) * d(p.y, o.y);
-    let holds = |x: f64| x >= 0.0 || x.is_nan();
-    holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
+    let holds = |o: Vec2, u: Vec2| {
+        let x = (p - o).cross(u - o);
+        x >= 0.0 || x.is_nan()
+    };
+    holds(a, b) && holds(b, c) && holds(c, a)
 }

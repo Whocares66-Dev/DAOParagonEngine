@@ -7,7 +7,6 @@ use crate::audio::soundbank::{AudioRng, SoundBank};
 use bevy::prelude::*;
 #[cfg(test)]
 use paragon_core::audio::categories::category_is_paused;
-use paragon_core::audio::categories::parent_category;
 use paragon_core::audio::ducking::CategoryDucking;
 use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
 use paragon_core::audio::mixer::{SoundSettings, voice_position_ms};
@@ -30,6 +29,13 @@ pub struct Mixer {
     pub off: bool,
     /// The ducks on the categories now (ducking.rs), by lower-case name: the gain a category's voices are given.
     pub ducks: HashMap<String, f32>,
+    /// The ducks' pitches on the categories now (ducking.rs, `SetCategory` 0x005C3A80's pitch), by lower-case name.
+    pub pitches: HashMap<String, f32>,
+    /// The `audio_categories` project's category tree (`AddCategory` 0x005C4980), loaded with the project.
+    pub categories: paragon_core::audio::categories::CategoryTree,
+    /// The options' `UseStereoSound` as the start gave it (`SoundManager::Initialize`'s `forceStereo`, which
+    /// [`paragon_core::audio::voice::speaker_mode`] reads).
+    pub force_stereo: bool,
     /// The event instances of the ambient VO categories counted at the end of the last frame (the manager's +0x58,
     /// recounted by 0x005BD880 each frame, [`paragon_core::audio::voice::update_ambient_vo_count`]), which the start of another is judged
     /// against ([`Mixer::refuses_ambient_vo`]).
@@ -78,14 +84,18 @@ pub fn read_sound_settings(install: &paragon_assets::Index) -> SoundSettings {
             .ok()
             .and_then(|c| c.number())
     };
-    // Row 1 of INTERNAL_TABLE is the virtual channels (0x005B5F20); row 14 into +0x2C and row 17 into +0x38.
-    SoundSettings::from_values(
-        value(TABLE, 0),
-        value(TABLE, 1),
-        value(INTERNAL_TABLE, 1),
-        value(TABLE, 14),
-        value(TABLE, 17),
-    )
+    // Row 1 of INTERNAL_TABLE is the virtual channels (0x005B5F20); row 14 into +0x2C, row 17 into +0x38 and row 20
+    // into +0x3C.
+    SoundSettings {
+        limit_surround_51: value(TABLE, 20).is_some_and(|v| v > 0.0),
+        ..SoundSettings::from_values(
+            value(TABLE, 0),
+            value(TABLE, 1),
+            value(INTERNAL_TABLE, 1),
+            value(TABLE, 14),
+            value(TABLE, 17),
+        )
+    }
 }
 
 impl Mixer {
@@ -101,6 +111,9 @@ impl Mixer {
             voices: BTreeMap::new(),
             off,
             ducks: Default::default(),
+            pitches: Default::default(),
+            categories: Default::default(),
+            force_stereo: false,
             ambient_vo: 0,
             settings: SoundSettings::default(),
             buses: Arc::default(),
@@ -191,7 +204,7 @@ impl Mixer {
     /// Whether a category is held: paused itself or under a paused parent.
     #[cfg(test)]
     pub(super) fn category_held(&self, category: &str) -> bool {
-        category_is_paused(category, |c| self.paused_categories.contains(c))
+        category_is_paused(category, &self.categories, |c| self.paused_categories.contains(c))
     }
 
     /// Whether the voice's category is held (tests).
@@ -258,7 +271,14 @@ impl Mixer {
                 e.occlusion = state;
                 continue;
             }
-            let category = e.category_gain(volumes, &self.ducks, &self.category_volumes); // the gain SetCategory stores, 0x005B6224
+            let frame = super::voice::CategoryFrame {
+                ducks: &self.ducks,
+                pitches: &self.pitches,
+                volumes: &self.category_volumes,
+                paused: &self.paused_categories,
+                tree: &self.categories,
+            };
+            let category = e.category_gain(volumes, &frame); // the gain SetCategory stores, 0x005B6224
             f(s, &mut e.occlusion, e.spec.gain * e.modulation.gain * fade * category);
             tested = Some((e.instance, e.occlusion));
         }
@@ -288,7 +308,6 @@ impl Mixer {
         self.voices.insert(
             id,
             Entry {
-                parent_category: parent_category(&spec.category),
                 pause_key: spec
                     .category
                     .bytes()

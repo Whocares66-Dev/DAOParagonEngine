@@ -37,9 +37,5 @@ fn trim_owned(mut text: String, matches: impl Fn(char) -> bool + Copy) -> Option
     Some(text)
 }
 
-fn trim_label(text: String) -> Option<String> {
-    trim_owned(text, |c| crate::SPACE_AND_TAB.contains(&c))
-}
-
 #[cfg(test)]
 mod tests;

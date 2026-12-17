@@ -75,3 +75,14 @@ fn binding_text_skips_whitespace_and_ignores_surplus_arguments() {
         assert_eq!(KeyMessage::from_text(text).unwrap(), expected, "{text:?}");
     }
 }
+
+/// `Messages::FromBindingText` reads the name past the white space before it: the gamepad's
+/// `" ActivateAnalogTargetModeMessage"` (`Input::RegisterInputMessages`) is the message its handler
+/// (`GameModeExplore::HandleMessage_ActivateAnalogTargetModeMessage` 0x0070D680) is named for.
+#[test]
+fn a_text_with_white_space_before_its_name_names_the_message() {
+    assert_eq!(
+        KeyMessage::from_text(" ActivateAnalogTargetModeMessage"),
+        Some(KeyMessage::Other("ActivateAnalogTargetModeMessage"))
+    );
+}

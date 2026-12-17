@@ -19,8 +19,9 @@
 //! ([`Walked::NoPath`]).
 //!
 //! In the exe: `CSSubActionHandler::MoveUpdate` 0x007A9130's search block (0x007A9240-0x007A93D5) with the first runs
-//! of MoveToLocation 0x007A99B0, ApproachRanged 0x007AA200 and ApproachMelee 0x007AA560; the mover, the call and the
-//! goal's choice are [`crate::ai::move_update`]'s.
+//! of MoveToLocation 0x007A99B0, ApproachRanged 0x007AA200 and ApproachMelee 0x007AA560, and the searches of
+//! MoveToMultiLocations 0x007A9BD0 (its places' and its look-ahead's, on the path slot it makes current); the mover,
+//! the call and the goal's choice are [`crate::ai::move_update`]'s.
 
 use super::step::CommandHost;
 use super::step::StepCx;
@@ -112,8 +113,11 @@ pub enum Search {
     /// The walk's first run (flag 0 clear): the auto-cancel modes switched off, the goal chosen (but a use spot's,
     /// which is the spot), the controller's stop asked.
     First,
-    /// A move to a location given a new goal in place (the follow's write of its vectors and flag 3, a click's): the
-    /// walker goes on to the waypoint it was walking to while the new search answers 4.
+    /// A new goal given in place, the move update's own fresh search (flag 3) with nothing of a first run's: a move to
+    /// a location's (the follow's write of its vectors and flag 3, a click's), and each goal of a walk through places
+    /// (`MoveToMultiLocations` 0x007A9BD0 sets flag 3 for its first place, a next place not searched ahead, and a
+    /// look-ahead's next place). A begun walker goes on to the waypoint it was walking to while the new search answers
+    /// 4.
     Retarget,
     /// A walk to an object whose target moved (ApproachRanged's re-goal, 0x007AA2F0: `SetApproachGoal`, flag 3): the
     /// goal chosen again, the band's goal moved, its float 2 kept.
@@ -130,7 +134,8 @@ impl Search {
     /// 0x007A9240: `HoldAtWaypoint` when flag 0 is set, `MovementPath::Free` and `Reset`, then
     /// `CCCreature::StopMovement(!flag 0)` 0x006A9430, which clears the path and asks `MovementController::RequestStop`
     /// 0x00A63AC0 only when its argument is set): whether the controller's stop is asked. Only for a walk not yet
-    /// begun; one under way keeps its movement state and its held waypoint.
+    /// begun (a first run's, whose flag 0 its run has already set, or one whose [`Walk::begun`] is clear); one under
+    /// way keeps its movement state and its held waypoint.
     pub(crate) fn asks_stop(self) -> bool {
         self == Self::First
     }
@@ -150,6 +155,9 @@ pub struct Searching {
     /// controller's (its `search`).
     pub calls: usize,
     pub kind: Search,
+    /// Where the search starts: vector 4 where the move update's parameter has bit 8 (0x007A91EF: a walk through
+    /// places' look-ahead, from the place it walks to), else the creature's place (none).
+    pub from: Option<Vec3>,
 }
 
 impl Searching {
@@ -160,6 +168,7 @@ impl Searching {
             range,
             calls: 0,
             kind,
+            from: None,
         }
     }
 }
@@ -170,14 +179,14 @@ impl Searching {
 #[derive(Clone, Debug)]
 pub struct Growing {
     /// The search's goal, for a call that finds no search under way (not met while one grows: its ends are kept).
-    goal: Vec3,
+    pub goal: Vec3,
 }
 
 /// Which walking step a walk is, for what its search's first call does: only a walk to a place or to an object chooses
-/// its goal (a use spot's is the spot itself).
+/// its goal (a use spot's is the spot itself; a walk through places' goals are chosen by its own first run).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Walking {
-    /// Sub-action 14 or 15.
+    /// Sub-action 14 or 15 (and 52, whose searches are no first run's).
     ToGoal,
     /// Sub-action 4.
     ToUseSpot,
@@ -283,7 +292,7 @@ pub(super) fn step_search<N>(
     let to = cx
         .current()
         .filter(|c| c.kind == MOVE_TO_LOCATION)
-        .and_then(|c| c.location)
+        .and_then(crate::game::commands::CommandData::location)
         .map(|l| l.position);
     if let (Some(asked), Some(to)) = (walk.asked.as_mut(), to)
         && to.xy().distance(asked.xy()) > RETARGET_MOVED
@@ -323,7 +332,7 @@ pub(super) fn step_search<N>(
     if let Some(probe) = probe
         && let Some(g) = cx.game.world.walk_grid_of(object)
     {
-        search.goal = plain_goal(&cx.ctx, g, &probe, search.goal, here.xy(), search.range);
+        search.goal = plain_goal(cx.game.tables, g, &probe, search.goal, here.xy(), search.range);
     }
     // Both ways of changing vector 1 move the arrival band and the recovery goal together.
     if first {
@@ -341,7 +350,7 @@ pub(super) fn step_search<N>(
     // (0x007A92A1-0x007A92A7) and, unless the state is 2, restarts the standing count (`int 1 = 0`, 0x007A924C).
     let mut held = None;
     if first {
-        let request_stop = search.kind.asks_stop();
+        let request_stop = search.kind.asks_stop() || !walk.begun;
         let w = host.controller_mut();
         if !request_stop {
             held = w.hold_at_waypoint();
@@ -352,7 +361,7 @@ pub(super) fn step_search<N>(
             walk.stall.restart();
         }
     }
-    let answer = request_path(cx, host, search.goal);
+    let answer = request_path(cx, host, search.from.unwrap_or(here), search.goal);
     if answer == Answer::Searching {
         // The answer 4 returns 0 with the movement state as it was (0x007A9130 at the answer's branch; DAOLib
         // dev/PATHFINDING.md): nothing stops the walker. A new walk's creature stands because its walk was dropped when
@@ -365,7 +374,8 @@ pub(super) fn step_search<N>(
         if let Some(held) = held {
             host.controller_mut().finish_direct_path(held);
         }
-        // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
+        // Flag 0 set and vector 2, the standing count's last place, the creature's place (0x007A9460).
+        walk.begun = true;
         walk.stall.placed(here.xy());
         walk.searching = Some(search);
         return Walked::GoingOn;
@@ -420,7 +430,8 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     if !walk.moving || host.parts().1.search.is_none() || cx.game.world.walk_grid_of(cx.object).is_none() {
         return None;
     }
-    match request_path(cx, host, growing.goal) {
+    let here = host.here();
+    match request_path(cx, host, here, growing.goal) {
         Answer::Path { points, done } => {
             if points.len() > 1 && host.parts().1.path.len() < 2 {
                 walk.set_walking(cx, host, points, growing.goal);
@@ -451,17 +462,15 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 }
 
 /// One RequestPath call ([`crate::ai::move_update::request_path`], `CCObject::RequestPath` 0x0073EA80) for the
-/// creature, from where it stands to `goal`, its search the movement controller's; no path where the area has no walk
-/// grid.
-fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3) -> Answer {
+/// creature, from `from` to `goal`, its search the movement controller's; no path where the area has no walk grid.
+fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, from: Vec3, goal: Vec3) -> Answer {
     let object = cx.object;
-    let here = host.here();
     let w = host.controller_mut();
     let call = PathCall {
         object,
         follower: w.next,
         level: w.model_lod,
-        from: here,
+        from,
         to: goal,
     };
     let tables = cx.game.tables;

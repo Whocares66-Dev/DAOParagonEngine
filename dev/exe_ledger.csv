@@ -6957,7 +6957,7 @@ Game,0x006a5b00,14572,CCCreature::MakeAbilityCastSoundKey,replaced,,yes,CCCreatu
 Game,0x006a5b70,14573,CCCreature::OnAnimEventWeaponBlocked,not-needed,crates/core/src/animation/clip_events.rs,yes,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
 Game,0x006a5c10,14574,CCCreature::OnAnimEventDecapitateVFX,ported,crates/core/src/animation/clip_events.rs,yes,"CCCreature::OnAnimEventDecapitateVFX: plays the decapitation blood effect (vfx 0x402) when CanBleed; effects, the app's"
 Game,0x006a5cd0,14575,CCCreature::DestroyMadeAmmo,ported,crates/core/src/game/items.rs,yes,
-Game,0x006a5de0,14576,CCCreature::SnapToGround,ported,crates/core/src/conversation/scene_objects.rs,yes,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
+Game,0x006a5de0,14576,CCCreature::SnapToGround,ported,crates/core/src/conversation/scene_objects.rs,yes,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and get_safe_location replace it
 Game,0x006a5f40,14577,CCCreature::ForScript_SetControllable,cited,crates/core/src/game/party/selection.rs,,
 Game,0x006a5f90,14578,CCCreature::SetSelectionVfx,ported,crates/core/src/game/items/equipment.rs,,
 Game,0x006a6080,14579,CCCreature::RaiseAttackImpact,ported,crates/core/src/game/combat/attack/contract_tests.rs,yes,

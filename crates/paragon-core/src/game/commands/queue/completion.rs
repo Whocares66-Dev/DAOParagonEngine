@@ -1,6 +1,6 @@
 use super::orders::move_end_drops_walk;
 use crate::ai::movement;
-use crate::animation::sync_align;
+use crate::animation::{play, sync_align};
 use crate::game::combat::melee_ring;
 use crate::game::commands::interact;
 use crate::game::commands::{
@@ -10,6 +10,7 @@ use crate::game::commands::{
 use crate::game::effects::animation;
 use crate::game::effects::death;
 use crate::game::items::can_use;
+use crate::game::performing::{BLEND_CODE_FIFTH, PAUSE_ROW};
 use crate::scripting::event_types::command_complete;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
@@ -271,6 +272,17 @@ impl World {
         if kind == INTERACT {
             interact::interact_end(self, tables, object);
         }
+        // AttackEnd's (0x00746B30), for an object that is a creature: a status not 1 (0x00746B4C) with a ranged weapon
+        // now (`HasRangedWeapon` 0x006A2AD0 at 0x00746B50) plays the pause, `Play(1, 1.0, -2.0, 1)`, before the shared
+        // end, whatever command follows.
+        if kind == ATTACK
+            && crate::game::combat::attack::swing::attack_end(
+                status,
+                crate::game::items::equipment::has_ranged_weapon(self, tables, object),
+            )
+        {
+            play::played(self, tables, object, PAUSE_ROW, 1.0, BLEND_CODE_FIFTH, true);
+        }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::game::effects::death::death_command_ended`).
         if kind == EXECUTE_EFFECT && status != SUCCESSFUL {
@@ -296,6 +308,9 @@ impl World {
                     let game = &mut crate::game::Game::new(self, tables, None);
                     crate::game::cast::use_ability::remove_conjure_visual(game, object, third_int);
                     can_use::release_for_use(self, object, item);
+                    // Then the pause (`Play(1, 1.0, -2.0, 1)` at 0x00746D07), whatever command follows; the form
+                    // package's release after it (0x00706EB0) is the resource manager's (ledger).
+                    play::played(self, tables, object, PAUSE_ROW, 1.0, BLEND_CODE_FIFTH, true);
                 }
             }
         }
@@ -312,7 +327,6 @@ impl World {
         self.reset_twitch(object);
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if silent {
-            crate::ai::tactics::controlled::on_silent_command_finished(self, object);
             return;
         }
         let third_object = if status == PATH_ACTION_REQUIRED {

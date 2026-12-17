@@ -367,7 +367,7 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
         .commands
         .front()
         .unwrap()
-        .location
+        .location()
         .unwrap()
         .position;
     let want = Vec3::new(0.0, 0.5, 0.0) + (Vec3::X + Vec3::new(0.1, 0.5, 0.0).normalized()).normalized() * 0.7;
@@ -422,7 +422,6 @@ fn a_creature_that_cannot_be_pushed_is_asked_nothing() {
 fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    let area = w.place(one).unwrap().area;
     let found = Vec3::new(4.0, 5.0, 1.0);
     let tables = PushTables::sized(Some(found));
     assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
@@ -430,8 +429,8 @@ fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     assert_eq!(o.commands.len(), 1);
     let moved = o.commands.front().cloned().unwrap();
     assert_eq!(moved.kind, MOVE_TO_LOCATION);
-    let location = moved.location.unwrap();
-    assert_eq!((location.position, location.area), (found, area));
+    // Vector 0 alone (QueueMoveToLocation 0x0069EF30): the command keeps no area.
+    assert_eq!(moved.vectors, [found]);
     assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED), "running, flag 9");
     assert!(
         !moved.flag(FLAG_PLAYER) && !moved.flag(FLAG_FOLLOW),
@@ -579,15 +578,14 @@ fn a_bump_level_the_table_lacks_is_100() {
         fn m2da_float(&self, table: i32, column: &str, row: i32, prefix: &str) -> Option<f32> {
             self.0.m2da_float(table, column, row, prefix)
         }
-        fn snap_location(
+        fn get_safe_location(
             &self,
             grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
-            reach: f32,
-            toward: Option<Vec2>,
+            ask: crate::ai::pathfinding::placement::SafeLocationAsk,
             probe: &SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self.0.snap_location(grid, at, reach, toward, probe)
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self.0.get_safe_location(grid, at, ask, probe)
         }
     }
     struct Case {

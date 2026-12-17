@@ -366,11 +366,8 @@ pub(crate) fn click_route(
                     return;
                 }
                 // The click's repeat/goal filters and group move run with the script host's tables and events.
-                let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
-                    crate::movement::follow::free_toward(grid?, spot, toward)
-                };
                 let order = |game: &mut paragon_core::game::Game<'_>| {
-                    paragon_core::game::party::follow::move_click(game, at.core(), Some(&ground));
+                    paragon_core::game::party::follow::move_click(game, at.core());
                 };
                 if world.contains_resource::<Install>() {
                     rules::with_game(world, |f| order(&mut f.game));

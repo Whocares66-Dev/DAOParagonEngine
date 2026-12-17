@@ -409,15 +409,21 @@ impl crate::world::game::Data for Ground {
     fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
         Some(false)
     }
-    fn safe_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
-        max_radius: f32,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        self.radius.set(Some(max_radius));
-        Some(self.safe)
+    ) -> Option<crate::world::placement::SafeSearch> {
+        // CConversation's release asks reachable 1, snap 1, from radius 0; the snap's own search (reachable 0) finds
+        // nothing here.
+        if !ask.reachable {
+            return None;
+        }
+        assert!(ask.snap && ask.min_radius == 0.0, "{ask:?}");
+        self.radius.set(Some(ask.max_radius));
+        Some(crate::test_support::found_or_nothing(self.safe))
     }
 }
 

@@ -636,6 +636,19 @@ fn sound_position_and_activity_come_from_the_sound_fields() {
     assert_eq!(sound.id, NO_OBJECT);
 }
 
+/// CCSoundObject::LoadFromSaveStruct (0x007C2BE0) replaces the object tag even with an empty sound
+/// tag. It passes a zero float fallback to all four orientation reads, including W.
+#[test]
+fn sound_tag_and_orientation_use_the_sound_fields_even_when_empty() {
+    let sound = n(
+        *b"SND1",
+        vec![(l::SOUND_TAG, V::Str("")), (l::OBJECT_TAG, V::Str("snd_wind"))],
+    );
+    let a = area(vec![(l::AREA_SOUNDS, V::Structs(vec![sound]))]);
+    let sound = &a.sound_objects[0];
+    assert_eq!((sound.tag.as_str(), sound.orientation), ("", [0.0; 4]));
+}
+
 /// CCAreaOfEffectObject::ReadFields (0x007E5060) uses the loaded ability ID as the default flags.
 #[test]
 fn absent_area_of_effect_flags_take_the_ability() {

@@ -135,7 +135,7 @@
 //! 3. No function that takes the world and a walk grid as two parameters, but `World::set_walk_grid`, the call that
 //!    hands the grid in.
 //! 4. No struct but `Game` that holds the world (or a `Game`, or a `Functions`) and the tables together: today's
-//!    `Offers` and `ItemRecords` go; `StepCx`, `MoveCx` and `MultiMoveWalker` hold a `&mut Game` and their own fields,
+//!    `Offers` and `ItemRecords` go; `StepCx` and `MoveCx` hold a `&mut Game` and their own fields,
 //!    and `PathContext` loses its tables.
 //! 5. `World` holds no script machine (no `script_host`), and core has no `World::with_script_host`, `with_tables` or
 //!    `deliver_now`.

@@ -202,14 +202,7 @@ fn apply_bound_channel(
             }
         }
         tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-            let start = state.lights.partition_point(|light| light.item < item);
-            for light in state.lights[start..].iter_mut().take_while(|light| light.item == item) {
-                changed |= match parameter {
-                    tag::LIGHT_COLOUR => light.colour.map(f32::to_bits) != value.map(f32::to_bits),
-                    _ => light.radius.to_bits() != value[0].to_bits(),
-                };
-                light.get_export_value(parameter, value);
-            }
+            changed |= paragon_core::rendering::lights::effect::drive_lights(&mut state.lights, item, parameter, value);
         }
         tag::MATERIAL_COLOUR => {
             changed |= drive_material_colour(commands, &mut state.vfx_meshes, item, value, drawn, mesh_materials);

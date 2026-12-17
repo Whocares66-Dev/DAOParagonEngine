@@ -1,6 +1,6 @@
 //! World, creature, party, and in-the-way fixtures.
 
-use super::{Blocked, Data, Functions, ObjectType, SafeProbe, Vec2, Vec3, Verdict, World};
+use super::{Blocked, Data, Functions, ObjectType, SafeProbe, Vec3, Verdict, World};
 
 /// A creature at `at` in an area of its own, active.
 pub(crate) fn in_area(w: &mut World, at: Vec3) -> u32 {
@@ -113,16 +113,15 @@ impl Data for PushTables {
     fn m2da_float(&self, _: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         (column == "PerSpace").then(|| (self.per_space)(row))
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         at: Vec3,
-        reach: f32,
-        _: Option<Vec2>,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        self.asked.set(Some((at, reach)));
-        Some(self.found.unwrap_or(Some(at)))
+    ) -> Option<crate::world::placement::SafeSearch> {
+        self.asked.set(Some((at, ask.max_radius)));
+        Some(crate::test_support::found_or_nothing(self.found.unwrap_or(Some(at))))
     }
 }
 

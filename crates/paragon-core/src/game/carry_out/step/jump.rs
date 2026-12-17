@@ -6,6 +6,7 @@
 //! `JumpToLocationStart` 0x00742770) puts the one step on the list; its run ([`run`]) finds where the command aims,
 //! then the safe spot about it, and places the creature there, done in that run, or fails.
 
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::animation::sync_align;
 use crate::game::carry_out;
 use crate::game::carry_out::step::CommandHost;
@@ -26,6 +27,7 @@ use crate::world::placement;
 struct JumpArgs {
     kind: i32,
     location: Option<Location>,
+    /// Object 0: a jump to an object's target, a jump to a location's area.
     target_object: Option<u32>,
     reachable: bool,
 }
@@ -39,7 +41,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
     };
     let args = JumpArgs {
         kind: command.kind,
-        location: command.location,
+        location: command.location(),
         target_object: command.objects.first().copied(),
         reachable: carry_out::jump_reachable(command),
     };
@@ -73,10 +75,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0
     // answering 1, 0x007A41A5) or the location's area none (`GetAreaById` null, 0x007A41AD) fails the command; a
     // creature in no area that is a hero (+0x7D4 is 1) answers 0, the sub-action left as it is (0x007A41CA).
-    let jump_area = (kind == JUMP_TO_LOCATION).then(|| {
-        args.location
-            .map_or(crate::scripting::value::OBJECT_INVALID, |l| l.area)
-    });
+    // The area is the command's object 0 (`GetObject(0)`, -1 where there is none).
+    let jump_area =
+        (kind == JUMP_TO_LOCATION).then(|| args.target_object.unwrap_or(crate::scripting::value::OBJECT_INVALID));
     if let Some(area) = jump_area {
         let world = &*cx.game.world;
         if world.creature_dead(object)
@@ -145,24 +146,28 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
     // location's object 0), the creature's own for a jump that names none; a destination with no walk grid loaded
     // takes the point as it is.
     let area = jump_area.or_else(|| cx.game.world.place(object).map(|o| o.area));
-    let target = match area.and_then(|a| cx.game.world.walk_grid(a)) {
-        Some(g) => {
-            // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
-            // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push
-            // 0` at 0x007A3F20). DAOLib PATHFINDING.md a91beef.
-            if let Some(spot) = host.jump_spot(g, target, reach, args.reachable, &probe) {
-                spot
-            } else {
-                // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is
-                // cleared (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action
-                // answers -1.
-                if kind == JUMP_TO_LOCATION {
-                    host.controller_mut().clear_path();
-                }
-                return Answer::Failed(crate::game::combat::attack::FAILED);
-            }
-        }
+    // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
+    // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at
+    // 0x007A3F20). Both snap from a least radius of 0 (CSSubActionHandler.cpp's two calls). DAOLib PATHFINDING.md
+    // a91beef.
+    let ask = SafeLocationAsk {
+        min_radius: 0.0,
+        max_radius: reach,
+        reachable: args.reachable,
+        snap: true,
+    };
+    let grid = area.and_then(|a| cx.game.world.walk_grid(a));
+    let target = match cx.game.tables.get_safe_location(grid, target, ask, &probe) {
+        Some(placement::SafeSearch::Found(spot)) => spot,
         None => target,
+        Some(_) => {
+            // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is cleared
+            // (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action answers -1.
+            if kind == JUMP_TO_LOCATION {
+                host.controller_mut().clear_path();
+            }
+            return Answer::Failed(crate::game::combat::attack::FAILED);
+        }
     };
     // The safe spot found (GetSafeLocation answered 1: 0x007A3F40 in JumpToObject 0x007A3C80, 0x007A42A1 in
     // JumpToLocation 0x007A4100), the creature's sync effects end before it is placed

@@ -6,8 +6,8 @@
 //!
 //! - the creatures walking a path give the script world their movement (`Motion`: the path's end
 //!   and the way), which turns the formation and sets the start distance;
-//! - the follow's clock is moved on (`party_follow`), with the walk grid's nearest walkable ground
-//!   as the free-cell cleanup;
+//! - the follow's clock is moved on (`party_follow`), its slots' free ground the tables' NearestFree over the
+//!   area's scene (`Data::nearest_free`);
 //! - at a conversation's end, the members out of reach are put on their slots;
 //! - the controlled creature (the selection's first) carries `Controlled`, which the camera follows
 //!   and the clicks and keys order (the exe's observer 0x00637220 focuses the camera on it: eased
@@ -26,45 +26,8 @@ use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
-use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World as ScriptWorld;
 use paragon_core::world::state::object_table::Objects;
-
-/// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
-/// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
-/// leader (NearestFree 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a
-/// way, as `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2
-/// m. On the grid's height.
-pub fn free_toward(
-    grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
-    spot: CoreVec3,
-    toward: CoreVec3,
-) -> Option<CoreVec3> {
-    let (from, to) = (spot.xy(), toward.xy());
-    let mover = paragon_core::ai::pathfinding::Mover::default();
-    let at = if grid.is_free(from, mover.stamp_radius()) {
-        from
-    } else {
-        let probe = paragon_core::world::placement::SafeProbe {
-            half: mover.stamp_radius(),
-            ..Default::default()
-        };
-        grid.nearest_free(
-            None,
-            from.extend(grid.cell_height(from)),
-            to - from,
-            paragon_core::ai::pathfinding::request_path::GOAL_REACH,
-            &probe,
-        )?
-        .xy()
-    };
-    // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
-    // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
-    // (lib-agent-2, #72).
-    let grid_z = grid.cell_height(at);
-    let z = crate::movement::ground::current().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
-    Some(CoreVec3::new(at.x, at.y, z))
-}
 
 pub(crate) fn register(app: &mut App) {
     // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at
@@ -243,14 +206,11 @@ fn party_after_talk(
     if *talking && !playing {
         let level = level.as_deref().cloned();
         commands.queue(move |world: &mut World| {
-            let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
-                free_toward(grid?, spot, toward)
-            };
             // IsStillPerceived asks the rooms' view and the eye-to-eye ray alone.
             let view = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.views(w, a, b));
             let ray = |w: &ScriptWorld, a, b| level.as_ref().is_none_or(|g| g.sees(w, a, b));
             ScriptWorld::from_ecs_mut(world).with_installed_tables(|f| {
-                paragon_core::game::party::follow::party_after_conversation(f, Some(&ground), &view, &ray);
+                paragon_core::game::party::follow::party_after_conversation(f, &view, &ray);
             });
         });
     }
@@ -334,11 +294,8 @@ fn follow_party(
     }
     let seconds = scene.time.delta_secs();
     commands.queue(move |world: &mut World| {
-        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
-            free_toward(grid?, spot, toward)
-        };
         rules::with_game(world, |f| {
-            paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(&ground));
+            paragon_core::game::party::follow::party_follow(&mut f.game, seconds);
         });
     });
 }
@@ -348,6 +305,7 @@ mod tests {
     use super::*;
     use crate::scripting::objects::spawn_drawing;
     use crate::world::level::hero::Player;
+    use paragon_core::math::Vec3 as CoreVec3;
 
     /// The hero drawn twice after a transition: the area left's stale drawing, marked and unseen,
     /// and the one walked in the area entered (`Player`): the mark moves to the walked one.

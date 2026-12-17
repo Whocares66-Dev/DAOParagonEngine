@@ -3,7 +3,7 @@
 use super::{AbilityRow, target_valid};
 use crate::game::abilities::gate;
 use crate::game::combat::attack::FAILED;
-use crate::game::commands::{Location, USE_ABILITY};
+use crate::game::commands::USE_ABILITY;
 use crate::game::party::item_abilities;
 use crate::game::{Game, combat};
 use crate::gui::quickbar;
@@ -164,11 +164,7 @@ pub fn use_item(
             floats: vec![-1.0],
             objects: vec![target, item],
             strings: vec![tag],
-            location: point.map(|position| Location {
-                area: world.place(caster).map_or(OBJECT_INVALID, |o| o.area),
-                position,
-                ..Location::default()
-            }),
+            vectors: point.into_iter().collect(),
             ..crate::game::commands::CommandData::default()
         },
     );

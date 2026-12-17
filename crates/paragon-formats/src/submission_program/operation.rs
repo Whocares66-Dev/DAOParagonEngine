@@ -51,30 +51,6 @@ pub struct Operation {
     pub second: String,
 }
 
-/// Returns the frame-buffer effect event a `trigger` names, `0..=10`, or `-1` for an unknown word (`0x00455980`).
-pub fn trigger_event(name: &str) -> i32 {
-    const EVENTS: [(&str, i32); 12] = [
-        ("start", 0),
-        ("stop", 1),
-        ("beginframe", 2),
-        ("endframe", 3),
-        ("staticgeomstart", 5),
-        ("staticgeom_start", 5),
-        ("staticgeomend", 6),
-        ("staticgeom_end", 6),
-        ("motiongeometrystart", 7),
-        ("motiongeometryend", 8),
-        ("distortionmaskend", 9),
-        ("userdefined", 10),
-    ];
-    for (event_name, number) in EVENTS {
-        if name.eq_ignore_ascii_case(event_name) {
-            return number;
-        }
-    }
-    -1
-}
-
 /// What a class needs before it is drawn (`requires`, `0x0046F680`). A second `requires` replaces the first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Gate {

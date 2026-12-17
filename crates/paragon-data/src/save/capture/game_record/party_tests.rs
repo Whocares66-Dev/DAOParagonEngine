@@ -94,9 +94,23 @@ fn follower_states_and_modes_round_trip() {
 
     let read = through_das(&first);
 
-    let mut again = restored_party(&read);
-    let area = crate::save::test_support::add_area(&mut again);
-    crate::save::test_support::put_party(&mut again, area);
+    // Loaded as savegame.rs loads a member: the state and the modes, in a world of its own.
+    let (mut again, area2) = party_area();
+    for m in &read.party.as_ref().unwrap().pool {
+        let id = again.add(
+            ObjectType::Creature,
+            m.template.as_deref().unwrap_or(""),
+            m.tag.as_deref().unwrap_or(""),
+            area2,
+            paragon_core::math::Vec3::from_array(m.position.unwrap_or([0.0; 3])),
+        );
+        membership::set_follower_state(&mut again, id, m.follower_state.unwrap_or(0));
+        again
+            .creature_mut(id)
+            .unwrap()
+            .modal
+            .extend(m.modal_abilities.iter().copied());
+    }
     let second = captured(&again);
     for (tag, state) in states {
         assert_eq!(of(&second, tag).follower_state, Some(state), "{tag} again");
@@ -151,13 +165,18 @@ fn the_partys_settings_round_trip() {
     assert_eq!(first.hero.as_ref().unwrap().auto_level_up, Some(2));
 
     let read = through_das(&first);
-    let again = restored_party(&read);
-    assert!(again.item(new).unwrap().newly_acquired);
-    assert!(!again.item(old).unwrap().newly_acquired);
-    assert_eq!(again.party_state().stored_items.get(&old), Some(&stored));
-    assert_eq!(again.party_state().quickbar_expand, 94.0);
-    assert_eq!(again.party_state().backpack_sort, 1);
-    assert!(again.party_state().quickbar_locked && again.party_state().auto_level_default);
+    let (mut again, _) = party_area();
+    let party = again.party();
+    {
+        let mut f = functions(&mut again);
+        f.game.tables = &crate::save::test_support::AnyItem;
+        for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
+            restore_item(&mut f.game, party, &saved_item(id, resref, 1), Holding::Pack);
+        }
+    }
+    let hero = again.hero();
+    savegame::saved_objects::restore_quickbars(&mut again, hero, read.hero.as_ref().unwrap());
+    savegame::world_restore::restore_party_settings(&mut again, read.party.as_ref().unwrap());
     let second = captured(&again);
     let settings = |p: &paragon_formats::save::SavedParty| {
         (

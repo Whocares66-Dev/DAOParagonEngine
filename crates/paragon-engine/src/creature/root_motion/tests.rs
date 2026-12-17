@@ -1,19 +1,4 @@
 use super::clip::{gad, record_clip, totals};
-
-/// Core's `stop_clip_travel_left` of a clip's `.gad` at `playhead` seconds, as the walker's measure hands it.
-fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&paragon_assets::Gad, f32)>) -> f32 {
-    use paragon_core::math::Vec3;
-    paragon_core::ai::movement::stop_clip_travel_left(
-        has_anim,
-        speed,
-        clip.map(|(gad, at)| {
-            (
-                Vec3::from_array(gad.travel()),
-                gad.position_at(at).map(Vec3::from_array),
-            )
-        }),
-    )
-}
 use super::frame::{SteppedRecords, apply, step_records};
 use super::placement::{CapsuleBodies, read_capsules};
 use super::sync::{SyncRootMotionOut, apply_sync};
@@ -209,12 +194,19 @@ fn a_clips_travel_left_shrinks_along_it() {
     };
     let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
     let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
-    let whole = stop_clip_travel_left(true, 3.0, Some((&gad, 0.0)));
-    let half = stop_clip_travel_left(true, 3.0, Some((&gad, gad.length() / 2.0)));
+    let at = |playhead: f32| {
+        Some((
+            CoreVec3::from_array(gad.travel()),
+            gad.position_at(playhead).map(CoreVec3::from_array),
+        ))
+    };
+    let travel_left = paragon_core::ai::movement::stop_clip_travel_left;
+    let whole = travel_left(true, 3.0, at(0.0));
+    let half = travel_left(true, 3.0, at(gad.length() / 2.0));
     assert!((whole - 0.813).abs() < 0.02, "{whole}");
     assert!(half < whole && half > 0.0, "{half}");
-    assert_eq!(stop_clip_travel_left(true, 0.0, Some((&gad, 0.0))), 0.0);
-    assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+    assert_eq!(travel_left(true, 0.0, at(0.0)), 0.0);
+    assert_eq!(travel_left(true, 3.0, None), 0.0);
 }
 
 /// Regression: a dying creature (`HP == 0` while still with `PendingDeath`, before death clip event `0x23` sets

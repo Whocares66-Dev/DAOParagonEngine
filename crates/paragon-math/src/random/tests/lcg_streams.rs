@@ -1,6 +1,6 @@
 //! `RandomFloat`, CRT `rand`/`srand`, shared `RandomBelow`/`RandomUnitFloat`, look-at, and scale constant tests.
 
-use super::super::{Randoms, SIGNED_UNIT_SCALE, UNIT_SCALE};
+use super::super::{Randoms, UNIT_SCALE, random_unit_float};
 
 /// RandomFloat (0x0064EB20), RandomUnitFloat (0x0053DEF0) and the look-at
 /// multiplier (0x006CB21B) each start at zero. Interleaving the draws
@@ -122,18 +122,18 @@ fn an_empty_look_at_delay_span_costs_no_draw() {
 #[test]
 fn random_unit_float_0x0053def0_shares_its_stream_with_random_below() {
     let mut r = Randoms::default();
-    assert_eq!(r.random_unit_float(), (38.0 * UNIT_SCALE) as f32);
+    assert_eq!(r.random_unit_float(), 38.0 * UNIT_SCALE);
     assert_eq!(r.random_below(100_000), 7719);
     let mut s = Randoms::default();
     assert_eq!(s.random_below(100_000), 38);
-    assert_eq!(s.random_unit_float(), (7719.0 * UNIT_SCALE) as f32);
+    assert_eq!(s.random_unit_float(), 7719.0 * UNIT_SCALE);
 
     let mut mixed = Randoms::default();
     let mut alone = Randoms::default();
     for i in 0..200 {
         let expected = alone.random_below(32_768);
         if i % 2 == 0 {
-            assert_eq!(mixed.random_unit_float(), (f64::from(expected) * UNIT_SCALE) as f32);
+            assert_eq!(mixed.random_unit_float(), expected as f32 * UNIT_SCALE);
         } else {
             assert_eq!(mixed.random_below(32_768), expected);
         }
@@ -205,12 +205,10 @@ fn random_unit_float_0x0053def0_is_not_moved_by_the_other_unit_streams() {
     }
 }
 
-/// 0x00AF7EB0 and 0x00AF7EB8 hold 1/32767 and 2/32767 rounded to floats and widened back to doubles: each a little
-/// under the true double, so the top draw, 32767, gives a little under 1 (and under 2).
+/// A 15-bit draw is the bits over 32767 (0x0053DEF0): the top draw is 1.
 #[test]
-fn the_draw_scales_are_floats_widened() {
-    assert_eq!(UNIT_SCALE, f64::from((1.0f64 / 32767.0) as f32));
-    assert_eq!(SIGNED_UNIT_SCALE, f64::from((2.0f64 / 32767.0) as f32));
-    const { assert!(UNIT_SCALE < 1.0 / 32767.0 && SIGNED_UNIT_SCALE < 2.0 / 32767.0) };
-    const { assert!(32767.0 * UNIT_SCALE < 1.0) };
+fn the_unit_draw_is_the_bits_over_32767() {
+    assert_eq!(random_unit_float(0), 0.0);
+    assert_eq!(random_unit_float(32767), 1.0);
+    assert_eq!(random_unit_float(16384), 16384.0 / 32767.0);
 }

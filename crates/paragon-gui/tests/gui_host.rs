@@ -61,6 +61,16 @@ fn sync_buttons_0x00518bd0() {
     assert_eq!(pointer::sync_buttons(mask, [true, false, true]), [Down(0), Down(1)]);
 }
 
+/// SyncButtons (0x00518BD0) reads the mask again before testing middle and right.
+/// MouseUp (0x00518A50) clears every bit with logical negation, even on a double click.
+#[test]
+fn sync_buttons_0x00518bd0_stops_releasing_after_the_first_mouse_up() {
+    assert_eq!(
+        pointer::sync_buttons(0x11 | 0x44 | 0x22, [false; 3]),
+        [ButtonCall::Up(0)]
+    );
+}
+
 /// DeliverTokens (0x00519B00) and Step (0x0051ADA0) gate delivery by movie flag 0x10.
 /// Exercise the scene lookup that drive_movies uses during a load.
 #[test]

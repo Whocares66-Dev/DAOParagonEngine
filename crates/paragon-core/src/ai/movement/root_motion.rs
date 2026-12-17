@@ -181,6 +181,18 @@ impl<C> RootMotion<C> {
         self.clip_row = Some(row);
     }
 
+    /// Part of `MovementController::StopClipTravelLeft` (0x00A636B0): the clip held (+0xC0) as the stop's travel
+    /// measures it, at its own time (+0xBC, 0x00A6370C): its end translation and its gob translation then; none where
+    /// it holds none or the clip has no gob track at its end.
+    pub fn clip_translations(&self) -> Option<(Vec3, Option<Vec3>)>
+    where
+        C: GobClip,
+    {
+        let clip = self.clip.as_ref()?;
+        let end = clip.translation_at(clip.length())?;
+        Some((end, clip.translation_at(self.time_ms as f32 / 1000.0)))
+    }
+
     /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation set's +0xC0 is a clip (a lunge holds none).
     pub fn is_root_motion_clip_held(&self) -> bool {
         self.clip.is_some()

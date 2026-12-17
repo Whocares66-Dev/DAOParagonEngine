@@ -27,16 +27,19 @@ pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
 }
 
 /// The double at 0x00AF14C0 (bytes `00 00 00 C0 45 DF 91 3F`) the exe turns degrees to radians by (`FromYawPitchRoll`
-/// 0x004EE200, `PartConfig::Load` 0x007F5C40): not pi / 180.
+/// 0x004EE200, `PartConfig::Load` 0x007F5C40): a float widened, not pi / 180.
+/// `f64` for now only because paragon-core, -audio and -pathfinding still read it as one; math reads it `as f32`.
 pub const RADIANS_PER_DEGREE: f64 = 0.017_453_279_346_227_646;
 
-/// The double at 0x00AF0E50 (bytes `00 00 00 A0 DD A5 4C 40`) `Vector3::Elevation` turns radians to degrees by.
+/// The double at 0x00AF0E50 (bytes `00 00 00 A0 DD A5 4C 40`, a float widened) `Vector3::Elevation` turns radians to
+/// degrees by.
+/// `f64` for now only because paragon-core, -audio and -pathfinding still read it as one; math reads it `as f32`.
 pub const DEGREES_PER_RADIAN: f64 = 57.295_825_958_251_95;
 
-/// An angle in degrees turned to radians as `Quaternion::FromYawPitchRoll` (0x004EE200) does: the product with
-/// [`RADIANS_PER_DEGREE`] rounded to a float.
+/// An angle in degrees turned to radians as `Quaternion::FromYawPitchRoll` (0x004EE200) does: times
+/// [`RADIANS_PER_DEGREE`].
 pub fn degrees_to_radians(degrees: f32) -> f32 {
-    (f64::from(degrees) * RADIANS_PER_DEGREE) as f32
+    degrees * RADIANS_PER_DEGREE as f32
 }
 
 #[cfg(test)]

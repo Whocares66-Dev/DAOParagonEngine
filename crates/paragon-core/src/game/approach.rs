@@ -27,9 +27,7 @@ mod approach_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use path::{
-    LOOK_AHEAD_BUDGET, decides_run_or_walk, goal_far_from_camera_focus, goal_moved, look_ahead_approach, search_limit,
-};
+pub(crate) use path::{LOOK_AHEAD_BUDGET, goal_far_from_camera_focus, goal_moved, look_ahead_approach, search_limit};
 pub(crate) use state::approach_timeout;
 pub use state::{Approach, Band, TIMEOUT, clamp_range};
 pub(crate) use target::asks_away_goal;

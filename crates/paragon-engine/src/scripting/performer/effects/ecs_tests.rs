@@ -199,6 +199,41 @@ fn effect_start_matches_core_and_runs_once() {
     }
 }
 
+/// When the creature whose turn it is is inactive (made so earlier in its own update, its heartbeat's
+/// SetObjectActive(FALSE)), its queued ExecuteEffect shall stay queued, posed or not: the step returns before it starts
+/// the next command. [CCObject::StepCommands 0x0073D320 (`CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`, before
+/// StartNextCommand 0x0073C7D0)]
+#[test]
+fn an_inactive_creatures_queued_execute_effect_is_not_begun() {
+    let mut made = paragon_core::world::World::default();
+    let object = made.add(
+        ObjectType::Creature,
+        "c",
+        "",
+        made.module(),
+        paragon_core::math::Vec3::ZERO,
+    );
+    made.add_command(
+        object,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    made.activity_mut(object).unwrap().active = false;
+    let mut app = App::new();
+    rules::rules_into(app.world_mut(), made);
+    app.insert_resource(crate::scripting::world_pass::PassCreature {
+        id: object,
+        ..default()
+    })
+    .add_systems(Update, begin_effect_command);
+    app.update();
+    let orders = rules::rules(app.world()).orders(object).unwrap();
+    assert!(orders.current.is_none(), "nothing begun");
+    assert_eq!(orders.commands.len(), 1, "the ExecuteEffect still queued");
+}
+
 /// When the world is paused or held (`!world.world_runs()`), `effect_poses` must not advance poses or mutate
 /// command queues, while still draining and applying pending `Released` messages cleanly.
 #[test]
@@ -279,8 +314,8 @@ fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
     app.update();
     let orders = rules::rules(app.world()).orders(placeable).unwrap();
     assert!(
-        orders.current.as_ref().is_some_and(|c| c.kind == EXECUTE_EFFECT) && orders.commands.is_empty(),
-        "unpaused world pops queued ExecuteEffect on unbodied placeable"
+        orders.current.is_none() && orders.commands.len() == 1,
+        "a placeable's ExecuteEffect is begun by its own update's step, not by the poses"
     );
 }
 
@@ -324,6 +359,11 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
         );
         assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
         let now = world.clock().now as f32;
+        // The body plays the knockdown's fall, whose TransitionTo is the way out (`GetPlayingAnimation` 0x006956B0).
+        let mut rows = paragon_core::animation::playing::PlayingRows::default();
+        rows.play(148, None);
+        let body = world.entity_of(id).unwrap();
+        app.world_mut().entity_mut(body).insert(rows);
         app.add_message::<Released>().add_systems(Update, effect_poses);
         {
             let mut performer = app.world_mut().get_mut::<Performer>(drawing).unwrap();
@@ -337,6 +377,13 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
             });
         }
         app.update();
+        // The way out is played through the creature's one play (`PlayClipOnce` 0x007A5E80 to `PlayClipTimed`
+        // 0x007A4D50, its record's share 0.25: blend 3.0).
+        let played: Vec<_> = rules::rules(app.world())
+            .told_iter::<paragon_core::animation::play::Played>()
+            .map(|p| (p.row, p.blend))
+            .collect();
+        assert_eq!(played, [(152, 3.0)], "clip_sites: the way out is core's play");
         let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
         assert_eq!(pose.row, 152);
         // The step length is whole milliseconds made seconds (core's `ms_seconds`), so within a float's step.
@@ -387,4 +434,57 @@ fn a_placement_that_turns_its_creature_clears_the_desired_facing() {
             .desired_facing;
         assert_eq!(left == paragon_core::math::Vec3::ZERO, cleared, "facing {facing:?}");
     }
+}
+
+/// Sub-action 51 takes up an effect's pose through the creature's one play: its one-shot, its int 3 clear, played
+/// placed (`PlayEffectOneShotPlaced` 0x007A7290 to `PlayClipTimed` 0x007A4D50, the record's share 0.25: blend 3.0), not
+/// at the host's own blend (`ExecuteEffect` 0x007AAC10, Game/CSSubActionHandler.cpp:4025).
+#[test]
+fn clip_sites_an_effects_start_plays_through_the_creatures_play() {
+    use paragon_core::game::effects::EffectData;
+    let (mut app, drawing, id) = crate::scripting::performer::tests_support::pose_app();
+    let world = rules::rules_mut(app.world_mut());
+    world.store_property(
+        id,
+        paragon_core::game::combat::HEALTH,
+        paragon_core::world::properties::PropertyValue::Current,
+        5.0,
+    );
+    world.effects_mut(id).unwrap().with_invalid_mut().push(EffectData {
+        kind: EFFECT_KNOCKDOWN,
+        animation: 152,
+        priority: 10,
+        ..default()
+    });
+    world.add_command(
+        id,
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..default()
+        },
+    );
+    assert!(paragon_core::game::effects::animation::begin_execute_effect(world, id));
+    let mut rows = paragon_core::animation::playing::PlayingRows::default();
+    rows.play(paragon_core::game::performing::PAUSE_ROW, None);
+    let body = world.entity_of(id).unwrap();
+    app.world_mut().entity_mut(body).insert(rows);
+    app.world_mut()
+        .get_mut::<Performer>(drawing)
+        .unwrap()
+        .clips
+        .insert(152, (AnimationNodeIndex::new(2), 1.0));
+    app.add_message::<Released>().add_systems(Update, effect_poses);
+    app.update();
+    let played: Vec<_> = rules::rules(app.world())
+        .told_iter::<paragon_core::animation::play::Played>()
+        .map(|p| (p.row, p.blend))
+        .collect();
+    let pose = app
+        .world()
+        .get::<Performer>(drawing)
+        .unwrap()
+        .pose
+        .as_ref()
+        .map(|p| p.row);
+    assert_eq!((played, pose), (vec![(152, 3.0)], Some(152)));
 }

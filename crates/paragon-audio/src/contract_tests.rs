@@ -144,8 +144,16 @@ fn a_pause_order_holds_its_category_and_those_under_it() {
     );
     assert_eq!(names, ["movement", "footsteps"]);
     let held = |c: &str| names.iter().any(|n| n == c);
-    assert!(category_is_paused("movement", held));
-    assert!(!category_is_paused("ambient", held));
+    assert!(category_is_paused(
+        "movement",
+        &crate::tests_support::categories(),
+        held
+    ));
+    assert!(!category_is_paused(
+        "ambient",
+        &crate::tests_support::categories(),
+        held
+    ));
 }
 
 /// 5 (exact). Of an event's instances under `UseMaxPlaybacksFix`, the nearest `max playbacks` sound; a farther one is

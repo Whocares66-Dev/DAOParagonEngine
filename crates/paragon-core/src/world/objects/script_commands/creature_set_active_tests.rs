@@ -35,16 +35,15 @@ impl crate::world::game::Data for Ground {
     ) -> Option<bool> {
         Some(false)
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
-        _: f32,
-        _: Option<Vec2>,
+        _: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
+    ) -> Option<crate::world::placement::SafeSearch> {
         self.searches.set(self.searches.get() + 1);
-        Some(Some(FOUND))
+        Some(crate::world::placement::SafeSearch::Found(FOUND))
     }
 }
 

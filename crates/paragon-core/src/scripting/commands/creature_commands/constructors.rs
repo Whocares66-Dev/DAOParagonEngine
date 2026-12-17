@@ -7,7 +7,7 @@ use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::DEATHBLOW_DECLARED_ARGUMENTS;
 use crate::game::commands::{
     ATTACK, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
-    Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION,
     SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
 };
 use crate::scripting::commands::Functions;
@@ -83,18 +83,18 @@ impl Functions<'_> {
         // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
         // host reads it (Paragon's own).
         let l = script_commands::pop_location(m)?;
-        let (ints, flags) = if command == COMMAND_MOVE_TO_LOCATION {
+        // Vector 0 the position and vector 1 the orientation, the zero one too (0x0066F1D2).
+        let (ints, flags, objects) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
             let deactivate = opt_bool(m, args, 3, false)?; // 0x0066F104
             let mut flags = vec![false; FLAG_DEACTIVATE + 1];
             (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
-            (vec![i32::from(run)], flags)
+            (vec![i32::from(run)], flags, Vec::new())
         } else {
             // CommandJumpToLocation (0x00670010): flag 0 set, the jump's GetSafeLocation asked reachable
-            // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef). Vector 0
-            // the position, vector 1 the raw orientation and object 0 the area are the location's, kept in it
-            // (`CommandData::object`).
-            (Vec::new(), vec![true])
+            // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef), and object 0
+            // the location's area (`SetObject(0, ..)` at 0x0067012A).
+            (Vec::new(), vec![true], vec![l.area])
         };
         self.push_command(
             m,
@@ -106,7 +106,8 @@ impl Functions<'_> {
                 },
                 ints,
                 flags,
-                location: Some(l),
+                objects,
+                vectors: l.command_vectors(),
                 ..CommandData::default()
             },
         );
@@ -169,19 +170,18 @@ impl Functions<'_> {
             Value::Array(_, elements) => elements.to_vec(),
             v => return Err(format!("a location[] wanted, {v:?} found")),
         };
-        let mut locations = Vec::new();
-        for p in places {
-            m.push(p);
-            locations.push(script_commands::pop_location(m)?);
-        }
         // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
         // ints 5 and 6 the first place (lowered to the last when past it, never raised:
-        // -1 for none), flag 1 run, flag 15 loop; each place's position alone (vector
-        // 5 + i in the exe; here the locations, their facing and area unread).
+        // -1 for none), flag 1 run, flag 15 loop; each place's position alone, vector 5 + i.
+        let mut positions = Vec::new();
+        for p in places {
+            m.push(p);
+            positions.push(script_commands::pop_location(m)?.position);
+        }
         let run = m.pop_int()? != 0;
         let first = m.pop_int()?;
         let looped = m.pop_int()? != 0;
-        let count = locations.len() as i32;
+        let count = positions.len() as i32;
         let first = if first >= count { count - 1 } else { first };
         let mut flags = vec![false; 16];
         (flags[1], flags[15]) = (run, looped);
@@ -190,7 +190,7 @@ impl Functions<'_> {
             CommandData {
                 kind: MOVE_TO_POINTS,
                 ints: vec![0, 0, 0, 0, count, first, first],
-                locations,
+                vectors: commands::points_vectors(positions),
                 flags,
                 ..CommandData::default()
             },
@@ -243,12 +243,9 @@ impl Functions<'_> {
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![ability],
-                // The engine's layout: float 0 the conjure time, vector 0 the point (here the location).
+                // The engine's layout: float 0 the conjure time, vector 0 the point.
                 floats: vec![conjure],
-                location: Some(Location {
-                    position: point,
-                    ..Location::default()
-                }),
+                vectors: vec![point],
                 objects: vec![target, OBJECT_INVALID],
                 strings: vec![item],
                 ..CommandData::default()
@@ -305,7 +302,7 @@ impl Functions<'_> {
             m,
             CommandData {
                 kind: FLY,
-                location: Some(l),
+                vectors: l.command_vectors(),
                 flags: vec![flag],
                 is_static: true,
                 ..CommandData::default()

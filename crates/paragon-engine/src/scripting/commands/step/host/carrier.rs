@@ -227,11 +227,6 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
         fn point_sight([&] self, ray: SightRay) -> bool;
     }
 
-    fn drop_path(&mut self) {
-        *self.walker_changed |= !self.host.body.walker.path.is_empty() || self.host.body.walker.next != 0;
-        self.host.drop_path();
-    }
-
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
         *self.walker_changed = true;
         self.host.turn_toward(way, drawn, ms);
@@ -266,10 +261,10 @@ impl UseHost for Carrier<'_, '_, ()> {
         self.host.drop_walk();
     }
 
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
+    fn hand_back(&mut self, until: Option<(f32, i32)>) {
         *self.walker_changed = true;
         *self.next_changed = true;
-        self.host.hand_back(finished, until);
+        self.host.hand_back(until);
     }
 }
 

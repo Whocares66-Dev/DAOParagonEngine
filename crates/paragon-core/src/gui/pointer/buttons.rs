@@ -16,25 +16,20 @@ pub enum ButtonCall {
     Up(u8),
 }
 
-/// The first held button in `SyncButtons`' order (left, middle, right), without heap allocation.
-pub(super) fn first_held_button(held_mask: u8) -> Option<u8> {
-    SYNC_BUTTONS
-        .into_iter()
-        .find_map(|(button, bits)| (held_mask & bits != 0).then_some(button))
-}
-
 /// `GuiMovie::SyncButtons` 0x00518BD0, for the buttons left, middle and right in turn: a button that is down and has
 /// neither its plain bit nor its double-click bit in the movie's held mask (+0x34: bit n for button n, bit n+4 for its
-/// double click; masks 0x11, 0x44, 0x22) is pressed; one that is up and has either is released.
-pub fn sync_buttons(held_mask: u8, down: [bool; 3]) -> Vec<ButtonCall> {
-    let [left, middle, right] = down;
+/// double click; masks 0x11, 0x44, 0x22) is pressed; one that is up and has either is released. The mask is read anew
+/// for each button (0x00518BF1, 0x00518C1A, 0x00518C48), and a release clears all of it ([`after_mouse_up`]), so after
+/// one release no other button is held: a second is never released, and one down is pressed again.
+pub fn sync_buttons(mut held_mask: u8, down: [bool; 3]) -> Vec<ButtonCall> {
     let mut calls = Vec::new();
-    for (is_down, (button, bits)) in [left, middle, right].into_iter().zip(SYNC_BUTTONS) {
+    for (is_down, (button, bits)) in down.into_iter().zip(SYNC_BUTTONS) {
         let held = held_mask & bits != 0;
         if is_down && !held {
             calls.push(ButtonCall::Down(button));
         } else if !is_down && held {
             calls.push(ButtonCall::Up(button));
+            held_mask = 0;
         }
     }
     calls

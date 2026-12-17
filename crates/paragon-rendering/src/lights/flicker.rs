@@ -27,8 +27,7 @@ const SHORTEST_PERIOD: f32 = 0.5;
 impl WaveSeed {
     /// One draw in [-1, 1]: the next 15 bits times 2/32767 (the double at 0x00AF7EB8), less 1.
     pub fn draw(&mut self) -> f32 {
-        let bits = paragon_math::random::lcg_draw(&mut self.0);
-        (f64::from(bits) * paragon_math::random::SIGNED_UNIT_SCALE - 1.0) as f32
+        paragon_math::random::random_signed_unit_float(paragon_math::random::lcg_draw(&mut self.0))
     }
 }
 

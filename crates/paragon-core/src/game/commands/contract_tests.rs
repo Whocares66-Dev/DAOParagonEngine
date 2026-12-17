@@ -85,7 +85,6 @@
 //! 22. Three tests in `commands/queue.rs` (`ApplyEffect` type 2, `PlayMissEvadeReaction`) are the effects' and
 //!     combat's: left in place while those areas are reworked, to move to them after.
 
-use crate::ai::movement::anim_controller::MovementEvent;
 use crate::ai::movement::frame_step::{Frame, StopClip};
 use crate::ai::movement::frame_update::MovementAnimation;
 use crate::ai::movement::movement_controller::{MovementController, StandingTurn};
@@ -93,7 +92,7 @@ use crate::ai::movement::transition::{Held, Kind};
 use crate::ai::movement::{MoveFlags, MoveInput};
 use crate::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, hand_out_clip_events};
 use crate::game::carrier::recorded::Recorded;
-use crate::game::carry_out::tests::{Bare, nowhere};
+use crate::game::carry_out::tests::Bare;
 use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::queue_player_command;
@@ -356,22 +355,20 @@ impl StageClips {
         let carried = stop.played_ms.min(STOP_CARRY_MS) - carried_before;
         Some(from + stop.carry * (carried as f32 / STOP_CARRY_MS as f32))
     }
+
+    /// Whether the stop clip held is still playing (its Done not yet reached).
+    fn plays_stop(&self) -> bool {
+        self.stop.is_some_and(|s| s.played_ms < STOP_LENGTH_MS)
+    }
 }
 
-impl StopClip<()> for StageClips {
-    fn stop_trigger_guard(&self, controller: &MovementController<()>) -> f32 {
-        if controller.anim.stop_row() == STOP_ROW {
-            STOP_TRAVEL / 4.0
-        } else {
-            0.0
-        }
+impl StopClip for StageClips {
+    /// The stop clip of [`STOP_ROW`], [`STOP_TRAVEL`] long.
+    fn row_clip(&self, row: i32) -> Option<(Vec3, Option<Vec3>)> {
+        (row == STOP_ROW).then_some((Vec3::new(STOP_TRAVEL, 0.0, 0.0), Some(Vec3::ZERO)))
     }
-    fn stop_clip_travel_left(&self, controller: &MovementController<()>) -> f32 {
-        if controller.anim.stop_row() == STOP_ROW {
-            STOP_TRAVEL
-        } else {
-            0.0
-        }
+    fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+        None
     }
 }
 
@@ -385,11 +382,8 @@ impl MovementAnimation<()> for StageClips {
     fn combat_tree(&self) -> bool {
         false
     }
-    fn transition_carried(&self) -> bool {
-        self.stop.is_some_and(|s| s.played_ms < STOP_LENGTH_MS)
-    }
     fn root_motion_clip_held(&self) -> bool {
-        self.transition_carried()
+        self.plays_stop()
     }
     fn played_ms(&self, _: &()) -> i32 {
         self.stop.map_or(0, |s| s.played_ms)
@@ -425,7 +419,7 @@ impl MovementAnimation<()> for StageClips {
         None
     }
     fn clear_transition(&mut self, _: &Held<()>) {
-        if self.transition_carried() {
+        if self.plays_stop() {
             self.cleared += 1;
         }
         self.stop = None;
@@ -439,9 +433,12 @@ impl MovementAnimation<()> for StageClips {
         // The stage's loops are no rows of the loop lists: their event 25 names the stop in any mode (0x00A6C1CB).
         const STAGE_LOOP_ROW: i32 = 0;
         if flags.moves() {
-            controller
-                .anim
-                .on_anim_event(MovementEvent::SetTransition(STAGE_LOOP_ROW, STOP_ROW));
+            controller.anim.on_anim_event(
+                crate::animation::clip_events::ClipEventKind::MovementSetTransition,
+                "",
+                |row| row == STAGE_LOOP_ROW,
+                |_| STOP_ROW,
+            );
         }
     }
 }
@@ -478,6 +475,14 @@ fn move_drawn(
             continue;
         };
         let drawn = crate::world::objects::scene::controller_drawn(f.world, o);
+        // The stop clip played out raises its Done, heard before the update (`DispatchAnimationEvents` 0x0069A600) by a
+        // creature drawn (`MovementController::OnAnimEvent` 0x00A631F0).
+        if anim.stop.is_some() && !anim.plays_stop() && crate::ai::movement::on_anim_event(f.world, o) {
+            let done = crate::animation::clip_events::ClipEventKind::AnimationDone;
+            body.controller
+                .anim
+                .on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
+        }
         let combat_speed = body.combat_speed;
         let column = body.controller.speed_column(combat_speed);
         let pace = crate::ai::movement::get_speed(f.world, f.tables, o, column);
@@ -559,7 +564,6 @@ fn step_body(
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
-                safe_spot: &nowhere,
             },
             object: id,
             now,

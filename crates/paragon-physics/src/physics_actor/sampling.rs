@@ -1,6 +1,7 @@
 //! Random points inside or on the surface of a physics shape.
 
 use paragon_math::math::Vec3;
+use paragon_math::random::{random_signed_unit_float, random_unit_float};
 /// A shape as PhysX's world getters give the samplers: a sphere's centre and radius (`getWorldSphere`, slot +0xa4), a
 /// box's centre and half extents, axis-aligned (`getGlobalPosition` +0x44, `getDimensions` +0xa0), with the columns of
 /// its turn (`getGlobalOrientation` +0x48: its local x, y and z in the world), which only the surface sampler's normals
@@ -13,23 +14,11 @@ pub enum WorldShape {
     Other,
 }
 
-/// What the box's draws are centred by (`FLD1` at 0x0081CF74).
-const BOX_SIGNED_SHIFT: f64 = 1.0;
 /// Where the surface sampler's capsule clamps the point's place along its segment from above (the double at 0x00ADE218,
 /// `FCOMP` at 0x0081D842).
 const SEGMENT_PLACE_MAX: f64 = 1.0;
 /// The surface sampler's last box face: its jump table's bound (`CMP ECX, 0x5` at 0x0081D3D0), so six faces.
 const BOX_LAST_FACE: u32 = 5;
-
-/// A draw as the unit floats the samplers scale a radius by: `r * 1/32767` rounded to a float.
-fn unit_draw(r: u32) -> f32 {
-    (f64::from(r) * paragon_math::random::UNIT_SCALE) as f32
-}
-
-/// A draw as the boxes' signed floats: `r * 2/32767 - 1` rounded to a float.
-fn signed_draw(r: u32) -> f32 {
-    (f64::from(r) * paragon_math::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
-}
 
 /// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits
 /// of the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and
@@ -55,18 +44,18 @@ pub fn get_random_point_in_shape(
             let (first, second, third) = (draw(), draw(), draw());
             let place = |s: f32, half: f32, centre: f32| (f64::from(s) * f64::from(half) + f64::from(centre)) as f32;
             Vec3::new(
-                place(signed_draw(third), half.x, centre.x),
-                place(signed_draw(second), half.y, centre.y),
-                place(signed_draw(first), half.z, centre.z),
+                place(random_signed_unit_float(third), half.x, centre.x),
+                place(random_signed_unit_float(second), half.y, centre.y),
+                place(random_signed_unit_float(first), half.z, centre.z),
             )
         }
         WorldShape::Capsule { p0, p1, radius } => {
-            let u = unit_draw(draw());
-            let h = unit_draw(draw()) * radius;
+            let u = random_unit_float(draw());
+            let h = random_unit_float(draw()) * radius;
             p0 * u + p1 * (1.0 - u) + direction() * h
         }
         WorldShape::Sphere { centre, radius } => {
-            let h = unit_draw(draw()) * radius;
+            let h = random_unit_float(draw()) * radius;
             centre + direction() * h
         }
         WorldShape::Other => Vec3::ZERO,
@@ -108,8 +97,8 @@ pub fn get_random_point_and_normal_in_shape(
     match *shape {
         WorldShape::Box { centre, half, axes } => {
             let first = draw();
-            let s = f64::from(signed_draw(draw()));
-            let t = f64::from(signed_draw(draw()));
+            let s = f64::from(random_signed_unit_float(draw()));
+            let t = f64::from(random_signed_unit_float(draw()));
             // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has
             // two faces, the minus one first.
             let face = first % (BOX_LAST_FACE + 1);
@@ -127,8 +116,8 @@ pub fn get_random_point_and_normal_in_shape(
         }
         WorldShape::Capsule { p0: a, p1: b, radius } => {
             let segment = float_length(b - a); // the SUBPS at 0x0081D666
-            let u = unit_draw(draw());
-            let h = unit_draw(draw()) * radius;
+            let u = random_unit_float(draw());
+            let h = random_unit_float(draw()) * radius;
             let w = 1.0 - u;
             let d = direction(); // CALL 0x00A3C9E0 at 0x0081D767
             let x = (a * u + b * w) + d * h;

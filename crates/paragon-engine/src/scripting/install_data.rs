@@ -8,7 +8,6 @@
 //! placeable's items, a body bag); and the trait, first the install's answers handed on to paragon-data's reader, then
 //! the running game's own.
 
-use crate::vector::ToGlam;
 use bevy::log::info;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::World;
@@ -290,40 +289,21 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn animation_step_length(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> i32 {
-        use crate::scripting::performer::clips::{clip_event_ms, row_file};
+        // The creature's body as it is drawn: its performer's own nodes; none, no model (0 at 0x006957A6).
         let Some(drawing) = crate::scripting::objects::drawing_in(world.ecs(), creature) else {
             return 0;
         };
-        let (Some(performer), Some(tree)) = (
-            world.ecs().get::<crate::scripting::performer::Performer>(drawing),
-            world.ecs().get::<crate::world::level::ClipTree>(drawing),
-        ) else {
+        let Some(performer) = world.ecs().get::<crate::scripting::performer::Performer>(drawing) else {
             return 0;
         };
-        let file = |r: i32| row_file(self.install, *tree, performer, r).map(|(file, _)| file);
-        let length = |r: i32| {
-            let held = performer.clips.get(&r).map(|c| c.1);
-            held.or_else(|| {
-                let clip = paragon_data::animation_clips::read_clip(self.install, &file(r)?).ok()?;
-                Some(clip.length)
-            })
-        };
-        let lengths = paragon_core::game::performing::death_chain_lengths(self, row, length);
-        let trees = world
-            .playing_rows(creature)
-            .map(paragon_core::animation::playing::PlayingRows::trees);
-        // The clip events `AnimationStepLength` asks (0x1F, 0x20: the killer's rows' lengths added).
-        let events = |r: i32, id: i32| clip_event_ms(self.install, &file(r)?, id as u32);
-        paragon_core::animation::animation_step_length(
-            &paragon_core::animation::StepRows {
-                length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
-                has_node: &|r| lengths.contains_key(&r),
-                loops: &|r| paragon_core::animation::body_animation_loops(self, trees, r),
-                transition_to: &|r| paragon_core::game::performing::row_transition(self, r),
-                event_ms: &events,
-                killer: paragon_core::game::effects::death::killer_rows(world, creature),
-            },
+        let looping = |r| paragon_core::game::effects::animation::object_animation_loops(world, self, creature, r);
+        crate::scripting::performer::stepping::step_length_ms(
+            self.install,
+            self,
+            &|r| crate::scripting::performer::stepping::node_file(self.install, performer, r),
             row,
+            &looping,
+            paragon_core::game::effects::death::killer_rows(world, creature),
         )
     }
 
@@ -339,17 +319,6 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.height(at.to_array()))
     }
 
-    fn free_formation_spot(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        spot: CoreVec3,
-        toward: CoreVec3,
-    ) -> Option<CoreVec3> {
-        // `SlotLocation`'s cleanup as the follow makes it: `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4) then
-        // `NearestFree`.
-        grid.and_then(|grid| crate::movement::follow::free_toward(grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
-    }
-
     fn walk_straight(
         &self,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
@@ -361,74 +330,31 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         grid.map(|grid| grid.straight_walk(from, to, mover.size, mover.class, true, true))
     }
 
-    fn safe_search_beyond(
+    fn get_safe_location(
         &self,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
-        min_radius: f32,
-        max_radius: f32,
+        ask: paragon_core::ai::pathfinding::placement::SafeLocationAsk,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
-        // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; the radius the probe's.
-        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-            min_radius,
-            max_radius,
-            reachable: true,
-            snap: false,
-        };
-        grid.map(|grid| crate::movement::walk::safe_location::get_safe_location(grid, at.to_array(), ask, probe))
+        // Part of `CCArea::GetSafeLocation` (0x0073E370): the one search over the area's scene, as core's caller asks.
+        let ground = crate::movement::ground::current();
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        grid.map(|grid| grid.get_safe_location(Some(&scene), at, ask, probe))
     }
 
-    fn safe_location(
+    fn nearest_free(
         &self,
         grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
         at: CoreVec3,
-        max_radius: f32,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<Option<CoreVec3>> {
-        match self.safe_search(grid, at, max_radius, probe)? {
-            paragon_core::world::placement::SafeSearch::Found(spot) => Some(Some(spot)),
-            paragon_core::world::placement::SafeSearch::Stopped(_)
-            | paragon_core::world::placement::SafeSearch::Nothing => Some(None),
-        }
-    }
-
-    fn safe_search(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        at: CoreVec3,
-        max_radius: f32,
+        dir: CoreVec2,
+        reach: f32,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::world::placement::SafeSearch> {
-        // Reachable 1: the callers through here are a safe SetPosition, a jump and GETSAFELOCATION.
-        let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
-            min_radius: 0.0,
-            max_radius,
-            reachable: true,
-            snap: true,
-        };
-        grid.map(|grid| crate::movement::walk::safe_location::get_safe_location(grid, at.to_array(), ask, probe))
-    }
-
-    fn snap_location(
-        &self,
-        grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-        at: CoreVec3,
-        max_radius: f32,
-        toward: Option<CoreVec2>,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<Option<CoreVec3>> {
-        grid.map(|grid| {
-            crate::movement::walk::safe_location::safe_spot(
-                grid,
-                at.to_array(),
-                max_radius,
-                false,
-                toward.glam(),
-                probe,
-            )
-            .map(CoreVec3::from_array)
-        })
+        // Part of `CCArea::NearestFree` (0x0073E7F0): the one search over the area's scene, as core's caller asks.
+        let ground = crate::movement::ground::current();
+        let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+        grid.map(|grid| grid.nearest_free(Some(&scene), at, dir, reach, probe))
     }
 
     fn location_safe(

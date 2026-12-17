@@ -9,7 +9,6 @@ use crate::scripting::performer::clips::{clip_event_ms, tree_clip};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::game::performing::row_transition;
-use paragon_core::tables::TABLE_ANIMATIONS;
 use paragon_core::world::state::object::Object;
 
 /// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object
@@ -56,9 +55,10 @@ pub(in crate::scripting) fn trace_clips(
     }
 }
 
-/// Part of `CCObject::AnimationStepLength` (0x006957A0): [`rows_step_seconds`] of a creature in the world, its rows'
-/// looping the body's trees before the table (`CCObject::IsAnimationLooping` 0x00695390) and its killer's rows the
-/// world's (`paragon_core::game::effects::death::killer_rows`).
+/// Part of `CCObject::AnimationStepLength` (0x006957A0): [`step_length_ms`] of a creature in the world over its
+/// performer's own nodes ([`node_file`]), in seconds, its rows' looping the body's trees before the table
+/// (`CCObject::IsAnimationLooping` 0x00695390) and its killer's rows the world's
+/// (`paragon_core::game::effects::death::killer_rows`).
 pub(in crate::scripting) fn step_seconds(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -70,52 +70,64 @@ pub(in crate::scripting) fn step_seconds(
     let data = InstallData::new(install, talks);
     let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
     let killer = paragon_core::game::effects::death::killer_rows(world, object);
-    rows_step_seconds(install, &data, performer, row, &looping, killer)
+    let node = |r| node_file(install, performer, r);
+    paragon_core::ai::movement::ms_seconds(step_length_ms(install, &data, &node, row, &looping, killer))
 }
 
-/// Part of `CCObject::AnimationStepLength` (0x006957A0): a creature's rows over its own nodes, from the install and its
-/// performer, handed to core's `animation_step_length` (the row's clip and what its `TransitionTo`s lead on to up to
-/// the first loop), in seconds; `looping` is `IsAnimationLooping` of a row, `killer` the killer's deathblow and death
-/// rows. A row its trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0,
-/// and a row loaded through its Replacement is no node of the creature's (`FindNodeByAnimationId` 0x00A5E500), so it
-/// gives neither its length nor its events. What a command's step (`PlayAnimation` 0x007A4390) and an effect's clip
-/// (`PlayClipTimed` 0x007A4D50, at 0x007A4D5F) are both timed by.
-pub(in crate::scripting) fn rows_step_seconds(
+/// Part of `CCObject::AnimationStepLength` (0x006957A0): the one builder of the row facts core's
+/// `animation_step_length` asks of a creature (`StepRows`), in milliseconds, for every user: a command's step
+/// (`PlayAnimation` 0x007A4390), an effect's clip (`PlayClipTimed` 0x007A4D50, at 0x007A4D5F), a play's blend
+/// (`CCObject::Play` 0x0069B3D0), a death (the ExecuteEffect sub-action's timer, 0x007AB1D4) and a cast
+/// (0x007A44AE). `node` is `FindNodeByAnimationId` (0x00A5E500): the clip file of the creature's own node for a row,
+/// none where its trees have none; a row loaded through its Replacement is no node of the creature's, so it gives
+/// neither its length nor its events. Each row's length is [`node_length_ms`] (a row its trees lack but which has an
+/// AnimName is -1000 ms, not 0); `looping` is `IsAnimationLooping` of a row, `killer` the killer's deathblow and death
+/// rows.
+pub(in crate::scripting) fn step_length_ms(
     install: &paragon_assets::Index,
     data: &InstallData,
-    performer: &Performer,
+    node: &dyn Fn(i32) -> Option<String>,
     row: i32,
     looping: &dyn Fn(i32) -> bool,
     killer: Option<(i32, i32)>,
-) -> f32 {
-    use paragon_core::world::game::Data;
-    let node = |r: i32| -> i32 {
-        let seconds = own_clip_seconds(install, performer, r);
-        let named = data
-            .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
-            .is_some_and(|n| !n.is_empty());
-        paragon_core::animation::get_node_length_by_id(r, seconds, named)
-    };
-    let next = |r: i32| row_transition(data, r);
-    let file = |r| node_file(install, performer, r);
-    paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
+) -> i32 {
+    paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
-            length_ms: &node,
-            // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is
-            // no node.
-            has_node: &|r| file(r).is_some(),
+            length_ms: &|r| node_length_ms(install, data, node, r),
+            has_node: &|r| node(r).is_some(),
             loops: looping,
-            transition_to: &next,
-            event_ms: &|r, id| file(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
+            transition_to: &|r| row_transition(data, r),
+            event_ms: &|r, id| node(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
             killer,
         },
         row,
-    ))
+    )
 }
 
-/// Only a node in the current trees can supply timing or events. A visual replacement can
-/// be a long idle clip, for example when the body lacks the modal enter and exit rows.
-fn node_file(install: &paragon_assets::Index, performer: &Performer, row: i32) -> Option<String> {
+/// Part of `AnimBase::GetNodeLengthById` (0x00A5F7A0): core's `get_node_length_by_id` of a row over the creature's own
+/// node (`node`, as [`step_length_ms`] takes it): its clip's length, else -1000 ms for a row with an AnimName
+/// (`GdaTables::GetAnimName` 0x005CB720's found flag, tested at 0x00A5F7FB: core's `get_anim_name`), else 0. What
+/// `AnimationStepLength` sums and `CCObject::AnimationLength` (0x00694E50) answers.
+pub(in crate::scripting) fn node_length_ms(
+    install: &paragon_assets::Index,
+    data: &InstallData,
+    node: &dyn Fn(i32) -> Option<String>,
+    row: i32,
+) -> i32 {
+    let seconds = own_clip_seconds(install, node, row);
+    let named = seconds.is_none() && paragon_core::animation::rows::get_anim_name(data, row).is_some();
+    paragon_core::animation::get_node_length_by_id(row, seconds, named)
+}
+
+/// Part of `AnimBase::FindNodeByAnimationId` (0x00A5E500): the clip file of a performer's own node for a row, its lent
+/// tree's first, then core's search of its trees (`clips::tree_clip`). Only a node in the current trees can supply
+/// timing or events: a visual replacement can be a long idle clip, for example when the body lacks the modal enter and
+/// exit rows.
+pub(in crate::scripting) fn node_file(
+    install: &paragon_assets::Index,
+    performer: &Performer,
+    row: i32,
+) -> Option<String> {
     performer
         .borrowed
         .as_deref()
@@ -162,11 +174,27 @@ fn modal_step_does_not_wait_for_a_replacement_idle() {
         // An effect's one-shot (`PlayClipTimed` 0x007A4D50) is timed by the same step length: not the replacement's
         // 9.967 s it was given from the clips loaded for the picture.
         let data = InstallData::new(&install, None);
-        assert_eq!(
-            rows_step_seconds(&install, &data, &performer, row, &|_| false, None),
-            -1.0
-        );
+        let node = |r| node_file(&install, &performer, r);
+        assert_eq!(step_length_ms(&install, &data, &node, row, &|_| false, None), -1000);
     }
+}
+
+/// `AnimationStepLength` (0x006957A0) sums `GetNodeLengthById` (0x00A5F7A0) along TransitionTo: row 148 ("fall", an
+/// AnimName none of the creature's trees has) is -1000 ms, then 152 (1 s) and 364 (2 s), so the step is 2 s. The play's
+/// step length (`Data::animation_step_length`, which `CCObject::Play` 0x0069B3D0 blends by) took the missing row as 0
+/// (3 s) where the command's step gave 2 s: every user now has the one builder's facts.
+#[test]
+fn every_step_length_takes_a_missing_named_row_as_minus_1000_ms() {
+    use paragon_core::world::game::Data;
+    let (app, drawing, creature) = super::tests_support::pose_app();
+    let install = &app.world().resource::<crate::world::level::Install>().0;
+    let world = crate::scripting::rules::rules(app.world());
+    let performer = app.world().get::<Performer>(drawing).unwrap();
+    assert_eq!(
+        InstallData::new(install, None).animation_step_length(world, creature, 148),
+        2000
+    );
+    assert_eq!(step_seconds(install, None, world, creature, performer, 148), 2.0);
 }
 
 #[test]
@@ -175,20 +203,22 @@ fn a_lent_node_times_the_step_before_its_clip_is_loaded() {
     let install = app.world().resource::<crate::world::level::Install>();
     let performer = app.world().get::<Performer>(drawing).unwrap();
     assert!(performer.clip(152).is_none());
-    assert_eq!(own_clip_seconds(&install.0, performer, 152), Some(1.0));
+    let node = |r| node_file(&install.0, performer, r);
+    assert_eq!(own_clip_seconds(&install.0, &node, 152), Some(1.0));
 }
 
-/// The seconds of the clip of a creature's own node for a row, none where its trees have no such node: what times a
+/// The seconds of the clip of a creature's own node for a row (`node`, [`node_file`] of its performer), none where its
+/// trees have no such node: what times a
 /// PlayAnimation's step (core's `step_animation`). The clip played may be a Replacement's (core's lookup, for the
 /// picture), but the step is timed by the creature's own node (0x00A5F7A0 takes no Replacement): one its trees lack has
 /// the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is untimed and the command ends at its
 /// next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its trees lack) ends in 0.05 s (#213).
 pub(in crate::scripting) fn own_clip_seconds(
     install: &paragon_assets::Index,
-    performer: &Performer,
+    node: &dyn Fn(i32) -> Option<String>,
     row: i32,
 ) -> Option<f32> {
-    let file = node_file(install, performer, row)?;
+    let file = node(row)?;
     // A later row in a transition chain may not have been loaded into the animation graph yet.
     paragon_data::animation_clips::read_clip(install, &file)
         .ok()

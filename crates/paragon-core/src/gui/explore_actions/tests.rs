@@ -475,7 +475,7 @@ fn game_mode_explore_use_ability_0x00711680_passes_the_order_through_as_given() 
     assert_eq!(queued.kind, crate::game::commands::USE_ABILITY);
     assert_eq!(queued.ints, [STRIKE]);
     assert_eq!(queued.objects, [foe, whole]);
-    assert_eq!(queued.location.map(|l| l.position), Some(at));
+    assert_eq!(queued.location().map(|l| l.position), Some(at));
     assert!(kinds(&w, foe).is_empty());
 }
 
@@ -574,7 +574,7 @@ fn use_ability_0x007f6690_queues_use_ability_with_target_item_and_point() {
     assert_eq!(c.kind, crate::game::commands::USE_ABILITY);
     assert_eq!(c.ints, [STRIKE]);
     assert_eq!(c.objects, [OBJECT_INVALID, OBJECT_INVALID]);
-    assert_eq!(c.location.map(|l| l.position), Some(point));
+    assert_eq!(c.location().map(|l| l.position), Some(point));
     // Nothing else is set: no float, no string.
     assert!(c.floats.is_empty());
     assert!(c.strings.is_empty());

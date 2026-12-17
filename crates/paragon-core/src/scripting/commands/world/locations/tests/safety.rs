@@ -22,20 +22,26 @@ use crate::world::state::object::ObjectType;
 // a real grid in the host (`walkgrid.rs`,
 // `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
 
-/// A host whose search answers `search`, and asserts the call is the handler's: reach 20.0 (0x00AE72FC), the
-/// throw-away mover's radius 0.5 (`SetRadius(0.5, -1)`) as the probe's half, creatureCheck 0 (no discs), no mover
-/// to except.
+/// A host whose search answers `search`, and asserts the call is the handler's: reach 20.0 (0x00AE72FC) from radius 0,
+/// reachable 1, snap 1, the throw-away mover's radius 0.5 (`SetRadius(0.5, -1)`) as the probe's half, creatureCheck 0
+/// (no discs), no mover to except.
 struct Search(SafeSearch);
 
 impl Data for Search {
-    fn safe_search(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
-        reach: f32,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         probe: &SafeProbe,
     ) -> Option<SafeSearch> {
-        assert_eq!(reach, GET_SAFE_LOCATION_RADIUS);
+        let handlers = crate::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: GET_SAFE_LOCATION_RADIUS,
+            reachable: true,
+            snap: true,
+        };
+        assert_eq!(ask, handlers);
         assert_eq!(probe.half, LOCATION_SAFE_RADIUS);
         assert!(probe.discs.is_empty());
         assert!(probe.mover.is_none());

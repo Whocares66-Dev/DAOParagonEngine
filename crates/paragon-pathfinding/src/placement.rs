@@ -199,18 +199,20 @@ impl WalkGrid {
     ///    0x00451A30: one of squared length 1e-6 or less is (1, 0, 0)), its z the ground under it asked from `at`'s own
     ///    z (`GetGroundHeight` 0x0073D520 at 0x0073E875: the step's z is 0), and it is the answer as it stands
     ///    (0x0073E8B1).
-    /// 2. A step not above 0 ends the search with nothing found (0x0073E8C6: the probe written out, 0 answered).
+    /// 2. A step not above 0 ends the search (0x0073E8C6: the probe written out, 0 answered).
     /// 3. The rows: for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) / step)
     ///    ([`DISTANCE_SLACK`]) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in metres (0x0073E961
     ///    to 0x0073E988), so a row is 2n + 1 points a metre apart, each tested at the grid's height there (0x0073E9C5)
     ///    and the first safe put on the ground from that height.
     /// 4. The rows exhausted (0x0073EA10 not taken), GetSafeLocation ([`Self::get_safe_location`]) within the same
-    ///    reach, snap 1 (pushed at 0x0073EA32) and a least radius of 0. Its reachable flag is NearestFree's own sixth
-    ///    argument (pushed from [EBP + 0x18] at 0x0073EA35), which every caller passes as 0 (SnapToGround at
-    ///    0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9,
-    ///    PlainApproachGoal at 0x007A32E2 and 0x007A3323).
+    ///    reach, snap 1 (pushed at 0x0073EA32) and a least radius of 0, whose answer and `out` are NearestFree's. Its
+    ///    reachable flag is NearestFree's own sixth argument (pushed from [EBP + 0x18] at 0x0073EA35), which every
+    ///    caller passes as 0 (SnapToGround at 0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F,
+    ///    PartyFollow::SlotLocation at 0x007606D9, PlainApproachGoal at 0x007A32E2 and 0x007A3323).
     ///
-    /// None where nothing within `reach` is safe.
+    /// What it answered and wrote as GetSafeLocation's ([`SafeSearch`]): found (1, `out` written); stopped (0, `out`
+    /// written: the first probe where the step is not above 0, or the point on the ground where the last search
+    /// stopped); nothing (0, `out` untouched).
     pub fn nearest_free(
         &self,
         scene: Option<&dyn Scene>,
@@ -218,7 +220,7 @@ impl WalkGrid {
         dir: Vec2,
         reach: f32,
         probe: &SafeProbe,
-    ) -> Option<Vec3> {
+    ) -> SafeSearch {
         let scene = scene.unwrap_or(&GridAlone);
         let safe = |p: Vec3| self.is_location_safe_in(Some(scene), p, probe);
         let dir = dir.normalized();
@@ -226,10 +228,10 @@ impl WalkGrid {
         let first = at.xy() + dir * step;
         let first = first.extend(scene.ground_height(first.extend(at.z)));
         if safe(first) {
-            return Some(first); // 0x0073E8B1
+            return SafeSearch::Found(first); // 0x0073E8B1
         }
         if step <= 0.0 {
-            return None;
+            return SafeSearch::Stopped(first); // 0x0073E8C6
         }
         let across = Vec2::new(dir.y, -dir.x);
         let mut d = step;
@@ -239,7 +241,7 @@ impl WalkGrid {
                 let p = at.xy() + dir * d + across * k as f32;
                 let candidate = p.extend(self.cell_height(p)); // 0x0073E9C5
                 if safe(candidate) {
-                    return Some(p.extend(scene.ground_height(candidate)));
+                    return SafeSearch::Found(p.extend(scene.ground_height(candidate)));
                 }
             }
             d += step;
@@ -250,10 +252,7 @@ impl WalkGrid {
             reachable: false,
             snap: true,
         };
-        match self.get_safe_location(Some(scene), at, ask, probe) {
-            SafeSearch::Found(found) => Some(found),
-            SafeSearch::Stopped(_) | SafeSearch::Nothing => None,
-        }
+        self.get_safe_location(Some(scene), at, ask, probe)
     }
 
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from min(step,

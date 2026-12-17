@@ -193,6 +193,116 @@ pub fn pan_gains(to: Vec3, right: Vec3) -> (f32, f32) {
     )
 }
 
+/// The output's speaker layouts: FMOD's stereo, 5.1 and 7.1 speaker modes, as [`speaker_mode`] chooses them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpeakerMode {
+    #[default]
+    Stereo,
+    Surround51,
+    Surround71,
+}
+
+/// The most channels a layout has.
+pub const MAX_SPEAKERS: usize = 8;
+
+impl SpeakerMode {
+    /// The layout's speakers in the device's channel order (WAVEFORMATEXTENSIBLE's, which cpal and Core Audio follow:
+    /// front left, front right, centre, LFE, then the back or surround pair, then 7.1's side pair): each one's azimuth
+    /// in degrees, right positive, at ITU-R BS.775's places; none for the LFE, which no 3-D sound feeds.
+    fn speakers(self) -> &'static [Option<f32>] {
+        const FRONT: [Option<f32>; 4] = [Some(-30.0), Some(30.0), Some(0.0), None];
+        match self {
+            Self::Stereo => &[Some(-90.0), Some(90.0)],
+            Self::Surround51 => &[FRONT[0], FRONT[1], FRONT[2], FRONT[3], Some(-110.0), Some(110.0)],
+            Self::Surround71 => &[
+                FRONT[0],
+                FRONT[1],
+                FRONT[2],
+                FRONT[3],
+                Some(-150.0),
+                Some(150.0),
+                Some(-90.0),
+                Some(90.0),
+            ],
+        }
+    }
+
+    /// The channels the layout's output has.
+    pub fn channels(self) -> usize {
+        self.speakers().len()
+    }
+
+    /// What a channel of the layout plays of a stereo source's `pair`: a left speaker its left, a right one its right,
+    /// the centre and the LFE the mean.
+    pub fn source(self, channel: usize, pair: [f32; 2]) -> f32 {
+        match self.speakers().get(channel).copied().flatten() {
+            Some(a) if a < 0.0 => pair[0],
+            Some(a) if a > 0.0 => pair[1],
+            _ => (pair[0] + pair[1]) * 0.5,
+        }
+    }
+}
+
+/// `CContentRenderer_FMOD::Init` (0x005C54B0)'s speaker mode: the driver's (`getDriverCaps`, here the device's channel
+/// count), stereo where the options' `UseStereoSound` forces it (0x005C5618, `SoundManager::Initialize`'s
+/// `forceStereo`), and 7.1 set to 5.1 where `sound_settings` row 20 asks (0x005C5636; the install's is 1). The rest of
+/// Init is FMOD's own set-up (software format, buffers, codecs, the file system), which the host's output does not
+/// need; its reverb groups are [`crate::reverb_groups`]'s and its `LoadAudioCategories` the ducking's load.
+pub fn speaker_mode(device_channels: u16, force_stereo: bool, limit_to_51: bool) -> SpeakerMode {
+    match device_channels {
+        _ if force_stereo => SpeakerMode::Stereo,
+        8.. if !limit_to_51 => SpeakerMode::Surround71,
+        6.. => SpeakerMode::Surround51,
+        _ => SpeakerMode::Stereo,
+    }
+}
+
+/// The gains of a voice `to` from the listener over `mode`'s speakers, in its channel order, the listener's right being
+/// `right` (game space, Z up). Stereo is [`pan_gains`]. Over a surround layout the same law is spread round the ring
+/// (FMOD Ex's own panner is closed; this is Paragon's choice): the voice's azimuth falls between two speakers, which
+/// share it by the equal-power crossfade and width of [`pan_gains`] (total power 2, as stereo's), and near the head or
+/// overhead it glides toward an even spread over every speaker as stereo's narrows to the centre. The LFE stays silent.
+pub fn speaker_gains(mode: SpeakerMode, to: Vec3, right: Vec3) -> [f32; MAX_SPEAKERS] {
+    let mut out = [0.0; MAX_SPEAKERS];
+    if mode == SpeakerMode::Stereo {
+        (out[0], out[1]) = pan_gains(to, right);
+        return out;
+    }
+    let speakers = mode.speakers();
+    let ring = speakers.iter().flatten().count() as f32;
+    let (d, right_len) = (to.length(), right.length());
+    let valid = d.is_finite() && d > NEAREST && right_len.is_finite() && right_len > NEAREST;
+    let (x, y) = if valid {
+        (to.dot(right) / right_len, to.dot(Vec3::Z.cross(right)) / right_len)
+    } else {
+        (0.0, 1.0)
+    };
+    let t = if valid { (d / PAN_FULL_AT).clamp(0.0, 1.0) } else { 0.0 };
+    let spread = t * t * (3.0 - 2.0 * t) * (x.hypot(y) / d.max(NEAREST)).min(1.0);
+    let azimuth = x.atan2(y).to_degrees();
+    // The speakers either side of the azimuth: the nearest at or before it and the nearest after it, round the ring.
+    let past = |a: f32| (azimuth - a).rem_euclid(360.0);
+    let nearest = |key: &dyn Fn(f32) -> f32| {
+        (0..speakers.len())
+            .filter_map(|k| speakers[k].map(|a| (k, key(a))))
+            .min_by(|p, q| p.1.total_cmp(&q.1))
+            .unwrap_or((0, 0.0))
+    };
+    let (before, behind) = nearest(&past);
+    let (after, ahead) = nearest(&|a| (a - azimuth).rem_euclid(360.0).max(f32::EPSILON));
+    let share = behind / (behind + ahead);
+    let angle = ((2.0 * share - 1.0) * PAN_WIDTH + 1.0) * std::f32::consts::FRAC_PI_4;
+    let mut power = [0.0; MAX_SPEAKERS];
+    power[before] += 2.0 * angle.cos().powi(2);
+    power[after] += 2.0 * angle.sin().powi(2);
+    for (k, gain) in out.iter_mut().enumerate().take(speakers.len()) {
+        if speakers[k].is_some() {
+            *gain = (spread * power[k] + (1.0 - spread) * 2.0 / ring).sqrt();
+        }
+    }
+    out
+}
+
 /// Maps direct occlusion in `[0, 1]` to a dry-only low-pass cutoff in Hz (`0.0` when bypassed at `<= 0.0`), sweeping
 /// exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to [`OCCLUSION_LPF_CLOSED_HZ`]. The mixer's design (INFERRED).
 pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
@@ -205,7 +315,10 @@ pub fn occlusion_lowpass_hz(occlusion: f32) -> f32 {
 
 /// Maps 3D listener-to-source distance (metres) to a gentle air-absorption low-pass cutoff in Hz (`0.0` within
 /// [`AIR_ABSORPTION_START_M`]), sweeping exponentially from [`OCCLUSION_LPF_OPEN_HZ`] down to
-/// [`AIR_ABSORPTION_FAR_HZ`] at [`AIR_ABSORPTION_END_M`] and beyond. The mixer's design.
+/// [`AIR_ABSORPTION_FAR_HZ`] at [`AIR_ABSORPTION_END_M`] and beyond. Improvement over the exe: vanilla's init flags
+/// (0x88, `CContentRenderer_FMOD::Init` 0x005C54B0) leave FMOD's distance filtering (`FMOD_INIT_DISTANCE_FILTERING`,
+/// 0x200) off, so its far sounds keep their highs; Paragon muffles them (A77, kept by the user's decision). Pinned by
+/// `dry_lowpass_combines_occlusion_and_distance_air_absorption`.
 pub fn air_absorption_lowpass_hz(distance: f32) -> f32 {
     if !distance.is_finite() || distance <= AIR_ABSORPTION_START_M {
         return 0.0;
@@ -308,12 +421,6 @@ pub fn fade_step(fade: f32, target: f32, rate: f32, dt: f32) -> f32 {
     } else {
         (fade - rate * dt).max(target)
     }
-}
-
-/// How long a voice that is not looped sounds: its wave's time at its speed (`seconds`) less where it started in it
-/// (the wave's `start` over the speed), and the silence before it.
-pub fn voice_seconds(seconds: f32, start: f32, speed: f32, lead: f32) -> f32 {
-    seconds - (start / speed).min(seconds) + lead
 }
 
 #[cfg(test)]
@@ -426,8 +533,6 @@ mod tests {
         assert_eq!(fade_step(0.0, 1.0, 2.0, 0.25), 0.5);
         assert_eq!(fade_step(0.9, 1.0, 2.0, 0.25), 1.0);
         assert_eq!(fade_step(0.2, 0.0, 2.0, 0.25), 0.0);
-        assert_eq!(voice_seconds(4.0, 2.0, 2.0, 0.5), 3.5);
-        assert_eq!(voice_seconds(4.0, 20.0, 2.0, 0.0), 0.0);
     }
 
     /// `CContent_FMOD::Set3DOrientation` (0x005BF660): unit vectors in `[0.9999, 1.001]` are normalized; zero or
@@ -539,8 +644,84 @@ mod tests {
         }
     }
 
+    /// A77: the distance low-pass is an improvement over the exe (which leaves FMOD's distance filtering off) and is
+    /// kept: a voice beyond [`AIR_ABSORPTION_START_M`] is muffled with no occlusion at all.
+    /// `CContentRenderer_FMOD::Init` 0x005C54B0: the device's layout unless stereo is forced, 7.1 kept only where row
+    /// 20 does not limit it to 5.1, anything short of 5.1 stereo.
+    #[test]
+    fn speaker_mode_follows_the_device_the_option_and_row_20() {
+        use SpeakerMode::*;
+        assert_eq!(speaker_mode(6, false, true), Surround51);
+        assert_eq!(speaker_mode(8, false, true), Surround51, "7.1 limited to 5.1");
+        assert_eq!(speaker_mode(8, false, false), Surround71);
+        assert_eq!(speaker_mode(8, true, false), Stereo, "the option forces stereo");
+        assert_eq!(speaker_mode(2, false, false), Stereo);
+        assert_eq!(speaker_mode(1, false, false), Stereo);
+        assert_eq!([Stereo, Surround51, Surround71].map(SpeakerMode::channels), [2, 6, 8]);
+    }
+
+    /// Each layout's mixdown: stereo is `pan_gains`; over 5.1 and 7.1 a voice ahead is the centre's, one to the left
+    /// the left speakers', one behind the rear pair's, the power is stereo's 2 wherever it is, the LFE is silent, and
+    /// at the head every speaker has the same.
+    #[test]
+    fn speaker_gains_spread_each_layout() {
+        let right = Vec3::X;
+        let at = |deg: f32| Vec3::new(deg.to_radians().sin() * 10.0, deg.to_radians().cos() * 10.0, 0.0);
+        let (l, r) = pan_gains(at(60.0), right);
+        assert_eq!(speaker_gains(SpeakerMode::Stereo, at(60.0), right)[..2], [l, r]);
+        for mode in [SpeakerMode::Surround51, SpeakerMode::Surround71] {
+            let n = mode.channels();
+            let of = |deg: f32| speaker_gains(mode, at(deg), right);
+            for deg in (-180..=180).step_by(10) {
+                let g = of(deg as f32);
+                assert!(
+                    (g.iter().map(|g| g * g).sum::<f32>() - 2.0).abs() < 1e-4,
+                    "{mode:?} {deg}"
+                );
+                assert_eq!(g[3], 0.0, "LFE");
+                assert!(g[n..].iter().all(|&g| g == 0.0));
+            }
+            let loudest = |g: [f32; MAX_SPEAKERS]| (0..n).max_by(|&a, &b| g[a].total_cmp(&g[b])).unwrap();
+            assert_eq!(loudest(of(0.0)), 2, "{mode:?}: ahead is the centre's");
+            assert_eq!(loudest(of(-30.0)), 0, "{mode:?}: front left");
+            let left = of(-100.0);
+            let on = |side: f32| -> f32 {
+                let speakers = mode.speakers().iter().enumerate();
+                speakers
+                    .filter(|(_, a)| a.is_some_and(|a| a * side > 0.0))
+                    .map(|(k, _)| left[k] * left[k])
+                    .sum()
+            };
+            assert!(
+                (on(-1.0) - 2.0).abs() < 1e-4 && on(1.0) < 1e-6,
+                "{mode:?}: the left is the left speakers'"
+            );
+            let behind = of(180.0);
+            assert!(
+                (behind[4] - behind[5]).abs() < 1e-5 && behind[4] > 0.9,
+                "{mode:?}: behind is the rear pair's"
+            );
+            let near = speaker_gains(mode, Vec3::ZERO, right);
+            let even = (2.0 / (n - 1) as f32).sqrt();
+            assert!(
+                (0..n).filter(|&k| k != 3).all(|k| (near[k] - even).abs() < 1e-6),
+                "{mode:?}: at the head"
+            );
+        }
+        // A 5.1 source of a stereo pair: left speakers the left, right ones the right, the centre the mean.
+        let pair = [1.0, 3.0];
+        let five = (0..6)
+            .map(|k| SpeakerMode::Surround51.source(k, pair))
+            .collect::<Vec<_>>();
+        assert_eq!(five, [1.0, 3.0, 2.0, 2.0, 1.0, 3.0]);
+    }
+
     #[test]
     fn dry_lowpass_combines_occlusion_and_distance_air_absorption() {
+        assert!(
+            dry_lowpass_hz(0.0, AIR_ABSORPTION_END_M) > 0.0,
+            "A77: the far voice is muffled unoccluded"
+        );
         assert_eq!(occlusion_lowpass_hz(0.0), 0.0);
         assert_eq!(occlusion_lowpass_hz(-0.5), 0.0);
         assert_eq!(occlusion_lowpass_hz(f32::NAN), 0.0);

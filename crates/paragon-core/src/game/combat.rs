@@ -297,6 +297,10 @@ pub struct CreatureData {
     pub control: crate::world::creature::records::Control,
     /// Its link to what it summoned.
     pub summon_link: crate::world::creature::records::SummonLink,
+    /// Its portrait's paralysis and poison marks (the attributes `Paralyzed` and `Poisoned`, off as
+    /// `CCCreature::CCCreature` 0x006B9ED0 makes them), as [`crate::game::creature_update::refresh_pool_member_state`] last set them.
+    pub paralyzed: bool,
+    pub poisoned: bool,
     /// Whether the area map shows it as an ally.
     pub ally_marker: crate::world::creature::records::AllyMarker,
     /// Its weapon set out, whether its gear may change, and its item condition result.

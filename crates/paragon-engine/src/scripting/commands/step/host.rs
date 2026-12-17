@@ -4,7 +4,7 @@ mod carrier;
 use super::StepClips;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
-use crate::scripting::performer::{BLEND, MOVE_BLEND, Performer};
+use crate::scripting::performer::{BLEND, Performer};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::animation::graph::AnimationNodeIndex;
@@ -138,7 +138,9 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
-        crate::scripting::performer::stepping::own_clip_seconds(self.install, self.performer(world)?, row)
+        let performer = self.performer(world)?;
+        let node = |r| crate::scripting::performer::stepping::node_file(self.install, performer, r);
+        crate::scripting::performer::stepping::own_clip_seconds(self.install, &node, row)
     }
 
     fn played_clip_seconds(&self, world: &RulesWorld, row: i32) -> Option<f32> {
@@ -153,15 +155,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn stop_left(&self, world: &RulesWorld, object: u32) -> f32 {
-        crate::scripting::approach::stop_left(
-            self.install,
-            world,
-            object,
-            None,
-            &self.walker,
-            self.performer(world),
-            world.ecs().get::<AnimationPlayer>(self.entity),
-        )
+        crate::scripting::approach::stop_left(self.install, world, object, None, &self.walker, self.performer(world))
     }
 
     fn use_spot(
@@ -191,18 +185,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         .map(ToCore::core)
     }
 
-    fn jump_spot(
-        &self,
-        grid: &WalkGrid,
-        at: CoreVec3,
-        reach: f32,
-        reachable: bool,
-        probe: &paragon_core::world::placement::SafeProbe,
-    ) -> Option<CoreVec3> {
-        crate::movement::walk::safe_location::safe_spot(grid, at.to_array(), reach, reachable, None, probe)
-            .map(CoreVec3::from_array)
-    }
-
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
         let ground = crate::movement::ground::current();
         crate::scripting::attack::shot_sight(ground.as_ref(), ray, target)
@@ -210,15 +192,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
-    }
-
-    fn enter_idle(&mut self, world: &mut RulesWorld) {
-        if let Some((performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && paragon_core::ai::movement::transition::enter_idle(rows.current()).is_some()
-            && let Some(pause) = transitions.enter_idle(&mut rows, &mut player, performer.pause, MOVE_BLEND)
-        {
-            pause.repeat();
-        }
     }
 
     fn begin_move(&mut self, world: &mut RulesWorld) {
@@ -303,7 +276,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn fetch_clips(&mut self, world: &mut RulesWorld, row: i32) {
-        /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths`
+        /// The most rows of a chain made ready: a clip and what it hands on to, as far as the effects' `load_chain`
         /// walks.
         const CHAIN_ROWS: usize = 6;
         let (Some((graph, rest)), Some(tree)) = (self.figure, self.clip_tree) else {

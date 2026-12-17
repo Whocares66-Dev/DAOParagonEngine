@@ -7,7 +7,7 @@ mod objects;
 mod playback;
 mod sync;
 
-pub(in crate::scripting) use clips::{ability_impacts_of, clip_event_times, start_motion};
+pub(in crate::scripting) use clips::{ability_impacts_of, start_motion};
 pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;
 pub(in crate::scripting) use playback::effect_poses;
@@ -55,7 +55,7 @@ pub(in crate::scripting) struct Pose {
 pub(in crate::scripting) struct PoseDrawings {
     creatures: Vec<(Entity, u32)>,
     bodied: HashSet<u32>,
-    unbodied: Vec<(u32, Entity, bool)>,
+    unbodied: Vec<(u32, Entity)>,
     impacts: Vec<Option<i32>>,
 }
 

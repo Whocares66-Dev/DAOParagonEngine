@@ -2,7 +2,7 @@
 
 use crate::creature::clipset::{ClipSet, MOVEMENT_ANIMATION, PAUSE_ROW};
 use crate::creature::root_motion::{RecordView, TransitionPlay};
-use crate::movement::transition::{ClipMotions, stop_clip_travel_left, stop_trigger_guard};
+use crate::movement::transition::{ClipMotions, StopClips};
 use crate::movement::walk::start_stop::{
     MoveClips, clear_transition, enter_start, enter_stop, next_animation_clip, played_seconds, stop_row_of,
     transition_clip,
@@ -18,6 +18,7 @@ use paragon_core::ai::movement::movement_controller::{MovementController, Standi
 use paragon_core::ai::movement::transition::{Held, Kind, TurnClip, enter_turn_in_place, turn_row};
 use paragon_core::ai::movement::{Motion, MoveFlags, MoveInput, MoveShare, move_rate};
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::math::Vec3 as CoreVec3;
 
 /// The movement controller of a creature with an animation graph.
 type Controller = MovementController<AnimationNodeIndex>;
@@ -41,6 +42,8 @@ pub(super) struct WalkerAnimation<'a, 'r, 'w, 's> {
     pub(super) rows: Option<&'r mut PlayingRows>,
     /// The creature's root motion record as the update began, with the plays and resets the update queued.
     pub(super) root: &'a mut RecordView,
+    /// The creature's root motion record as the update began (none with no script object).
+    pub(super) record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
     pub(super) clips: MoveClips,
     /// The combat movement tree's strafe leaves, where the creature has them.
     pub(super) strafe_clips: Option<StrafeClips>,
@@ -49,9 +52,6 @@ pub(super) struct WalkerAnimation<'a, 'r, 'w, 's> {
     pub(super) in_combat: bool,
     /// Its move runs and it has a run (#34).
     pub(super) run: bool,
-    /// The combat tree's run is not the exploring tree's (the anim controller's combat byte +0x6C as the weights read
-    /// it).
-    pub(super) combat: bool,
 }
 
 /// The creature's desired locomotion loop mode for the current frame, mutually exclusive by construction.
@@ -132,23 +132,25 @@ fn ensure_looping(player: &mut AnimationPlayer, node: AnimationNodeIndex, speed:
     }
 }
 
-impl StopClip<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
-    fn stop_trigger_guard(&self, controller: &Controller) -> f32 {
-        self.install.map_or(0.0, |install| {
-            stop_trigger_guard(&install.0, self.tree, self.in_combat, controller)
-        })
+impl WalkerAnimation<'_, '_, '_, '_> {
+    /// The creature's clips as the stop band measures them: its trees' and its root motion record's.
+    fn stop_clips(&self) -> StopClips<'_> {
+        StopClips {
+            install: self.install.map(|i| &*i.0),
+            tree: self.tree.copied(),
+            performer: self.performer,
+            record: self.record,
+        }
+    }
+}
+
+impl StopClip for WalkerAnimation<'_, '_, '_, '_> {
+    fn row_clip(&self, row: i32) -> Option<(CoreVec3, Option<CoreVec3>)> {
+        self.stop_clips().row_clip(row)
     }
 
-    fn stop_clip_travel_left(&self, controller: &Controller) -> f32 {
-        self.install.map_or(0.0, |install| {
-            stop_clip_travel_left(
-                &install.0,
-                self.tree,
-                self.in_combat,
-                controller,
-                self.player.as_deref(),
-            )
-        })
+    fn root_clip(&self) -> Option<(CoreVec3, Option<CoreVec3>)> {
+        self.stop_clips().root_clip()
     }
 }
 
@@ -163,10 +165,6 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 
     fn combat_tree(&self) -> bool {
         self.in_combat && self.strafe_clips.is_some()
-    }
-
-    fn transition_carried(&self) -> bool {
-        self.root.runs()
     }
 
     fn root_motion_clip_held(&self) -> bool {
@@ -327,7 +325,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let idle_pause = self.performer.map(|p| p.pause).or(self.clips.pause);
         let strafe_clips = self.strafe_clips;
         let clips = self.clips;
-        let (strafe, run, combat) = (self.strafe, self.run, self.combat);
+        let (strafe, run) = (self.strafe, self.run);
+        // The anim controller's combat byte (+0x6C, `SetCombat` 0x00A6BE40), set by the update's head from the
+        // creature's trees: the weights and the lean read it (`UpdateMotionWeights` 0x00A6B7A0, `ComputeRunLean`
+        // 0x00A6A9A0).
+        let combat = controller.anim.combat();
         let has_performer = self.performer.is_some();
         let Some(player) = self.player.as_deref_mut() else {
             return;
@@ -872,12 +874,12 @@ mod strafe_and_stance_handoff_tests {
                 transitions: Some(&mut self.transitions),
                 rows: Some(&mut self.rows),
                 root: &mut self.root,
+                record: None,
                 clips: move_clips(in_combat),
                 strafe_clips: strafe_all,
                 strafe: strafe_active,
                 in_combat,
                 run: self.controller.running,
-                combat: in_combat,
             };
             anim.play_loops(&mut self.controller, input, flags, 16);
         }
@@ -901,12 +903,12 @@ mod strafe_and_stance_handoff_tests {
                 transitions: Some(&mut self.transitions),
                 rows: Some(&mut self.rows),
                 root: &mut self.root,
+                record: None,
                 clips: move_clips(in_combat),
                 strafe_clips: strafe_all,
                 strafe: None,
                 in_combat,
                 run: self.controller.running,
-                combat: in_combat,
             };
             anim.enter_idle();
         }
@@ -1074,6 +1076,75 @@ mod strafe_and_stance_handoff_tests {
         assert_eq!(rig.transitions.main(), Some(node(PAUSE_EXP)));
         assert!(!rig.player.is_playing_animation(node(WALK_EXP)));
         assert!(!rig.player.is_playing_animation(node(RUN_CBT)));
+    }
+
+    /// The loops' weights read the anim controller's combat byte (+0x6C, `SetCombat` 0x00A6BE40), which the update's
+    /// head sets from the creature's trees, and no second test of the creature's clips: the same walk weighs otherwise
+    /// with the byte set. [`UpdateMotionWeights` 0x00A6B7A0 reads +0x6C]
+    #[test]
+    fn the_loops_weigh_by_the_anim_controllers_combat_byte() {
+        let weights = |combat: bool| {
+            let mut rig = Rig::new(false);
+            rig.controller.set_state(Motion::Moving);
+            rig.controller.anim.set_mode(Mode::Motion);
+            rig.controller.anim.set_combat(combat);
+            rig.controller.running = false;
+            rig.step_loops(false, false, 1.54, forward_flags());
+            rig.controller.anim.weights()
+        };
+        assert_ne!(weights(false), weights(true));
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0) and `StopTriggerGuard` (0x00A6ACF0) find the clip `GetTransitionClipId`
+    /// names by `GetNodeById` (0x00A5E390) in the creature's active tree: a stop row the tables give a file but the
+    /// creature's trees no node (no clip of it in its performer) has no clip, so no travel and no guard, as `EnterStop`
+    /// plays none for it.
+    #[test]
+    fn a_named_stop_with_no_node_in_the_tree_has_no_travel() {
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let install = crate::world::level::Install(index);
+        // Appearance 1, the human male: the tables give row 74 (`runpausefl`) a clip of 0.0958 m.
+        let tree = ClipTree {
+            appearance: 1,
+            gender: 1,
+        };
+        let mut rig = Rig::new(false);
+        rig.controller.speed = 3.0;
+        rig.controller.set_state(Motion::Moving);
+        rig.controller.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+            "",
+            |row| row == 0,
+            |_| 74,
+        );
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut queue = CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &world);
+        let anim = WalkerAnimation {
+            commands: &mut commands,
+            entity,
+            at: Transform::IDENTITY,
+            install: Some(&install),
+            tree: Some(&tree),
+            performer: Some(&rig.performer),
+            motions: &mut rig.motions,
+            player: Some(&mut rig.player),
+            transitions: Some(&mut rig.transitions),
+            rows: Some(&mut rig.rows),
+            root: &mut rig.root,
+            record: None,
+            clips: move_clips(false),
+            strafe_clips: None,
+            strafe: None,
+            in_combat: false,
+            run: true,
+        };
+        assert!(rig.performer.clips.get(&74).is_none(), "fixture: no node for the row");
+        assert_eq!(rig.controller.stop_clip_travel_left(&anim), 0.0);
+        assert_eq!(rig.controller.stop_trigger_guard(&anim), 0.0);
     }
 
     /// A walking exploring NPC (`running = false`, out of combat) must keep its walk cycle playing

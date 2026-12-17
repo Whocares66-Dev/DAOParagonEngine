@@ -25,16 +25,15 @@ use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 
-/// Fixture: the area and the creature's facing a load is given for a command's places.
+/// Fixture: a jump's area.
 const AREA: u32 = 77;
-const FACING: f32 = 33.0;
 
 /// A command written as a save writes it and read back.
 fn round_trip(c: CommandData) -> CommandData {
-    CommandData::from_saved(&c.to_saved(), AREA, FACING)
+    CommandData::from_saved(&c.to_saved())
 }
 
-/// A place in [`AREA`] with a facing and no orientation vector of its own.
+/// A place with a facing and no orientation vector of its own.
 fn at(position: [f32; 3], facing: f32) -> Location {
     Location {
         area: AREA,
@@ -175,7 +174,7 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
             true),
     ];
     for (case, saved, kind, is_static, player) in cases {
-        let c = CommandData::from_saved(&saved, AREA, FACING);
+        let c = CommandData::from_saved(&saved);
         assert_eq!(
             (c.kind, c.is_static, c.player_issued, c.silent),
             (kind, is_static, player, false),
@@ -183,13 +182,13 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
         );
     }
     // The block whole, and none for a record with none.
-    let c = CommandData::from_saved(&record(USE_OBJECT, block), AREA, FACING);
+    let c = CommandData::from_saved(&record(USE_OBJECT, block));
     assert_eq!((c.ints, c.floats, c.flags), (vec![3, -7], vec![0.5], vec![false, true]));
     assert_eq!(
         (c.objects, c.strings),
         (vec![4, 9], vec!["a".to_string(), "b".to_string()])
     );
-    let bare = CommandData::from_saved(&record(USE_OBJECT, DataArrays::default()), AREA, FACING);
+    let bare = CommandData::from_saved(&record(USE_OBJECT, DataArrays::default()));
     assert!(bare.ints.is_empty() && bare.floats.is_empty() && bare.flags.is_empty());
     assert!(bare.objects.is_empty() && bare.strings.is_empty() && bare.vectors.is_empty());
     // Written by Paragon: the player's word is the record's own field, no data flag; a silent command loads with its
@@ -226,7 +225,7 @@ fn a_saved_wait_holds_its_whole_milliseconds() {
     assert!(saved.data.floats().is_empty());
     assert_eq!(round_trip(wait.clone()), wait);
     // A save of the original: a hero's Wait with int 0 = 1000.
-    assert_eq!(CommandData::from_saved(&saved_wait(1000), AREA, FACING).ints, [1000]);
+    assert_eq!(CommandData::from_saved(&saved_wait(1000)).ints, [1000]);
 }
 
 /// When a save writes a PlayAnimation, it shall write the exe's layout (the row at int 0, the loops at 2, the blend
@@ -243,7 +242,7 @@ fn a_saved_animation_holds_the_exes_layout() {
             ..Lists::default()
         }),
     );
-    assert_eq!(CommandData::from_saved(&original, AREA, FACING).ints, [800, 15, 1, 1]);
+    assert_eq!(CommandData::from_saved(&original).ints, [800, 15, 1, 1]);
     let played = CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![640, -1, 0, 0],
@@ -320,13 +319,13 @@ fn a_saved_moves_places_come_back_as_written() {
         kind: MOVE_TO_LOCATION,
         ints: vec![1],
         flags,
-        location: Some(at([1.0, 2.0, 3.0], 90.0)),
+        vectors: at([1.0, 2.0, 3.0], 90.0).command_vectors(),
         ..CommandData::default()
     };
     let back = round_trip(go.clone());
     assert_eq!((&back.ints, &back.flags), (&go.ints, &go.flags));
-    let l = back.location.expect("a place");
-    assert_eq!((l.area, l.position.to_array()), (AREA, [1.0, 2.0, 3.0]));
+    let l = back.location().expect("a place");
+    assert_eq!(l.position.to_array(), [1.0, 2.0, 3.0]);
     assert!((l.facing - 90.0).abs() < 1e-3);
     // A facing is written as its direction, and a second save writes the same bits.
     let first = go.to_saved();
@@ -334,27 +333,26 @@ fn a_saved_moves_places_come_back_as_written() {
         first.data.vectors(),
         vec![Vec3::new(1.0, 2.0, 3.0), Vec3::from_angle(90.0)]
     );
-    assert_eq!(CommandData::from_saved(&first, AREA, FACING).to_saved(), first);
+    assert_eq!(CommandData::from_saved(&first).to_saved(), first);
     // A jump: its area is its object 0 in the save.
     let jump = CommandData {
         kind: JUMP_TO_LOCATION,
-        location: Some(at([4.0, 5.0, 6.0], -45.0)),
+        objects: vec![AREA],
+        vectors: at([4.0, 5.0, 6.0], -45.0).command_vectors(),
         ..CommandData::default()
     };
     assert_eq!(jump.to_saved().data.objects(), [AREA]);
-    let back = round_trip(jump);
-    assert!(back.objects.is_empty());
-    assert_eq!(back.location.map(|l| l.area), Some(AREA));
+    assert_eq!(round_trip(jump).object(0), AREA);
     // A walk through places: seven vectors, its places back as they were.
     let points = CommandData {
         kind: MOVE_TO_POINTS,
         ints: vec![0, 0, 0, 0, 2, 0, 0],
-        locations: vec![at([1.0, 1.0, 0.0], 0.0), at([2.0, 2.0, 0.0], 0.0)],
+        vectors: crate::game::commands::points_vectors([Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]),
         flags: vec![false; 16],
         ..CommandData::default()
     };
     assert_eq!(points.to_saved().data.vectors().len(), 7);
-    assert_eq!(round_trip(points.clone()).locations, points.locations);
+    assert_eq!(round_trip(points.clone()).points(), points.points());
     let position = Vec3::new(1.0, 2.0, 3.0);
     for kind in [MOVE_TO_LOCATION, FLY, JUMP_TO_LOCATION] {
         let original = record(
@@ -365,8 +363,8 @@ fn a_saved_moves_places_come_back_as_written() {
                 ..Lists::default()
             }),
         );
-        let c = CommandData::from_saved(&original, AREA, FACING);
-        let l = c.location.expect("a place");
+        let c = CommandData::from_saved(&original);
+        let l = c.location().expect("a place");
         assert_eq!((l.orientation, l.vector()), (Some(TILTED), TILTED), "kind {kind}");
         // Its facing is the vector's as GetFacingFromLocation (0x0065B630) reads it.
         assert_eq!(l.facing, TILTED.normalized().to_angle(), "kind {kind}");
@@ -380,15 +378,15 @@ fn a_saved_moves_places_come_back_as_written() {
             ..Lists::default()
         }),
     );
-    let c = CommandData::from_saved(&up, AREA, FACING);
-    assert_eq!(c.location.and_then(|l| l.turn()), Some(Vec3::Z));
+    let c = CommandData::from_saved(&up);
+    assert_eq!(c.location().and_then(|l| l.turn()), Some(Vec3::Z));
     assert_eq!(c.to_saved().data.vectors(), vec![position, Vec3::Z]);
 }
 
-/// If a saved move holds no orientation vector, then the load shall give it the creature's facing and no turn, and a
-/// save write its one vector again. [real saves: a party member's move with vector 0 alone]
+/// If a saved move holds no orientation vector, then the load shall give it none and no turn, and a save write its one
+/// vector again. [real saves: a party member's move with vector 0 alone; QueueMoveToLocation 0x0069EF30]
 #[test]
-fn a_saved_move_with_no_orientation_keeps_the_creatures_facing() {
+fn a_saved_move_with_no_orientation_keeps_none_and_does_not_turn() {
     let original = record(
         MOVE_TO_LOCATION,
         DataArrays::from(Lists {
@@ -399,9 +397,9 @@ fn a_saved_move_with_no_orientation_keeps_the_creatures_facing() {
             ..Lists::default()
         }),
     );
-    let c = CommandData::from_saved(&original, AREA, FACING);
-    assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING).unoriented()));
-    assert_eq!(c.location.and_then(|l| l.turn()), None);
+    let c = CommandData::from_saved(&original);
+    assert_eq!(c.vectors, [Vec3::new(16.25, 233.3, 31.0)]);
+    assert_eq!(c.location().and_then(|l| l.turn()), None);
     assert_eq!(c.to_saved().data.vectors(), vec![Vec3::new(16.25, 233.3, 31.0)]);
     assert!(c.flag(FLAG_RUN) && c.flag(12));
 }
@@ -420,7 +418,7 @@ fn every_other_command_comes_back_as_it_was_saved() {
                 kind: USE_ABILITY,
                 ints: vec![30001],
                 floats: vec![-1.0],
-                location: Some(at([1.0, 2.0, 3.0], FACING)),
+                vectors: vec![Vec3::new(1.0, 2.0, 3.0)],
                 objects: vec![5],
                 strings: vec!["tag".into()],
                 ..CommandData::default()
@@ -454,7 +452,7 @@ fn every_other_command_comes_back_as_it_was_saved() {
                 kind: FLY,
                 flags: vec![false],
                 is_static: true,
-                location: Some(at([1.0, 0.0, 0.0], 10.0)),
+                vectors: at([1.0, 0.0, 0.0], 10.0).command_vectors(),
                 ..CommandData::default()
             },
         ),
@@ -463,8 +461,8 @@ fn every_other_command_comes_back_as_it_was_saved() {
         let back = round_trip(c.clone());
         assert_eq!(back.kind, c.kind, "{case}");
         assert_eq!(
-            (&back.ints, &back.objects, &back.strings),
-            (&c.ints, &c.objects, &c.strings),
+            (&back.ints, &back.objects, &back.strings, &back.vectors),
+            (&c.ints, &c.objects, &c.strings, &c.vectors),
             "{case}"
         );
         assert_eq!((back.is_static, &back.flags), (c.is_static, &c.flags), "{case}");
@@ -799,7 +797,7 @@ fn a_loaded_walk_searches_again_and_a_loaded_turn_goes_on() {
         assert_eq!(begun(kind, command), expected, "{case}");
     }
     let mut through = of(MOVE_TO_POINTS);
-    through.locations = vec![Location::default(); 3];
+    through.vectors = crate::game::commands::points_vectors([Vec3::ZERO; 3]);
     let points = Subaction {
         data: Lists {
             ints: vec![0, 0, 1, 0, 0, 2],
@@ -862,10 +860,7 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
     let way = Vec3::Y;
     let command = CommandData {
         kind: MOVE_TO_LOCATION,
-        location: Some(Location {
-            orientation: Some(way),
-            ..Location::default()
-        }),
+        vectors: vec![Vec3::ZERO, way],
         ..CommandData::default()
     };
     let mut world = World::default();

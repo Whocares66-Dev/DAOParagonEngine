@@ -4,6 +4,7 @@
 use crate::game::commands::queue::ADD_HARD_CLEAR;
 use crate::game::commands::{CommandData, JUMP_TO_LOCATION, PLAYER_COMMAND_ADDED, WAIT};
 use crate::math::Vec3;
+use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{creature, world};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -52,8 +53,9 @@ fn a_jump_uses_the_destination_and_snapshots_the_creatures_orientation() {
     assert!(w.queue_jump_to_location(&crate::game::NoTables, c, destination, other, false, false, false));
     w.place_mut(c).unwrap().set_facing(130.0);
     assert_eq!(kinds(&w, c), [10]); // PUSH 0xa at 0x0073D11F
-    let at = w.orders(c).unwrap().commands[0].location.unwrap();
-    assert_eq!((at.area, at.position), (other, destination));
+    let jump = &w.orders(c).unwrap().commands[0];
+    let at = jump.location().unwrap();
+    assert_eq!((jump.object(0), at.position), (other, destination));
     assert_eq!(at.vector(), then);
     assert!((at.facing - 40.0).abs() < 1e-3);
 }
@@ -105,7 +107,7 @@ fn queue_jump_to_location_0x0073d080_a_static_jump_outlives_the_next_jumps_clear
         .unwrap()
         .commands
         .iter()
-        .map(|q| q.location.unwrap().position)
+        .map(|q| q.location().unwrap().position)
         .collect();
     assert_eq!(places, [Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)]);
 }
@@ -138,4 +140,21 @@ fn queue_jump_to_location_0x0073d080_clears_by_the_jumps_row_first() {
     w.add_command(d, wait(true));
     assert!(w.queue_jump_to_location(&crate::game::NoTables, d, Vec3::ZERO, area, false, true, false));
     assert_eq!(kinds(&w, d), [JUMP_TO_LOCATION, WAIT, WAIT]);
+}
+
+/// `MOV EAX,0x1` at 0x0073D128: true for an object that is there.
+#[test]
+fn queue_jump_to_location_0x0073d080_answers_true() {
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, 0, Vec3::ZERO);
+    assert!(w.queue_jump_to_location(&crate::game::NoTables, c, Vec3::ZERO, area, false, false, false));
+    assert!(!w.queue_jump_to_location(
+        &crate::game::NoTables,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        area,
+        false,
+        false,
+        false
+    ));
 }

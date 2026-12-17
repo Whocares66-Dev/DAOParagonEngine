@@ -198,8 +198,8 @@ pub(in crate::save::capture) fn creature_of(
         current_command,
         current_subactions,
         tactics: crate::save::savecommand::tactics_of(world, id),
-        // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
-        portrait: None,
+        // The portrait camera rides along as the save had it (the kept records'); one no save gave is the constructed.
+        portrait: Some(paragon_formats::save::SavedPortrait::CONSTRUCTED),
         // The next animation (+0x140, `CCObject::SaveToStruct` 0x00697EE0 at 0x00697FB2) is the drawn creature's clip
         // set's, out of the world this reads: laid over the record by [`super::LoopingNow`].
         looping_animation: None,

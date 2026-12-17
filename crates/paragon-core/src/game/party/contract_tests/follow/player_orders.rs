@@ -40,17 +40,11 @@ fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
 /// A follower whose current command is the follow's move to (1, 1): walked, distance 1e-6, start delay 300, not the
 /// player's, flags 3 and 6 clear. Every event raised so far taken off.
 fn following(w: &mut World, o: u32) -> u64 {
-    let area = w.place(o).unwrap().area;
     let mut c = CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0, 300],
         floats: vec![FOLLOW_MOVE_DISTANCE],
-        location: Some(Location {
-            area,
-            position: Vec3::new(1.0, 1.0, 0.0),
-            facing: 0.0,
-            orientation: None,
-        }),
+        vectors: vec![Vec3::new(1.0, 1.0, 0.0)],
         ..CommandData::default()
     };
     c.set_flag(crate::ai::in_way::FLAG_FOLLOW, true);
@@ -58,6 +52,24 @@ fn following(w: &mut World, o: u32) -> u64 {
     w.start_next(o, &crate::game::NoTables);
     while w.next_given().is_some() {}
     w.orders(o).unwrap().current.as_ref().unwrap().id
+}
+
+/// When the player's move retargets a move under way that has an orientation vector, the commands shall write the
+/// point to its vector 0 alone and keep its vector 1. [MoveToLocation 0x006ADF70: the command's `SetVector(0, ..)`]
+#[test]
+fn a_players_retarget_keeps_the_moves_orientation_vector() {
+    let (mut w, f) = party(1, Vec3::ZERO);
+    following(&mut w, f[0]);
+    w.orders_mut(f[0])
+        .unwrap()
+        .current
+        .as_mut()
+        .unwrap()
+        .vectors
+        .push(Vec3::X);
+    let spot = east(&w, f[0]);
+    click(&mut w, f[0], spot, true, 0);
+    assert_eq!(current(&w, f[0]).vectors, [spot.position, Vec3::X]);
 }
 
 /// The click's call as `MoveGroupTo` (0x006389F0) makes it: distance 0, playerIssued 1.
@@ -84,11 +96,15 @@ fn a_players_move_retargets_a_move_under_way() {
             !before.player_issued && !before.flag(FLAG_PLAYER) && !before.flag(FLAG_REGOAL),
             "{case}"
         );
-        let spot = if same { before.location.unwrap() } else { east(&w, f[0]) };
+        let spot = if same {
+            before.location().unwrap()
+        } else {
+            east(&w, f[0])
+        };
         click(&mut w, f[0], spot, run, delay);
         let c = current(&w, f[0]);
         assert_eq!((c.id, c.kind), (id, MOVE_TO_LOCATION), "{case}: the same command");
-        assert_eq!(c.location.map(|l| l.position), Some(spot.position), "{case}");
+        assert_eq!(c.location().map(|l| l.position), Some(spot.position), "{case}");
         assert!(
             c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL),
             "{case}: the player's, flag 3 set"
@@ -103,10 +119,10 @@ fn a_players_move_retargets_a_move_under_way() {
     let hero = w.hero();
     let id = following(&mut w, hero);
     set_selection(&mut w, hero, false);
-    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true);
     let c = current(&w, hero);
     assert_eq!(
-        (c.id, c.location.map(|l| l.position)),
+        (c.id, c.location().map(|l| l.position)),
         (id, Some(Vec3::new(0.0, 30.0, 0.0)))
     );
     assert!(c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL));
@@ -131,7 +147,7 @@ fn a_players_move_retargets_a_move_under_way() {
     issue_move(&mut functions(&mut w).game, o, spot, true, true, 900);
     let c = current(&w, o);
     assert_eq!(
-        (c.ints[MOVE_DELAY], c.location.map(|l| l.position)),
+        (c.ints[MOVE_DELAY], c.location().map(|l| l.position)),
         (900, Some(spot.position))
     );
 }
@@ -171,7 +187,7 @@ fn a_players_move_is_queued_otherwise() {
         assert_eq!(q.len(), 1, "{case}: the move alone");
         let m = &q[0];
         assert_eq!(
-            (m.kind, m.location.map(|l| l.position)),
+            (m.kind, m.location().map(|l| l.position)),
             (MOVE_TO_LOCATION, Some(spot.position)),
             "{case}"
         );
@@ -262,7 +278,7 @@ fn a_queued_move_carries_what_it_was_given() {
             vec![Vec3::new(5.0, 0.0, 0.0)],
             "{case}: the place alone"
         );
-        assert_eq!(c.location.unwrap().turn(), None, "{case}");
+        assert_eq!(c.location().unwrap().turn(), None, "{case}");
         let set: Vec<usize> = (0..c.flags.len()).filter(|&i| c.flag(i)).collect();
         assert_eq!(set, flags, "{case}");
         assert_eq!(
@@ -334,7 +350,7 @@ fn a_queued_moves_override_clears_the_queue() {
     }
     w.start_next(hero, &crate::game::NoTables);
     set_selection(&mut w, hero, false);
-    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 30.0, 0.0), true);
     assert!(w.orders(hero).unwrap().current.is_none());
     assert_eq!(
         queued(&w, hero).iter().map(|c| c.kind).collect::<Vec<_>>(),
@@ -343,7 +359,7 @@ fn a_queued_moves_override_clears_the_queue() {
     w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
     w.remove_part::<LastMoveOrder>(hero);
-    group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true);
     let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
     assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
 }

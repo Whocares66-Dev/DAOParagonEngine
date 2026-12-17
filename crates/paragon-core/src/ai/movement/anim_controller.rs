@@ -13,8 +13,9 @@
 //! What happens, in order, over a frame (the movement controller's update runs it, frame_update.rs):
 //! 1. the combat byte is set from the creature's trees; turning it on cuts a start to the loops and a stop or a turn to
 //!    the pause ([`MovementAnimController::set_combat`]);
-//! 2. the clip events of the frame before reach it: event 25 names the stop clip, 23 and 24 lock and unlock a start,
-//!    26 sets the loops' phase;
+//! 2. the clip events of the frame before reach it ([`MovementAnimController::on_anim_event`]): the clip held's Done or
+//!    BlendStart ends its transition, event 25 names the stop clip, 23 and 24 lock and unlock a start, 26 sets the
+//!    loops' phase;
 //! 3. the movement controller's update moves the mode as the creature sets off, stops, turns or rests, each change
 //!    through [`MovementAnimController::set_mode`];
 //! 4. the input is pushed: last frame's target speed and height kept, this frame's flags computed and kept
@@ -48,7 +49,7 @@ mod input_tests;
 mod weights;
 
 pub use appearance::{AppearanceMovement, load_appearance};
-pub use events::{LeafPhase, MovementEvent, on_anim_event};
+pub use events::{LeafPhase, on_anim_event};
 pub use input::{MoveFlags, MoveInput, anim_move_flags, compute_move_flags};
 pub use weights::{MoveShare, MoveTweens, MoveWeights, WEIGHT_RATE};
 
@@ -93,9 +94,13 @@ pub struct MovementAnimController<N = ()> {
     pub(super) combat: bool,
     /// The stop clip's row a clip's event 25 last named (+0x60), 0 for none.
     pub(super) stop_row: i32,
-    /// The start clip is locked (+0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the movement stopping does
-    /// not cut it.
+    /// The start clip is locked (+0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock` or its Done): the movement
+    /// stopping does not cut it.
     pub(super) start_locked: bool,
+    /// The clip held raised its Done or BlendStart ([`Self::on_anim_event`]): the transition is over, its
+    /// `EndTransition` (0x00A6BF70) owed to the movement controller's next update, which plays the mode's enter with the
+    /// creature's clips. Any change of the mode forgets it.
+    pub(super) ended: bool,
     /// Where the next restart of the walk and run loops takes them up (+0x64, set by a clip's event 26,
     /// `MvmtSetOffset`).
     pub(super) leaf_phase: LeafPhase,
@@ -136,6 +141,7 @@ impl<N> Default for MovementAnimController<N> {
             combat: false,
             stop_row: 0,
             start_locked: false,
+            ended: false,
             leaf_phase: LeafPhase::default(),
             kept_flags: MoveFlags::NONE,
             target_speed: 0.0,
@@ -156,6 +162,7 @@ impl<N> MovementAnimController<N> {
 
     /// `SetMode` (0x00A6BC40): the mode stored; the one left is answered, for the enter routine that follows.
     pub fn set_mode(&mut self, to: Mode<N>) -> Mode<N> {
+        self.ended = false;
         std::mem::replace(&mut self.mode, to)
     }
 
@@ -179,7 +186,7 @@ impl<N> MovementAnimController<N> {
         if !matches!(self.mode, Mode::Transition(_)) {
             return None;
         }
-        let Mode::Transition(held) = std::mem::take(&mut self.mode) else {
+        let Mode::Transition(held) = self.set_mode(Mode::Idle) else {
             unreachable!();
         };
         if held.kind == Kind::Start {

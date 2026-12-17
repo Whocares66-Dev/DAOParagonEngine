@@ -1,5 +1,5 @@
 use super::appearance::{CHEST_APPEARANCE_SLOT, armour_material};
-use super::{Materials, UNKNOWN_LABEL, cell_text, trim_label};
+use super::{Materials, UNKNOWN_LABEL, cell_text};
 use crate::game::combat::CreatureData;
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::projectile::RESULT_NO_TARGET;
@@ -33,22 +33,22 @@ const NO_BODY_MATERIAL: i32 = 0;
 /// the label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown" (0x006A0341 to 0x006A035E),
 /// a row the table cannot read leaving the label empty. The test is on the label as the table holds it; only then is it
 /// trimmed of spaces and tabs (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A0382) and lowercased into the
-/// column's hash (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs makes the
-/// trim's `substr` throw: none, and nothing plays.
-pub fn impact_armour_label(data: &dyn Data, target: &CreatureData) -> Option<String> {
-    impact_armour_column(data, target).map(Cow::into_owned)
+/// column's hash (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs trims to the
+/// empty column, which no table has.
+pub fn impact_armour_label(data: &dyn Data, target: &CreatureData) -> String {
+    impact_armour_column(data, target).into_owned()
 }
 
-fn impact_armour_column(data: &dyn Data, target: &CreatureData) -> Option<Cow<'static, str>> {
+fn impact_armour_column(data: &dyn Data, target: &CreatureData) -> Cow<'static, str> {
     let mut material = target.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = materialtypes::sound_mat_type(data, material) {
         material = m;
     }
     let label = sound_item_materials::label(data, material).unwrap_or_default();
     if label.is_empty() || label == INVALID_LABEL {
-        return Some(Cow::Borrowed(UNKNOWN_LABEL));
+        return Cow::Borrowed(UNKNOWN_LABEL);
     }
-    trim_label(label).map(Cow::Owned)
+    Cow::Owned(trim(&label, &SPACE_AND_TAB).to_owned())
 }
 
 /// The impact a projectile makes on a wall (0x007E67F0 to 0x005BCAB0): the row is the projectile's prj_base
@@ -56,7 +56,7 @@ fn impact_armour_column(data: &dyn Data, target: &CreatureData) -> Option<Cow<'s
 /// `Label` (none when the row cannot be read; an empty label or "INVALID" is "Unknown"), trimmed of spaces and tabs
 /// (0x00ADEE0C), found in `sound_weapon_hits` by name (the table's column hash ignores case: "Hollow_wood" is
 /// "Hollow_Wood"). The empty/INVALID test is on the untrimmed label (0x005BCB34); the trim (`ECString::Trim`) follows,
-/// so a label of only spaces or tabs makes the exe's `substr` throw: nothing plays. A negative row reads nothing
+/// so a label of only spaces or tabs is the empty column, which no table has. A negative row reads nothing
 /// (`CRules::GetStringByRowId` 0x005B6BA0, the `JL` at 0x005B6BBC). The cell is the event as the table holds it, not
 /// trimmed (0x005BCC3E hands it straight to `ForScript_PlaySound` at 0x005BCC53), and an empty one plays nothing
 /// (0x005BC7F0 returns at once on a length of 0).
@@ -66,7 +66,7 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
     let column = if label.is_empty() || label == INVALID_LABEL {
         UNKNOWN_LABEL
     } else {
-        trim(&label, &SPACE_AND_TAB)?
+        trim(&label, &SPACE_AND_TAB)
     };
     sound_events::event(data, "sound_weapon_hits", material, column).filter(|event| !event.is_empty())
 }
@@ -80,8 +80,12 @@ pub fn wall_impact(data: &dyn Data, material: Option<i32>, surface: i32) -> Opti
 /// other object: the two are the slot's only implementations.
 pub fn play_impact_sound(data: &dyn Data, world: &World, target: u32, material: i32) -> Option<String> {
     match world.get(target)?.kind {
-        ObjectType::Creature => impact_armour_column(data, world.creature(target)?)
-            .and_then(|l| cell_text(data, "sound_weapon_hits", material, &l)),
+        ObjectType::Creature => cell_text(
+            data,
+            "sound_weapon_hits",
+            material,
+            &impact_armour_column(data, world.creature(target)?),
+        ),
         ObjectType::Placeable => play_impact_sound_placeable(data, world.model_state(target)?.appearance, material),
         _ => None,
     }
@@ -89,14 +93,14 @@ pub fn play_impact_sound(data: &dyn Data, world: &World, target: u32, material: 
 
 /// `CCPlaceable::PlayImpactSound` (0x0074C110): the material's Label in sound_item_materials (table 0x99, the read at
 /// 0x0074C1B0), cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C at 0x0074C1CB; a label
-/// of only those, the empty one among them, makes the trim throw, so nothing plays) and lowercased into the column's
+/// of only those, the empty one among them, is the empty column) and lowercased into the column's
 /// hash (0x0074C1DF, 0x0074C1EE; [`Data`]'s columns ignore case); then the placeable's appearance row (+0x4F0) of
 /// placeable_types (table 0x5D, the read at 0x0074C229) under that column, as the table holds it: the event played
 /// (0x0074C243). Either read failing skips the play (the `JZ` at 0x0074C1B7 and 0x0074C230), and an empty event plays
 /// nothing (`ForScript_PlaySound` 0x005BC7F0 returns at once on a length of 0, +0x14).
 fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) -> Option<String> {
     let label = sound_item_materials::label(data, material)?;
-    let column = trim(&label, &SPACE_AND_TAB)?;
+    let column = trim(&label, &SPACE_AND_TAB);
     sound_events::event(data, "placeable_types", appearance, column).filter(|event| !event.is_empty())
 }
 
@@ -104,11 +108,11 @@ fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) 
 /// material's Label in sound_item_materials (table 0x99, column 0xB49CA166), "Unknown" (the string at 0x00AFEBC8) where
 /// the row has none or an empty one (the length's test at 0x005B6FBD, its only test: "INVALID" stays itself here,
 /// unlike [`impact_armour_label`]'s), then cut of spaces and tabs and lowercased into the column's hash ([`Data`]'s
-/// columns ignore case). A label of nothing but spaces and tabs makes the exe's trim throw: none, and nothing plays.
-pub(super) fn material_column(data: &dyn Data, material: i32) -> Option<Cow<'static, str>> {
+/// columns ignore case). A label of nothing but spaces and tabs trims to the empty column, which no table has.
+pub(super) fn material_column(data: &dyn Data, material: i32) -> Cow<'static, str> {
     match sound_item_materials::label(data, material) {
-        Some(label) if !label.is_empty() => trim_label(label).map(Cow::Owned),
-        _ => Some(Cow::Borrowed(UNKNOWN_LABEL)),
+        Some(label) if !label.is_empty() => Cow::Owned(trim(&label, &SPACE_AND_TAB).to_owned()),
+        _ => Cow::Borrowed(UNKNOWN_LABEL),
     }
 }
 
@@ -116,7 +120,7 @@ pub(super) fn material_column(data: &dyn Data, material: i32) -> Option<Cow<'sta
 /// column `material` names ([`material_column`]), as the table holds it (`AppendTableCellPath` 0x005B8BB0); none where
 /// the table has no such cell, and an empty event plays nothing.
 fn hit_cell(data: &dyn Data, table: &str, row: i32, material: i32) -> Option<String> {
-    let column = material_column(data, material)?;
+    let column = material_column(data, material);
     sound_events::event(data, table, row, &column).filter(|event| !event.is_empty())
 }
 

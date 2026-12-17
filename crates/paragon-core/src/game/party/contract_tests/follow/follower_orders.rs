@@ -24,7 +24,7 @@ fn queue_after_a_plan_with_a_static_wait_numbered(number: u64) -> Vec<i32> {
         is_static: true,
         ..CommandData::default()
     });
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     let o = w.orders(f[0]).unwrap();
     assert!(o.current.is_none(), "the new move's hard clear ends the animation");
     o.commands.iter().map(|c| c.kind).collect()
@@ -46,7 +46,7 @@ fn a_perceived_follower_runs_to_its_spot() {
     for (case, setup) in cases {
         let (mut w, f) = party(1, BEHIND);
         let had = setup(&mut w, f[0]);
-        follow_update(&mut commands(&mut w).game, None);
+        follow_update(&mut commands(&mut w).game);
         let o = w.orders(f[0]).unwrap();
         assert!(o.current.is_none(), "{case}");
         assert_eq!(o.commands.len(), 1, "{case}");
@@ -54,7 +54,7 @@ fn a_perceived_follower_runs_to_its_spot() {
         assert_ne!(Some(c.id), had, "{case}: a new command");
         assert_eq!(c.kind, MOVE_TO_LOCATION, "{case}");
         assert_eq!(
-            c.location.unwrap().position,
+            c.location().unwrap().position,
             Vec3::new(WALKING[0].0, WALKING[0].1, 0.0),
             "{case}"
         );
@@ -131,9 +131,9 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     for (case, make, want, kept) in cases {
         let (mut w, o) = make();
         let id = w.orders(o).unwrap().current.as_ref().unwrap().id;
-        follow_update(&mut commands(&mut w).game, None);
+        follow_update(&mut commands(&mut w).game);
         let c = current(&w, o);
-        assert_eq!((c.id, c.location.unwrap().position), (id, want), "{case}");
+        assert_eq!((c.id, c.location().unwrap().position), (id, want), "{case}");
         assert!(
             c.flag(FLAG_REGOAL) && c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER),
             "{case}"
@@ -157,8 +157,8 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
     w.creature_data_mut(hero).perception.insert(member);
     w.orders_mut(member).unwrap().current = Some(command(MOVE_TO_LOCATION));
     w.orders_mut(member).unwrap().sub_actions = crate::game::carry_out::SubActionList::under_way(false);
-    follow_update(&mut functions(&mut w).game, None);
-    let first = current(&w, member).location;
+    follow_update(&mut functions(&mut w).game);
+    let first = current(&w, member).location();
     assert!(first.is_some() && current(&w, member).flag(FLAG_REGOAL));
     w.orders_mut(member)
         .unwrap()
@@ -166,8 +166,8 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
         .as_mut()
         .unwrap()
         .set_flag(FLAG_REGOAL, false);
-    follow_update(&mut functions(&mut w).game, None);
-    assert_eq!(current(&w, member).location, first);
+    follow_update(&mut functions(&mut w).game);
+    assert_eq!(current(&w, member).location(), first);
     assert!(current(&w, member).flag(FLAG_REGOAL));
 }
 
@@ -176,13 +176,13 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
 #[test]
 fn a_followers_done_move_is_left_until_it_ends() {
     let (mut w, follower, id) = with_a_finished_move();
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     let c = current(&w, follower);
-    assert_eq!((c.id, c.location.unwrap().position), (id, Vec3::ZERO));
+    assert_eq!((c.id, c.location().unwrap().position), (id, Vec3::ZERO));
     assert!(!c.flag(FLAG_REGOAL));
     assert!(w.orders(follower).unwrap().commands.is_empty());
     w.advance_step(&crate::game::NoTables);
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     assert_eq!(
         goal(&w, follower),
         Some((MOVE_TO_LOCATION, Vec3::new(-1.5, -1.0, 0.0), true))
@@ -207,7 +207,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     w.start_next(f[0], &crate::game::NoTables);
     w.add_command(f[0], wait(false));
     w.add_command(f[0], wait(true));
-    follow_update(&mut commands(&mut w).game, None);
+    follow_update(&mut commands(&mut w).game);
     let o = w.orders(f[0]).unwrap();
     assert!(o.current.is_none());
     let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
@@ -218,9 +218,9 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
         jump.flag(0) && !jump.is_static && !jump.player_issued,
         "reachable, not static, not the player's"
     );
-    let at = jump.location.unwrap();
-    assert_eq!(at.area, area);
-    assert!(near(at.position, would_be(&w, hero, 0, true, None).unwrap()));
+    let at = jump.location().unwrap();
+    assert_eq!(jump.object(0), area);
+    assert!(near(at.position, would_be(&mut w, f[0], hero, 0, true).unwrap()));
     assert_eq!(w.party_state().catch_up.get(&f[0]), None);
     // The spot moved by the walk grid, as an arrival slot is (the leader at (4, 4): the slot (3, 3.5)).
     let leader_at = Vec3::new(4.0, 4.0, 0.0);
@@ -244,7 +244,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
         follow_with(&mut w, &grid);
         let c = w.orders(f[0]).unwrap().commands.front().expect("a jump").clone();
         assert_eq!(c.kind, JUMP_TO_LOCATION, "{case}");
-        assert!(near(c.location.unwrap().position, want), "{case}");
+        assert!(near(c.location().unwrap().position, want), "{case}");
         assert_eq!(grid.asked.get().is_some(), asked, "{case}");
         if !in_area {
             assert_eq!(grid.walked.get(), None, "{case}");

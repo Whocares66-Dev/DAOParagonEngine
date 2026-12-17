@@ -33,8 +33,8 @@ fn saved(c: paragon_core::game::commands::saved::SavedCommand) -> SavedCommand {
 }
 
 /// A command of a save as the script world keeps it (`CommandData::from_saved`).
-pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandData {
-    CommandData::from_saved(&record(c), area, facing)
+pub fn command_from_saved(c: &SavedCommand) -> CommandData {
+    CommandData::from_saved(&record(c))
 }
 
 /// A command of the script world as a save keeps it (`CommandData::to_saved`).
@@ -63,16 +63,13 @@ pub fn restore_commands(
     queued: &[SavedCommand],
     subactions: Option<&[SavedSubaction]>,
 ) {
-    let Some(place) = world.place(object) else { return };
-    if current.is_none() && queued.is_empty() {
+    if world.place(object).is_none() || (current.is_none() && queued.is_empty()) {
         return;
     }
-    let (area, facing) = (place.area, place.facing());
-    let decode = |c| command_from_saved(c, area, facing);
     world.restore_commands(
         object,
-        current.map(decode),
-        queued.iter().map(decode).collect(),
+        current.map(command_from_saved),
+        queued.iter().map(command_from_saved).collect(),
         subactions.map(|l| l.iter().map(subaction_from_saved).collect()),
     );
 }

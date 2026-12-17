@@ -100,12 +100,7 @@ fn commands_tactics_events_and_clocks_round_trip() {
         kind: paragon_core::game::commands::MOVE_TO_LOCATION,
         ints: vec![1],
         flags: vec![false, true],
-        location: Some(paragon_core::game::commands::Location {
-            area,
-            position: Vec3::new(3.0, 4.0, 0.0),
-            facing: 90.0,
-            orientation: None,
-        }),
+        vectors: vec![Vec3::new(3.0, 4.0, 0.0), Vec3::from_angle(90.0)],
         ..CommandData::default()
     };
     world.add_command(hero, walking);

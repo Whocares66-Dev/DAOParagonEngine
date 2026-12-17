@@ -633,10 +633,16 @@ pub(crate) struct Collision {
     pub(crate) attack_line_of_sight: Option<bool>,
     pub(crate) location_safe: Option<bool>,
     pub(crate) walk_straight: Option<bool>,
-    /// What the snap's search finds.
-    pub(crate) snap: Option<Option<Vec3>>,
-    /// What GetSafeLocation finds.
+    /// What GetSafeLocation and NearestFree find, whatever they are asked.
     pub(crate) safe: Option<Option<Vec3>>,
+}
+
+/// A search's answer as a test gives it: the spot found, or nothing.
+pub(crate) fn found_or_nothing(spot: Option<Vec3>) -> crate::world::placement::SafeSearch {
+    spot.map_or(
+        crate::world::placement::SafeSearch::Nothing,
+        crate::world::placement::SafeSearch::Found,
+    )
 }
 
 /// The animation clips' lengths as a test gives them: `(appearance, animation row, seconds)`, the first that fits
@@ -749,24 +755,24 @@ macro_rules! collision_answers {
         ) -> Option<bool> {
             self$(.$at)?.walk_straight
         }
-        fn snap_location(
+        fn get_safe_location(
             &self,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
-            _: f32,
-            _: Option<crate::math::Vec2>,
+            _: crate::ai::pathfinding::placement::SafeLocationAsk,
             _: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self$(.$at)?.snap
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self$(.$at)?.safe.map(crate::test_support::found_or_nothing)
         }
-        fn safe_location(
+        fn nearest_free(
             &self,
             _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             _: Vec3,
+            _: crate::math::Vec2,
             _: f32,
             _: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
-            self$(.$at)?.safe
+        ) -> Option<crate::world::placement::SafeSearch> {
+            self$(.$at)?.safe.map(crate::test_support::found_or_nothing)
         }
     };
 }
@@ -795,7 +801,6 @@ pub(crate) const GROUNDED: Collision = Collision {
     attack_line_of_sight: None,
     location_safe: None,
     walk_straight: None,
-    snap: None,
     safe: None,
 };
 

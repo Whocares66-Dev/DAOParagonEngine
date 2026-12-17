@@ -256,6 +256,16 @@ fn the_saved_decay_total_is_restored() {
     assert_eq!(world.deaths().decay.total_ms, 90_000.0);
 }
 
+/// The IsFieldUnset branch in CCModule::ReadFromSave (0x005FF8B0) explicitly assigns
+/// 60,000 ms, even if command 702 changed the current value before the load.
+#[test]
+fn an_unset_decay_delay_resets_the_previous_value() {
+    let mut world = World::default();
+    world.deaths_mut().decay.total_ms = 90_000.0;
+    restore_decay(&mut world.ecs_mut().resource_mut::<Deaths>(), &empty_save());
+    assert_eq!(world.deaths().decay.total_ms, 60_000.0);
+}
+
 /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only
 /// where the save has the field: an absent one leaves the party's value, a present one (even false) sets it.
 #[test]

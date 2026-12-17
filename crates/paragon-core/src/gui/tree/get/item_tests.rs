@@ -218,6 +218,20 @@ fn equipment_is_locked_by_the_scripts_switch_and_not_by_combat() {
     assert_eq!(t.get("Party.Members.0.CanChangeEquipment").as_deref(), Some("0"));
 }
 
+/// The portrait's marks are the creature's attributes `Paralyzed` and `Poisoned` (`CCCreature::InitMembers` files them
+/// under its token; `RefreshPoolMemberState` 0x006BBCB0 sets them).
+#[test]
+fn a_members_portrait_reads_its_paralysis_and_poison_marks() {
+    let mut t = tree();
+    for path in ["Party.Members.0.Paralyzed", "Party.Members.0.Poisoned"] {
+        assert_eq!(t.get(path).as_deref(), Some("0"), "{path}");
+    }
+    (t.members[0].paralyzed, t.members[0].poisoned) = (true, true);
+    for path in ["Party.Members.0.Paralyzed", "Party.Members.0.Poisoned"] {
+        assert_eq!(t.get(path).as_deref(), Some("1"), "{path}");
+    }
+}
+
 /// GetValue 0x0051EC60 goes through TokenPath::SplitText, which retains the first nine
 /// nonempty segments (0x005C8070). Segment nine is ID, so the following suffix is ignored.
 #[test]

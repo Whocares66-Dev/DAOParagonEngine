@@ -69,17 +69,16 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
 
 /// The clip's "Projectile Load": the arrow made, flown with [`ARROW`].
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
-    let id =
-        crate::game::effects::projectiles::load_projectile(
-            w,
-            &crate::game::NO_TABLES,
-            shooter,
-            target,
-            crate::game::effects::projectiles::CONSTRUCTED_POINT,
-            ROW,
-            None,
-        )
-            .expect("an arrow");
+    let id = crate::game::effects::projectiles::load_projectile(
+        w,
+        &crate::game::NO_TABLES,
+        shooter,
+        target,
+        crate::game::effects::projectiles::CONSTRUCTED_POINT,
+        ROW,
+        None,
+    )
+    .expect("an arrow");
     w.projectile_mut(id).unwrap().flight = Some(ARROW);
     id
 }

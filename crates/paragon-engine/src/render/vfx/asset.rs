@@ -6,7 +6,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
-use paragon_core::rendering::emitter::{decal_file, tag};
+use paragon_core::rendering::emitter::{decal_file, model_for_size, tag};
 use paragon_core::rendering::visual_effect::phases::PLAYED;
 use std::sync::{Arc, OnceLock};
 
@@ -44,28 +44,13 @@ impl EffectAsset {
     }
 }
 
-/// The selected model's first case-insensitive slot and scale, using core's `model_for_size` selection rule.
+/// The selected model ([`model_for_size`]), its first case-insensitive slot among the row's trimmed names (the key its
+/// asset is kept by) and its scale.
 fn sized_model(sizes: &[(String, f32)], size: f32) -> Option<(usize, &str, f32)> {
-    let sizes = &sizes[..sizes.iter().take_while(|(name, _)| !name.is_empty()).count()];
-    let first = sizes.first()?;
-    let (name, chosen) = if size > 0.0 && first.1 > 0.0 && size > first.1 {
-        match sizes.windows(2).find(|w| size <= w[1].1) {
-            Some([below, above]) if above.1 - size < size - below.1 => above,
-            Some([below, _]) => below,
-            _ => sizes.last()?,
-        }
-    } else {
-        first
-    };
-    let ratio = if size > 0.0 && *chosen > 0.0 {
-        size / chosen
-    } else {
-        1.0
-    };
-    let name = paragon_core::trim(name, &paragon_core::SPACE_AND_TAB)?;
-    let slot = sizes.iter().position(|(model, _)| {
-        paragon_core::trim(model, &paragon_core::SPACE_AND_TAB).is_some_and(|m| m.eq_ignore_ascii_case(name))
-    })?;
+    let (name, ratio) = model_for_size(sizes, size)?;
+    let slot = sizes
+        .iter()
+        .position(|(model, _)| paragon_core::trim(model, &paragon_core::SPACE_AND_TAB).eq_ignore_ascii_case(name))?;
     Some((slot, name, ratio))
 }
 
@@ -292,10 +277,8 @@ impl EffectLibrary {
         tint_override: Option<Vec4>,
     ) -> Result<EffectAsset, String> {
         let id = row.id;
-        // Trimmed of spaces and tabs (0x007EA809); a model of only those (or none) makes the exe's `substr` throw.
-        let Some(model) = paragon_core::trim(model, &paragon_core::SPACE_AND_TAB) else {
-            return Err("its row names no model".into());
-        };
+        // Trimmed of spaces and tabs (0x007EA809); a model of only those is the empty name, which reads no file.
+        let model = paragon_core::trim(model, &paragon_core::SPACE_AND_TAB);
         let mut file = String::new();
         let crust = row.crust;
         let read = |file: &str| install.read(file).and_then(|b| Effect::parse(&b));
@@ -515,27 +498,17 @@ pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
 #[cfg(test)]
 mod tests {
     use super::sized_model;
-    use paragon_core::rendering::emitter::model_for_size;
 
+    /// The asset of a row's model is kept by the first slot whose trimmed name is the chosen one, case aside: the
+    /// chosen model and scale are `LoadFromRow`'s (0x007EA550, core's `model_for_size`).
     #[test]
     fn model_slots_preserve_model_choice_and_scale() {
-        let sized = [
-            (" small\t", 1.0),
-            ("large", 2.0),
-            ("LARGE", 4.0),
-            ("", 8.0),
-            ("ignored", 16.0),
-        ]
-        .map(|(name, size)| (name.to_owned(), size));
-        let no_sizes = [("small".to_owned(), 0.0), ("large".to_owned(), 2.0)];
-        for models in [&sized[..], &no_sizes, &[(" \t".to_owned(), 1.0)][..], &[]] {
-            for size in [f32::NAN, -1.0, 0.0, 0.5, 1.5, 2.0, 3.0, 4.0, 16.0] {
-                assert_eq!(
-                    sized_model(models, size).map(|(_, name, ratio)| (name.to_owned(), ratio)),
-                    model_for_size(models, size),
-                );
-            }
-        }
+        let sized = [(" small\t", 1.0), ("large", 2.0), ("LARGE", 4.0), ("", 8.0), ("ignored", 16.0)]
+            .map(|(name, size)| (name.to_owned(), size));
         assert_eq!(sized_model(&sized, 4.0), Some((1, "LARGE", 1.0)));
+        assert_eq!(sized_model(&sized, 0.5), Some((0, "small", 0.5)));
+        // A name of only spaces and tabs is the empty one (`ECString::Trim` 0x004C3310), kept by its own slot.
+        assert_eq!(sized_model(&[(" \t".to_owned(), 1.0)], 1.0), Some((0, "", 1.0)));
+        assert_eq!(sized_model(&[], 1.0), None);
     }
 }

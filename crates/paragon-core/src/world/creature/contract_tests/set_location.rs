@@ -141,7 +141,7 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
     /// Fixture: the one safe place the snap search finds, inside the trigger.
     const SAFE_SPOT: Vec3 = Vec3::new(0.5, 0.0, 0.0);
     let snap = crate::test_support::Collision {
-        snap: Some(Some(SAFE_SPOT)),
+        safe: Some(Some(SAFE_SPOT)),
         ..crate::test_support::Collision::default()
     };
     // (case, into another area with an appearance and the snap's host, the place given, where it ends)

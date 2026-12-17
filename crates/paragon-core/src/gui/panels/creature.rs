@@ -89,6 +89,8 @@ impl Tree {
             ["EquipmentLayout"] => Some(m.equipment_layout.to_string()),
             // The script's switch (+0x5F4), 1 unless a script turned it off.
             ["CanChangeEquipment"] => Some(flag(!m.equipment_locked)),
+            ["Paralyzed"] => Some(flag(m.paralyzed)),
+            ["Poisoned"] => Some(flag(m.poisoned)),
             // +0x644: the table row's `EnableWeaponSets != 0`.
             ["CanSwitchWeaponSets"] => Some(flag(m.can_switch_weapon_sets)),
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),

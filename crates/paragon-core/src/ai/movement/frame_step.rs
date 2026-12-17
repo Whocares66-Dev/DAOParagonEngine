@@ -61,15 +61,17 @@ pub struct Frame<'a> {
     pub aim: &'a dyn Fn(Vec3) -> Option<Vec3>,
 }
 
-/// What `FollowPath` (0x00A64350) asks a drawn creature's anim controller before it steps: how far its stop clip would
-/// carry it, so that the walk's stop is begun that far before the path's end.
-pub trait StopClip<N> {
-    /// The stop clip's guard as the rule [`crate::ai::movement::transition::stop_trigger_guard`] gives it of the creature's clip:
-    /// a quarter of its travel; the travel left is asked only where the distance left is past it.
-    fn stop_trigger_guard(&self, controller: &MovementController<N>) -> f32;
-    /// The travel the stop clip would still carry the creature, as the rule [`crate::ai::movement::stop_clip_travel_left`]
-    /// measures the creature's clip.
-    fn stop_clip_travel_left(&self, controller: &MovementController<N>) -> f32;
+/// The clips a drawn creature's animation holds, as `MovementController::StopClipTravelLeft` (0x00A636B0) and
+/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) read them ([`MovementController::stop_clip_travel_left`],
+/// [`MovementController::stop_trigger_guard`]): each clip as its end translation (the clip node's +0x20) and its gob
+/// translation at the time asked (`AnimClip::GetGobTranslation`, none where the clip has no gob track).
+pub trait StopClip {
+    /// The clip on the row's node of the creature's active tree (`AnimBase::GetNodeById` 0x00A5E390), at its start;
+    /// none where that tree has no node for the row (a creature in combat: the combat tree's `Transition` node is
+    /// empty).
+    fn row_clip(&self, row: i32) -> Option<(Vec3, Option<Vec3>)>;
+    /// The root motion's clip (the animation set's +0xC0) at its own time (+0xBC); none where it holds none.
+    fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)>;
 }
 
 /// What a frame's step did, beyond the frame it wrote.
@@ -86,7 +88,7 @@ impl<N> MovementController<N> {
     /// One frame's step of the controller (the first half of `MovementController::Update` 0x00A644E0): the frame's
     /// position and facing moved, the speed, the move direction and the desired facing set. Answers whether the
     /// controller had a state to update (none: idle) with what the step did.
-    pub fn step_frame(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip<N>>) -> Option<Stepped> {
+    pub fn step_frame(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip>) -> Option<Stepped> {
         let mut stopped = false;
         match self.motion {
             Motion::Idle => return None,
@@ -130,10 +132,10 @@ impl<N> MovementController<N> {
     /// the slope factor along the path ([`follow_path`]); the move direction and the desired facing it leaves; the stop
     /// at the path's end. The step keeps the creature's height between waypoints; reaching one puts the creature on it
     /// whole (0x00A640D2) and moves the path on (`AdvanceWaypoint` 0x00A63E10). Whether it stopped.
-    fn follow(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip<N>>) -> bool {
+    fn follow(&mut self, frame: &mut Frame<'_>, stop_clip: Option<&dyn StopClip>) -> bool {
         let remaining = self.distance_to_end(frame.position);
         let (guard, travel_left) = match stop_clip {
-            Some(clip) => (Some(clip.stop_trigger_guard(self)), clip.stop_clip_travel_left(self)),
+            Some(clips) => (Some(self.stop_trigger_guard(clips)), self.stop_clip_travel_left(clips)),
             None => (None, 0.0),
         };
         self.step_speed(true, frame.pace, frame.ms, frame.drawn);

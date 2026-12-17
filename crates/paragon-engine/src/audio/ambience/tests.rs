@@ -4,9 +4,7 @@ use super::reverb::ListenerReverbState;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::prelude::*;
 use paragon_assets::AreaSound;
-use paragon_core::audio::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use paragon_core::audio::sound_object_pannable::Pannable;
-use paragon_core::math::Vec2 as CoreVec2;
 use paragon_core::world::objects::sound::SoundObjects;
 
 #[test]
@@ -21,37 +19,6 @@ fn highway_wind_prefers_authored_event_and_falls_back_only_to_global_wind() {
     assert_eq!(area_event("other/ext_air_tones_wind/amb_ext_airtone2_lp", bank), None);
     let unknown = "generic_ambience/ext_air_tones_wind/unrelated";
     assert_eq!(area_event(unknown, |path| (path != unknown).then_some(1)), None);
-}
-
-#[test]
-fn listener_reverb_matches_core_when_regions_overlap_and_cross_in_one_step() {
-    let region = |id, preset: &str, x| ReverbRegion {
-        id,
-        kind: ReverbRegionKind::Reverb,
-        preset: preset.into(),
-        outline: [(x, 0.0), (x + 2.0, 0.0), (x + 2.0, 2.0), (x, 2.0)]
-            .map(|(x, y)| CoreVec2::new(x, y))
-            .to_vec(),
-    };
-    let regions = vec![region(0, "hall", 0.0), region(2, "cave", 1.0), region(3, "room", 2.0)];
-    let mut core = AreaReverb::new("outside", regions.clone());
-    let mut expected = Default::default();
-    core.make_current(&mut expected);
-    let mut state = ListenerReverbState {
-        groups: expected.clone(),
-        own: "outside".into(),
-        holding: vec![false; regions.len()],
-        regions,
-        ..Default::default()
-    };
-    for x in [0.5, 1.5, 2.5, 2.5, 4.5, 3.5, 0.5, -0.5] {
-        let point = CoreVec2::new(x, 1.0);
-        core.update_at_listener(point, &mut expected);
-        state.update_at_listener(point);
-        assert_eq!(state.groups, expected, "listener at x={x}");
-        expected.update_fade(0.1);
-        state.groups.update_fade(0.1);
-    }
 }
 
 pub(super) fn object(tag: &str, trigger: Option<usize>) -> Object {
@@ -266,4 +233,58 @@ fn object_overrides_survive_registration() {
     tick(&mut ambience, &mut mixer, &listener);
     let id = ambience.objects[0].voices[0];
     assert_eq!(mixer.registered_fades_and_limit(id), (0.005, 0.0, max * 2.0));
+}
+
+/// UpdateSound (0x005D54B0) enters and leaves regions (0x00682020) before the renderer advances
+/// fades (0x005BD880 → 0x005C19A0 → 0x005C09A0). A point takes the smallest region (0x0067DCB0)
+/// even when the listener hears the most recently entered one (0x0079B3D0, 0x0079AB70).
+#[test]
+fn live_reverb_matches_area_reverb() {
+    use super::reverb::{area_reverb_preset_at, listener_reverb};
+    use crate::audio::mixer::Listener;
+    use crate::world::level::AreaToShow;
+    use paragon_formats::save::{SavedArea, SavedTrigger};
+
+    let region = |name: &str, left, right, kind| SavedTrigger {
+        tag: Some(name.into()),
+        position: Some([0.0; 3]),
+        orientation: Some([0.0, 0.0, 0.0, 1.0]),
+        active: Some(true),
+        trigger_type: Some(kind),
+        geometry: vec![[left, 0.0, 0.0], [right, 0.0, 0.0], [right, 2.0, 0.0], [left, 2.0, 0.0]],
+        reverb: Some(name.into()),
+        ..Default::default()
+    };
+    let saved = SavedArea {
+        whole: true,
+        triggers: vec![region("hall", 0.0, 3.0, 3), region("cave", 1.0, 5.0, 4)],
+        ..Default::default()
+    };
+    let mut area = crate::world::area::Area {
+        reverb_preset: "outside".into(),
+        ..Default::default()
+    };
+    crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, 1);
+    assert_eq!(area_reverb_preset_at(&area, Vec2::new(2.0, 1.0)), "hall");
+    let mut time = Time::<crate::frame::Frame>::default();
+    time.advance_by(std::time::Duration::from_millis(165));
+    let mut app = App::new();
+    app.insert_resource(AreaToShow(Some(area)))
+        .insert_resource(time)
+        .init_resource::<Listener>()
+        .init_resource::<ListenerReverbState>()
+        .add_systems(PostUpdate, listener_reverb);
+    for (x, name) in [
+        (2.0, "cave"),
+        (4.0, "cave"),
+        (6.0, "outside"),
+        (2.0, "cave"),
+        (6.0, "outside"),
+    ] {
+        app.world_mut().resource_mut::<Listener>().at = Vec3::new(x, 1.0, 0.0);
+        app.update();
+        let groups = &app.world().resource::<ListenerReverbState>().groups;
+        assert_eq!(groups.name(1), name);
+        assert_eq!(groups.fade_progress(1), Some(0.5), "half of the 330 ms fade at x={x}");
+    }
 }

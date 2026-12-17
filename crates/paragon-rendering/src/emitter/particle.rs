@@ -357,11 +357,11 @@ mod tests {
 
         impl<F: FnMut() -> u32> crate::emitter::spawn_count::SpawnDraws for Bits<'_, F> {
             fn signed_unit(&mut self) -> f32 {
-                crate::emitter::spawn_count::random_signed_unit_float((self.0)())
+                paragon_math::random::random_signed_unit_float((self.0)())
             }
 
             fn unit(&mut self) -> f32 {
-                crate::emitter::spawn_count::random_unit_float((self.0)())
+                paragon_math::random::random_unit_float((self.0)())
             }
         }
 

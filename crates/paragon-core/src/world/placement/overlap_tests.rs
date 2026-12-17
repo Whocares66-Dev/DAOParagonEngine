@@ -39,7 +39,6 @@ pub(super) const fn shapes(statics: bool, controllers: bool) -> crate::test_supp
         attack_line_of_sight: None,
         location_safe: None,
         walk_straight: None,
-        snap: None,
         safe: None,
     }
 }

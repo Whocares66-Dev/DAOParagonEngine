@@ -1,7 +1,7 @@
 //! Scene metadata, layer ordering, movie stop/hide/close sequences, loading-task gates, scene caching notifications,
 //! and posted message delivery.
 
-use super::buttons::{ButtonCall, first_held_button};
+use super::buttons::{ButtonCall, sync_buttons};
 use super::viewport::mouse_move_target;
 use std::sync::Mutex;
 
@@ -40,19 +40,6 @@ pub fn in_layer_order(movies: &mut [String]) {
     movies.sort_by_key(|m| scene_layer(m));
 }
 
-/// `StopMovie` 0x00511940 on a movie it has found: the buttons it holds are released (`SyncButtons` with all three up),
-/// then `FinishSceneFromGame` 0x00518CD0 sends the move at (0, 0) with `inside` false, so to `OFF_SCREEN`, before it
-/// invokes `_root.FinishSceneFromGame` and sets the state to `STATE_FINISHED`.
-///
-/// The buttons are released at 0x0051196E, before the move, and of several held only the first in `SyncButtons`' order
-/// (left, middle, right) is: `SyncButtons` reads the held mask (+0x34) anew for each button (0x00518BF1, 0x00518C1A,
-/// 0x00518C48) and `GuiMovie::MouseUp` 0x00518A50 clears the whole mask, the other buttons' bits too (0x00518B24,
-/// 0x00518BAC), so after one release no other button is held.
-pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
-    let ups = first_held_button(held_mask).map_or_else(Vec::new, |button| vec![ButtonCall::Up(button)]);
-    (ups, mouse_move_target((0, 0), false, STATE_SHOWN))
-}
-
 /// `GuiMovie::FinishSceneFromGame` 0x00518CD0's last writes, [`StopCall::Finished`] applied to a movie: its outro byte
 /// (+0x101) cleared (0x00518D00) and its state set to `STATE_FINISHED` (0x00518D06), whatever either was. `finished` is
 /// the host's flag for the state being `STATE_FINISHED`.
@@ -81,7 +68,7 @@ pub enum StopCall {
 ///
 /// On a movie found: the first held button, in the order left, middle, right, is released at `at` (`SyncButtons` with
 /// all three up, 0x0051196E: the point's address is the PUSH EDX at 0x00511965) and that release clears the movie's
-/// whole held mask, so no second button is released ([`finish_scene`]); then `FinishSceneFromGame` (0x00511975): the
+/// whole held mask, so no second button is released ([`sync_buttons`]); then `FinishSceneFromGame` (0x00511975): the
 /// move off the movie, the invoke and the state set to finished.
 ///
 /// Not here: the name on the stack and `RET 0x4` (0x0051197E), the 8-byte local `MouseToViewport` writes (0x00511944),
@@ -91,11 +78,13 @@ pub fn stop_movie(found: bool, held_mask: u8, at: (i32, i32)) -> Vec<StopCall> {
     if !found {
         return Vec::new();
     }
-    let up = first_held_button(held_mask);
-    let mut calls = Vec::with_capacity(3 + usize::from(up.is_some()));
-    if let Some(button) = up {
-        calls.push(StopCall::Up { button, at });
-    }
+    let mut calls: Vec<StopCall> = sync_buttons(held_mask, [false; 3])
+        .into_iter()
+        .filter_map(|call| match call {
+            ButtonCall::Up(button) => Some(StopCall::Up { button, at }),
+            ButtonCall::Down(_) => None,
+        })
+        .collect();
     calls.push(StopCall::Move(mouse_move_target((0, 0), false, STATE_SHOWN)));
     calls.push(StopCall::Invoke);
     calls.push(StopCall::Finished);

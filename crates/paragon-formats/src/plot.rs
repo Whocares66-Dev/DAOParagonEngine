@@ -149,14 +149,6 @@ pub struct Flag {
     pub assists: Vec<Assist>,
 }
 
-impl Flag {
-    /// Whether the plot's script computes the flag rather than the plot storing it: its number is
-    /// [`FIRST_DEFINED`] or more.
-    pub fn defined(&self) -> bool {
-        self.id.unwrap_or(0) >= FIRST_DEFINED
-    }
-}
-
 /// One plot of a plot file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plot {
@@ -194,16 +186,6 @@ impl Plot {
     /// flag 0. None for none.
     pub fn flag(&self, id: i32) -> Option<&Flag> {
         self.flags.iter().find(|f| f.id.unwrap_or(0) == id)
-    }
-
-    /// Whether a stored flag (0 to 127) is set in the file's state: bit `id % 32` of word `id / 32`, a word the plot
-    /// lacks counting as 0. False for a defined flag and one below 0.
-    pub fn stored(&self, id: i32) -> bool {
-        if !(0..FIRST_DEFINED).contains(&id) {
-            return false;
-        }
-        let word = self.stored[(id / BITS_A_WORD) as usize].unwrap_or(0);
-        (word >> (id % BITS_A_WORD)) & 1 != 0
     }
 }
 

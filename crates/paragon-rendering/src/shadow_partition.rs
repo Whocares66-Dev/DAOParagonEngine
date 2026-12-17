@@ -1,7 +1,7 @@
 //! A sun shadow map's partition (`Renderer::ShadowMaps::Partition`): the sun's frame, the slice's hull in it, the box
 //! of the casters the map's projection is made over, and who casts. The maps' switch, level and reaches are
-//! [`crate::shadow_maps`]; the light camera that tests a caster against a slice is
-//! [`crate::light_camera`].
+//! [`crate::shadow_maps`]. The light camera that tests a caster against a slice (`SetUpLightCamera` 0x00452F90) is the
+//! app's cascade fit's light frame, whose casters Bevy culls per cascade.
 
 mod casters;
 mod frustum;

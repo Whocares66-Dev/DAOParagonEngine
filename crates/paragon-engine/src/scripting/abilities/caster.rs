@@ -1,10 +1,7 @@
 //! Read and animate the caster’s body.
 
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
-use crate::scripting::performer::{
-    BLEND, Performer,
-    weapons::{play_stance, set_weapon_state},
-};
+use crate::scripting::performer::{BLEND, Performer, weapons::play_stance};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::World;
@@ -25,13 +22,6 @@ pub(in crate::scripting) struct Caster<'a> {
 }
 
 impl Caster<'_> {
-    /// The lengths of the clips the body was given, where it has them: a body with clips answers for the rows it was
-    /// given them for; one with none (no `Performer`) has nothing loaded to say a row is missing by, and its step is
-    /// read from its appearance's trees in the install.
-    pub(super) fn loaded<'l>(&self, lengths: &'l dyn Fn(i32) -> Option<f32>) -> Option<&'l dyn Fn(i32) -> Option<f32>> {
-        self.performer.is_some().then_some(lengths)
-    }
-
     /// The clip of an animation row and its length, where the creature has one loaded.
     pub(in crate::scripting) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.performer.as_ref()?.clips.get(&row).copied()
@@ -48,24 +38,6 @@ impl Caster<'_> {
     /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
     pub(in crate::scripting) fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
         self.play_with(row, node, repeat, BLEND);
-    }
-
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set ([`set_weapon_state`]: 1 draws, 2
-    /// sheathes).
-    pub(super) fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) {
-        match (self.performer.as_deref_mut(), self.player.as_deref_mut()) {
-            (Some(performer), Some(player)) => {
-                let mode = if drawn { 1 } else { 2 };
-                set_weapon_state(world, performer, player, object, mode, now);
-            }
-            _ => {
-                // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
-                if let Some(o) = world.creature_mut(object) {
-                    o.combat
-                        .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
-                }
-            }
-        }
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 and the attack's `AttackPrepare` (0x007A6150)

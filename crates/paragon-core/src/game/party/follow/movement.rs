@@ -3,6 +3,7 @@
 use crate::game::Game;
 use crate::game::commands::queue;
 use crate::game::commands::{CommandData, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION};
+use crate::math::Vec3;
 
 /// The int a move keeps its start's delay in, milliseconds (the click's move's int 0, 0x006ADF70;
 /// here after CommandMoveToLocation's run and bDeactivateAtEnd): the host starts the walk then.
@@ -20,7 +21,9 @@ pub fn issue_move(game: &mut Game<'_>, o: u32, spot: Location, run: bool, player
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
-        c.location = Some(spot.unoriented());
+        // The new goal in vector 0 alone, the command's vector 1 kept: the click's writes the command's (0x006ADF70, its
+        // last `SetVector(0, ..)`), the follow's its sub-action's, which the walk here reads off the command.
+        crate::game::commands::put(&mut c.vectors, 0, Vec3::ZERO, spot.position);
         if c.ints.is_empty() {
             c.ints.push(0);
         }
@@ -126,7 +129,7 @@ pub struct QueuedMove {
     pub follow: bool,
 }
 
-/// `CCCreature::QueueMoveToLocation` (0x0069EF30): a new move to `spot` (vector 0 alone: [`Location::unoriented`]) with
+/// `CCCreature::QueueMoveToLocation` (0x0069EF30): a new move to `spot` (vector 0 alone, `SetVector(0, ..)`) with
 /// the data `m` gives, filed by `QueueNewCommand(20, data, front, static, player issued, override)` (0x0073D000,
 /// [`crate::game::commands::queue::queue_new_command`]). The exe answers 1 whatever comes of it; false here only where
 /// there is no such object.
@@ -143,7 +146,7 @@ pub fn queue_move_to_location(game: &mut Game<'_>, o: u32, spot: Location, m: Qu
             kind: MOVE_TO_LOCATION,
             ints: vec![m.run.into(), 0, m.delay_ms],
             floats: vec![m.distance],
-            location: Some(spot.unoriented()),
+            vectors: vec![spot.position],
             flags,
             is_static: m.is_static,
             player_issued: m.player_issued,

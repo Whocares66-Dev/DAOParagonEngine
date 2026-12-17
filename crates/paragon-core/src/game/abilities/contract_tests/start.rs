@@ -884,10 +884,7 @@ fn a_ground_cast_keeps_the_previous_attack_target() {
     w.creature_data_mut(c).combat.ability_target_chosen(c, Some(prior));
     using(&mut w, c, USE_SPELL, OBJECT_INVALID);
     let mut cmd = w.orders(c).unwrap().current.as_ref().unwrap().clone();
-    cmd.location = Some(crate::game::commands::Location {
-        position: Vec3::X,
-        ..Default::default()
-    });
+    cmd.vectors = vec![Vec3::X];
     let rows = use_rows().int(abi_base::ID, "Speed", USE_SPELL, 0);
     rule_with(&mut w, &rows, |f| {
         Casting::begin(&mut f.game, &mut Recorded::default(), c, &cmd).unwrap();

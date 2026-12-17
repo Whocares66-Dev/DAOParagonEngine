@@ -13,6 +13,19 @@ use paragon_types::GameMode;
 /// A test's source: a music instance by its number and path.
 pub(crate) type Source = (u32, &'static str);
 
+/// The `audio_categories` tree's categories with a parent below `master` (the shipped project's three).
+pub(crate) fn categories() -> crate::categories::CategoryTree {
+    let mut tree = crate::categories::CategoryTree::default();
+    for (parent, child) in [
+        ("vfxambient", "vfxamb_combat"),
+        ("CRambient_ss", "rat_ambient"),
+        ("dog_main", "dog_ambient"),
+    ] {
+        tree.add(parent, child);
+    }
+    tree
+}
+
 /// The ducking after these modes, one frame each, no music sounding, and the instances its sounds left playing.
 pub(crate) fn ducking_after(modes: &[GameMode]) -> (Ducking<Source>, Played) {
     let (mut d, mut p) = (Ducking::default(), Played::default());

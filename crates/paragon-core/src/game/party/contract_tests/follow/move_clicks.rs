@@ -49,7 +49,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
     {
         let mut functions = commands(w);
         functions.game.scripts = Some(&mut scripts);
-        move_click(&mut functions.game, point, None);
+        move_click(&mut functions.game, point);
     }
     w.script_state(hero).unwrap().locals.ints.get("moved") == Some(&1)
 }
@@ -58,7 +58,7 @@ fn click_tells_the_training(w: &mut World, point: Vec3) -> bool {
 /// waits on the queue).
 fn click_events(w: &mut World, point: Vec3) -> Vec<(i32, u32, u32)> {
     w.take_due_for_test();
-    move_click(&mut commands(w).game, point, None);
+    move_click(&mut commands(w).game, point);
     w.take_due_for_test()
         .into_iter()
         .map(|(_, e)| (e.kind, e.creator, e.target))
@@ -69,7 +69,7 @@ fn click_events(w: &mut World, point: Vec3) -> Vec<(i32, u32, u32)> {
 fn clicked(w: &mut World, point: Vec3) -> Option<(i32, Vec3, bool)> {
     let hero = w.hero();
     w.orders_mut(hero).unwrap().commands.clear();
-    move_click(&mut commands(w).game, point, None);
+    move_click(&mut commands(w).game, point);
     goal(w, hero)
 }
 
@@ -120,9 +120,9 @@ fn a_click_repeated_within_a_second_orders_nothing() {
     }
     // A group move's repeat alike.
     let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
-    group_move(&mut commands(&mut w).game, p, true, None);
+    group_move(&mut commands(&mut w).game, p, true);
     select_all(&mut w);
-    group_move(&mut commands(&mut w).game, p, false, None);
+    group_move(&mut commands(&mut w).game, p, false);
     assert_eq!(goal(&w, f[1]), None);
 }
 
@@ -138,7 +138,7 @@ fn a_click_repeats_only_the_same_creatures_last_order() {
     assert!(clicked(&mut w, p).is_some(), "the hero's click");
     set_selection(&mut w, f[0], false);
     w.orders_mut(f[0]).unwrap().commands.clear();
-    group_move(&mut commands(&mut w).game, p, true, None);
+    group_move(&mut commands(&mut w).game, p, true);
     assert_eq!(
         goal(&w, f[0]).map(|g| g.1),
         Some(p),
@@ -172,7 +172,7 @@ fn a_click_on_the_walks_goal_orders_nothing() {
     let hero = w.hero();
     w.clock_mut().now = 5.0;
     walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
-    group_move(&mut commands(&mut w).game, Vec3::new(0.05, 10.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(0.05, 10.0, 0.0), true);
     assert_eq!(goal(&w, f[0]), None);
 }
 
@@ -246,7 +246,7 @@ fn a_move_click_moves_then_tells_the_order() {
     let received = (ORDER_RECEIVED, hero, OBJECT_INVALID);
     let events = click_events(&mut w, p);
     let c = queued(&w, hero)[0].clone();
-    assert_eq!((c.kind, c.location.unwrap().position), (MOVE_TO_LOCATION, p));
+    assert_eq!((c.kind, c.location().unwrap().position), (MOVE_TO_LOCATION, p));
     assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
     let kinds: Vec<i32> = events
         .iter()
@@ -348,7 +348,7 @@ fn an_inactive_follower_keeps_steering_history_off_area_and_across_pool_changes(
     w.slice_mut().set_clock(|| 10_000);
     set_selection(&mut w, id, false);
     let point = Vec3::new(2.0, 5.0, 1.0);
-    group_move(&mut commands(&mut w).game, point, true, None);
+    group_move(&mut commands(&mut w).game, point, true);
     let kept = LastMoveOrder(LastOrder { tick: 10, point });
     assert_eq!(w.part::<LastMoveOrder>(id), Some(&kept));
     set_selection(&mut w, hero, false);

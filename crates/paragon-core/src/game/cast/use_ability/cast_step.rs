@@ -29,7 +29,7 @@ impl Casting {
             world.complete(tables, object, SUCCESSFUL);
         }
         self.phase = CastPhase::Done { keep };
-        host.hand_back(true, keep);
+        host.hand_back(keep);
     }
 
     /// `CSSubActionHandler::UseAbility` (0x007A7440): one run of the use, sub-action 8. Its first, ABILITY_CAST_START

@@ -55,16 +55,26 @@ impl Data for SnapHost {
     ) -> Option<bool> {
         Some(false)
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
-        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Option<&WalkGrid>,
         at: Vec3,
-        reach: f32,
-        toward: Option<Vec2>,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        self.asked.lock().unwrap().push((at, reach, toward));
-        Some(self.answer)
+    ) -> Option<crate::world::placement::SafeSearch> {
+        self.asked.lock().unwrap().push((at, ask.max_radius, None));
+        Some(crate::test_support::found_or_nothing(self.answer))
+    }
+    fn nearest_free(
+        &self,
+        _: Option<&WalkGrid>,
+        at: Vec3,
+        dir: Vec2,
+        reach: f32,
+        _: &SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        self.asked.lock().unwrap().push((at, reach, Some(dir)));
+        Some(crate::test_support::found_or_nothing(self.answer))
     }
 }
 
@@ -78,7 +88,6 @@ pub(crate) const fn flat_ground(z: f32) -> crate::test_support::Collision {
         attack_line_of_sight: None,
         location_safe: None,
         walk_straight: None,
-        snap: None,
         safe: None,
     }
 }

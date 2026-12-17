@@ -8,7 +8,6 @@ use crate::scripting::performer::{
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::game::effects::animation::PoseClip;
-use std::cell::OnceCell;
 
 /// A pose's clip, with its ability impacts read from the creature's clip file of the row
 /// (honoring borrowed sync trees and combat trees via `row_file`).
@@ -33,7 +32,7 @@ pub(super) fn pose_clip(
 /// 0x00A5E670 hands `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both
 /// scales (+0x34, +0x38) to 1.0 and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip
 /// (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves the place alone. `seconds` is the clip's step
-/// length (`stepping::rows_step_seconds`). Byte +0x6A (an update with no clip) is cleared when an effect is applied
+/// length (`stepping::step_length_ms`). Byte +0x6A (an update with no clip) is cleared when an effect is applied
 /// (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
 /// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own
 /// start, which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed
@@ -109,18 +108,6 @@ pub(in crate::scripting) fn ability_impacts_of(install: &paragon_assets::Index, 
         .collect();
     impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
     impacts
-}
-
-/// Resolve and parse one clip's events on the first timing lookup.
-pub(in crate::scripting) fn clip_event_times(
-    install: &paragon_assets::Index,
-    clip_file: impl Fn() -> Option<String>,
-) -> impl Fn(u32) -> Option<i32> {
-    let events = OnceCell::new();
-    move |id| {
-        let events = events.get_or_init(|| clip_events(install, &clip_file()?)).as_ref()?;
-        paragon_core::animation::event_time_ms(events.iter().map(|event| (event.id, event.time)), id)
-    }
 }
 
 /// The clips of the six-row chain a one-shot's `TransitionTo`s can hand on to, loaded with it (`load`).

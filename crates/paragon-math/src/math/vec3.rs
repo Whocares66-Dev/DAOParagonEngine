@@ -139,8 +139,8 @@ impl Vec3 {
     /// `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
     #[inline]
     pub fn normalized_or_x_axis(self) -> Self {
-        let [x, y, z] = self.to_array().map(f64::from);
-        let squared = ((y * y + x * x) + z * z) as f32;
+        let Self { x, y, z } = self;
+        let squared = (y * y + x * x) + z * z;
         if squared <= NORMALIZE_MIN_LENGTH_SQUARED {
             return Self::X;
         }
@@ -166,25 +166,23 @@ impl Vec3 {
     }
 
     /// `Vector3::RotateAboutAxis` (0x0053DFA0): the vector turned by `angle` radians about `axis`, right-handed, by the
-    /// matrix c I + (1 - c) a a^T + s \[a\]x. The axis is taken as given, not normalised. The sine and cosine of the
-    /// float angle are each rounded to a float (`FSINCOS` at 0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), and 1 -
-    /// c too (0x0053DFD9); the products and sums after stay in the x87's width, in the exe's order, and each component
-    /// is rounded to a float once (0x0053E031, 0x0053E06A, 0x0053E0A9).
+    /// matrix c I + (1 - c) a a^T + s \[a\]x. The axis is taken as given, not normalised. The sine and cosine are
+    /// taken by `FSINCOS` (0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), then 1 - c (0x0053DFD9), the products and
+    /// sums in the exe's order, each component stored once (0x0053E031, 0x0053E06A, 0x0053E0A9).
     #[inline]
     pub fn rotate_about_axis(self, axis: Self, angle: f32) -> Self {
         let (s, c) = f64::from(angle).sin_cos();
-        let (s, c) = (f64::from(s as f32), f64::from(c as f32));
-        let k = f64::from((1.0 - c) as f32);
-        let [ax, ay, az] = axis.to_array().map(f64::from);
-        let [vx, vy, vz] = self.to_array().map(f64::from);
+        let (s, c) = (s as f32, c as f32);
+        let k = 1.0 - c;
+        let (Self { x: ax, y: ay, z: az }, Self { x: vx, y: vy, z: vz }) = (axis, self);
         let xk = ax * k;
         let (xy, xz, yz) = (ay * xk, xk * az, ay * k * az);
         let (xs, ys, zs) = (s * ax, ay * s, az * s);
-        let diagonal = |a: f64| (a * a - 1.0) * k + 1.0;
+        let diagonal = |a: f32| (a * a - 1.0) * k + 1.0;
         Self::new(
-            (diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz) as f32,
-            ((xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz) as f32,
-            ((yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz) as f32,
+            diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz,
+            (xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz,
+            (yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz,
         )
     }
 

@@ -711,7 +711,7 @@ fn a_queued_turn_is_aimed_at_the_angles_way() {
         assert!(on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, angle)));
         let turn = &w.orders(c).unwrap().commands[0];
         assert_eq!(turn.vectors, [direction], "angle {angle}");
-        assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty() && turn.location.is_none());
+        assert!(turn.ints.is_empty() && turn.floats.is_empty() && turn.objects.is_empty());
     }
 }
 

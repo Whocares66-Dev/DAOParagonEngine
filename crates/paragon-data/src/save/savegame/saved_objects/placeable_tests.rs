@@ -350,3 +350,16 @@ fn a_lootable_zero_reads_as_no_object_through_either_struct() {
     });
     assert_eq!(world.placeable(id).unwrap().container.lootable_object, None);
 }
+
+/// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden
+/// and still usable.
+#[test]
+fn load_from_struct_0x0074fe30_a_usable_body_bag_stays_usable() {
+    let (world, id) = placeable_loaded(SavedPlaceable {
+        body_bag: Some(true),
+        useable: Some(true),
+        ..Default::default()
+    });
+    assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
+    assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
+}

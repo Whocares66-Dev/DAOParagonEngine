@@ -95,15 +95,15 @@ fn step_elapsed(
     data: Option<&dyn crate::world::game::Data>,
     update_ms: f32,
 ) {
+    let landing = crate::game::carry_out::tests::Landing::of(host);
     let mut run = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = data.unwrap_or(&crate::game::NO_TABLES);
+        f.game.tables = data.unwrap_or(&landing);
         let mut cx = StepCx {
             game: &mut f.game,
             ctx: crate::ai::move_update::PathContext {
                 scene: None,
                 focus: None,
-                safe_spot: &nowhere,
             },
             object: c,
             now,
@@ -116,6 +116,7 @@ fn step_elapsed(
         Some(grid) => crate::test_support::on_walk_grid(w, c, grid, run),
         None => run(w),
     }
+    landing.tell(host);
 }
 
 /// [`step_with`] over `grid`, no tables.
@@ -261,11 +262,7 @@ fn move_here(way: Vec3, delay: i32, flags: &[usize]) -> CommandData {
     let mut command = CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0; crate::game::party::follow::MOVE_DELAY + 1],
-        location: Some(Location {
-            position: Vec3::ZERO,
-            orientation: Some(way),
-            ..Location::default()
-        }),
+        vectors: vec![Vec3::ZERO, way],
         ..CommandData::default()
     };
     command.ints[crate::game::party::follow::MOVE_DELAY] = delay;
@@ -279,13 +276,7 @@ fn move_here(way: Vec3, delay: i32, flags: &[usize]) -> CommandData {
 /// given (float 0 the most, float 1 the least).
 fn move_order(at: Vec3, floats: &[f32]) -> CommandData {
     let mut command = move_here(Vec3::ZERO, 0, &[]);
-    command.location = Some(
-        Location {
-            position: at,
-            ..Location::default()
-        }
-        .unoriented(),
-    );
+    command.vectors = vec![at];
     command.floats = floats.to_vec();
     command
 }
@@ -494,11 +485,7 @@ fn fly_to(position: Vec3, toward: Vec3, skip_walk_test: bool) -> CommandData {
     CommandData {
         kind: FLY,
         flags: vec![skip_walk_test],
-        location: Some(Location {
-            position,
-            orientation: Some(toward),
-            ..Location::default()
-        }),
+        vectors: vec![position, toward],
         ..CommandData::default()
     }
 }
@@ -542,12 +529,8 @@ fn flier(command: CommandData) -> (World, u32) {
 fn jump_to(area: u32, position: Vec3, orientation: Vec3) -> CommandData {
     CommandData {
         kind: JUMP_TO_LOCATION,
-        location: Some(Location {
-            area,
-            position,
-            facing: 0.0,
-            orientation: Some(orientation),
-        }),
+        objects: vec![area],
+        vectors: vec![position, orientation],
         ..CommandData::default()
     }
 }
@@ -657,19 +640,13 @@ fn walker(drawn: bool) -> (Stage, u32) {
     (s, c)
 }
 
-/// A move to `to` queued on `c`, with no facing asked there: a zero orientation vector, as a click's move has.
+/// A move to `to` queued on `c`, with no facing asked there: vector 0 alone, as a click's move has.
 fn send(s: &mut Stage, c: u32, to: Vec3) {
-    let location = Location {
-        area: s.area,
-        position: to,
-        facing: 0.0,
-        orientation: Some(Vec3::ZERO),
-    };
     s.w.add_command(
         c,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(location),
+            vectors: vec![to],
             ..CommandData::default()
         },
     );
@@ -730,20 +707,11 @@ const PLACES: [Vec3; 3] = [
 
 /// A walk through [`PLACES`] queued on `c`, not looping, from the first.
 fn walk_through(s: &mut Stage, c: u32) {
-    let area = s.area;
     s.w.add_command(
         c,
         CommandData {
             kind: MOVE_TO_POINTS,
-            locations: PLACES
-                .iter()
-                .map(|&position| Location {
-                    area,
-                    position,
-                    facing: 0.0,
-                    orientation: None,
-                })
-                .collect(),
+            vectors: crate::game::commands::points_vectors(PLACES),
             ..CommandData::default()
         },
     );
@@ -754,13 +722,7 @@ fn through_points() -> CommandData {
     CommandData {
         kind: MOVE_TO_POINTS,
         ints: vec![0, 0, 0, 0, 2, 0, 0],
-        locations: [2.0, 3.0]
-            .iter()
-            .map(|x| Location {
-                position: Vec3::new(*x, 0.0, 0.0),
-                ..Location::default()
-            })
-            .collect(),
+        vectors: crate::game::commands::points_vectors([2.0, 3.0].map(|x| Vec3::new(x, 0.0, 0.0))),
         flags: vec![false; 16],
         ..CommandData::default()
     }

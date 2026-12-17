@@ -95,7 +95,7 @@ fn a_turn_to_the_way_already_faced_is_over_at_the_next_step() {
         c,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            location: Some(here),
+            vectors: here.command_vectors(),
             ..CommandData::default()
         },
     );
@@ -204,7 +204,13 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         assert_eq!(turn_toward_run(&mut w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
     }
     assert_eq!(Location::empty().turn(), None);
-    assert_eq!(Location::empty().unoriented().turn(), None);
+    // A move with vector 0 alone (QueueMoveToLocation 0x0069EF30) reads GetVector's zero default as its vector 1.
+    let unoriented = CommandData {
+        kind: MOVE_TO_LOCATION,
+        vectors: vec![Vec3::X],
+        ..CommandData::default()
+    };
+    assert_eq!(unoriented.location().and_then(|l| l.turn()), None);
     assert_eq!(
         oriented(Vec3::new(0.0, 0.0, -0.01)).turn(),
         Some(Vec3::new(0.0, 0.0, -0.01)),

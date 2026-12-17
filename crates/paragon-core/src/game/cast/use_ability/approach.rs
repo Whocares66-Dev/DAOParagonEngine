@@ -26,7 +26,7 @@ impl Casting {
                 .copied()
                 .unwrap_or(crate::scripting::value::OBJECT_INVALID),
         );
-        let point = command.location.map_or(Vec3::ZERO, |l| l.position);
+        let point = command.location().map_or(Vec3::ZERO, |l| l.position);
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag
         // (CommandUseAbility's sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
         let given = command.object(1);
@@ -73,7 +73,7 @@ impl Casting {
             None
         } else if row.range == 0 && game.world.get(target).is_some() {
             Some(reach::reach(game.world, tables, object, target))
-        } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location.is_some() {
+        } else if row.range == 0 && target == crate::scripting::value::OBJECT_INVALID && command.location().is_some() {
             // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05
             // m of the point (0x00743F50, 0x007A99B0; DAOLib dev/ABILITIES.md, "The ground target" [C]).
             Some(0.0)

@@ -49,12 +49,8 @@ pub(super) fn capture_areas(
         if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(&tag))
             && let Some(before) = tree.area_ref(&tag)
         {
-            let mut area = before.clone();
-            // Duplicate IDs still match the first record, even in an area carried forward from the tree.
-            if from_save {
-                keep_area_poses(&mut area, before);
-            }
-            areas.push(area);
+            // The save's struct stands as it is (`CSAreaList::PrepareSaveStructs` 0x006FB3A0).
+            areas.push(before.clone());
         }
     }
     areas

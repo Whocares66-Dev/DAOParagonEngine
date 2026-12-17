@@ -220,7 +220,7 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
     };
     assert_eq!(
         walled.nearest_free(None, goal.extend(0.0), Vec2::X, GOAL_REACH, &probe),
-        None
+        SafeSearch::Nothing
     );
     let route = walled
         .find_route(centre(&walled, 1, 1), goal, m)
@@ -250,10 +250,12 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         half: m.stamp_radius(),
         ..SafeProbe::default()
     };
-    let near = g
-        .nearest_free(Some(&ground), blocked.extend(0.0), open - blocked, START_REACH, &probe)
-        .expect("ground within 5 m")
-        .xy();
+    let SafeSearch::Found(near) =
+        g.nearest_free(Some(&ground), blocked.extend(0.0), open - blocked, START_REACH, &probe)
+    else {
+        panic!("ground within 5 m");
+    };
+    let near = near.xy();
     assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
     // The fan finds nothing within 5 m; NearestFree's rows reach a pocket 6 m across the way: the creature is put
     // there.
@@ -570,9 +572,10 @@ fn geometry_proof_direct_path_keeps_the_repaired_goals_height() {
         ..SafeProbe::default()
     };
     assert!(!g.is_free(goal, probe.half));
-    let repaired = g
-        .nearest_free(Some(&ground), goal.extend(0.0), -Vec2::X, GOAL_REACH, &probe)
-        .unwrap();
+    let SafeSearch::Found(repaired) = g.nearest_free(Some(&ground), goal.extend(0.0), -Vec2::X, GOAL_REACH, &probe)
+    else {
+        panic!("the goal repaired");
+    };
     assert!(g.direct(start, repaired.xy(), m));
     let route = g
         .find_route_with(start, goal, m, true, Some(&ground), &mut Randoms::default())

@@ -52,6 +52,11 @@ impl Default for AudioOutput {
 }
 
 impl AudioOutput {
+    /// The open output's channels (2 while there is none).
+    pub fn channels(&self) -> u16 {
+        self.stream.as_ref().map_or(2, |s| s.config().channel_count().get())
+    }
+
     /// Whether an audio output stream is currently open and able to consume queued sounds.
     pub fn available(&self) -> bool {
         self.stream.is_some()

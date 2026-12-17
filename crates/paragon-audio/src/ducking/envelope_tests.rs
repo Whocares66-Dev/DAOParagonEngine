@@ -19,18 +19,18 @@ fn an_order_reads_as_the_engine_parses_it() {
 }
 
 /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A)
-/// drops the order instead of keeping it on the instance; zero is kept. The optional sixth field (the pitch)
-/// changes nothing kept.
+/// drops the order instead of keeping it on the instance; zero is kept. The optional sixth field is the pitch
+/// (0x005B9A9B), 0 where none follows the dB.
 #[test]
 fn an_order_with_a_negative_time_is_dropped() {
     assert!(parse_duck_order("#duck:music,500,0,-1,-6").is_none(), "release");
     assert!(parse_duck_order("#duck:music,500,-1,500,-6").is_none(), "hold");
     assert!(parse_duck_order("#duck:music,-1,0,500,-6").is_none(), "attack");
     assert!(parse_duck_order("#duck:music,0,0,0,-6").is_some());
-    assert_eq!(
-        parse_duck_order("#duck:footsteps,1,1,1,-20,-0.2"),
-        parse_duck_order("#duck:footsteps,1,1,1,-20")
-    );
+    let pitched = parse_duck_order("#duck:footsteps,1,1,1,-20,-0.2").unwrap();
+    let plain = parse_duck_order("#duck:footsteps,1,1,1,-20").unwrap();
+    assert_eq!((pitched.pitch, plain.pitch), (-0.2, 0.0));
+    assert_eq!(DuckOrder { pitch: 0.0, ..pitched }, plain);
 }
 
 /// 0x005B98A4..0x005B9922: the category is the rest before the first comma with its spaces removed; other blanks
@@ -79,6 +79,7 @@ pub(super) fn envelope(attack: f32, hold: f32, release: f32, gain: f32) -> DuckE
         hold,
         release,
         gain,
+        pitch: 0.0,
     })
 }
 

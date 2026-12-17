@@ -26,9 +26,9 @@ pub(super) const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 /// `CanChangeEquipment` (+0x5F4) is NOT flag 9 (`NOT AL` 0x006BBD87, the store at 0x006BBDA3), and the summon-link pair
 /// is set from a lone effect of type 0x3F1 (the count at 0x006BBE47 and 0x006BBE55, the stores to 0x006BBED3): with
 /// exactly one, `IsSummonedCreature` is 1 and the `SummonedCreatureID` -1 where its object 0 is not the creature, else
-/// 0 and its object 1; with none or several, 0 and -1. The paralysis and poison marks (+0x5D4, +0x5E4,
-/// `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar` are read from the effects where
-/// they are used, not kept; the controlled creature's input groups ([`refresh_input_effect_groups`]) are asked of the
+/// 0 and its object 1; with none or several, 0 and -1. The portrait's paralysis and poison marks (the attributes
+/// `Paralyzed` and `Poisoned`) are set first, from `HasParalyzeEffect` (0x006B9050) and `HasPoisonEffect` (0x006B90E0).
+/// The effect list's refresh and `RebuildBar` are read from the effects where they are used, not kept; the controlled creature's input groups ([`refresh_input_effect_groups`]) are asked of the
 /// host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: &dyn crate::world::game::Data, id: u32) {
@@ -55,6 +55,8 @@ pub(super) fn refresh_pool_member_state_entity(
     if world.get(world.party()).is_none() || !crate::game::party::membership::in_pool(world, id) {
         return;
     }
+    let paralyzed = crate::world::creature::effect_queries::has_paralyze_effect(world, id);
+    let poisoned = crate::world::creature::effect_queries::has_poison_effect(world, id);
     // `GetEffectsFlags` (0x00A64740) starts from the holder's base flags, slot 0xC at 0x00A64749 (the appearance's
     // DefaultEffectFlags, read from the data), whatever its caller.
     let flags = crate::game::effects::queries::effects_flags(world, data, id);
@@ -74,6 +76,7 @@ pub(super) fn refresh_pool_member_state_entity(
     let Some(mut c) = world.ecs_mut().get_mut::<CreatureData>(entity) else {
         return;
     };
+    (c.paralyzed, c.poisoned) = (paralyzed, poisoned);
     c.gear.can_change_equipment = flags >> FLAG_EQUIPMENT_LOCK_SHIFT & 1 == 0;
     c.summon_link = link;
 }

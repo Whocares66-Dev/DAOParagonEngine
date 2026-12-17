@@ -85,7 +85,7 @@ pub(super) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
     bytes
 }
 
-/// Row 148 exits through 152, whose event 32 adds the killer's row (364, a node of the creature's own tree, 2 s) if it
+/// Row 148 exits through 152, each of a state of its own, whose event 32 adds the killer's row (364, a node of the creature's own tree, 2 s) if it
 /// occurs in the chain.
 fn pose_install() -> paragon_assets::Index {
     use crate::scripting::install_data::test_table;
@@ -102,11 +102,11 @@ fn pose_install() -> paragon_assets::Index {
         "test",
         "anim_base.gda",
         test_table(
-            &["ID", "AnimName", "TransitionTo"],
+            &["ID", "AnimName", "TransitionTo", "State"],
             &[
-                &[Int(148), Text("fall".into()), Int(152)],
-                &[Int(152), Text("rise".into()), Int(364)],
-                &[Int(364), Text("die".into()), Int(0)],
+                &[Int(148), Text("fall".into()), Int(152), Int(2)],
+                &[Int(152), Text("rise".into()), Int(364), Int(3)],
+                &[Int(364), Text("die".into()), Int(0), Int(4)],
             ],
         ),
     );

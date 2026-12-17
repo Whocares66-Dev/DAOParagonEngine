@@ -1,8 +1,6 @@
 //! Player move clicks, steering and staggered orders to selected creatures.
 
-use super::{
-    Ground, LastMoveOrder, LastOrder, SLOTS, flip_sides, issue_move, slot_of, slot_offset, slot_offset_location,
-};
+use super::{LastMoveOrder, LastOrder, SLOTS, flip_sides, issue_move, slot_location, slot_of};
 use crate::game::Game;
 use crate::game::commands::Location;
 use crate::game::party::selection::{self, controlled};
@@ -37,12 +35,12 @@ const IMMOBILE: i32 =
 /// `PlayerSteering::MoveToPoint` (0x00764020) asks `CCParty::MoveGroupTo` with run 1, a literal (`00764122 PUSH 0x1`):
 /// a click runs the party whatever its run/walk toggle (+0x4A8), which only the steering's own input reads (`ReadInput`
 /// 0x00763A00).
-pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
+pub fn move_click(game: &mut Game<'_>, point: Vec3) {
     let leader = controlled(game.world.party_state());
     if game.world.get(leader).is_none() || game.world.creature_dead(leader) {
         return;
     }
-    group_move(game, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
+    group_move(game, point, true); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
     explore_actions::order_received(game, leader, crate::scripting::value::OBJECT_INVALID);
     send_training_event(game, TRAINING_MOVE, 0);
 }
@@ -109,7 +107,7 @@ const TRAINING_MOVE: i32 = 0x431;
 /// `s_walkFormation + slot * 0x10` unbounded there (0x00760667-0x00760671: the arrival table for 11 to 21, other data
 /// beyond), but the game selects only party members behind a controlled party member (`Party::Select` 0x00639E50, the
 /// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
-pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
+pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool) {
     let leader = controlled(game.world.party_state());
     let (Some(_), Some(l_place)) = (game.world.get(leader), game.world.place(leader)) else {
         return;
@@ -185,7 +183,6 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
         orientation: None,
     };
     issue_move(game, leader, at(point), run, true, 0);
-    let swapped = game.world.party_state().follow.swapped;
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
     // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances, z counted as 0), else
@@ -212,10 +209,12 @@ pub fn group_move(game: &mut Game<'_>, point: Vec3, run: bool, ground: Option<Gr
         let Some(slot) = slot_of(game.world, member, leader).filter(|s| *s < SLOTS) else {
             continue;
         };
-        let spot = slot_offset_location(slot_offset(slot, false, swapped), point, way);
-        let spot = ground
-            .and_then(|g| g(game.world.area_grids().get(area), spot, point))
-            .unwrap_or(spot);
+        // `PartyFollow::SlotLocation` (0x007605B0) about the point and the way, in the member's own area.
+        let member_area = game
+            .world
+            .place(member)
+            .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.area);
+        let spot = slot_location(game, leader, (point, way), slot as i32, member, member_area, false);
         let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS + extra;
         if fighting {
             delay /= 5;

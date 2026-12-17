@@ -1260,3 +1260,33 @@ fn box_selection_replaces_the_previous_controllers_effect_input_groups() {
     assert!(!modes.is_pushed(Group::EffectDisableMovement));
     assert!(modes.allows_input(MoveCharacterForward));
 }
+
+/// `RefreshPoolMemberState` (0x006BBCB0): a member's portrait marks (`Paralyzed`, `Poisoned`) are set from whether it holds
+/// a paralysis (`HasParalyzeEffect` 0x006B9050) or a poison (`HasPoisonEffect` 0x006B90E0), and kept until its effects
+/// are dirty again; a creature outside the pool gets none.
+#[test]
+fn refresh_pool_member_state_0x006bbcb0_marks_a_paralysis_and_a_poison() {
+    use crate::game::effects::animation::TYPE_PARALYZE;
+    /// EFFECT_TYPE_POISON (0x401), the type `HasPoisonEffect` asks (0x006B9119).
+    const POISON: i32 = 0x401;
+    let (mut w, hero, other) = pool_world();
+    let marks = |w: &World, id: u32| {
+        let c = w.creature_data(id);
+        (c.paralyzed, c.poisoned)
+    };
+    for id in [hero, other] {
+        let effects = w.effects_mut(id).unwrap();
+        effects.push(effect_of(1, TYPE_PARALYZE, 0, vec![]));
+        effects.push(effect_of(2, POISON, 0, vec![]));
+        mark_effects_dirty(&mut w, id);
+        refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, id);
+    }
+    assert_eq!(marks(&w, hero), (true, true));
+    assert_eq!(marks(&w, other), (false, false), "outside the pool");
+    w.effects_mut(hero).unwrap().clear();
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
+    assert_eq!(marks(&w, hero), (true, true), "kept while clean");
+    mark_effects_dirty(&mut w, hero);
+    refresh_pool_member_state(&mut w, &crate::game::NO_TABLES, hero);
+    assert_eq!(marks(&w, hero), (false, false));
+}

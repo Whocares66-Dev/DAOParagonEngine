@@ -17,8 +17,8 @@
 //! What happens, in order ([`MovementController::update`]), for a creature that is drawn:
 //! 0. the combat byte taken from the creature's trees: turning it on cuts a start to the loops and a stop or a turn to
 //!    the pause;
-//! 1. the transition clip whose root motion has run out ends: a start goes on to the loops (or to the stop, where the
-//!    path ended under it), a stop or a turn to the pause;
+//! 1. the transition clip whose Done or BlendStart was heard ends: a start goes on to the loops (or to the stop, where
+//!    the path ended under it), a stop or a turn to the pause;
 //! 2. a stop asked from outside plays its stop clip;
 //! 3. a new way cuts a stop or a standing turn at once, and the controller sets off;
 //! 4. standing idle, the facing asked is put to the controller, which begins a standing turn with its clip;
@@ -52,7 +52,7 @@ use crate::math::Vec3;
 /// A drawn creature's movement animation as the controller's update asks it (`MovementAnimController`, the controller's
 /// +0x10, with the creature's root motion): the clips it plays and the root motion that carries them. The controller
 /// decides which clip begins or ends and when; this side finds the clip, plays it and moves the creature by it.
-pub trait MovementAnimation<N>: StopClip<N> {
+pub trait MovementAnimation<N>: StopClip {
     /// Whether the creature has an anim controller at all (an animation player): without one no input is pushed, no
     /// frame with no motion is read and no loop is played (`UpdateAnimController` 0x00A63CE0 tests +0x74 and +0x10).
     fn animated(&self) -> bool;
@@ -60,9 +60,6 @@ pub trait MovementAnimation<N>: StopClip<N> {
     fn measures_stop_clip(&self) -> bool;
     /// The anim controller's combat byte (+0x6C): the combat movement tree, in combat with the strafe clips.
     fn combat_tree(&self) -> bool;
-    /// Whether the transition clip held is still carried by its root motion; once it is not, the clip has run out or a
-    /// stop of its own cut it (the anim controller's Done, `EndTransition` 0x00A6BF70).
-    fn transition_carried(&self) -> bool;
     /// Whether a clip's root motion holds the creature (any clip's: a swing's too), as its record answers
     /// ([`crate::ai::movement::root_motion::RootMotion::is_root_motion_clip_held`]).
     fn root_motion_clip_held(&self) -> bool;
@@ -181,7 +178,7 @@ impl<N> MovementController<N> {
         let mut began = false;
 
         self.set_combat(animation);
-        self.end_carried_transition(animation, start, drawn, &mut began);
+        self.end_heard_transition(animation, start, drawn, &mut began);
         // A new path after a stop asked and not yet played (`RequestStop` 0x00A63AC0's state 3, then the move update's
         // `SetMoving` 0x00A639C0 before the anim controller's update): the controller moves again, its loops going on
         // with no stop and no start (`UpdateMotion` 0x00A6BD80 does nothing from mode 2).
@@ -209,7 +206,7 @@ impl<N> MovementController<N> {
         // The step, as `FollowPath` reads them: a start clip held, and the stop clip when following a path.
         let starting = self.holds(Kind::Start);
         let needs_stop_clip = self.motion == Motion::Moving && self.driving().is_none() && !self.path.is_empty();
-        let stop_clip = (needs_stop_clip && animation.measures_stop_clip()).then_some(&*animation as &dyn StopClip<N>);
+        let stop_clip = (needs_stop_clip && animation.measures_stop_clip()).then_some(&*animation as &dyn StopClip);
         let stepped = self.step_frame(frame, stop_clip);
         let previous_target = self.push_anim_target();
 
@@ -318,24 +315,24 @@ impl<N> MovementController<N> {
         self.enter_transition(animation, Kind::Start, begun)
     }
 
-    /// The transition clip held whose root motion has run out, or which a stop of its own cut, ends (`EndTransition`
-    /// 0x00A6BF70): a start goes on to the loops while the controller moves, or to the stop where its path ended under
-    /// it (mode 2 with state 3: mode 8); a stop or a turn goes to the pause, a stop ending its state with it.
-    fn end_carried_transition(
+    /// The transition clip held whose Done or BlendStart was heard ([`MovementAnimController::on_anim_event`]) ends
+    /// (`EndTransition` 0x00A6BF70): a start goes on to the loops while the controller moves, or to the stop where its
+    /// path ended under it (mode 2 with state 3: mode 8); a stop or a turn goes to the pause, a stop ending its state
+    /// with it. A clip whose event is not heard holds its mode, its root motion run out or reset or not (the exe's
+    /// state 3 ends only once the anim controller has left its stop, 0x00A6459E).
+    fn end_heard_transition(
         &mut self,
         animation: &mut dyn MovementAnimation<N>,
         at: Vec3,
         drawn: bool,
         began: &mut bool,
     ) {
-        if self.anim.held().is_none() || animation.transition_carried() {
+        if !self.anim.ended() {
             return;
         }
         let Some(held) = self.anim.let_go() else {
             return;
         };
-        // The clip's Done unlocks the start (`OnAnimEvent` 0x00A6BFA0, events 11 and 13: `locked = false`).
-        self.anim.start_locked = false;
         match end_transition(held.kind) {
             EndsIn::Motion if self.motion == Motion::Moving => animation.resume_loops(&mut self.anim, self.running),
             EndsIn::Motion if self.motion == Motion::Stopping => {
@@ -498,7 +495,7 @@ impl<N> MovementController<N> {
         }
         let no_motion = self.update_no_motion(&MoveFlags::NONE);
         match (no_motion, mode_kind) {
-            (NoMotion::Stop, AnimMode::Transition(Kind::Start)) if animation.transition_carried() => {
+            (NoMotion::Stop, AnimMode::Transition(Kind::Start)) => {
                 self.clear_transition(animation);
                 let remaining = self.distance_to_end(at);
                 let began = self.enter_stop(animation, remaining);
@@ -558,12 +555,12 @@ mod drop_walk_idle_tests {
         enter_idle_calls: usize,
     }
 
-    impl StopClip<u32> for Spy {
-        fn stop_trigger_guard(&self, _: &MovementController<u32>) -> f32 {
-            0.0
+    impl StopClip for Spy {
+        fn row_clip(&self, _: i32) -> Option<(Vec3, Option<Vec3>)> {
+            None
         }
-        fn stop_clip_travel_left(&self, _: &MovementController<u32>) -> f32 {
-            0.0
+        fn root_clip(&self) -> Option<(Vec3, Option<Vec3>)> {
+            None
         }
     }
 
@@ -576,9 +573,6 @@ mod drop_walk_idle_tests {
         }
         fn combat_tree(&self) -> bool {
             true
-        }
-        fn transition_carried(&self) -> bool {
-            false
         }
         fn root_motion_clip_held(&self) -> bool {
             false
@@ -763,4 +757,74 @@ mod drop_walk_idle_tests {
         assert!(controller.anim.start_locked, "start cleared the movement lock");
     }
 
+    #[test]
+    fn audit_ai_stop_transition_survives_root_reset() {
+        // OnAnimEvent 0x00A6BFA0 ends a stop on the transition's matching BlendStart or Done.
+        // UpdateNoMotion 0x00A6BCC0 leaves StopMode intact in state 3 with neither event.
+        let mut controller = MovementController::<u32>::default();
+        controller.set_state(Motion::Stopping);
+        controller.anim.set_combat(true);
+        controller.anim.set_mode(Mode::Transition(Held {
+            kind: Kind::Stop,
+            row: 42,
+            node: 1,
+        }));
+        let mut frame = Frame {
+            ms: 16,
+            position: Vec3::ZERO,
+            orientation: Vec3::Y,
+            ground_normal: Vec3::Z,
+            pace: 1.54,
+            in_combat: true,
+            drawn: true,
+            aim: &|_| None,
+        };
+        let mut spy = Spy::default();
+        controller.update(&mut frame, Some(&mut spy));
+        assert!(controller.anim.holds(Kind::Stop), "ended without an animation event");
+    }
+
+    /// `OnAnimEvent` (0x00A6BFA0) cases 0xB and 0xD: the held clip's own BlendStart or Done unlocks the start and ends
+    /// the transition (`EndTransition` 0x00A6BF70, a stop to the pause through `OnEnterIdleMode` 0x00A6B6C0), carried
+    /// out at the next update, the stop's state ending with it (0x00A6459E); another clip's event ends nothing.
+    #[test]
+    fn a_stop_ends_on_its_own_clips_done_or_blend_start() {
+        use crate::animation::clip_events::ClipEventKind;
+        const STOP_ROW: i32 = 42;
+        for kind in [ClipEventKind::AnimationDone, ClipEventKind::BlendStart] {
+            let mut controller = MovementController::<u32>::default();
+            controller.set_state(Motion::Stopping);
+            // The spy's combat tree, set before the stop: the update's `SetCombat` cuts nothing.
+            controller.anim.set_combat(true);
+            controller.anim.set_mode(Mode::Transition(Held {
+                kind: Kind::Stop,
+                row: STOP_ROW,
+                node: 1,
+            }));
+            controller.anim.start_locked = true;
+            let mut frame = Frame {
+                ms: 16,
+                position: Vec3::ZERO,
+                orientation: Vec3::Y,
+                ground_normal: Vec3::Z,
+                pace: 1.54,
+                in_combat: true,
+                drawn: true,
+                aim: &|_| None,
+            };
+            let mut spy = Spy::default();
+            controller
+                .anim
+                .on_anim_event(kind, "", |row| row == STOP_ROW + 1, |_| 0);
+            controller.update(&mut frame, Some(&mut spy));
+            assert!(controller.anim.holds(Kind::Stop), "{kind:?}: another clip's event");
+            assert!(controller.anim.start_locked, "{kind:?}: another clip's event");
+            controller.anim.on_anim_event(kind, "", |row| row == STOP_ROW, |_| 0);
+            assert!(!controller.anim.start_locked, "{kind:?}");
+            controller.update(&mut frame, Some(&mut spy));
+            assert_eq!(controller.anim.mode(), &Mode::Idle, "{kind:?}");
+            assert_eq!(controller.motion, Motion::Idle, "{kind:?}");
+            assert_eq!(spy.enter_idle_calls, 1, "{kind:?}");
+        }
+    }
 }

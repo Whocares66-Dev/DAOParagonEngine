@@ -9,6 +9,7 @@ use crate::scripting::machine::Op;
 use crate::scripting::value::Value::Int as I;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
+use crate::world::placement::SafeSearch;
 use crate::world::state::object::ObjectType;
 
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
@@ -22,23 +23,36 @@ impl crate::world::game::Data for Crate {
     fn capsule_overlaps(&self, feet: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
         Some((feet.x - 5.0).abs() < 1.0 + radius && feet.y.abs() < 1.0 + radius)
     }
-    fn snap_location(
+    fn get_safe_location(
         &self,
         _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
         _: Vec3,
-        reach: f32,
-        toward: Option<Vec2>,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
         _: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
-        // The moving search goes backwards (minus the movement direction, +x here: it came from -x) up to one metre.
-        if let Some(dir) = toward {
-            assert_eq!(reach, 1.0); // 0x006B1896
-            assert_eq!(dir, Vec2::new(-1.0, 0.0));
-            return Some(Some(Vec3::new(8.5, 0.0, 7.0)));
-        }
-        assert_eq!(reach, 10.0); // 0x00B0F298
-        Some(Some(Vec3::new(6.5, 0.0, 7.0)))
+    ) -> Option<SafeSearch> {
+        // A creature standing: GetSafeLocation within 10 m, reachable 0, snap 1.
+        let snap = crate::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: crate::world::placement::SNAP_REACH,
+            reachable: false,
+            snap: true,
+        };
+        assert_eq!(ask, snap);
+        Some(SafeSearch::Found(Vec3::new(6.5, 0.0, 7.0)))
+    }
+    fn nearest_free(
+        &self,
+        _: Option<&crate::ai::pathfinding::grid::WalkGrid>,
+        _: Vec3,
+        dir: Vec2,
+        reach: f32,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<SafeSearch> {
+        // A walker's search is NearestFree, along the way it goes: backwards (minus the movement direction, +x here: it
+        // came from -x) up to one metre.
+        assert_eq!(reach, crate::world::placement::NEAREST_FREE_REACH);
+        assert_eq!(dir, Vec2::new(-1.0, 0.0));
+        Some(SafeSearch::Found(Vec3::new(8.5, 0.0, 7.0)))
     }
 }
 
@@ -106,21 +120,20 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
         fn capsule_overlaps(&self, feet: Vec3, r: f32, h: f32, a: f32) -> Option<bool> {
             Crate.capsule_overlaps(feet, r, h, a)
         }
-        fn snap_location(
+        fn get_safe_location(
             &self,
             grid: Option<&crate::ai::pathfinding::grid::WalkGrid>,
             at: Vec3,
-            reach: f32,
-            toward: Option<Vec2>,
+            ask: crate::ai::pathfinding::placement::SafeLocationAsk,
             probe: &crate::world::placement::SafeProbe,
-        ) -> Option<Option<Vec3>> {
+        ) -> Option<SafeSearch> {
             // GetSafeLocation answers a spot that is itself safe as it is; the void from x = 40 is not safe though no
             // shape overlaps it.
             let unsafe_spot = at.x >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
             if unsafe_spot {
-                Crate.snap_location(grid, at, reach, toward, probe)
+                Crate.get_safe_location(grid, at, ask, probe)
             } else {
-                Some(Some(at))
+                Some(SafeSearch::Found(at))
             }
         }
         fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {

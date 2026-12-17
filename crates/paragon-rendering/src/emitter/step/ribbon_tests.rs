@@ -69,7 +69,7 @@ fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
     p.axes = Axes { a, b, normal };
     // MSVC rand from seed 1 yields 41 for the gate, then 18467 and 6334 for
     // the 90 and 45 degree spreads. Rotate +Z about the two indicated axes.
-    let about_a = Vec3::new(-0.175_926_86, -0.115_683_68, 0.977_582_2);
+    let about_a = Vec3::new(-0.175_926_86, -0.115_683_675, 0.977_582_2);
     let about_normal = Vec3::new(-0.324_847_4, -0.096_783_966, 0.940_801_26);
     for (facing, expected) in [
         (0, about_a),

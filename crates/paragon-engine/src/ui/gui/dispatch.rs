@@ -46,6 +46,9 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     if message.starts_with("Paperdoll.") {
         return false;
     }
+    // A selection's change an earlier message made has set the screens' creature before this one is handled
+    // (`CCParty::OnSelectionChanged` 0x00637220 calls `SetSelectedChar` 0x0060C830 inside that message).
+    cx.tree.lock().take_selection_changes(cx.world);
     let options_file = crate::settings::Settings::in_world(cx.world.ecs()).options_file.clone();
     let game_dir = cx
         .world

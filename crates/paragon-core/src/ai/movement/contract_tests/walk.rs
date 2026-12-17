@@ -11,6 +11,7 @@ use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::combat::melee_ring::Stall;
 use crate::scripting::value::OBJECT_INVALID;
+use crate::world::placement::SafeSearch;
 
 /// The walls' grid's start and goal: row 2, columns 1 and 23, either side of the wall at column 8.
 fn ends(g: &WalkGrid) -> (Vec2, Vec2) {
@@ -184,7 +185,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     let target = crate::test_support::creature(&mut w, area, 0, g.centre(10, 9));
     let stamp = stamp_at(g.centre(10, 9).xy());
     g.place_creature(target, stamp);
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let call = path_call(mover, a, b);
     let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
     w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
@@ -222,7 +223,7 @@ fn a_creature_moved_to_a_free_start_is_stamped_there() {
     let (mut w, area) = crate::test_support::world();
     let mover = crate::test_support::creature(&mut w, area, 0, start.extend(0.0));
     g.place_creature(mover, stamp_at(start));
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let call = path_call(mover, start, goal);
     request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     let moved = w.place(mover).expect("the mover").position.xy();
@@ -290,7 +291,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     let (mut w, area, object) = area_with_creature();
     w.place_mut(object).unwrap().position = a.extend(0.0);
     g.place_creature(object, stamp_at(a));
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let Answer::Barred(at) = search_to_answer(&mut w, &Patches, &ctx, &mut g, object, a, b) else {
         panic!("the shut cells bar the way");
     };
@@ -492,27 +493,65 @@ fn the_away_goal_is_the_first_free_candidate_the_straight_walk_reaches() {
 /// One ask of the safe-spot search: the point, the radius and the direction.
 type Ask = (Vec3, f32, Option<Vec2>);
 
-/// `plain_goal` over `row_of_blocks` with a search that records each ask and answers it by `answer`.
-fn plain_goal_asking(
-    answer: &dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
+/// The tables' two searches as a test gives them: each ask recorded (GetSafeLocation's with no direction, its flags
+/// beside it; NearestFree's with its direction) and answered by `answer`.
+struct Searches<'a> {
+    answer: &'a dyn Fn(Vec3, Option<Vec2>) -> SafeSearch,
+    asks: std::cell::RefCell<Vec<Ask>>,
+    flags: std::cell::RefCell<Vec<crate::ai::pathfinding::placement::SafeLocationAsk>>,
+}
+
+impl crate::world::game::Data for Searches<'_> {
+    fn get_safe_location(
+        &self,
+        _: Option<&WalkGrid>,
+        at: Vec3,
+        ask: crate::ai::pathfinding::placement::SafeLocationAsk,
+        _: &SafeProbe,
+    ) -> Option<SafeSearch> {
+        self.asks.borrow_mut().push((at, ask.max_radius, None));
+        self.flags.borrow_mut().push(ask);
+        Some((self.answer)(at, None))
+    }
+    fn nearest_free(&self, _: Option<&WalkGrid>, at: Vec3, dir: Vec2, reach: f32, _: &SafeProbe) -> Option<SafeSearch> {
+        self.asks.borrow_mut().push((at, reach, Some(dir)));
+        Some((self.answer)(at, Some(dir)))
+    }
+}
+
+/// `plain_goal` over `row_of_blocks` with searches that record each ask and answer it by `answer`.
+fn plain_goal_searching(
+    answer: &dyn Fn(Vec3, Option<Vec2>) -> SafeSearch,
     place: Vec3,
     creature: Vec2,
     band: (f32, f32),
-) -> (Vec3, Vec<Ask>) {
-    let asks = std::cell::RefCell::new(Vec::new());
-    let search = |_: &WalkGrid, at: Vec3, radius: f32, toward: Option<Vec2>, _: &SafeProbe| {
-        asks.borrow_mut().push((at, radius, toward));
-        answer(at, toward)
+) -> (Vec3, Searches<'_>) {
+    let searches = Searches {
+        answer,
+        asks: Default::default(),
+        flags: Default::default(),
     };
     let goal = plain_goal(
-        &walk_context(&search),
+        &searches,
         &row_of_blocks(),
         &SafeProbe::default(),
         place,
         creature,
         band,
     );
-    (goal, asks.into_inner())
+    (goal, searches)
+}
+
+/// [`plain_goal_searching`] with searches that find `answer`'s point or nothing.
+fn plain_goal_asking(
+    answer: &dyn Fn(Vec3, Option<Vec2>) -> Option<Vec3>,
+    place: Vec3,
+    creature: Vec2,
+    band: (f32, f32),
+) -> (Vec3, Vec<Ask>) {
+    let found = |at, toward| answer(at, toward).map_or(SafeSearch::Nothing, SafeSearch::Found);
+    let (goal, searches) = plain_goal_searching(&found, place, creature, band);
+    (goal, searches.asks.into_inner())
 }
 
 /// A search with a direction (NearestFree 0x0073E7F0) finds the point a metre along it; one with none finds nothing.
@@ -612,6 +651,41 @@ fn a_plain_goal_asks_the_safe_spot_then_nearest_free_by_the_band() {
         let every = !asks.is_empty() && asks.iter().all(|a| a.1 == case.radius);
         assert!(every, "{}: {asks:?}", case.name);
     }
+}
+
+/// When a plain goal's searches answer 0 having written a point, the move update shall take the point written as the
+/// goal, its height the ground's under it: GetSafeLocation (reachable 0, snap 1, no least radius) stopped by its sphere
+/// or a grid of no cell, and NearestFree stopped likewise, each leave their `out` written. [PlainApproachGoal 0x007A31C0:
+/// `out` written first, GetSafeLocation and NearestFree (0x007A32E2, 0x007A3323) into it, `out` returned
+/// (CSSubActionHandler.cpp); GetSafeLocation 0x0073E370: 0x0073E496, 0x0073E4D1; NearestFree 0x0073E7F0: 0x0073E8C6]
+#[test]
+fn a_plain_goal_keeps_the_point_a_stopped_search_wrote() {
+    /// Fixture: the ground's height under the raw goal, where a stopped search leaves it.
+    const GROUND: f32 = 0.25;
+    let place = Vec3::new(0.0, 0.0, 1.0);
+    let raw = Vec3::new(0.0, 2.0, 1.0);
+    let stopped = |at: Vec3, toward: Option<Vec2>| match toward {
+        None => SafeSearch::Stopped(at.xy().extend(GROUND)),
+        Some(_) => SafeSearch::Nothing,
+    };
+    // Within the band: GetSafeLocation's stop is the goal.
+    let (goal, searches) = plain_goal_searching(&stopped, place, Vec2::new(0.0, 2.5), (3.0, 2.0));
+    assert_eq!(goal, raw.xy().extend(GROUND), "the safe search's stop");
+    let flags = searches.flags.into_inner();
+    assert!(
+        flags.iter().all(|a| a.min_radius == 0.0 && !a.reachable && a.snap) && flags.len() == 1,
+        "{flags:?}"
+    );
+    // Nearer than the least: NearestFree finding nothing leaves the safe search's stop.
+    let (goal, _) = plain_goal_searching(&stopped, place, Vec2::new(0.0, 1.0), (3.0, 2.0));
+    assert_eq!(goal, raw.xy().extend(GROUND), "kept past NearestFree's nothing");
+    // NearestFree stopping writes its own point.
+    let nearest_stops = |at: Vec3, toward: Option<Vec2>| match toward {
+        None => SafeSearch::Nothing,
+        Some(t) => SafeSearch::Stopped((at.xy() + t * 0.5).extend(GROUND)),
+    };
+    let (goal, _) = plain_goal_searching(&nearest_stops, place, Vec2::new(0.0, 1.0), (3.0, 2.0));
+    assert_eq!(goal, Vec3::new(0.0, 2.5, GROUND), "NearestFree's stop");
 }
 
 /// When the walker is within the band, the move update shall immediately arrive, or with a sight needed and none, cut
@@ -716,7 +790,7 @@ fn geometry_proof_found_path_survives_a_missing_grid() {
     let mut grid = row_of_blocks();
     let (from, to) = ends(&grid);
     let mut search = None;
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let tables = &crate::game::NoTables;
     let first = grid_call(&mut grid, &mut search, object, 0, from, to);
     assert!(matches!(first, Answer::Path { done: true, .. }));
@@ -733,7 +807,7 @@ fn geometry_proof_found_path_keeps_its_walk_target() {
     let mut grid = row_of_blocks();
     let (from, to) = ends(&grid);
     let mut search = None;
-    let ctx = walk_context(&nowhere);
+    let ctx = walk_context();
     let tables = &crate::game::NoTables;
     let target = w.add(ObjectType::Creature, "target", "target", area, to.extend(0.0));
     let first = grid_call(&mut grid, &mut search, object, 0, from, to);

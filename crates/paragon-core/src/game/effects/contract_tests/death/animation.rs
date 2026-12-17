@@ -132,6 +132,44 @@ fn a_held_first_tick_clears_the_flag_for_the_next() {
     );
 }
 
+/// When a death's first tick plays its row, the death sub-action shall play it through the creature's Play at once,
+/// at the play's blend: Once at 2.5, OnceShort at the code -3.0, a loop at the code -2.0, a sync death placed at 3.0,
+/// Held nothing; and the death shall be due its step's time later. [ExecuteEffect 0x007AAC10: Play(anim, 1.0, 2.5, 0)
+/// and -3.0 for 0x4E29 (Game/CSSubActionHandler.cpp:4038-4042), Play(anim, 1.0, -2.0, 1) (:4074),
+/// PlayEffectOneShotPlaced 0x007A7290 (:4025); durationMs = elapsedMs + AnimationStepLength (:4029-4030)]
+#[test]
+fn clip_sites_a_deaths_first_tick_plays_through_the_creatures_play() {
+    use crate::animation::play::Played;
+    for (case, animation, sync, flag, appearance, current, blend) in [
+        ("once", 250, false, false, 0, 1, Some(2.5)),
+        (
+            "short",
+            250,
+            false,
+            false,
+            SHORT_BLEND_APPEARANCE,
+            1,
+            Some(f32::INFINITY),
+        ),
+        ("loop", 250, false, false, 0, 3, Some(f32::INFINITY)),
+        ("sync", 250, true, false, 0, 1, Some(3.0)),
+        ("held", 250, false, true, 0, 3, None),
+    ] {
+        let mut w = World::default();
+        let c = drawn(&mut w, "");
+        w.model_state_mut(c).unwrap().appearance = appearance;
+        w.effects_mut(c)
+            .unwrap()
+            .push(first_tick_death(animation, sync, flag, 0));
+        w.set_pending_death(c, c, Some(100.0));
+        let (row, _) = death_step(&mut w, &STEP_ROWS, c, current).unwrap();
+        let told: Vec<_> = w.told_iter::<Played>().map(|p| (p.row, p.blend)).collect();
+        assert_eq!(told, blend.map(|b| (row, b)).into_iter().collect::<Vec<_>>(), "{case}");
+        // The rows have no clips here, so the step is 0 ms and the death is due at once.
+        assert_eq!(w.pending_death(c).unwrap().due, Some(w.clock().now), "{case}");
+    }
+}
+
 /// A living creature with its own death applied, on top, and its ExecuteEffect (32) under way, shown.
 fn dying_shown() -> (World, u32) {
     let (mut w, c) = spawned(0);
@@ -221,4 +259,26 @@ fn a_dying_creature_has_dead_played_over_a_standing_loop_or_while_unseen() {
         let (w, c) = make();
         assert_eq!(execute_effect_holds_dead(&w, &HOLD_ROWS, c, playing), holds, "{case}");
     }
+}
+
+/// When a creature lying dead is raised again, sub-action 51 shall play its way out of Dead: Dead's TransitionTo, once
+/// on the ground under it at blend 3.0, through the creature's Play, not the pause at once.
+/// [ExecuteEffect 0x007AAC10: Game/CSSubActionHandler.cpp:4111-4152; PlayClipOnce 0x007A5E80; PlayClipTimed 0x007A4D50]
+#[test]
+fn clip_sites_a_raised_creatures_way_out_is_deads_transition() {
+    use crate::animation::play::Played;
+    const RISE: i32 = 263;
+    const ROWS: Tables = Tables {
+        ints: &[(0, "Type", 3, 1), (0, "TransitionTo", 3, RISE)],
+        ..Tables::NONE
+    };
+    let mut w = World::default();
+    let c = drawn(&mut w, "");
+    let mut rows = crate::animation::playing::PlayingRows::default();
+    rows.play(DEAD, None);
+    let body = w.entity_of(c).unwrap();
+    w.ecs_mut().entity_mut(body).insert(rows);
+    let exit = crate::game::effects::animation::play_effect_exit(&mut w, &ROWS, c, false);
+    let told: Vec<_> = w.told_iter::<Played>().map(|p| (p.row, p.blend)).collect();
+    assert_eq!((exit, told), ((RISE, Some(0)), vec![(RISE, 3.0)]));
 }

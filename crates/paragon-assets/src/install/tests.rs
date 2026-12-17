@@ -400,8 +400,6 @@ fn settled_languages_matches_game_rules() {
         settled_languages(&game, "pl-pl", "pl-pl", "de-de"),
         ("en-us".to_owned(), "de-de".to_owned())
     );
-    assert_eq!(setup_language_code("CZ"), "cs-cz");
-    assert_eq!(setup_language_code("xx"), "");
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -125,7 +125,8 @@ pub trait Data {
         None
     }
     /// Part of `CCCreature::AnimationStepLength` (0x006957A0): [`crate::animation::animation_step_length`] of `row` on
-    /// the creature's body in ms, its clips' lengths and events the host's; 0 where it has none.
+    /// the creature's body in ms, over its own nodes as the host's one builder of the row facts gives them (the
+    /// engine's `stepping::step_length_ms`, every user's); 0 where it has no body.
     fn animation_step_length(&self, _world: &World, _object: u32, _row: i32) -> i32 {
         0
     }
@@ -174,10 +175,11 @@ pub trait Data {
     fn rooms_seen(&self, _world: &World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
     }
-    /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
-    /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's
-    /// shapes and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has
-    /// no walk grid: the core then takes the walk as free and tests the creatures' controllers alone.
+    /// Part of `CCArea::IsLocationSafe` (0x0073DE70, the one test: `WalkGrid::is_location_safe_in`), for the script
+    /// command `ISLOCATIONSAFE` (0x0065AF40), which has no mover: the walk grid's `IsFree` at `at` with the radius 0.25
+    /// (the path's 0.5 halved) and the one ray over the level's shapes and the probe's controllers
+    /// ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then takes
+    /// the walk as free and tests the creatures' controllers alone.
     fn location_safe(
         &self,
         _grid: Option<&WalkGrid>,
@@ -193,13 +195,6 @@ pub trait Data {
     fn ground_height(&self, _at: Vec3) -> Option<f32> {
         None
     }
-    /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
-    /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's
-    /// walk grid's ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot
-    /// stays as it is.
-    fn free_formation_spot(&self, _grid: Option<&WalkGrid>, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
-        None
-    }
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1
     /// and 1: creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to
     /// `to` for the pathfinder's `mover` as the last search left it (not the asker's). None where the host has no walk
@@ -213,16 +208,28 @@ pub trait Data {
     ) -> Option<bool> {
         None
     }
-    /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`,
-    /// rings from `min_radius` out to `max_radius`, reachable flag 1, snap 0 (the point keeps its z), creatureCheck 1
-    /// (the probe's discs); a `min_radius` other than 0 skips the test of the point itself. None where the host has no
-    /// walk grid.
-    fn safe_search_beyond(
+    /// Part of `CCArea::GetSafeLocation` (0x0073E370, the one search: `WalkGrid::get_safe_location`): the host's
+    /// answer over `grid` and the area's physics scene about `at`, as the caller asks it (`ask`: its least and greatest
+    /// radius, its reachable and snap flags; the mover's radius and creatureCheck's discs the `probe`'s), and what it
+    /// wrote. None where the host has no walk grid.
+    fn get_safe_location(
         &self,
         _grid: Option<&WalkGrid>,
         _at: Vec3,
-        _min_radius: f32,
-        _max_radius: f32,
+        _ask: crate::ai::pathfinding::placement::SafeLocationAsk,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
+        None
+    }
+    /// Part of `CCArea::NearestFree` (0x0073E7F0, the one search: `WalkGrid::nearest_free`): the host's answer over
+    /// `grid` and the area's physics scene about `at` along `dir` within `reach`, for the `probe`'s mover, and what it
+    /// wrote. None where the host has no walk grid.
+    fn nearest_free(
+        &self,
+        _grid: Option<&WalkGrid>,
+        _at: Vec3,
+        _dir: Vec2,
+        _reach: f32,
         _probe: &crate::world::placement::SafeProbe,
     ) -> Option<crate::world::placement::SafeSearch> {
         None
@@ -249,20 +256,6 @@ pub trait Data {
     ) -> Option<bool> {
         None
     }
-    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at
-    /// 0x006B18A9), else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point
-    /// within `max_radius` of `at`, on the ground; the outer None where the host has no walk grid, the inner None where
-    /// nothing is found.
-    fn snap_location(
-        &self,
-        _grid: Option<&WalkGrid>,
-        _at: Vec3,
-        _max_radius: f32,
-        _toward: Option<Vec2>,
-        _probe: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        None
-    }
     /// The mounted campaign's add-in and offer records, absent without an install.
     fn prc(&self) -> Option<std::sync::Arc<crate::app::add_ins::Prc>> {
         None
@@ -277,35 +270,6 @@ pub trait Data {
     /// its host answers false.
     fn run_cutscene_launch(&self) -> bool {
         false
-    }
-    /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
-    /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
-    /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
-    /// where it searched and found nothing (the engine then leaves the creature where it is).
-    fn safe_location(
-        &self,
-        _grid: Option<&WalkGrid>,
-        _at: Vec3,
-        _max_radius: f32,
-        _probe: &crate::world::placement::SafeProbe,
-    ) -> Option<Option<Vec3>> {
-        None
-    }
-    /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
-    /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search
-    /// gives the [`crate::world::placement::SafeSearch::Found`] of; the default is that call's answer, a host with no
-    /// walk grid answering None.
-    fn safe_search(
-        &self,
-        grid: Option<&WalkGrid>,
-        at: Vec3,
-        max_radius: f32,
-        probe: &crate::world::placement::SafeProbe,
-    ) -> Option<crate::world::placement::SafeSearch> {
-        Some(match self.safe_location(grid, at, max_radius, probe)? {
-            Some(spot) => crate::world::placement::SafeSearch::Found(spot),
-            None => crate::world::placement::SafeSearch::Nothing,
-        })
     }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
     /// talk table or no such string.

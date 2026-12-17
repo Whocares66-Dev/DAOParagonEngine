@@ -78,7 +78,7 @@ fn a_drawn_walker_stops_where_its_stop_clip_would_carry_it_to_the_end() {
             .step_frame(
                 &mut f,
                 case.stop_clip
-                    .then_some(&clips as &dyn crate::ai::movement::frame_step::StopClip<u8>),
+                    .then_some(&clips as &dyn crate::ai::movement::frame_step::StopClip),
             )
             .expect("moving");
         assert_eq!(
@@ -93,8 +93,8 @@ fn a_drawn_walker_stops_where_its_stop_clip_would_carry_it_to_the_end() {
     }
 }
 
-/// When a drawn run's stop begins, the movement controller shall stay in state 3 until its stop clip's root motion
-/// ends, then be idle in the pause. [FollowPath 0x00A64350; EnterStop 0x00A6AD50: 0x00A6AE1F; Update 0x00A644E0:
+/// When a drawn run's stop begins, the movement controller shall stay in state 3 until its stop clip's Done is heard,
+/// then be idle in the pause. [FollowPath 0x00A64350; EnterStop 0x00A6AD50: 0x00A6AE1F; Update 0x00A644E0:
 /// 0x00A64589; EndTransition 0x00A6BF70]
 #[test]
 fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
@@ -117,6 +117,9 @@ fn a_runs_stop_clip_carries_it_and_the_stop_ends_with_the_clip() {
     assert!(!updated.clip_began);
     assert_eq!(state_of(&c), 3, "the clip still plays");
     clips.carried = false;
+    // The clip's Done (`OnAnimEvent` 0x00A6BFA0 case 0xD), heard before the update.
+    let done = crate::animation::clip_events::ClipEventKind::AnimationDone;
+    c.anim.on_anim_event(done, "", |row| row == STOP_ROW, |_| 0);
     update_drawn(&mut c, end, &mut clips);
     assert_eq!((state_of(&c), c.anim.held(), clips.idles), (0, None, 1));
     assert_eq!(c.anim.mode(), &Mode::Idle);

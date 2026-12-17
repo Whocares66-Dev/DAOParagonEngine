@@ -47,11 +47,7 @@ impl SetType {
 /// `FUN_00933870`: the clip's path and the variable's name of a full path. The first ':' splits it, else the last '.';
 /// the text before it (less a trailing '/', 0x0093392A) is the path and the text after it the name. A path with neither
 /// but a '/' is a path with no name; with none of the three there is no split (false, both empty).
-pub fn split_path(full: &str) -> Option<(String, String)> {
-    split_path_ref(full).map(|(path, name)| (path.to_owned(), name.to_owned()))
-}
-
-pub(crate) fn split_path_ref(full: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_path(full: &str) -> Option<(&str, &str)> {
     if let Some((path, name)) = full.split_once(':').or_else(|| full.rsplit_once('.')) {
         return Some((path.strip_suffix('/').unwrap_or(path), name));
     }
@@ -61,7 +57,7 @@ pub(crate) fn split_path_ref(full: &str) -> Option<(&str, &str)> {
 /// `FUN_00958090`'s key: the path and name a variable is kept under, or none when nothing is kept (0x009580EE: no split
 /// and so an empty name).
 pub fn sticky_key(full: &str) -> Option<(String, String)> {
-    let (path, name) = split_path_ref(full)?;
+    let (path, name) = split_path(full)?;
     // 0x0095812D compares just the five bytes of "_root", even in a longer name.
     let path = if let Some(rest) = path.strip_prefix("_root") {
         format!("_level0{rest}")
@@ -190,7 +186,7 @@ pub fn set_variable<V: Clone>(
     resolves: impl FnOnce(&str) -> bool,
     set: impl FnOnce(&str, &V),
 ) -> SetResult {
-    let took = split_path_ref(path).is_none_or(|(target, _)| resolves(target));
+    let took = split_path(path).is_none_or(|(target, _)| resolves(target));
     let mut log = None;
     if took {
         set(path, &value);

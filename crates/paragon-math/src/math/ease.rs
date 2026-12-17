@@ -17,8 +17,7 @@ pub fn sine_ease(from: f32, to: f32, t: f32) -> f32 {
 /// (`SineEase` 0x005CBCA0 to 0x005CBCC5, `SineEaseVector` 0x0076EE84 to 0x0076EEB6).
 fn sine_share(t: f32) -> f32 {
     let angle = t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2;
-    let sine = f64::from(angle).sin() as f32;
-    (sine + 1.0) * 0.5
+    (f64::from(angle).sin() as f32 + 1.0) * 0.5
 }
 
 /// `Math::SineEaseVector` (0x0076EE60): the point `t` of the way from `from` to `to` along the sine of [`sine_ease`],

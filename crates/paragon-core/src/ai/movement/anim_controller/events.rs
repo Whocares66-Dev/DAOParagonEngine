@@ -1,7 +1,8 @@
 //! Clip event delivery and the loop phase carried across transitions.
 
 use super::{Mode, MovementAnimController};
-use crate::ai::movement::transition::takes_set_transition;
+use crate::ai::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS, takes_set_transition};
+use crate::animation::clip_events::ClipEventKind;
 use crate::world::World;
 
 /// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
@@ -13,16 +14,6 @@ use crate::world::World;
 /// (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
 pub fn on_anim_event(world: &World, creature: u32) -> bool {
     crate::world::objects::scene::controller_drawn(world, creature)
-}
-
-/// A clip event the anim controller takes ([`MovementAnimController::on_anim_event`]).
-pub enum MovementEvent<'a> {
-    /// Event 26 (`MvmtSetOffset`), its text.
-    SetOffset(&'a str),
-    /// Event 25 (`MvmtSetTransition`): the row of the clip raising it, and the row its text names.
-    SetTransition(i32, i32),
-    /// Events 23 (`MvmtLock`, true) and 24 (`MvmtUnlock`, false), and whether the clip raising it is a row's own.
-    Lock(bool, &'a dyn Fn(i32) -> bool),
 }
 
 /// Where the walk and run loops next restart: a clip's event 26 (`MvmtSetOffset`) leaves a frame's phase (`OnAnimEvent`
@@ -59,6 +50,12 @@ impl LeafPhase {
 }
 
 impl<N> MovementAnimController<N> {
+    /// Whether the clip held has raised its Done or BlendStart since its mode was entered ([`Self::on_anim_event`]):
+    /// its transition is over.
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
     /// `OnEnterStartMode` (0x00A6B710)'s head, whatever mode it is entered from: the loops' phase (+0x64, 0x00A6B719)
     /// and the stop clip named (+0x60, 0x00A6B71F) forgotten, before `EnterStart` (0x00A6AE30) plays the start.
     pub fn enter_start_mode(&mut self) {
@@ -73,33 +70,54 @@ impl<N> MovementAnimController<N> {
     }
 
     /// `MovementAnimController::OnAnimEvent` (0x00A6BFA0): a clip event the creature's movement controller hands on
-    /// ([`on_anim_event`], `MovementController::OnAnimEvent` 0x00A631F0), by its kind:
-    /// - case 0x1A, event 26 (`MvmtSetOffset`): the phase the loops next restart at, from its text, whichever clip
-    ///   raises it;
-    /// - case 0x19, event 25 (`MvmtSetTransition`): the row its text names (0 for none) becomes the stop clip to play
-    ///   next (+0x60, the store at 0x00A6C262) where [`takes_set_transition`] lets the clip raising it (its Animations
-    ///   row) name it, by the mode (the loops, 2) and the tree's weights;
-    /// - cases 0x17 and 0x18, events 23 (`MvmtLock`) and 24 (`MvmtUnlock`): the start's lock (+0x6E) set (0x00A6C073) or
-    ///   cleared (0x00A6C0B0), only where the clip raising it is the clip under way: the event's clip name (+0x18) equal
-    ///   to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C), which `raised_by` answers of a row.
-    ///   These cases load no mode (+0x54): a stop or a turn raising one sets the byte as a start does. With no clip held
-    ///   none is its own.
-    ///
-    /// The host reads the events off the clips and reports them; the switch is here.
-    pub fn on_anim_event(&mut self, event: MovementEvent<'_>) {
-        match event {
-            MovementEvent::SetOffset(text) => self.leaf_phase.set_from_text(text),
-            MovementEvent::SetTransition(raising, named) => {
+    /// ([`on_anim_event`], `MovementController::OnAnimEvent` 0x00A631F0, the creature drawn), by its kind; any other kind
+    /// is not its. `raised_by(row)` answers whether the clip raising it is the row's own (the exe compares the event's
+    /// clip name, +0x18, with `GetAnimName` 0x005CB720 of a row, and finds the raising row by `GetAnimId` 0x005CB780 of
+    /// it); `named` the row an event 25's text (+0x1C) names, 0 for none.
+    /// - 0xB (BlendStart) and 0xD (Done) raised by the clip held (+0x5C): the start's lock cleared and the transition
+    ///   ended (`EndTransition` 0x00A6BF70), a start to the loops and a stop or a turn to the pause. The movement
+    ///   controller's next update carries the end out with the creature's clips ([`Self::ended`]); with none held, or
+    ///   another clip's, nothing.
+    /// - 0x1A, event 26 (`MvmtSetOffset`): the phase the loops next restart at, from its text, whichever clip raises it.
+    /// - 0x19, event 25 (`MvmtSetTransition`): the row its text names (0 for none) becomes the stop clip to play next
+    ///   (+0x60, the store at 0x00A6C262) where [`takes_set_transition`] lets the clip raising it (the first of the run
+    ///   loops' rows, then the walk loops', whose clip raised it; 0 for any other clip) name it, by the mode (the loops,
+    ///   2) and the tree's weights.
+    /// - 0x17 and 0x18, events 23 (`MvmtLock`) and 24 (`MvmtUnlock`): the start's lock (+0x6E) set (0x00A6C073) or
+    ///   cleared (0x00A6C0B0), only where the clip raising it is the row held. These cases load no mode (+0x54): a stop
+    ///   or a turn raising one sets the byte as a start does. With no clip held none is its own.
+    pub fn on_anim_event(
+        &mut self,
+        kind: ClipEventKind,
+        text: &str,
+        mut raised_by: impl FnMut(i32) -> bool,
+        named: impl FnOnce(&str) -> i32,
+    ) {
+        match kind {
+            ClipEventKind::BlendStart | ClipEventKind::AnimationDone => {
+                if self.held().is_some_and(|held| raised_by(held.row)) {
+                    self.start_locked = false;
+                    self.ended = true;
+                }
+            }
+            ClipEventKind::MovementLock | ClipEventKind::MovementUnlock => {
+                if self.held().is_some_and(|held| raised_by(held.row)) {
+                    self.start_locked = kind == ClipEventKind::MovementLock;
+                }
+            }
+            ClipEventKind::MovementSetTransition => {
+                let raising = RUN_LOOP_ROWS
+                    .into_iter()
+                    .chain(WALK_LOOP_ROWS)
+                    .find(|&row| raised_by(row))
+                    .unwrap_or(0);
                 let in_loops = matches!(self.mode, Mode::Motion);
                 if takes_set_transition(raising, in_loops, self.loop_weights()) {
-                    self.stop_row = named;
+                    self.stop_row = named(text);
                 }
             }
-            MovementEvent::Lock(locked, raised_by) => {
-                if self.held().is_some_and(|held| raised_by(held.row)) {
-                    self.start_locked = locked;
-                }
-            }
+            ClipEventKind::MovementSetOffset => self.leaf_phase.set_from_text(text),
+            _ => {}
         }
     }
 }

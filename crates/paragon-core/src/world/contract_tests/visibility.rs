@@ -513,3 +513,53 @@ fn a_show_applies_the_effects_again_unless_a_scene_holds_the_object() {
     show(&mut w, c, true);
     assert!(!effects_marked(&mut w, c), "held by the cutscene");
 }
+
+#[derive(Debug)]
+struct Controlled {
+    name: &'static str,
+    kind: ObjectType,
+    model_loaded: bool,
+    active: bool,
+    listed: bool,
+}
+
+/// Whenever a creature, or a placeable whose model has loaded, is active, the object shall hold it on the
+/// scene-controlled list once; inactive, destroyed or of any other kind, off it. [`CCObject::SetSceneControlled`
+/// 0x00698E50: the flag from 0x006C149C and 0x00752679, 0x00698E6A, 0x00698E86, 0x00698E9A, 0x00698EB9; `~CCObject` at
+/// 0x0069A488]
+#[test]
+fn an_active_creature_or_loaded_placeable_is_scene_controlled() {
+    // The placeables of `loaded` have their models loaded.
+    let scene_controlled =
+        |w: &World, loaded: &[u32]| crate::world::objects::scene::scene_controlled_list(w, |id| loaded.contains(&id));
+    #[rustfmt::skip]
+    let rows = [
+        Controlled { name: "an active creature", kind: ObjectType::Creature, model_loaded: true, active: true, listed: true },
+        Controlled { name: "an active placeable, its model loaded", kind: ObjectType::Placeable, model_loaded: true, active: true, listed: true },
+        Controlled { name: "an active placeable, no model yet", kind: ObjectType::Placeable, model_loaded: false, active: true, listed: false },
+        Controlled { name: "an inactive creature", kind: ObjectType::Creature, model_loaded: true, active: false, listed: false },
+        Controlled { name: "an inactive placeable", kind: ObjectType::Placeable, model_loaded: true, active: false, listed: false },
+        Controlled { name: "an active item", kind: ObjectType::Item, model_loaded: true, active: true, listed: false },
+        Controlled { name: "an active trigger", kind: ObjectType::Trigger, model_loaded: true, active: true, listed: false },
+    ];
+    for row in rows {
+        let (mut w, area) = world();
+        let o = object(&mut w, area, row.kind, "o", Vec3::ZERO);
+        active_byte(&mut w, o, row.active);
+        let loaded: &[u32] = if row.model_loaded { &[o] } else { &[] };
+        let listed = scene_controlled(&w, loaded);
+        assert_eq!(
+            listed.iter().filter(|&&x| x == o).count(),
+            usize::from(row.listed),
+            "{}",
+            row.name
+        );
+    }
+    let (mut w, area) = world();
+    let c = creature(&mut w, area, "c", Vec3::ZERO);
+    let p = object(&mut w, area, ObjectType::Placeable, "p", Vec3::ZERO);
+    active_byte(&mut w, p, true);
+    assert_eq!(scene_controlled(&w, &[p]), [c, p], "the inactive hero off it");
+    destroyed(&mut w, c);
+    assert_eq!(scene_controlled(&w, &[p]), [p]);
+}

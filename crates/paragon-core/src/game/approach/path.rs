@@ -107,13 +107,6 @@ pub(crate) fn goal_far_from_camera_focus(level: i32, goal: Vec3, focus: Option<V
     level > 2 && crate::gui::mode_effects::distance_to_focus_2d(goal, focus) > FAR_FROM_FOCUS
 }
 
-/// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is
-/// 0, as on a path given afresh (`fresh_path`), or the controller is not `moving` (`MovementController::IsMoving`
-/// 0x00A630E0, [`crate::ai::movement::movement_controller::MovementController::is_moving`]).
-pub(crate) fn decides_run_or_walk(fresh_path: bool, moving: bool) -> bool {
-    fresh_path || !moving
-}
-
 /// RequestPath's time limit for each A* call of its slice, in seconds (0x0073EDEA-0x0073EE44): a factor of 1, or over
 /// AI level 3 `level - 3 + 1.0` (the double at 0x00ADE218) at most 2.0 (the double at 0x00AE7108), times the scale at
 /// 0x00C0C6A0 (1.0; RequestPath alone reads it) and 0.003 (the double at 0x00B1B7E0).

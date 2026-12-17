@@ -4,42 +4,6 @@ use crate::game::commands::CommandData;
 use crate::math::{Vec2, Vec3};
 
 use super::*;
-use crate::ai::movement::Motion;
-
-/// `SetMoving` is asked again (0x007A935F) for a path given afresh whatever the controller does, and for a path
-/// that grows only when the controller is not moving: its state is 0 (Idle), not walking, running, stopping or
-/// turning.
-#[test]
-fn a_fresh_path_decides_run_or_walk_and_a_grown_one_only_when_idle() {
-    for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
-        assert!(
-            decides_run_or_walk(true, motion != Motion::Idle),
-            "a fresh path, {motion:?}"
-        );
-    }
-    assert!(decides_run_or_walk(false, false));
-    for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-        assert!(
-            !decides_run_or_walk(false, motion != Motion::Idle),
-            "a grown path, {motion:?}"
-        );
-    }
-}
-
-/// 0x007A935F asks `IsMoving` (0x00A630E0), not the state: a drawn creature just gone idle, its anim controller not
-/// yet faded (+0x70 set by `SetState` 0x00A69C90), is moving, so a growing path keeps its run or walk; not drawn,
-/// it decides.
-#[test]
-fn a_grown_path_keeps_run_or_walk_while_the_anim_controller_has_not_faded() {
-    let mut walker = crate::ai::movement::movement_controller::MovementController::<()>::default();
-    walker.set_state(Motion::Moving);
-    walker.set_state(Motion::Idle);
-    assert!(!decides_run_or_walk(false, walker.is_moving(true, true)));
-    assert!(decides_run_or_walk(false, walker.is_moving(true, false)));
-    // A controller that is off (+0x75 clear, a bound creature's) is not moving: it decides again.
-    assert!(decides_run_or_walk(false, walker.is_moving(false, true)));
-    assert!(decides_run_or_walk(true, walker.is_moving(true, true)));
-}
 
 /// An approach whose command carries `seconds` in its float 5 ([`approach_timeout`]).
 fn timed(seconds: f32) -> Approach {

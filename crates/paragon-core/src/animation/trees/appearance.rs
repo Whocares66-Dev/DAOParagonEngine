@@ -1,4 +1,4 @@
-use super::weapons::weapon_tree_names;
+use super::weapons::add_weapon_animation_trees;
 use super::{APPLY, LAST, TreeSet, WieldModel, WieldTrees};
 use crate::game::combat::combat_data::WeaponSet;
 use crate::tables::{abi_base, apr_base};
@@ -121,7 +121,7 @@ pub fn built_trees(
     let mut set = TreeSet::for_appearance(a, female, has_resource);
     set.set_combat_trees(in_combat, a, modes);
     if a.is_combat_humanoid() {
-        for tree in weapon_tree_names(record, main_hand) {
+        for tree in add_weapon_animation_trees(record, main_hand) {
             set.apply(APPLY, tree, None);
         }
         set.update_weapon_trees(false, a, &WieldTrees::of(record, main_hand));

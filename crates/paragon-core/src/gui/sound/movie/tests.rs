@@ -30,14 +30,25 @@ impl Table {
     }
 }
 
-/// 0x00522C30 skips the table for a negative row or a column empty after Trim (0x004C3310).
+/// 0x00522C30 skips the table for a negative row (`JL` at 0x00522C6A).
 #[test]
-fn invalid_rows_and_blank_columns_do_not_query_the_table() {
-    for (row, column) in [(-1, "Click"), (i32::MIN, "Click"), (5, ""), (5, " \t ")] {
+fn invalid_rows_do_not_query_the_table() {
+    for row in [-1, i32::MIN] {
         assert_eq!(
-            play_gui_sound(row, column, |_, _| panic!("unexpected lookup for {row} {column:?}")),
+            play_gui_sound(row, "Click", |_, _| panic!("unexpected lookup for {row}")),
             None
         );
+    }
+}
+
+/// 0x00522CB9: a column of only spaces and tabs, the empty one among them, is the empty column after Trim (0x004C3310,
+/// `CheckedSubstring` 0x004C3250 at the offset past the end), asked of the row and then of row 0 as any other is.
+#[test]
+fn blank_columns_ask_the_empty_column() {
+    for column in ["", " \t "] {
+        let t = Table::new(&[(0, "", "gui/blank")]);
+        assert_eq!(t.play(5, column).as_deref(), Some("gui/blank"));
+        assert_eq!(t.asked(), [(5, String::new()), (0, String::new())]);
     }
 }
 

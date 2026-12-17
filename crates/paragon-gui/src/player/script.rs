@@ -182,7 +182,7 @@ impl Gui {
     /// path"), and kept for the clip's making when `setType` is pending or permanent; a permanent set is kept whether
     /// it took or not (0x0095A4AE, 0x0095A4B3).
     pub fn set_variable_typed(&mut self, path: &str, value: Value, set_type: SetType) -> bool {
-        let took = sticky::split_path_ref(path).is_none_or(|(target, _)| self.resolves(target));
+        let took = sticky::split_path(path).is_none_or(|(target, _)| self.resolves(target));
         let kept = sticky::keeps(took, set_type);
         if took {
             if kept {

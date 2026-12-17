@@ -83,3 +83,40 @@ pub fn play_clip_once(
     };
     PlacedPlay::from(compute_clip_placement(world, data, actor, &request))
 }
+
+/// `CSSubActionHandler::PlayClipTimed` (0x007A4D50) of `row` on `object`: the row's step (`AnimationStepLength`
+/// 0x006957A0, [`Data::animation_step_length`]), the placement applied over it where the record places anything
+/// ([`apply_animation_placement`]), then `Play(row, 1.0, 3.0 or -1.0, resetSyncRate)` by the record's share
+/// ([`PlacedPlay::fades`]) through the creature's one play ([`crate::animation::play::played`]); its fourth argument is
+/// the record's byte +0x28, which the record's constructor (0x007A23F0) clears and only `PlayClipOnce`'s callers set, so
+/// 0 for every call made here. Answers the step's milliseconds, which the sub-action's end time is (`durationMs =
+/// elapsedMs + ms`).
+pub fn play_clip_timed(world: &mut World, data: &dyn Data, object: u32, row: i32, placed: PlacedPlay) -> i32 {
+    let ms = data.animation_step_length(world, object, row);
+    if let Some(placement) = placed.placement {
+        apply_animation_placement(world, object, ms, &placement);
+    }
+    // The floats 0x00AE7130 (3.0) and 0x00AE2E00 (-1.0) at 0x007A4D83.
+    let blend = if placed.fades {
+        3.0
+    } else {
+        crate::animation::play::BLEND_AT_ONCE
+    };
+    crate::animation::play::played(world, data, object, row, 1.0, blend, false);
+    ms
+}
+
+/// `CSSubActionHandler::ApplyAnimationPlacement` (0x007A3370): the root motion's target place where the placement gives
+/// one (`SetRootMotionTargetPosition`), its target yaw where it gives one (`SetRootMotionTargetYaw`) with the movement
+/// controller's desired facing cleared (`SetDesiredFacing` of the zero vector at 0x007A33CB: the ask kept on the
+/// creature, [`crate::game::combat::CreatureData::facing_asked`], which the host's controller carries out), and the
+/// end time `max(101, share x ms)` ([`end_ms`]).
+pub fn apply_animation_placement(world: &mut World, object: u32, ms: i32, placement: &Placement) {
+    if let Some(c) = world.creature_mut(object) {
+        c.root_motion
+            .place_toward(placement.position, placement.facing, end_ms(placement.percentage, ms));
+        if placement.facing.is_some() {
+            c.facing_asked = Some(crate::math::Vec3::ZERO);
+        }
+    }
+}

@@ -78,19 +78,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             clear_commands(world, object);
         }
         let run = param_bool(params.as_ref(), "run").unwrap_or(world.resource::<PartyData>().run);
-        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-                      spot: paragon_core::math::Vec3,
-                      toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid?, spot, toward)
-        };
         let z = object_component::<Place>(world, object).map_or(0.0, |o| o.position.z);
         with_orders(world, |f| {
-            paragon_core::game::party::follow::group_move(
-                &mut f.game,
-                Vec3::new(to[0], to[1], z).core(),
-                run,
-                Some(&ground),
-            );
+            paragon_core::game::party::follow::group_move(&mut f.game, Vec3::new(to[0], to[1], z).core(), run);
         })?;
         return Ok(json!({ "object": object }));
     }
@@ -119,7 +109,9 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                     paragon_core::game::commands::JUMP_TO_LOCATION
                 },
                 ints: vec![run.into(), 0],
-                location: Some(to),
+                // A jump's area is its object 0 (`CommandJumpToLocation` 0x00670010).
+                objects: if kind == "jump" { vec![to.area] } else { Vec::new() },
+                vectors: to.command_vectors(),
                 ..CommandData::default()
             };
             if kind == "move" {
@@ -240,10 +232,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 kind: paragon_core::game::commands::USE_ABILITY,
                 ints: vec![ability],
                 floats: vec![-1.0],
-                location: Some(paragon_core::game::commands::Location {
-                    position: paragon_core::math::Vec3::from_array(point),
-                    ..Default::default()
-                }),
+                vectors: vec![paragon_core::math::Vec3::from_array(point)],
                 objects: vec![target.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID)],
                 strings: vec![String::new()],
                 ..CommandData::default()
@@ -363,18 +352,9 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let controlled = controlled(world.resource::<PartyData>());
         let z = object_component::<Place>(world, controlled).map_or(0.0, |o| o.position.z);
-        let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>,
-                      spot: paragon_core::math::Vec3,
-                      toward: paragon_core::math::Vec3| {
-            crate::movement::follow::free_toward(grid?, spot, toward)
-        };
         // The click's group move runs whatever the toggle (`move_click`, 0x00764122).
         with_orders(world, |f| {
-            paragon_core::game::party::follow::move_click(
-                &mut f.game,
-                Vec3::new(point[0], point[1], z).core(),
-                Some(&ground),
-            );
+            paragon_core::game::party::follow::move_click(&mut f.game, Vec3::new(point[0], point[1], z).core());
         })?;
     }
     if let Some(target) = attack {
@@ -406,7 +386,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 "position": place.position.to_array(),
                 "facing": mirror_facing(place.facing()),
                 "command": orders.and_then(|q| q.current.as_ref()).map(|c| json!({ "kind": c.kind, "ints": c.ints,
-                    "to": c.location.map(|l| l.position.to_array()), "player": c.player_issued })),
+                    "to": c.location().map(|l| l.position.to_array()), "player": c.player_issued })),
                 "queued": orders.map_or(0, |q| q.commands.len()),
                 "perceived": observer.is_some_and(|c| c.perception.perceives(m)),
                 "follow": party.membership.record(m).is_none_or(|r| r.follows_leader),

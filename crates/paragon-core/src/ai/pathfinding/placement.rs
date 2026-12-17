@@ -86,9 +86,9 @@ impl WalkGrid {
         dir: Vec2,
         reach: f32,
         probe: &SafeProbe,
-    ) -> Option<Vec3> {
+    ) -> SafeSearch {
         let (scene, probe) = EngineScene::with_probe(scene, probe);
-        self.deref().nearest_free(Some(&scene), at, dir, reach, &probe)
+        self.deref().nearest_free(Some(&scene), at, dir, reach, &probe).into()
     }
     pub fn fan_search_with(
         &self,

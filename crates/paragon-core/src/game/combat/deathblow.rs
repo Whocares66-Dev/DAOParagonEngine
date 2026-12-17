@@ -109,15 +109,23 @@ impl World {
         self.end_manual_placement(tables, attacker);
         // Then `SyncAlign::ReverseIfPositive` (0x007C1A30) on +0x744: a rate still running is turned to a reverse.
         sync_align::reverse_if_positive(self, attacker);
-        // Then the safe place (0x00747403-0x00747459): GetSafeLocation within 5 m of the attacker, reachable 0, no
-        // creature check; a place found is where it is put (`SetPosition(found, 0)`, a place equal to its own changing
-        // nothing, 0x0069555E). With no walk grid (the outer None) or nothing found it stays.
+        // Then the safe place (0x00747403-0x00747459): GetSafeLocation within 5 m of the attacker, reachable 0, snap 0
+        // (the attacker's own height, not the ground's), no creature check, from radius 0; a place found is where it is
+        // put (`SetPosition(found, 0)`, a place equal to its own changing nothing, 0x0069555E). With no walk grid or
+        // nothing found it stays.
         let Some((at, area)) = self.place(attacker).map(|o| (o.position, o.area)) else {
             return;
         };
         let probe = crate::world::placement::safe_probe(self, tables, attacker, false);
         let grid = self.area_grids().get(area);
-        if let Some(Some(found)) = tables.snap_location(grid, at, END_SAFE_REACH, None, &probe) {
+        let ask = crate::ai::pathfinding::placement::SafeLocationAsk {
+            min_radius: 0.0,
+            max_radius: END_SAFE_REACH,
+            reachable: false,
+            snap: false,
+        };
+        if let Some(crate::world::placement::SafeSearch::Found(found)) = tables.get_safe_location(grid, at, ask, &probe)
+        {
             crate::world::placement::set_position(self, tables, attacker, found, false);
         }
     }

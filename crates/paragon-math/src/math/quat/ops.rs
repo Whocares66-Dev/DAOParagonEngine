@@ -64,19 +64,17 @@ impl Quat {
     /// a Newton step (0x004CBB0D), the processor's estimate; the exact value is used here.
     #[inline]
     pub fn slerp(self, end: Self, t: f32) -> Self {
-        let wide = f64::from;
-        let ([ax, ay, az, aw], [bx, by, bz, bw]) = (self.to_array().map(wide), end.to_array().map(wide));
-        // The dot stays on the x87 stack until its store (0x004CBAC5), as 1 - d² (0x004CBB03), (1 - t) times the angle
-        // (0x004CBB6B) and each component's two products and their sum do (0x004CBBDF to 0x004CBC09).
-        let d = (bx * ax + ay * by + az * bz + aw * bw) as f32;
+        let ([ax, ay, az, aw], [bx, by, bz, bw]) = (self.to_array(), end.to_array());
+        // The dot is stored at 0x004CBAC5; 1 - d² at 0x004CBB03, (1 - t) times the angle at 0x004CBB6B and each
+        // component's two products and their sum at 0x004CBBDF to 0x004CBC09.
+        let d = bx * ax + ay * by + az * bz + aw * bw;
         let size = d.abs();
-        let size_wide = wide(size);
-        let far = 1.0 - size_wide > TOLERANCE;
+        let far = 1.0 - size > TOLERANCE as f32;
         let (from_weight, mut to_weight) = if far {
-            let sine_squared = (1.0 - size_wide * size_wide) as f32;
+            let sine_squared = 1.0 - size * size;
             let inverse_sine = 1.0 / sine_squared.sqrt();
             let angle = fast_atan2(sine_squared * inverse_sine, size);
-            let from_angle = ((1.0 - wide(t)) * wide(angle)) as f32;
+            let from_angle = (1.0 - t) * angle;
             (fast_sin(from_angle) * inverse_sine, fast_sin(angle * t) * inverse_sine)
         } else {
             (1.0 - t, t)
@@ -84,8 +82,7 @@ impl Quat {
         if d < 0.0 || d.is_nan() {
             to_weight = -to_weight;
         }
-        let (from_weight, to_weight) = (wide(from_weight), wide(to_weight));
-        let mix = |from: f64, to: f64| (to * to_weight + from_weight * from) as f32;
+        let mix = |from: f32, to: f32| to * to_weight + from_weight * from;
         Self::from_xyzw(mix(ax, bx), mix(ay, by), mix(az, bz), mix(aw, bw))
     }
 }

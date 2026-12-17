@@ -290,31 +290,10 @@ const SPECIALISATION_POINTS: i32 = 38;
 /// The class property (27), whose total cut to an int is `CCCreatureStats::GetClass` (0x0071B010).
 const CLASS_PROPERTY: i32 = 27;
 
-/// One row of the classes table as `CCCreature::CanLevelUp` (0x006ACBC0) reads it, a cell that gives no value none:
-/// BaseClass (hash 0x37760E31), StartingAbility1 (0x4D8C23AB) and Achievement (0x1E6721D3).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SpecialisationRow {
-    pub base_class: Option<i32>,
-    pub starting_ability: Option<i32>,
-    pub achievement: Option<String>,
-}
-
-impl SpecialisationRow {
-    /// Whether the row is a specialisation open to a creature of `class`: its BaseClass reads, is not 0 and is the
-    /// creature's class (`ok && rowVal != 0 && rowVal == cls`); its StartingAbility1 reads and the creature does not
-    /// hold it (`HasAbility` 0x0071BEC0); its Achievement reads and is unlocked (`OnlineFeatures::HasAchievementByName`
-    /// 0x0047A610). The tests are made in that order, each only where the one before held.
-    pub fn open_to(&self, class: i32, holds: impl Fn(i32) -> bool, unlocked: impl Fn(&str) -> bool) -> bool {
-        self.base_class.is_some_and(|base| base != 0 && base == class)
-            && self.starting_ability.is_some_and(|ability| !holds(ability))
-            && self.achievement.as_deref().is_some_and(unlocked)
-    }
-}
-
 /// `CCCreature::CanLevelUp` (0x006ACBC0), which `GuiExternal::CanLevelUpFromCharacterSheet` (0x00713FE0) and the
 /// level-up message answer with: the creature's attribute, skill and talent points (properties 34, 35, 36) add to more
 /// than 0, or it has a specialisation point (property 38 above 0) and a row of the classes table is a specialisation
-/// open to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when
+/// open to it ([`open_specialisations`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when
 /// asked.
 pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
     let Some(entity) = world.entity_of(creature) else {
@@ -333,7 +312,12 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
     open_specialisations(world, tables, creature).next().is_some()
 }
 
-/// Starting abilities offered by the character sheet for this class and profile.
+/// The starting abilities of the specialisations open to the creature, which the character sheet offers and
+/// `CCCreature::CanLevelUp` (0x006ACBC0) asks for one of: each row of the classes table whose BaseClass (hash
+/// 0x37760E31) reads, is not 0 and is the creature's class (`ok && rowVal != 0 && rowVal == cls`), whose
+/// StartingAbility1 (0x4D8C23AB) reads and is not held (`HasAbility` 0x0071BEC0), and whose Achievement (0x1E6721D3)
+/// reads and is unlocked (`OnlineFeatures::HasAchievementByName` 0x0047A610); the tests in that order, each only where
+/// the one before held, a cell that gives no value failing its own.
 pub fn open_specialisations<'a>(
     world: &'a World,
     tables: &'a dyn Data,

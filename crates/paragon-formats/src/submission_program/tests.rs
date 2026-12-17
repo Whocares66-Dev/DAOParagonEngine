@@ -150,6 +150,7 @@ fn follows_comma_continuations_and_ignores_trailing_trigger_words() {
 
 #[test]
 fn trigger_events_and_categories_match_engine_tables() {
+    let trigger_event = |name| crate::frame_effect::event_named(name) as i32;
     assert_eq!(trigger_event("start"), 0);
     assert_eq!(trigger_event("STATICGEOM_START"), 5);
     assert_eq!(trigger_event("staticgeomend"), 6);
@@ -160,4 +161,10 @@ fn trigger_events_and_categories_match_engine_tables() {
     assert_eq!(category_mask("missing"), None);
     assert_eq!(attribute_bit("invisiblecaster"), Some(0x10000));
     assert_eq!(attribute_bit("missing"), None);
+}
+
+/// ParseFBEffectEvent (0x00455980) returns 0xB, which ParseTrigger (0x00473360) checks explicitly.
+#[test]
+fn unknown_trigger_returns_the_engine_sentinel() {
+    assert_eq!(crate::frame_effect::event_named("unknown") as i32, 11);
 }

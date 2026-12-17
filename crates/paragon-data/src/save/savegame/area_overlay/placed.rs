@@ -12,29 +12,23 @@ const LOADER_IMPORTANCE: i32 = -1;
 
 pub(super) fn overlay_placed(area: &mut Area, saved: &SavedArea, sel: CreatureSelection) {
     // Keep saved creatures in order, then add the file's at the current detail.
-    let saved_creatures = saved
-        .creatures
-        .iter()
-        .filter(|c| sel.keeps_saved(Some(c.importance.unwrap_or(LOADER_IMPORTANCE))))
-        .map(|c| {
-            let template = c.template.as_deref().unwrap_or("");
-            let tag = c.tag.as_deref().unwrap_or("");
-            Placed {
-                importance: Some(c.importance.unwrap_or(LOADER_IMPORTANCE)),
-                ..placed_of(
-                    template_name(template).to_owned(),
-                    restored_tag(template, tag),
-                    c.position.unwrap_or_default(),
-                    turn_of(c.orientation.unwrap_or(IDENTITY)),
-                    c.active.unwrap_or(false),
-                    SavedObject::Creature(Box::new(c.clone())),
-                )
-            }
-        });
+    let saved_creatures = saved.creatures.iter().map(|c| {
+        let template = c.template.as_deref().unwrap_or("");
+        let tag = c.tag.as_deref().unwrap_or("");
+        Placed {
+            importance: Some(c.importance.unwrap_or(LOADER_IMPORTANCE)),
+            ..placed_of(
+                template_name(template).to_owned(),
+                restored_tag(template, tag),
+                c.position.unwrap_or_default(),
+                turn_of(c.orientation.unwrap_or(IDENTITY)),
+                c.active.unwrap_or(false),
+                SavedObject::Creature(Box::new(c.clone())),
+            )
+        }
+    });
     let file_creatures = std::mem::take(&mut area.creatures);
-    area.creatures = saved_creatures
-        .chain(file_creatures.into_iter().filter(|c| sel.makes_from_file(c.importance)))
-        .collect();
+    area.creatures = sel.choose(saved_creatures, file_creatures, |c| c.importance);
 
     area.placeables = saved
         .placeables

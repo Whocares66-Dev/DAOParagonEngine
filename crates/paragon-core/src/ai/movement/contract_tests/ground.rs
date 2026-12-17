@@ -328,7 +328,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let void = crate::test_support::Collision {
         capsule_overlaps: Some(false),
         controllers_overlap: Some(false),
-        snap: Some(Some(Vec3::new(1.0, 2.0, 0.0))),
+        safe: Some(Some(Vec3::new(1.0, 2.0, 0.0))),
         ..Default::default()
     };
     let mut w = World::default();

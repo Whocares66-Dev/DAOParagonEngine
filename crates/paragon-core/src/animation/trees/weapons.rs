@@ -114,12 +114,11 @@ pub fn refresh_weapon_style_trees(humanoid: bool, stored: WeaponSet, chosen: Wea
 
 /// `CCCreature::AddWeaponAnimationTrees(kind)` (0x006B8E70): the main hand item's WieldModel and WieldModelOverlay
 /// (where it has names), then the weapon set record's tree and overlay tree, each as `ApplyAnimationTree(kind, tree,
-/// 0)`.
-pub fn add_weapon_animation_trees(record: WeaponSet, main_hand: Option<&WieldModel>) -> Vec<String> {
-    weapon_tree_names(record, main_hand).map(str::to_owned).collect()
-}
-
-pub(super) fn weapon_tree_names(record: WeaponSet, main_hand: Option<&WieldModel>) -> impl Iterator<Item = &str> {
+/// 0)`: the trees, in that order, for the caller to apply.
+pub(super) fn add_weapon_animation_trees(
+    record: WeaponSet,
+    main_hand: Option<&WieldModel>,
+) -> impl Iterator<Item = &str> {
     let (tree, overlay) = record.trees();
     main_hand
         .into_iter()

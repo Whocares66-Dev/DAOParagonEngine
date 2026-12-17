@@ -6,7 +6,6 @@ pub mod emitter;
 pub mod frame_effects;
 pub mod frame_target;
 pub use paragon_math::geodesic;
-pub mod light_camera;
 pub mod lights;
 pub mod material_instance;
 pub mod model_node;

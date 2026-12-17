@@ -3,7 +3,7 @@
 //! (DAOLib dev/ANIMATION.md, "Transition clips", checked by lib-agent-2 in 745f8de and d517ac9). What the rules are;
 //! walk.rs runs them each frame on the creature's [`Walker`](crate::world::level::Walker).
 //!
-//! - **The controller's state** ([`Motion`], `MovementController` +0xF0): idle (0), moving (1 walk, 2 run), stopping
+//! - **The controller's state** (core's `Motion`, `MovementController` +0xF0): idle (0), moving (1 walk, 2 run), stopping
 //!   (3: a stop clip carries the creature to its goal, speed 0, only the fast turn runs) and turning (4: a standing
 //!   turn).
 //! - **The clip held** (core's `Held`, `MovementAnimController` +0x5C while the root motion holds it): a start (mode
@@ -12,149 +12,57 @@
 //!   (`EndTransition` 0x00A6BF70). A human's tree has nodes for the run's starts and stops, `shuffle` and the two
 //!   90-degree turns; no walk's, so a walk sets off and stops dead. The combat tree has none.
 //! - **The stop's clip** is the one the clips' event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0) last named
-//!   ([`SetTransition`]): the run cycle names the foot that is down (`runpausefr` at 0.07 s, `runpausefl` at 0.40,
+//!   ([`MovementAnimEvent`]): the run cycle names the foot that is down (`runpausefr` at 0.07 s, `runpausefl` at 0.40,
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
 
 use crate::creature::root_motion::GadTotals;
 use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
-use paragon_core::ai::movement::movement_controller::MovementController;
-use paragon_core::math::Vec3 as CoreVec3;
 use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use paragon_core::ai::movement::Motion;
-use paragon_core::ai::movement::transition::Kind;
+use paragon_core::math::Vec3 as CoreVec3;
 
-/// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument
-/// 0, called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last
-/// one event 25 named (+0x60).
-fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i32> {
-    let (mode, playing) = match walker.anim.held() {
-        Some(held) if held.kind == Kind::Stop => (paragon_core::ai::movement::ANIM_MODE_STOP, held.row),
-        _ => (0, 0),
-    };
-    let id =
-        paragon_core::ai::movement::get_transition_clip_id(true, false, false, mode, playing, walker.anim.stop_row());
-    (id != 0).then_some(id)
+/// The clips a creature's animation holds as core's stop band measures them (`StopClipTravelLeft` 0x00A636B0 and
+/// `StopTriggerGuard` 0x00A6ACF0, core's `MovementController::stop_clip_travel_left` and `stop_trigger_guard`): a row's
+/// clip where the creature's active tree has a node for it (its performer has a clip of the row, out of combat: the
+/// combat trees' `Transition` node is empty), its `.gad` from the install, and the root motion record's clip at its own
+/// time. A creature with no performer has no anim controller, and no clip.
+pub struct StopClips<'a> {
+    pub install: Option<&'a Index>,
+    pub tree: Option<ClipTree>,
+    pub performer: Option<&'a crate::scripting::performer::Performer>,
+    pub record: Option<&'a paragon_core::ai::movement::root_motion::Record>,
 }
 
-/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0), the host's measure of a creature from its walker and
-/// its animation player (the rule is core's `stop_clip_travel_left`): the
-/// clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop
-/// clip playing, else the one named), at its start, else, while the controller stops (state 3), the clip it holds at
-/// its own time (the player's); a creature in combat plays no transition clip (the combat trees' `Transition` node is
-/// empty), and one with no animation player (`player` none) has no anim controller.
-pub fn stop_clip_travel_left(
-    install: &Index,
-    tree: Option<&ClipTree>,
-    in_combat: bool,
-    walker: &MovementController<AnimationNodeIndex>,
-    player: Option<&AnimationPlayer>,
-) -> f32 {
-    let (Some(tree), Some(player)) = (tree, player) else {
-        return 0.0;
-    };
-    let gad_of = |row: i32| {
+impl paragon_core::ai::movement::frame_step::StopClip for StopClips<'_> {
+    fn row_clip(&self, row: i32) -> Option<(CoreVec3, Option<CoreVec3>)> {
+        let (install, tree) = (self.install?, self.tree?);
+        self.performer.filter(|p| !p.in_combat())?.clips.get(&row)?;
         let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-        crate::creature::root_motion::gad(install, &file)
-    };
-    let clip = match (travel_query_row(walker), walker.anim.held().copied(), in_combat) {
-        (_, _, true) => None,
-        (Some(row), _, _) => gad_of(row).map(|gad| (gad, 0.0)),
-        (None, Some(held), _) if walker.motion == Motion::Stopping => gad_of(held.row).map(|gad| {
-            (
-                gad,
-                player
-                    .animation(held.node)
-                    .map_or(0.0, bevy::animation::ActiveAnimation::seek_time),
-            )
-        }),
-        _ => None,
-    };
-    // A `.gad` with no gob track gives no translation at the playhead, so 0.
-    paragon_core::ai::movement::stop_clip_travel_left(
-        true,
-        walker.speed,
-        clip.as_ref().map(|(gad, playhead)| {
-            (
-                CoreVec3::from_array(gad.travel()),
-                gad.position_at(*playhead).map(CoreVec3::from_array),
-            )
-        }),
-    )
+        let gad = crate::creature::root_motion::gad(install, &file)?;
+        Some((
+            CoreVec3::from_array(gad.travel()),
+            gad.position_at(0.0).map(CoreVec3::from_array),
+        ))
+    }
+
+    fn root_clip(&self) -> Option<(CoreVec3, Option<CoreVec3>)> {
+        self.performer?;
+        self.record?.clip_translations()
+    }
 }
 
-/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0), the host's measure of a creature with an anim
-/// controller (the rule is core's `stop_trigger_guard`): a quarter (the
-/// double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
-/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is
-/// empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
-/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the
-/// stop's band is 0.024 to 0.096 m.
-pub fn stop_trigger_guard(
-    install: &Index,
-    tree: Option<&ClipTree>,
-    in_combat: bool,
-    walker: &MovementController<AnimationNodeIndex>,
-) -> f32 {
-    let end = tree.filter(|_| !in_combat).and_then(|tree| {
-        let file = install.anim_clip(tree.appearance, tree.gender, travel_query_row(walker)?)?;
-        crate::creature::root_motion::gad(install, &file)
-    });
-    paragon_core::ai::movement::transition::stop_trigger_guard(
-        end.map(|gad| paragon_core::math::Vec3::from_array(gad.travel())),
-    )
-}
-
-/// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row, the event's
-/// +0x1C), and the clip file raising it, whose row is the event's clip name (+0x18) as [`raising_row`] finds it.
+/// A clip event the creature's movement animation hears, for core's
+/// [`MovementAnimController::on_anim_event`](paragon_core::ai::movement::anim_controller::MovementAnimController::on_anim_event)
+/// (`OnAnimEvent` 0x00A6BFA0): core's hand-out passed it on (`MovementController::OnAnimEvent` 0x00A631F0, the
+/// creature drawn), and the walk's reader (movement/walk/start_stop.rs `hear_anim_events`) answers which clip raised it.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
-pub struct SetTransition {
+pub struct MovementAnimEvent {
     pub entity: Entity,
-    pub row: i32,
-    pub clip: Arc<str>,
-}
-
-/// A clip's event 26 (`MvmtSetOffset`), reached: its text, the frame (at 30 a second) the walk and run loops next
-/// restart at (`OnAnimEvent` 0x00A6BFA0 case 0x1A, whatever clip raises it).
-#[derive(Message, Clone, Debug, PartialEq, Eq)]
-pub struct SetOffset {
-    pub entity: Entity,
-    pub text: Arc<str>,
-}
-
-/// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and
-/// 0x18, which set the anim controller's byte +0x6E when the clip raising the event is the one the controller holds):
-/// while the start is locked, a controller that no longer moves (state 3, which gives no move flags) does not drop it
-/// to a stop (`UpdateNoMotion` 0x00A6BCC0, mode 4).
-#[derive(Message, Clone, Debug, PartialEq, Eq)]
-pub struct MvmtLock {
-    pub entity: Entity,
-    pub locked: bool,
-    /// The clip file raising it: the event's clip name (+0x18), which `OnAnimEvent` compares with the `AnimName` of the
-    /// row held (+0x5C).
-    pub clip: Arc<str>,
-}
-
-/// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name,
-/// +0x18), as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
-/// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`],
-/// [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS)) whose own clip in the creature's trees,
-/// exploring or combat, is `file`; 0 for a clip of none of them, which the test takes as any other clip's.
-pub fn raising_row(install: &Index, tree: ClipTree, file: &str) -> i32 {
-    use paragon_core::ai::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
-    let is_file = |clip: Option<String>| clip.is_some_and(|c| c.eq_ignore_ascii_case(file));
-    RUN_LOOP_ROWS
-        .into_iter()
-        .chain(WALK_LOOP_ROWS)
-        .find(|&row| {
-            is_file(install.anim_clip_exact(tree.appearance, tree.gender, row))
-                || is_file(install.anim_clip_combat(tree.appearance, tree.gender, row))
-        })
-        .unwrap_or(0)
+    pub event: paragon_core::animation::clip_events::ClipEvent,
 }
 
 #[derive(Default)]
@@ -204,10 +112,8 @@ impl ClipMotions {
 mod tests {
     use super::*;
     use crate::world::level::hero::Walker;
-    use paragon_core::ai::movement::anim_controller::Mode;
-    use paragon_core::ai::movement::anim_controller::MovementEvent;
+    use paragon_core::ai::movement::Motion;
     use paragon_core::ai::movement::movement_controller::MovementController;
-    use paragon_core::ai::movement::transition::Held;
 
     /// A clip outside the loop rows: its event 25 names the stop in any mode (`OnAnimEvent` 0x00A6C1CB).
     const STOP_NAMER: i32 = 0;
@@ -254,54 +160,69 @@ mod tests {
     }
 
     /// `StopClipTravelLeft` (0x00A636B0) for a creature, the clip it reads: the one `GetTransitionClipId(0)` names,
-    /// from its start (0x00A636E5); with none named, the held clip at its own time only while stopping (state 3,
-    /// 0x00A636FD-0x00A6370C), else 0 (0x00A63704); a named id with no clip is 0 (0x00A63714).
+    /// from its start (0x00A636E5); with none named, the root motion's clip at its own time only while stopping (state
+    /// 3, 0x00A636FD-0x00A6370C), else 0 (0x00A63704); a named id with no node is 0 (0x00A63714).
     #[test]
-    fn stop_clip_travel_left_reads_the_named_clip_from_its_start_or_the_held_one_while_stopping() {
+    fn stop_clip_travel_left_reads_the_named_clip_from_its_start_or_the_root_clip_while_stopping() {
+        use paragon_core::ai::movement::root_motion::Record;
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        // Appearance 1, the human male.
+        // Appearance 1, the human male, with a node for the run stop (74) and the run's start (84).
         let tree = ClipTree {
             appearance: 1,
             gender: 1,
         };
-        let player = AnimationPlayer::default();
+        let node = AnimationNodeIndex::new(1);
+        let performer = crate::scripting::performer::Performer::new(
+            AnimationNodeIndex::new(0),
+            [(74, (node, 2.267)), (84, (node, 1.0))].into_iter().collect(),
+        );
+        let start = crate::creature::root_motion::gad(&install, &install.anim_clip(1, 1, 84).unwrap()).unwrap();
+        let mut record = Record::start(
+            crate::creature::root_motion::record_clip(start),
+            CoreVec3::ZERO,
+            CoreVec3::Y,
+            1.0,
+            1.0,
+            1.0,
+        );
+        let travel = |walker: &Walker, record: &Record| {
+            walker.stop_clip_travel_left(&StopClips {
+                install: Some(&install),
+                tree: Some(tree),
+                performer: Some(&performer),
+                record: Some(record),
+            })
+        };
         // A run stop named (row 74): its whole travel, 0.0958 m.
         let mut walker = walker_at(Motion::Idle);
-        walker.anim.on_anim_event(MovementEvent::SetTransition(STOP_NAMER, 74));
-        let named = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
+        walker.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+            "",
+            |row| row == STOP_NAMER,
+            |_| 74,
+        );
+        let named = travel(&walker, &record);
         assert!((named - 0.0958).abs() < 0.005, "{named}");
         // None named, not stopping: 0.
-        let node = AnimationNodeIndex::new(1);
-        let held = Held {
-            kind: Kind::Start,
-            row: 84,
-            node,
-        };
-        let mut walker = walker_at(Motion::Idle);
-        walker.anim.set_mode(Mode::Transition(held));
-        assert_eq!(
-            stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
-            0.0
-        );
-        // None named, stopping: the held clip (pauserunf, 0.372 m) at its own time, less than the whole further on.
-        let mut walker = walker_at(Motion::Stopping);
-        walker.anim.set_mode(Mode::Transition(held));
-        let at_start = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
+        let walker = walker_at(Motion::Idle);
+        assert_eq!(travel(&walker, &record), 0.0);
+        // None named, stopping: the root motion's clip (pauserunf, 0.372 m) at its own time, less further on.
+        let walker = walker_at(Motion::Stopping);
+        let at_start = travel(&walker, &record);
         assert!((at_start - 0.372).abs() < 0.01, "{at_start}");
-        let mut playing = AnimationPlayer::default();
-        playing.play(node).seek_to(0.2);
-        let further = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&playing));
+        record.update(200);
+        let further = travel(&walker, &record);
         assert!(further < at_start && further >= 0.0, "{further} against {at_start}");
-        // A named id with no clip: 0.
-        let mut walker = walker_at(Motion::Idle);
-        walker
-            .anim
-            .on_anim_event(MovementEvent::SetTransition(STOP_NAMER, 99_999));
-        assert_eq!(
-            stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
-            0.0
+        // A named id with no node: 0, the root motion's clip not asked.
+        let mut walker = walker_at(Motion::Stopping);
+        walker.anim.on_anim_event(
+            paragon_core::animation::clip_events::ClipEventKind::MovementSetTransition,
+            "",
+            |row| row == STOP_NAMER,
+            |_| 99_999,
         );
+        assert_eq!(travel(&walker, &record), 0.0);
     }
 }

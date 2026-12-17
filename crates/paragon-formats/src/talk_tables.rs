@@ -256,4 +256,21 @@ mod tests {
         assert_eq!(list.get_string(3).as_deref(), Some(""));
         assert_eq!(list.get_string(4), None);
     }
+
+    /// Unloading a name shall remove every table loaded under it, compared with case, and leave the others
+    /// (`CTlkTable::UnloadFile` 0x004E4BD0, which the exe's module and add-in unmounts call).
+    #[test]
+    fn unloading_a_name_removes_its_tables_compared_with_case() {
+        let mut list = gendered();
+        list.push(Entry {
+            name: "a".to_owned(),
+            file: "a_f".to_owned(),
+            female: true,
+            table: table(&[]),
+        });
+        list.unload("A");
+        assert_eq!(list.entries().len(), 5);
+        list.unload("a");
+        assert_eq!(names(&list), ["b", "c", "d"]);
+    }
 }

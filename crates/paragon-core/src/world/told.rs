@@ -77,6 +77,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::game::performing::BandPassAsked>();
     // The selection set anew, whose old and new first creature's music regions are left and entered.
     v.each::<crate::game::party::selection::SelectionSet>();
+    // Each change of the selection whose observer ended by setting the screens' creature to the controlled one.
+    v.each::<crate::game::party::selection::SelectionChanged>();
     // The roofs shown for a scene and given back, as the scene modes call the controller's fade.
     v.each::<crate::game_modes::roof_fade::ShowRoofsForScene>();
     // Each CTlkTable::SetGender call from ForScript_SetPartyLeader or leader CCCreature::SetGender.

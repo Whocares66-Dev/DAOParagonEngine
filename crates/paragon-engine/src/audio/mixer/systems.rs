@@ -28,6 +28,10 @@ pub(crate) fn register(app: &mut App) {
     add_mode_hooks(app);
     let options =
         crate::ui::options::load_from(crate::settings::Settings::in_world(app.world()).options_file.as_deref());
+    // `EclipseGame::InitializeSound` (0x00404260) gives the option to `SoundManager::Initialize` once, at the start.
+    if let Some(mut mixer) = app.world_mut().get_resource_mut::<Mixer>() {
+        mixer.force_stereo = options.number("AudioOptions.UseStereoSound") != 0.0;
+    }
     app.add_device_audio::<Clip>()
         .init_resource::<Listener>()
         .insert_resource(Volumes::from_options(&options))
@@ -143,6 +147,7 @@ pub(super) fn drive(
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
+    output: Option<Res<crate::audio::audio_device::AudioOutput>>,
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
@@ -157,6 +162,12 @@ pub(super) fn drive(
     }
     let dt = time.delta_secs();
     let groups = reverb.as_deref().map(|r| &r.groups);
+    // The layout a voice started now plays out in (`CContentRenderer_FMOD::Init` 0x005C54B0's speaker mode).
+    let speakers = voice::speaker_mode(
+        output.map_or(2, |o| o.channels()),
+        mixer.force_stereo,
+        mixer.settings.limit_surround_51,
+    );
     let DriveScratch {
         ended,
         ambient_vo,
@@ -170,18 +181,27 @@ pub(super) fn drive(
     let Mixer {
         voices,
         ducks,
+        pitches,
         category_volumes,
         paused_categories,
+        categories,
         buses,
         ..
     } = &mut *mixer;
+    let frame = super::voice::CategoryFrame {
+        ducks,
+        pitches,
+        volumes: category_volumes,
+        paused: paused_categories,
+        tree: categories,
+    };
     for (&id, entry) in voices.iter_mut() {
         let mut step_dt = dt;
         if let State::Loading(task) = &mut entry.state {
             let Some(done) = block_on(future::poll_once(task)) else {
                 continue;
             };
-            if !entry.finish_loading(done, buses, &mut commands, &mut clips) {
+            if !entry.finish_loading(done, buses, speakers, &mut commands, &mut clips) {
                 ended.push(id);
                 continue;
             }
@@ -189,15 +209,7 @@ pub(super) fn drive(
             // sounds before the backend plays them.
             step_dt = 0.0;
         }
-        if let Some(entity) = entry.step_live(
-            step_dt,
-            &listener,
-            &volumes,
-            ducks,
-            category_volumes,
-            paused_categories,
-            groups,
-        ) {
+        if let Some(entity) = entry.step_live(step_dt, &listener, &volumes, &frame, groups) {
             commands.entity(entity).try_despawn();
             ended.push(id);
         }

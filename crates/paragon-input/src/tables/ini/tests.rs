@@ -14,7 +14,9 @@ use crate::tables::KEY_NAMES;
 ///   not a modifier;
 /// - the text is cut at `+` (0x00B2EDA4) with `Split` 0x004C4C20, which leaves an empty piece out (0x004C4C63,
 ///   0x004C4CB2): a leading, trailing or doubled `+` adds no piece, and a text of no pieces is no key (0x00882425,
-///   0x00882446 past the parse; the 0 of 0x00882403).
+///   0x00882446 past the parse; the 0 of 0x00882403);
+/// - a piece of only spaces and tabs trims to the empty name (`CheckedSubstring` 0x004C3250 at Trim's offset past the
+///   end): before the name it is no modifier and the parse goes on; as the name it is none of the map's.
 #[test]
 fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
     let k = 0x1000_003B;
@@ -45,6 +47,9 @@ fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
         ("", 0),
         ("+", 0),
         ("+++", 0),
+        ("Shift + \t + Keyboard::Button_F1", k | 0x100000),
+        (" + Keyboard::Button_F1", k),
+        ("Shift + \t ", 0),
     ] {
         assert_eq!(parse(text), InputWord(bits), "{text:?}");
     }

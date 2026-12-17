@@ -19,6 +19,7 @@
 
 use crate::ai::drive;
 use crate::ai::in_way::Blocked;
+use crate::ai::multi_move::MOVE_WALK;
 use crate::game::approach;
 use crate::game::approach::Approach;
 use crate::game::approach::Band;
@@ -173,7 +174,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     if let Some(answer) = follow(cx, host, step) {
         return answer;
     }
-    let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal);
+    let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal, MOVE_WALK);
     answer(cx, host, &mut step.walk, walked)
 }
 

@@ -1,6 +1,7 @@
 //! Location safety checks and safe-position searches.
 
 use super::update_location;
+use crate::ai::pathfinding::placement::SafeLocationAsk;
 use crate::game::commands::script_commands::pop_location;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
@@ -51,7 +52,13 @@ impl Functions<'_> {
                 return Ok(None);
             };
             let grid = self.game.world.area_grids().get(location.area);
-            location.position = match tables.safe_search(grid, location.position, GET_SAFE_LOCATION_RADIUS, &probe) {
+            let ask = SafeLocationAsk {
+                min_radius: 0.0,
+                max_radius: GET_SAFE_LOCATION_RADIUS,
+                reachable: true,
+                snap: true,
+            };
+            location.position = match tables.get_safe_location(grid, location.position, ask, &probe) {
                 Some(SafeSearch::Stopped(out)) => out,
                 Some(SafeSearch::Nothing) | None => Vec3::ZERO,
                 Some(SafeSearch::Found(_)) => return Ok(None),

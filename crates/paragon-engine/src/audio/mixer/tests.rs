@@ -6,7 +6,7 @@ use super::voice::{Live, State};
 use super::*;
 use crate::audio::reverb::NO_SEND;
 use crate::audio::soundbank::{EventRef, PcmData, SoundBank, Wave};
-use bevy::audio::Decodable;
+use bevy::audio::{Decodable, Source};
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use paragon_core::audio::event_properties::{SoundPlayParams, decibels_to_gain};
@@ -229,7 +229,7 @@ fn set_category_paused_0x005b7540_holds_the_walked_names_instances_at_once() {
 }
 
 // 0x005B763C: an instance whose category is another name is not touched; the backend's category holds its children
-// (vfxamb_combat under vfxambient, `parent_category`), not its siblings or its parent.
+// (vfxamb_combat under vfxambient, the project's tree), not its siblings or its parent.
 #[test]
 fn set_category_paused_0x005b7540_holds_the_named_category_and_its_children_only() {
     let mut m = test_mixer();
@@ -238,6 +238,8 @@ fn set_category_paused_0x005b7540_holds_the_named_category_and_its_children_only
     let steps = test_voice(&mut m, "footsteps");
     m.set_category_paused("ambient", true);
     assert!(m.is_held(ambient) && !m.is_held(speech) && !m.is_held(steps));
+    // The project's tree (`AddCategory` 0x005C4980), as `audio_categories` has it.
+    m.categories.add("vfxambient", "vfxamb_combat");
     let parent = test_voice(&mut m, "vfxambient");
     let child = test_voice(&mut m, "vfxamb_combat");
     m.set_category_paused("vfxambient", true);
@@ -793,8 +795,10 @@ fn sounding_in(app: &mut App, category: &str, seconds: f32) -> VoiceId {
 }
 
 /// The gains the frame gave a sounding voice.
+/// The gains the frame gave a sounding voice's front pair.
 fn gains(app: &App, id: VoiceId) -> [f32; 2] {
-    live(app.world().resource::<Mixer>(), id).controls.get()
+    let [l, r, ..] = live(app.world().resource::<Mixer>(), id).controls.get();
+    [l, r]
 }
 
 // SoundManager::Update 0x005BD8BB..0x005BD8C8: the manager's mode (+0x5C) is the one each call is given, whatever
@@ -928,6 +932,49 @@ fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
     let out: Vec<f32> = c.decoder().collect();
     assert_eq!(out.len(), 4);
     assert!((out[0] - voice::soft_limit(1.0)).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+}
+
+/// `CContentRenderer_FMOD::Init` (0x005C54B0)'s speaker mode carried out: a stereo wave on a 5.1 voice plays six
+/// channels, each speaker its side of the wave (the centre and the LFE the mean) times its gain; on stereo, two.
+#[test]
+fn a_clip_plays_its_layouts_channels_each_speaker_its_side_by_its_gain() {
+    let c = clip(vec![i16::MAX, 0], 2, 0, 0, false);
+    let c = Clip {
+        controls: Arc::new(Controls::new(voice::SpeakerMode::Surround51)),
+        ..c
+    };
+    c.controls.set_speakers([0.5, 0.5, 0.5, 0.0, 0.25, 0.25, 0.0, 0.0]);
+    assert_eq!(c.decoder().channels().get(), 6);
+    let out: Vec<f32> = c.decoder().collect();
+    let want = [0.5, 0.0, 0.25, 0.0, 0.25, 0.0];
+    assert_eq!(out.len(), 6);
+    assert!(out.iter().zip(want).all(|(o, w)| (o - w).abs() < 1e-3), "{out:?}");
+    assert_eq!(clip(vec![0, 0], 2, 0, 0, false).decoder().channels().get(), 2);
+}
+
+/// A spatial voice on a 5.1 voice is given its speakers' gains: one ahead is the centre's, the LFE silent.
+#[test]
+fn a_surround_voice_ahead_is_the_centres() {
+    let mut app = driven(test_mixer());
+    app.world_mut().resource_mut::<Listener>().placed = true;
+    let id = app.world_mut().resource_mut::<Mixer>().play(VoiceSpec {
+        spatial: Some(spatial(Vec3::new(0.0, 5.0, 0.0))),
+        ..test_spec()
+    });
+    let entity = app.world_mut().spawn_empty().id();
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .voices
+        .get_mut(&id)
+        .unwrap()
+        .state = State::Live(Live {
+        controls: Arc::new(Controls::new(voice::SpeakerMode::Surround51)),
+        ..sounding(entity, 5.0)
+    });
+    app.update();
+    let g = live(app.world().resource::<Mixer>(), id).controls.get();
+    let loudest = (0..6).max_by(|&a, &b| g[a].total_cmp(&g[b]));
+    assert_eq!((loudest, g[3]), (Some(2), 0.0), "{g:?}");
 }
 
 #[test]
@@ -1222,8 +1269,9 @@ fn directional_cone_attenuates_spatial_gains_and_audibility() {
         "behind emitter"
     );
 
-    let (l_in, r_in, _) = spatial_gains(&listener_at(0.0), &s);
-    let (l_out, r_out, _) = spatial_gains(&listener_at(180.0), &s);
+    let stereo = voice::SpeakerMode::Stereo;
+    let ([l_in, r_in, ..], _) = spatial_gains(&listener_at(0.0), &s, stereo);
+    let ([l_out, r_out, ..], _) = spatial_gains(&listener_at(180.0), &s, stereo);
     assert!(((l_out / l_in) - 0.25).abs() < 1e-5);
     assert!(((r_out / r_in) - 0.25).abs() < 1e-5);
 
@@ -1379,7 +1427,7 @@ fn first_frame_occlusion_on_loading_spatial_voice_applies_immediately_without_po
 
     let m = app.world().resource::<Mixer>();
     let live = live(m, id);
-    let [l, r] = live.controls.get();
+    let [l, r, ..] = live.controls.get();
     // Dry gain must already reflect 80% occlusion (0.2 open), never 1.0.
     assert!((l - 0.2).abs() < 1e-4 && (r - 0.2).abs() < 1e-4, "got [{l}, {r}]");
     let expected_lp = voice::dry_lowpass_hz(0.8, 5.0);
@@ -1516,7 +1564,7 @@ fn short_sound_does_not_expire_on_loading_to_live_spawn_frame() {
     let m = app.world().resource::<Mixer>();
     assert!(m.is_sounding(id), "short sound must not expire on its spawn frame");
     assert_eq!(live(m, id).age, 0.0);
-    assert_eq!(live(m, id).controls.get(), [1.0, 1.0]);
+    assert_eq!(live(m, id).controls.get()[..2], [1.0, 1.0]);
     let entity = m.live_entity(id).expect("live entity available once sounding");
     assert!(app.world().get_entity(entity).is_ok());
 
@@ -1994,4 +2042,61 @@ fn turning_actor_rotates_sound_cone() {
         let source = mixer.voices[&id].spec.spatial.as_ref().unwrap();
         assert_eq!(voice::cone_gain(&source.cone, (source.at - listener).core()), gain);
     }
+}
+
+fn category_app(root: fev::Category, orders: &[&str]) -> App {
+    let mut mixer = test_mixer();
+    let mut event = event_named("audio_categories/CustomDucking/TestDuck", orders);
+    Arc::make_mut(&mut event.fev).project.categories = root;
+    mixer.bank.cache_test_project("audio_categories", event.fev.clone());
+    mixer.play_fev(&event, &[], EventOwner::Manager, false, |_, _| unreachable!());
+    let mut app = ducking_app(mixer);
+    app.init_resource::<Listener>()
+        .init_resource::<Assets<Clip>>()
+        .add_systems(PostUpdate, drive);
+    app
+}
+
+fn category(name: &str, volume: f32, children: Vec<fev::Category>) -> fev::Category {
+    fev::Category {
+        name: name.to_owned(),
+        volume,
+        pitch: 0.0,
+        unknown: [0; 2],
+        children,
+    }
+}
+
+/// AddCategory (0x005C4980) supplies the direct children to SetCategory (0x005C3A80) for both
+/// ApplyVolumeOptions (0x005BC2F0) and UpdateDucks (0x005B90E0).
+#[test]
+fn authored_category_child_inherits_controls() {
+    let child = category("new_ambient", 0.5, vec![]);
+    let parent = category("CRambient_ss", 0.5, vec![child]);
+    let mut app = category_app(category("master", 1.0, vec![parent]), &["#duck:CRambient_ss,1,0,1,-20"]);
+    app.world_mut().resource_mut::<Volumes>().dialog = 0.5;
+    let id = sounding_in(&mut app, "new_ambient", 60.0);
+    app.update();
+    assert_eq!(gains(&app, id), [0.5 * 0.5 * 0.5 * 0.1; 2]);
+    app.world_mut()
+        .resource_mut::<Mixer>()
+        .set_category_paused("CRambient_ss", true);
+    app.update();
+    assert_eq!(
+        live(app.world().resource::<Mixer>(), id).age,
+        Duration::from_millis(16).as_secs_f32()
+    );
+}
+
+/// TestDuck's sixth field (ParseEventParameters 0x005B9750) reaches the playing instance
+/// through SoundDuck::Update (0x005B6270) and ApplyVolumeAndPitch (0x005C3D10).
+#[test]
+fn testduck_changes_footstep_pitch() {
+    let root = category("master", 1.0, vec![category("footsteps", 1.0, vec![])]);
+    let mut app = category_app(root, &["#duck:footsteps,1,1,1,-20,-0.2"]);
+    let id = sounding_in(&mut app, "footsteps", 60.0);
+    app.update();
+    assert_eq!(gains(&app, id), [0.1; 2]);
+    let age = live(app.world().resource::<Mixer>(), id).age;
+    assert_eq!(age, Duration::from_millis(16).as_secs_f32() * 2_f32.powf(-0.2));
 }

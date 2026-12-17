@@ -59,11 +59,11 @@ fn a_group_move_sends_the_controlled_creature_to_the_point() {
     for (case, make, point, run) in cases {
         let mut w = make();
         let hero = w.hero();
-        group_move(&mut commands(&mut w).game, point, run, None);
+        group_move(&mut commands(&mut w).game, point, run);
         let orders = queued(&w, hero);
         assert_eq!(orders.len(), 1, "{case}");
         let c = &orders[0];
-        assert_eq!(c.location.unwrap().position, point, "{case}");
+        assert_eq!(c.location().unwrap().position, point, "{case}");
         assert!(c.flag(FLAG_PLAYER), "{case}");
         assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
         assert_eq!(c.ints[MOVE_DELAY], 0, "{case}");
@@ -71,11 +71,11 @@ fn a_group_move_sends_the_controlled_creature_to_the_point() {
     // Holding, a selected member is moved all the same.
     let (mut w, f) = group(1, BEHIND);
     w.party_state_mut().hold = true;
-    group_move(&mut commands(&mut w).game, Vec3::new(10.0, 10.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(10.0, 10.0, 0.0), true);
     assert_eq!(goal(&w, f[0]).map(|g| g.0), Some(MOVE_TO_LOCATION));
     // Only the controlled creature selected: nobody else is ordered.
     let (mut w, f) = party(2, Vec3::new(0.0, -100.0, 0.0));
-    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true, None);
+    group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true);
     assert_eq!((goal(&w, f[0]), goal(&w, f[1])), (None, None));
 }
 
@@ -145,7 +145,7 @@ fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
     ];
     for (case, make, point, i, want) in cases {
         let (mut w, f) = make();
-        group_move(&mut commands(&mut w).game, point, true, None);
+        group_move(&mut commands(&mut w).game, point, true);
         let (kind, spot, _) = goal(&w, f[i]).expect(case);
         assert_eq!(kind, MOVE_TO_LOCATION, "{case}");
         assert!(near(spot, want), "{case}: {spot:?}");
@@ -159,19 +159,20 @@ fn a_group_move_sends_each_mover_to_its_slot_about_the_point() {
     // On the free ground toward the point, the ground asked once a mover.
     let (mut w, f) = group(2, BEHIND);
     let point = Vec3::new(0.0, 10.0, 0.0);
-    let asked = std::cell::RefCell::new(Vec::new());
-    let ground = |_: Option<&crate::ai::pathfinding::grid::WalkGrid>, spot: Vec3, toward: Vec3| {
-        asked.borrow_mut().push((spot, toward));
-        (spot.x < 0.0).then_some(Vec3::new(-0.5, 9.5, 0.0))
-    };
-    group_move(&mut commands(&mut w).game, point, true, Some(&ground));
+    let found = |spot: Vec3| crate::test_support::found_or_nothing((spot.x < 0.0).then_some(Vec3::new(-0.5, 9.5, 0.0)));
+    let ground = FreeGround::new(&found);
+    group_move(&mut functions_with(&mut w, &ground).game, point, true);
     assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-0.5, 9.5, 0.0));
     assert!(near(
         goal(&w, f[1]).unwrap().1,
         Vec3::new(WALKING[1].0, 10.0 + WALKING[1].1, 0.0)
     ));
-    assert!(asked.borrow().iter().all(|&(_, toward)| toward == point));
-    assert_eq!(asked.borrow().len(), 2);
+    let asked = ground.asked.into_inner();
+    assert!(
+        asked.iter().all(|&(spot, toward, ..)| toward == (point - spot).xy()),
+        "{asked:?}"
+    );
+    assert_eq!(asked.len(), 2);
 }
 
 /// When the player orders a group move, the party shall immediately put each mover's start off min(slot + 1, movers) x
@@ -272,7 +273,7 @@ fn a_group_moves_starts_are_put_off_by_slot() {
     for (case, make, delays, ordered) in cases {
         let (mut w, f) = make();
         let hero = w.hero();
-        group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true, None);
+        group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true);
         let got: Vec<Option<i32>> = f.iter().map(|&o| delay_of(&w, o)).collect();
         assert_eq!(got, delays, "{case}");
         assert_eq!(goal(&w, hero).is_some(), ordered, "{case}: the controlled creature");
@@ -328,7 +329,7 @@ fn a_group_moves_starts_wait_for_a_controlled_creature_farther_off() {
     ];
     for (case, make, delays) in cases {
         let (mut w, f) = make();
-        group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true, None);
+        group_move(&mut commands(&mut w).game, Vec3::new(0.0, 10.0, 0.0), true);
         let got: Vec<Option<i32>> = f.iter().map(|&o| delay_of(&w, o)).collect();
         assert_eq!(got, delays, "{case}");
     }
