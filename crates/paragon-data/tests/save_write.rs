@@ -22,12 +22,53 @@ fn put_area(save: &mut Save, area: paragon_formats::save::SavedArea) {
     *held = area;
 }
 
+/// An original save can lack a custom face, have a morph without a portrait camera,
+/// or contain both. Check the independent fields against the actual player record.
+fn check_player_appearance(file: &paragon_formats::gff4::File<'_>, hero: &paragon_formats::save::SavedCreature) {
+    use paragon_formats::gff4::{File, Type};
+    use paragon_formats::save::labels as l;
+
+    let raw = file
+        .root()
+        .unwrap()
+        .child(l::PLAYERCHAR)
+        .unwrap()
+        .child(l::PLAYER_CHAR)
+        .unwrap();
+    let morph = raw.list_bytes(l::PLAYER_MORPH, Type::U8).unwrap_or_default();
+    assert!(hero.morph == morph, "player morph differs from the embedded bytes");
+    if !morph.is_empty() {
+        assert_eq!(File::parse(morph).unwrap().file_type(), "MORP");
+    }
+
+    let p = hero.portrait.unwrap_or_default();
+    let fields = [
+        (l::PORTRAIT_PITCH, p.pitch),
+        (l::PORTRAIT_YAW, p.yaw),
+        (l::PORTRAIT_TINT, p.tint),
+        (l::PORTRAIT_EXPRESSION, p.expression),
+        (l::PORTRAIT_DISTANCE, p.distance),
+        (l::PORTRAIT_POSITION_H, p.position_h),
+        (l::PORTRAIT_POSITION_V, p.position_v),
+    ];
+    assert_eq!(
+        hero.portrait.is_some(),
+        fields.iter().any(|&(label, _)| !raw.is_unset(label))
+    );
+    for (label, value) in fields {
+        let bits = (!raw.is_unset(label)).then(|| raw.f32(label).unwrap().to_bits());
+        assert_eq!(value.map(f32::to_bits), bits, "portrait field {label}");
+    }
+}
+
 #[test]
 fn a_save_of_the_original_reads() {
     let Some(path) = the_save() else {
         return;
     };
-    let save = savegame::open(&path).expect("save");
+    let bytes = std::fs::read(&path).expect("read save");
+    let file = paragon_formats::gff4::File::parse(&bytes).expect("save file");
+    let save = Save::parse_file(&file).expect("save");
     assert!(!save.campaign.entry_area.is_empty());
     assert!(
         save.area_tags()
@@ -38,7 +79,7 @@ fn a_save_of_the_original_reads() {
     assert_eq!(hero.tag.as_deref(), Some("player"));
     assert!(!hero.equipment.as_deref().unwrap_or_default().is_empty());
     assert!(!hero.stats.is_empty());
-    assert!(!hero.morph.is_empty());
+    check_player_appearance(&file, hero);
     let party = save.party.as_ref().expect("party");
     assert!(!party.plots.is_empty());
     let area = save.area(&save.campaign.entry_area).expect("area");
@@ -53,13 +94,6 @@ fn a_save_of_the_original_reads() {
         "a depletable's current value"
     );
     assert!(party.pool.iter().all(|m| m.id.unwrap_or(0) != 0));
-    // The hero's portrait camera (SavegamePlayerPortrait*): a distance in the range of creation's slider, 0.5 to 0.72,
-    // and only the hero's.
-    let portrait = hero.portrait.expect("the hero's portrait camera");
-    assert!(
-        portrait.distance.is_some_and(|d| (0.5..=0.72).contains(&d)),
-        "{portrait:?}"
-    );
     assert!(party.pool.iter().all(|m| m.portrait.is_none()));
     assert!(save.last_object_id() > 0);
     assert!(save.next_effect_id_or_default() > 0);

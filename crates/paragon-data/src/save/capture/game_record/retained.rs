@@ -129,10 +129,9 @@ fn keep_party_creature(c: &mut SavedCreature, b: &SavedCreature) {
     c.module_overrides.clone_from(&b.module_overrides);
     c.minimized_skill_headers.clone_from(&b.minimized_skill_headers);
     c.minimized_talent_headers.clone_from(&b.minimized_talent_headers);
-    // The loaded portrait camera rides along into `.das` re-saves (`ApplySavedPortraitSettings` 0x006ADA50).
-    if b.portrait.is_some() {
-        c.portrait = b.portrait;
-    }
+    // All seven fields can be unset. ApplySavedPortraitSettings (0x006ADA50)
+    // then leaves the camera from the portrait table in effect.
+    c.portrait = b.portrait;
 }
 
 pub(super) fn keep_area_poses(a: &mut SavedArea, b: &SavedArea) {

@@ -245,35 +245,37 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
         position_v: Some(0.2),
     };
     let mut base = fresh;
-    base.hero.as_mut().unwrap().portrait = Some(portrait);
+    for expected in [Some(portrait), None] {
+        base.hero.as_mut().unwrap().portrait = expected;
 
-    let again = capture(
-        &world,
-        Some(&base),
-        &savegame::SaveTree::default(),
-        &Default::default(),
-        &|_, _| None,
-    )
-    .expect("resave capture");
-    assert_eq!(again.hero.as_ref().unwrap().portrait, Some(portrait));
+        let again = capture(
+            &world,
+            Some(&base),
+            &savegame::SaveTree::default(),
+            &Default::default(),
+            &|_, _| None,
+        )
+        .expect("resave capture");
+        assert_eq!(again.hero.as_ref().unwrap().portrait, expected);
 
-    // `.das` write over blank and subsequent re-save over that `.das`.
-    let blank = paragon_formats::save::blank();
-    let first = again.write_original(&blank).expect("first das");
-    let loaded_first = crate::savegame::parse(&first.bytes).expect("parse first");
-    assert_eq!(loaded_first.hero.as_ref().unwrap().portrait, Some(portrait));
+        // `.das` write over blank and subsequent re-save over that `.das`.
+        let blank = paragon_formats::save::blank();
+        let first = again.write_original(&blank).expect("first das");
+        let loaded_first = crate::savegame::parse(&first.bytes).expect("parse first");
+        assert_eq!(loaded_first.hero.as_ref().unwrap().portrait, expected);
 
-    let recaptured = capture(
-        &world,
-        Some(&loaded_first),
-        &savegame::SaveTree::default(),
-        &Default::default(),
-        &|_, _| None,
-    )
-    .expect("second capture");
-    let second = recaptured.write_original(&first.bytes).expect("second das");
-    let loaded_second = crate::savegame::parse(&second.bytes).expect("parse second");
-    assert_eq!(loaded_second.hero.as_ref().unwrap().portrait, Some(portrait));
+        let recaptured = capture(
+            &world,
+            Some(&loaded_first),
+            &savegame::SaveTree::default(),
+            &Default::default(),
+            &|_, _| None,
+        )
+        .expect("second capture");
+        let second = recaptured.write_original(&first.bytes).expect("second das");
+        let loaded_second = crate::savegame::parse(&second.bytes).expect("parse second");
+        assert_eq!(loaded_second.hero.as_ref().unwrap().portrait, expected);
+    }
 }
 
 /// A fresh New Game save (no prior `base` save) must write `campaign.resource` from `ModuleLists::module_name`
