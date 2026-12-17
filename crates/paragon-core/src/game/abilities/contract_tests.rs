@@ -66,7 +66,7 @@ use crate::game::abilities::passives::WeaponStyle;
 use crate::game::abilities::passives::saved_properties;
 use crate::game::carrier::recorded::Recorded;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::use_ability::{CastPhase, Casting, Launched};
+use crate::game::cast::use_ability::{CastPhase, Casting};
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{
     ABILITY_CAST_IMPACT, AbilityRow, ITEM_TYPE, RESULT_SUCCESS, TARGET_FRIENDLY, TARGET_SELF, UseMoves,
@@ -1258,7 +1258,7 @@ pub(super) fn step_use(
     state: Casting,
     host: &mut Recorded,
     caster: u32,
-) -> (Option<Casting>, Option<Launched>) {
+) -> Option<Casting> {
     rule_on(w, None, scripts, |f| run_use(state, f, host, caster))
 }
 
@@ -1296,7 +1296,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         reach: Some(1.0),
         melee: false,
         loop_anim: None,
-        flight: None,
         stance: None,
         moves: UseMoves {
             approach: false,
@@ -1309,8 +1308,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         aim_fire: false,
         timeout: None,
         phase,
-        load: None,
-        shot: None,
         away: 0.0,
     }
 }
@@ -1334,15 +1331,9 @@ pub(super) fn first_conjure(
 /// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`), past its approach
 /// (the walks' own): the turn, the pending step, the conjure, the use; each done hands on to
 /// the next in the same step. A failure ends the command, as the runner does. The state while the use goes on (its
-/// last step done too: finished, the command waiting for its next step's head), and the projectile launched.
-pub(super) fn run_use(
-    mut state: Casting,
-    f: &mut Functions<'_>,
-    host: &mut Recorded,
-    caster: u32,
-) -> (Option<Casting>, Option<Launched>) {
+/// last step done too: finished, the command waiting for its next step's head).
+pub(super) fn run_use(mut state: Casting, f: &mut Functions<'_>, host: &mut Recorded, caster: u32) -> Option<Casting> {
     let mut length_ms = 0;
-    let mut launched = None;
     let answer = (|| {
         if matches!(state.phase, CastPhase::Approach) {
             if state.moves.turn {
@@ -1366,21 +1357,19 @@ pub(super) fn run_use(
                 return answer;
             }
         }
-        let (answer, projectile) = state.cast_run(&mut f.game, host, caster);
-        launched = projectile;
-        answer
+        state.cast_run(&mut f.game, host, caster, 0, &mut length_ms)
     })();
     host.hear_plays(f.game.world, caster);
     match answer {
         Answer::Failed(status) => {
             f.game.world.complete(&crate::game::NoTables, caster, status);
-            (None, launched)
+            None
         }
         Answer::Done if state.row.conjure_unread && matches!(state.phase, CastPhase::Approach) => {
             f.game.world.complete(&crate::game::NoTables, caster, SUCCESSFUL);
-            (None, launched)
+            None
         }
-        _ => (Some(state), launched),
+        _ => Some(state),
     }
 }
 
@@ -1409,7 +1398,7 @@ pub(super) fn first_conjure_answered(
         ..Recorded::default()
     };
     let mut scripts = Scripts::default().with(script(CASTER_SCRIPT, answer(result)));
-    let (left, _) = step_use(&mut world, Some(&mut scripts), state, &mut host, caster);
+    let left = step_use(&mut world, Some(&mut scripts), state, &mut host, caster);
     (left, host, world, caster)
 }
 

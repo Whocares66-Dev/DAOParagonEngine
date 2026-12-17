@@ -2,14 +2,12 @@
 
 use crate::conversation::cutscene::Acting;
 use crate::creature::figure::HasFigure;
-use crate::scripting::{Draws, ObjectDrawings};
-use crate::world::level::Install;
+use crate::scripting::{Draws, ObjectDrawings, rules};
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use paragon_core::animation::clip_events::{ClipEvent, ClipEventBody, ClipEventKind, ClipEvents, hand_out_clip_events};
 use paragon_core::game_modes::game_mode_controller::GameModeController;
-use paragon_core::world::World as RulesWorld;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::timer::WorldClock;
 
@@ -77,13 +75,10 @@ pub(crate) fn hand_out(
             heads: &heads,
             asked: Vec::new(),
         };
-        let install = Install::of(world);
-        let rules = RulesWorld::from_ecs_mut(world);
+        // Projectile launch delivers ability_core synchronously, before the arrow leaves the queue.
         let mut dispatch = |game: &mut paragon_core::game::Game<'_>| hand_out_clip_events(game, &mut body);
-        if let Some(install) = install {
-            crate::scripting::install_data::with_install_data(rules, &install, |f| dispatch(&mut f.game));
-        } else {
-            rules.with_installed_tables(dispatch);
+        if rules::with_game(world, |f| dispatch(&mut f.game)).is_none() {
+            rules::with_tables(world, dispatch);
         }
         if !body.asked.is_empty() {
             world.run_system_cached_with(write_body, body.asked)?;

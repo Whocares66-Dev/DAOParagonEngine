@@ -30,7 +30,6 @@
 
 mod approach;
 mod prepare;
-mod ranged;
 mod strike;
 #[cfg(test)]
 mod tests;

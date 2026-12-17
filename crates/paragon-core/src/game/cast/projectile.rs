@@ -4,9 +4,6 @@
 use crate::math::Vec3;
 use crate::world::World;
 
-/// The height above the feet a projectile flies at (not read).
-pub(crate) const PROJECTILE_HEIGHT: f32 = 1.4;
-
 /// The crust hook a projectile's aim falls back to when the target's model lacks the projectile's own
 /// (`GetTargetHookNode` 0x007E6F00 stores it at 0x007E6F4A and looks again, 0x007E6F59): CrustHook1.
 pub(crate) const FALLBACK_TARGET_HOOK: u32 = 1;

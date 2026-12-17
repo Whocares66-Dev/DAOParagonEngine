@@ -144,7 +144,7 @@ pub(crate) fn load_target(world: &World, target: u32, point: Vec3) -> (u32, Vec3
 /// to by its attack record's result (`StartProjectile` 0x00679B10,
 /// [`crate::game::combat::projectile_manager::start_hook`]). Its place until the launch is its hold node's, the host's:
 /// the object stands at the shooter's hand height meanwhile. None where the shooter is gone, or for row 0: no
-/// projectile is made and no record moves (the use's load then raises its impact, `cast_impacts`).
+/// projectile is made and no record moves (the use's load then raises its impact).
 pub(crate) fn load_projectile(
     world: &mut World,
     tables: &dyn Data,

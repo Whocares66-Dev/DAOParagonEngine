@@ -136,8 +136,7 @@ impl SubActionList {
     /// animation 37 of a use of the ability; 395779, "Ability is being cast"). The use's conjure step set up is the 7;
     /// its cast step holds the 37s `UseAbility` (0x007A7440, CSSubActionHandler.cpp:2734-2740) and `QueueAimFireIfSeen`
     /// (0x007A4DD0) add: a cast clip (CastAnim not 0) or an aimed shot. Not the cast step before its first run (8), its
-    /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The aimed shot's wait (sub-action 6, between Aim's and
-    /// Fire's 37) is answered as its 37s are: the step holds the shot whole and its run's time is not asked here.
+    /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The wait between Aim and Fire is step 6.
     pub fn conjuring(&self) -> Option<i32> {
         let step = match &self.entries.first()?.action {
             SubAction::Use(step) => step,
@@ -153,7 +152,6 @@ impl SubActionList {
         match (step.step, &casting.phase) {
             (UseStep::Conjure, _) => casting.conjuring(),
             (UseStep::Cast, CastPhase::Cast { .. }) if casting.row.cast_anim != 0 => Some(casting.ability),
-            (UseStep::Cast, CastPhase::Aimed { .. }) => Some(casting.ability),
             _ => None,
         }
     }
@@ -163,33 +161,10 @@ impl SubActionList {
     pub fn swinging(&self) -> Option<(u32, &crate::game::combat::attack::attack_record::Swing)> {
         match &self.entries.first()?.action {
             SubAction::Strike(strike) if strike.kind == StrikeKind::Swing => {
-                strike.swing.as_ref().map(|s| (strike.order.target, &s.swing))
+                strike.swing.as_ref().map(|s| (strike.order.target, s))
             }
             _ => None,
         }
-    }
-
-    /// A restored cast takes over the untouched Aim, AimWait, Fire sequence
-    /// queued by its pending step. The live cast handles their projectile events.
-    pub(crate) fn take_queued_aim(&mut self) -> bool {
-        let [aim, wait, fire, ..] = self.entries.as_slice() else {
-            return false;
-        };
-        let plays = |entry: &Entry, row| {
-            entry.record.kind == crate::game::commands::SUBACTION_ANIMATION
-                && entry.record.data.ints().first() == Some(&row)
-        };
-        if !plays(aim, crate::game::swing::AIM)
-            || !matches!(wait.action, SubAction::AimWait)
-            || !plays(fire, crate::game::swing::FIRE)
-            || [aim, wait, fire]
-                .iter()
-                .any(|entry| entry.record.data.is_flag_set(0) || entry.record.delay_ms != 0)
-        {
-            return false;
-        }
-        self.entries.drain(..3);
-        true
     }
 
     /// Hand runtime state on to the next live use. Restored entries keep their own

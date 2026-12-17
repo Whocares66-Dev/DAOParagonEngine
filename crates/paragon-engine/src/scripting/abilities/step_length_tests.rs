@@ -66,7 +66,7 @@ fn flame_blast_impact_follows_the_staff_draw_and_sheathe() {
     ] {
         trees.move_tree_before(first, second);
         let events = loaded_events(&install, &mut performer, &trees, spell.cast_anim);
-        assert_eq!(paragon_core::game::cast::impact_event(false, events), Some(impact));
+        assert_eq!(events[1], Some(impact));
         assert_eq!(events[2], Some(0.93));
     }
 }

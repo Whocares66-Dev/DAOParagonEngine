@@ -132,7 +132,7 @@ pub struct PlayingAnimation {
     /// Float 3, the first clip's speed, taken only above 0 (else 1.0), which divides the set-up's length
     /// (0x007A4390): a block's speed (`QueuePlayAnimation` 0x0073D150), a ranged aim's clip length over the attack's
     /// duration (`QueueAimFireIfSeen` 0x007A4DD0).
-    speed: f32,
+    pub(crate) speed: f32,
 }
 
 /// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play
@@ -291,6 +291,12 @@ impl PlayingAnimation {
         if self.speed > 0.0 { self.speed } else { 1.0 }
     }
 
+    /// PlayAnimation (0x007A449F) divides the integer clip length by the play speed
+    /// and truncates before the runner or placement uses the result.
+    pub(crate) fn scaled_ms(&self, seconds: f32) -> i32 {
+        (crate::ai::ai_slice::ms_of(seconds) / self.speed()) as i32
+    }
+
     /// Part of `SubAction::Write` (0x00743C70). Update only the slots read by PlayAnimation (0x007A4390).
     pub(crate) fn encode_play(&self, data: &mut crate::game::data_arrays::DataArrays) {
         let ints = self.saved_ints(0);
@@ -375,7 +381,7 @@ impl PlayingAnimation {
             } else {
                 (rows.step_length)(self.animation)
             };
-            let own = own / self.speed();
+            let own = self.scaled_ms(own) as f32 / crate::ai::ai_slice::MS_PER_SECOND;
             let (phase, seconds) = if looping(self.animation) {
                 (1, own * self.loops as f32)
             } else {

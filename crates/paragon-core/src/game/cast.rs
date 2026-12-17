@@ -14,7 +14,7 @@ pub use progress::{ActionBarSent, SubActionProgress};
 pub(crate) use progress::{sub_action_begin, sub_action_end, sub_action_pending_done, wants_action_bar};
 #[cfg(test)]
 pub(crate) use projectile::FALLBACK_TARGET_HOOK;
-pub(crate) use projectile::{PROJECTILE_HEIGHT, get_destination};
+pub(crate) use projectile::get_destination;
 
 /// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
 /// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md).
@@ -76,36 +76,9 @@ impl Impacts {
     }
 }
 
-/// The clip event a cast's impact comes at beside its event 7s: with a projectile its launch (10), only once a load (9)
-/// made one (`RaiseProjectileLaunched` 0x006AFA40 launches the creature's first loaded projectile, none without a
-/// load: CCCreature.cpp:7617-7639); with none, its load, where `OnAnimEventProjectileLoad` (0x006B6F60,
-/// CCCreature.cpp:9618-9619) raises the impact itself for want of a projectile.
-pub fn impact_event(flight: bool, events: [Option<f32>; 3]) -> Option<f32> {
-    if flight {
-        let load = events[1]?;
-        events[2].filter(|&launch| launch >= load)
-    } else {
-        events[1]
-    }
-}
-
-/// The impacts of a cast clip begun at `now`, from its events alone (`CCObject::OnAnimationEvent` 0x00694EE0 and
-/// `CCCreature::OnAnimationEvent` 0x006C0BF0, CCCreature.cpp:12610-12631): each event 7 (`marks`, seconds into the
-/// clip, as the creature's own clip has them; else the clip's one event 7) raises one (`RaiseAbilityImpact` 0x006AF430,
-/// CCCreature.cpp:7500-7547), and the [`impact_event`] one more; a projectile's launch is its only one. A clip with no
-/// such event raises none: the exe has no impact timed by the clip's length.
-///
-/// Not ported: an event 7 of a projectile's cast clip before its load, which would raise an impact from the cast record
-/// still the caster's (the shipped cast clips with a projectile mark no event 7, inferred).
-pub(crate) fn cast_impacts(marks: Option<&[f32]>, flight: bool, events: [Option<f32>; 3], now: f32) -> Impacts {
-    let marks = if flight {
-        &[][..]
-    } else {
-        marks.unwrap_or(events[0].as_slice())
-    };
-    let mut times: Vec<f32> = marks.iter().copied().chain(impact_event(flight, events)).collect();
-    times.sort_by(f32::total_cmp);
-    Impacts::at(times.into_iter().map(|t| now + t))
+/// The cast clip's event 7 marks, including repeated strikes on a creature's own clip.
+pub(crate) fn cast_impacts(marks: Option<&[f32]>, first: Option<f32>, now: f32) -> Impacts {
+    Impacts::at(marks.unwrap_or(first.as_slice()).iter().map(|t| now + t))
 }
 
 /// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter

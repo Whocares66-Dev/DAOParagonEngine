@@ -1,9 +1,5 @@
-//! A swing's and a shot's timed state as plain data (the attack command, DAOLib dev/COMBAT.md, "The attack command"):
-//! the blows of a swing at the clip's events, the steps of a ranged shot, the arrow's flight state, the aim's cone and
-//! the rules that plan them from clip lengths and events. The command's carrier ([`carry_out`]) runs them over its
-//! host, the app, which reads the creature's clips, plays them and draws the arrows.
+//! Attack commands, bow and staff shots, and the shared aim checks for ranged attacks and talents.
 
-use crate::game::carrier::Blend;
 use crate::game::carry_out::{ApproachMelee, ApproachRanged, Entry, SubAction};
 use crate::math::Vec3;
 use crate::world::World;
@@ -106,60 +102,6 @@ pub(crate) fn attack_start(
     ]
 }
 
-/// The swing played, with a shot's steps and arrow.
-#[derive(Clone, Debug, Default)]
-pub struct SwingState {
-    pub swing: crate::game::combat::attack::attack_record::Swing,
-    /// End of a shot. Ordinary swings use only their sub-action's millisecond clock.
-    pub until: f32,
-    /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when
-    /// it plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
-    pub steps: Vec<(f32, i32, bool, Blend)>,
-    /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
-    pub aim_wait: Option<(f32, f32)>,
-    /// A shot's arrow until it is loosed: none for a swing, a weapon whose ammunition makes no projectile, or once
-    /// loosed.
-    pub shot: Option<Shot>,
-    /// The creature's seconds out of the scene ([`crate::world::objects::scene::away`]) the events have been put back
-    /// for.
-    pub away: f64,
-}
-
-impl SwingState {
-    /// Puts a shot's clips' events back by the seconds the creature has been out of the scene since last asked: its
-    /// animation was not running, so its steps and its arrow's load and launch fall that much later. The command's end,
-    /// its sub-action's wait, is not the animation's. A melee swing's blows need none of this: they are its clip's
-    /// events.
-    pub fn wait_for_scene(&mut self, away: f64) {
-        let lost = (away - self.away) as f32;
-        self.away = away;
-        if lost <= 0.0 {
-            return;
-        }
-        for step in &mut self.steps {
-            step.0 += lost;
-        }
-        if let Some(shot) = self.shot.as_mut() {
-            for at in [&mut shot.load_at, &mut shot.launch_at].into_iter().flatten() {
-                *at += lost;
-            }
-        }
-    }
-}
-
-/// A shot's arrow as its clips make and loose it: its prj_base row, when its "Projectile Load" and "Projectile Fire"
-/// events come, and the projectile once its load made it.
-#[derive(Clone, Debug)]
-pub struct Shot {
-    pub row: i32,
-    pub load_at: Option<f32>,
-    pub launch_at: Option<f32>,
-    /// The arrow made at the load
-    /// ([`load_projectile`](crate::game::effects::projectiles::load_projectile)), its own object from
-    /// then on.
-    pub projectile: Option<u32>,
-}
-
 /// Where a creature holds its arrow when its `Prop01` is not posed (the arrow's place until its hold node is drawn, and
 /// its launch's): [`ARROW_LAUNCH_HEIGHT`] above where it stands.
 pub(crate) fn launch_place(o: &crate::world::state::object::place::Place) -> Vec3 {
@@ -232,143 +174,35 @@ pub(crate) fn aim_wait_failure(
     past_aim_cone(orientation, there - here).then_some(crate::game::combat::attack::FAILED)
 }
 
-/// The clips a ranged shot has to play, by their lengths in seconds (none: the creature has no such clip).
-pub struct ShotClips {
-    pub aim: Option<f32>,
-    pub aim_loop: bool,
-    pub fire: Option<f32>,
-    pub withdraw: Option<f32>,
-}
-
-/// The shot's animation events, seconds into each clip: Aim's and Fire's ProjectileLoad (9) and Fire's ProjectileFire
-/// (10).
-pub struct ShotEvents {
-    pub aim_load: Option<f32>,
-    pub fire_load: Option<f32>,
-    pub fire_launch: Option<f32>,
-}
-
-/// An attack and a bow talent both queue Aim, wait and Fire (0x007A4DD0).
-/// Times are on the creature clock, except for the duration of Aim.
-#[derive(Debug)]
-pub(crate) struct ShotPlan {
-    pub aim_seconds: f32,
-    pub aim_speed: f32,
-    pub wait: (f32, f32),
-    pub loop_at: Option<f32>,
-    pub fire_at: Option<f32>,
-    pub withdraw_at: Option<f32>,
-    pub load_at: Option<f32>,
-    pub launch_at: Option<f32>,
-    pub until: f32,
-}
-
-impl ShotPlan {
-    /// The attack carrier's plays following Aim.
-    fn steps(&self) -> Vec<(f32, i32, bool, Blend)> {
-        [
-            (self.loop_at, AIM_LOOP, true, Blend::Transition),
-            (self.fire_at, FIRE, false, Blend::Usual),
-            (self.withdraw_at, WITHDRAW, false, Blend::Transition),
-        ]
-        .into_iter()
-        .filter_map(|(at, row, repeat, blend)| Some((at?, row, repeat, blend)))
-        .collect()
-    }
-}
-
-/// After the sight gate in CSSubActionHandler::QueueAimFireIfSeen (0x007A4DD0),
-/// shared by ShotPending (0x007A6490) and UseAbilityPending (0x007A83F0).
-pub(crate) fn begin_aim(
-    game: &mut crate::game::Game<'_>,
+/// QueueAimFireIfSeen (0x007A4DD0), after the sight check. Snapshot the draw speed
+/// now (0x007A4E95). AimWait reads the script's delay only when it reaches the front.
+pub(crate) fn aim_fire(
     host: &dyn crate::game::carrier::CarrierHost,
-    object: u32,
-) -> ShotPlan {
-    let (duration, wait) = game
-        .world
-        .creature(object)
-        .map_or((0, 0), |o| (o.combat.attack_duration_ms(), o.combat.aim_loop_ms()));
-    let [_, aim_load, _] = host.cast_events(AIM);
-    let [_, fire_load, fire_launch] = host.cast_events(FIRE);
-    let plan = plan_shot(
-        host.now(),
-        duration,
+    duration_ms: i32,
+    target: u32,
+    point: Vec3,
+    added_by: crate::game::carry_out::PlayAddedBy,
+) -> [Entry; 3] {
+    use crate::game::carry_out::PlayAnimationStep;
+    use crate::game::commands::animation::PlayingAnimation;
+
+    let play = |playing| {
+        let step = PlayAnimationStep::new(playing, added_by);
+        Entry::new(SubAction::PlayAnimation(Box::new(step)), true)
+    };
+    let mut aim = PlayingAnimation::added_by_start(AIM, None, false);
+    if duration_ms > 0 {
+        aim.speed = crate::ai::ai_slice::ms_of(host.clip(AIM).unwrap_or_default()) / duration_ms as f32;
+    }
+    let mut wait = Entry::new(SubAction::AimWait, true);
+    wait.record.data.set_flag(0, 0);
+    wait.record.data.set_object(0, target);
+    wait.record.data.set_vector(0, point);
+    [
+        play(aim),
         wait,
-        &ShotClips {
-            aim: host.clip(AIM),
-            aim_loop: host.clip(AIM_LOOP).is_some(),
-            fire: host.clip(FIRE),
-            withdraw: host.clip(WITHDRAW),
-        },
-        &ShotEvents {
-            aim_load,
-            fire_load,
-            fire_launch,
-        },
-    );
-    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
-    crate::animation::play::played(game.world, game.tables, object, AIM, plan.aim_speed, blend, true);
-    plan
-}
-
-/// The Aim step's seconds and speed, for the Aim clip's length (`CCCreature::AnimationLength` 0x00694E50, 0 for a
-/// creature with none) and the scripts' attack time in whole milliseconds (`SetAttackDuration`, the combat data's
-/// +0x64; not above 0: not set), the same for a shot and an aimed ability (`CSSubActionHandler::QueueAimFireIfSeen`
-/// 0x007A4DD0, from both `ShotPending` 0x007A6490 and `UseAbilityPending` 0x007A83F0). The step's float 3 is the clip's
-/// length over the attack time (`FIDIV` at 0x007A4E95), set only for a time above 0 (`JLE` at 0x007A4E7C), with no
-/// lower bound. `PlayAnimation` (0x007A4390) applies float 3 only above 0 (`FCOMP` with 0 at 0x007A4485, `JNZ` at
-/// 0x007A4490): the step's length over it (`FIDIV` at 0x007A44A3), the attack time. Else the step is the clip's own
-/// length at speed 1, so a creature with no Aim clip spends no time on it, whatever time the scripts set.
-pub(crate) fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
-    let d = crate::ai::movement::ms_seconds(attack_duration_ms);
-    match (attack_duration_ms > 0).then(|| aim_length / d) {
-        Some(s) if s > 0.0 => (d, s),
-        _ => (aim_length, 1.0),
-    }
-}
-
-/// A ranged attacker's shot once in range and the scripts have answered: `Aim` (249) for the scripts' attack time where
-/// they set one (SetAttackDuration, for a humanoid) and the creature has the clip, else at its own length; the aim
-/// wait, SetAimLoopDuration's whole milliseconds (`aim_loop_ms`, none at 0 or less: the wait's `RemainingMs` below 1
-/// ends it, `AimWait` 0x007A2410); then `Fire` (243) at its own length. A creature with no clip for a step spends no
-/// time on it, the Aim too whatever the attack time. The arrow is made at the shot's ProjectileLoad event (9), Aim's
-/// (played at its speed) or else Fire's, held at Prop01 until Fire's ProjectileFire event (10, 0x00694EE0), and lands its blow when it arrives (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's
-/// flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
-/// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
-/// ([`Blend::Usual`]).
-pub(crate) fn plan_shot(
-    now: f32,
-    attack_duration_ms: i32,
-    aim_loop_ms: i32,
-    clips: &ShotClips,
-    events: &ShotEvents,
-) -> ShotPlan {
-    // The Aim clip's length, 0 for a creature with none (`CCCreature::AnimationLength` and `AnimationStepLength` of
-    // a row with no clip: `AnimBase::GetNodeLengthById` 0x00A5F7A0).
-    let (aim_seconds, aim_speed) = aim_step(clips.aim.unwrap_or(0.0), attack_duration_ms);
-    let wait = crate::ai::movement::ms_seconds(aim_loop_ms.max(0));
-    let fire_at = now + aim_seconds + wait;
-    let fire = clips.fire.map(|_| fire_at);
-    let withdraw = clips.withdraw.filter(|_| fire.is_some());
-    let load_at = clips
-        .aim
-        .and(events.aim_load)
-        .map(|t| now + t / aim_speed)
-        .or_else(|| fire.zip(events.fire_load).map(|(at, t)| at + t));
-    // OnAnimationEvent (0x00694EE0) dispatches launch only at event 10.
-    // A load alone leaves an arrow held until EndShared clears it.
-    let launch_at = fire.zip(events.fire_launch).map(|(at, t)| at + t);
-    ShotPlan {
-        aim_seconds,
-        aim_speed,
-        wait: (now + aim_seconds, fire_at),
-        loop_at: (wait > 0.0 && clips.aim.is_some() && clips.aim_loop).then_some(now + aim_seconds),
-        fire_at: fire,
-        withdraw_at: withdraw.and(clips.fire).map(|length| fire_at + length),
-        load_at,
-        launch_at,
-        until: fire_at + (clips.fire.unwrap_or(0.0) + withdraw.unwrap_or(0.0)),
-    }
+        play(PlayingAnimation::added_by_start(FIRE, None, false)),
+    ]
 }
 
 #[cfg(test)]
@@ -531,185 +365,5 @@ mod tests {
         assert_eq!(run(Vec3::X), None);
         assert_eq!(run(Vec3::Y), Some(crate::game::combat::attack::FAILED));
         assert_eq!(run(-Vec3::X), Some(crate::game::combat::attack::FAILED));
-    }
-
-    /// A shot's clips do not run while its creature is out of the scene, so its clips' events (its steps, its arrow's
-    /// load and launch) come later by the time spent out, while the command's own end does not move
-    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 raises only what the scene's animations gave; DAOLib
-    /// dev/COMBAT.md, "The impact comes from the animation").
-    #[test]
-    fn a_shots_clip_events_wait_for_the_creatures_return_and_its_end_does_not() {
-        let mut s = SwingState {
-            swing: crate::game::combat::attack::attack_record::Swing::default(),
-            until: 2.0,
-            steps: vec![(1.5, 7, false, Blend::Usual)],
-            aim_wait: None,
-            shot: Some(Shot {
-                row: 1,
-                load_at: Some(0.5),
-                launch_at: Some(1.0),
-                projectile: None,
-            }),
-            away: 3.0,
-        };
-        s.wait_for_scene(4.5);
-        let shot = s.shot.as_ref().unwrap();
-        assert_eq!(
-            (shot.load_at, shot.launch_at, s.steps[0].0),
-            (Some(2.0), Some(2.5), 3.0)
-        );
-        assert_eq!(s.until, 2.0);
-        // Asked again with no more time out, nothing moves.
-        s.wait_for_scene(4.5);
-        assert_eq!(s.shot.as_ref().unwrap().launch_at, Some(2.5));
-    }
-
-    /// `QueueAimFireIfSeen` (0x007A4DD0): float 3 is the Aim's length over the attack time (`FIDIV` at 0x007A4E95) with
-    /// no lower bound, set only for a time above 0 (`JLE` at 0x007A4E7C); the step then lasts the attack time. A
-    /// creature with no Aim clip has an `AnimationLength` of 0 (0x00694E5F), so float 3 is 0, which `PlayAnimation`
-    /// does not apply (0x007A4485): the Aim takes no time, whatever the attack time.
-    #[test]
-    fn the_aim_step_is_the_attack_time_at_the_clips_length_over_it() {
-        // (case, the Aim clip's length, the attack time in ms, the step's seconds and speed)
-        for (case, aim, ms, step) in [
-            ("a time twice the clip", 1.0, 2000, (2.0, 0.5)),
-            ("half the clip", 1.0, 500, (0.5, 2.0)),
-            ("no floor on the speed", 1.0, 20000, (20.0, 0.05)),
-            ("no time set", 1.0, 0, (1.0, 1.0)),
-            ("a negative time", 1.0, -1000, (1.0, 1.0)),
-            ("no clip, no time", 0.0, 0, (0.0, 1.0)),
-            ("no clip, a time", 0.0, 1500, (0.0, 1.0)),
-        ] {
-            assert_eq!(aim_step(aim, ms), step, "{case}");
-        }
-        // The shot's plan takes the speed from it: a time more than ten times the clip is a speed under 0.1.
-        let plan = plan_shot(
-            0.0,
-            20000,
-            0,
-            &ShotClips {
-                aim: Some(1.0),
-                aim_loop: true,
-                fire: Some(0.8),
-                withdraw: Some(0.4),
-            },
-            &ShotEvents {
-                aim_load: None,
-                fire_load: None,
-                fire_launch: None,
-            },
-        );
-        assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
-    }
-
-    /// A shooter with no Aim clip (a staff's wielder without one) spends no time on the Aim, even with an attack time
-    /// set: `QueueAimFireIfSeen` (0x007A4DD0) makes its speed 0 over the time (0x007A4E95), and `PlayAnimation`
-    /// (0x007A4390) takes a speed only above 0 (0x007A4485), so the step keeps the clip's length, 0. The wait and Fire
-    /// follow at once.
-    #[test]
-    fn with_no_aim_clip_the_aim_takes_no_time_whatever_the_attack_time() {
-        let clips = ShotClips {
-            aim: None,
-            aim_loop: false,
-            fire: Some(0.8),
-            withdraw: Some(0.4),
-        };
-        let events = ShotEvents {
-            aim_load: None,
-            fire_load: None,
-            fire_launch: None,
-        };
-        let now = 3.0;
-        for duration in [0, 1500] {
-            let plan = plan_shot(now, duration, 250, &clips, &events);
-            assert_eq!(plan.aim_seconds, 0.0, "{duration:?}");
-            assert_eq!(plan.aim_speed, 1.0, "{duration:?}");
-            assert_eq!(plan.fire_at, Some(now + 0.25), "{duration:?}: the wait, then Fire");
-        }
-        // With the clip, the attack time is the Aim's.
-        let plan = plan_shot(
-            now,
-            1500,
-            0,
-            &ShotClips {
-                aim: Some(1.0),
-                ..clips
-            },
-            &events,
-        );
-        // 1500 ms as the exe's seconds (`ms x 0.001f`), to a tolerance.
-        assert!((plan.aim_seconds - 1.5).abs() < 1e-5, "{}", plan.aim_seconds);
-        assert!((plan.fire_at.unwrap() - (now + 1.5)).abs() < 1e-5, "{:?}", plan.fire_at);
-    }
-
-    /// A shot's arrow is made at its load event (Aim's, scaled by the aim's speed, else Fire's) before the string is
-    /// let go, the projectile leaves inside Fire's clip, and the shot ends only after Fire and its Withdraw
-    /// (`0x007A4DD0`'s steps; the arrow held at Prop01 until ProjectileFire, 0x007E6F70; DAOLib dev/COMBAT.md, "An
-    /// arrow's flight").
-    #[test]
-    fn a_shots_arrow_is_made_at_its_load_event_and_leaves_inside_fire() {
-        let now = 5.0;
-        let clips = ShotClips {
-            aim: Some(1.0),
-            aim_loop: true,
-            fire: Some(0.8),
-            withdraw: Some(0.4),
-        };
-        let events = ShotEvents {
-            aim_load: Some(0.3),
-            fire_load: Some(0.1),
-            fire_launch: Some(0.5),
-        };
-        // The scripts' attack time of 2 s stretches the 1 s aim: it plays at half speed, so its event comes at twice
-        // its time.
-        let plan = plan_shot(now, 2000, 500, &clips, &events);
-        assert_eq!(plan.aim_speed, 0.5);
-        assert!((plan.load_at.unwrap() - 5.6).abs() < 1e-5);
-        assert_eq!(plan.fire_at, Some(7.5));
-        assert_eq!(plan.launch_at, Some(8.0));
-        assert!((plan.until - 8.7).abs() < 1e-5);
-        assert_eq!(
-            plan.steps(),
-            [
-                (7.0, 242, true, Blend::Transition),
-                (7.5, 243, false, Blend::Usual),
-                (8.3, 248, false, Blend::Transition),
-            ],
-            "anim_base Aim Loop, Fire, Withdraw"
-        );
-        // With no load event on the aim, Fire's makes it, in Fire's own time.
-        let events = ShotEvents {
-            aim_load: None,
-            ..events
-        };
-        let plan = plan_shot(now, 0, 0, &clips, &events);
-        assert_eq!(plan.fire_at, Some(6.0));
-        assert_eq!(plan.load_at, Some(6.1));
-        // A creature with no Fire clip fires nothing and has no Withdraw to play.
-        let none = ShotClips { fire: None, ..clips };
-        let plan = plan_shot(now, 0, 0, &none, &events);
-        assert!(plan.steps().iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
-        assert_eq!(plan.until, 6.0);
-        assert_eq!((plan.load_at, plan.launch_at), (None, None));
-    }
-
-    /// CCObject::OnAnimationEvent (0x00694EE0) cannot launch on a timer.
-    #[test]
-    fn a_load_without_projectile_fire_never_releases_the_arrow() {
-        let clips = ShotClips {
-            aim: Some(1.0),
-            aim_loop: false,
-            fire: Some(0.8),
-            withdraw: None,
-        };
-        let events = ShotEvents {
-            aim_load: Some(0.57),
-            fire_load: None,
-            fire_launch: None,
-        };
-        let plan = plan_shot(0.0, 0, 0, &clips, &events);
-        assert_eq!(plan.load_at, Some(0.57));
-        assert_eq!(plan.launch_at, None);
-        assert_eq!(plan.until, 1.8);
     }
 }

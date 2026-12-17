@@ -25,14 +25,13 @@ impl Casting {
     /// availability checks, combat target write or AddEffect. Old saves and turns only
     /// have the command's ability ID.
     pub(crate) fn from_step(
-        game: &mut Game<'_>,
+        game: &Game<'_>,
         object: u32,
         command: &CommandData,
         data: &crate::game::data_arrays::DataArrays,
     ) -> Option<Self> {
         let ability = data.ints().get(1).copied().unwrap_or_else(|| command.int(0));
         let mut row = ability::AbilityRow::read(game.tables, ability)?;
-        row.projectile = reach::ability_projectile(game, object, &row);
         if let Some(&anim) = data.ints().get(5) {
             row.conjure_anim = anim;
         }
@@ -54,7 +53,6 @@ impl Casting {
             reach: row.reach(game.tables),
             melee: target != object && row.range == 0 && game.world.get(target).is_some(),
             loop_anim: row.conjure_loop_anim(game.tables),
-            flight: ability::Flight::read(game.tables, row.projectile),
             stance,
             moves: ability::UseMoves {
                 approach: false,
@@ -67,8 +65,6 @@ impl Casting {
             aim_fire: false,
             timeout: None,
             phase: CastPhase::Approach,
-            load: None,
-            shot: None,
             away: scene::away(game.world, object),
             row,
         })
@@ -104,9 +100,7 @@ impl Casting {
             ));
         }
         let checked = (|| {
-            let (mut row, item) = ability::check_use_why(game, object, ability, tag, given)?;
-            // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = reach::ability_projectile(game, object, &row);
+            let (row, item) = ability::check_use_why(game, object, ability, tag, given)?;
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no
             // hostile ability's, and no target only a ground ability's; the command ends at once with no mana spent.
             if !ability::target_valid(game.world, object, target, row.target_type) {
@@ -143,7 +137,6 @@ impl Casting {
         };
         let loops = row.conjure_loops(tables);
         let loop_anim = row.conjure_loop_anim(tables);
-        let flight = ability::Flight::read(tables, row.projectile);
         let stance = ability::ability_stance(game.world, tables, object, ability);
         // The conjure's loop clip counts only where it loops on the caster (`IsAnimationLooping`, 0x0074462A).
         let looping = loop_anim.is_some_and(|r| animation::animation_loops(game.world, tables, object, r));
@@ -192,7 +185,6 @@ impl Casting {
             reach,
             melee,
             loop_anim,
-            flight,
             stance,
             moves,
             conjure,
@@ -202,8 +194,6 @@ impl Casting {
             aim_fire: false,
             timeout: approach_timeout(command),
             phase: CastPhase::Approach,
-            load: None,
-            shot: None,
             away: scene::away(game.world, object),
         })
     }

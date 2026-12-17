@@ -7,10 +7,9 @@
 //! ([`crate::game::combat::ability::cast_start`]: the scripts take the cost); the cast, CastAnim, whose impact comes at
 //! the clip's event; at the impact, for an ability with a projectile, PROJECTILE_LAUNCHED
 //! ([`crate::game::combat::ability::projectile_launched`]: the scripts set the cooldown) and a projectile flying to the
-//! target's place ([`Launched`]), whose arrival queues ABILITY_CAST_IMPACT; without one, CAST_IMPACT at once. The
+//! target's place, whose arrival queues ABILITY_CAST_IMPACT; without one, CAST_IMPACT at once. The
 //! command completes at the step after the cast ends ([`CastPhase::Done`]), the projectile flying on. An aimed ability
-//! (abi_base Flags & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw
-//! ([`CastPhase::Aimed`]).
+//! (abi_base Flags & 1, a bow talent) queues the same Aim, AimWait and Fire steps as a ranged attack.
 //!
 //! The command is its steps on its owner's list ([`crate::game::carry_out::sub_actions`]), each a [`UseAbility`]: the
 //! approach, the turn and COMMAND_PENDING the start adds ([`UseAbility::started`], byte 0), then the conjure and the
@@ -34,10 +33,7 @@ use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::commands::{SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING};
 use crate::math::Vec3;
 use crate::world::World;
-use crate::world::game::Data;
-use crate::world::objects::scene;
 pub(crate) use conjure::remove_conjure_visual;
-pub use impact::{Launched, LoadedShot};
 
 /// The depletable a use's cost is taken from, for the trace: property 8, mana or stamina.
 const PROPERTY_MANA_STAMINA: i32 = 8;
@@ -102,7 +98,6 @@ pub struct Casting {
     pub melee: bool,
     /// The conjure's loop clip's row (`AbilityRow::conjure_loop_anim`).
     pub loop_anim: Option<i32>,
-    pub flight: Option<crate::game::combat::ability::Flight>,
     /// Whether the use approaches and turns, as its start read the caster's own flags
     /// ([`crate::game::combat::ability::use_moves`]).
     pub moves: crate::game::combat::ability::UseMoves,
@@ -121,17 +116,11 @@ pub struct Casting {
     /// The turn to face the target (sub-action 39, 0x007A51F0) has begun: the arrival is not asked again.
     pub turning: bool,
     /// The pending step saw its target and the ability's rules column 0xD97C90C5 has bit 0 (abi_base `Flags` & 1): it
-    /// queued the aim steps (`QueueAimFireIfSeen`, 0x007A4DD0, called at 0x007A876F), which [`CastPhase::Aimed`] plays.
+    /// queued the aim steps (`QueueAimFireIfSeen`, 0x007A4DD0, called at 0x007A876F).
     pub aim_fire: bool,
     /// The approach's timeout, the command's float 5 ([`crate::game::approach::approach_timeout`]).
     pub timeout: Option<f32>,
     pub phase: CastPhase,
-    /// When the clip's "Projectile Load" (event 9) makes the projectile, for a use that flies one:
-    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60, CALL 0x0069EBF0 at 0x006B729A) hands the caster's cast
-    /// record to it and resets the caster's, at the load, not the launch.
-    pub load: Option<f32>,
-    /// The target, point and hook the load made the projectile with ([`LoadedShot`]): none before the load.
-    pub shot: Option<LoadedShot>,
     /// The creature's seconds out of the scene ([`crate::world::objects::scene::away`]) the phase's animation times
     /// have been put back for.
     pub away: f64,
@@ -145,32 +134,15 @@ pub enum CastPhase {
     Conjure {
         loop_from: Option<(f32, i32)>,
     },
-    /// The use's own draw or sheathe before its cast clip (`CSSubActionHandler::UseAbility` 0x007A7440 puts sub-action
-    /// 48 at the front of the list and 37 at the back: `CCObject::LinkSubAction` 0x0073CF20), until when.
-    Stance {
-        until: f32,
-    },
-    /// The cast: when it strikes (or launches), and when it ends.
+    /// An unstarted cast clip (37) queued behind the draw or sheathe (48).
+    /// The draw has its own timer on the command list (`CCObject::LinkSubAction` 0x0073CF20).
+    Stance,
+    /// Clip events use the scene clock. The runner owns the cast's duration and elapsed milliseconds.
     Cast {
         impacts: Impacts,
-        until: f32,
         /// When the cast clip is done and the clip that follows it (cast-end, anim2-cast) takes
         /// over, its row and when it is over.
         then: Option<(f32, i32, f32, bool)>,
-    },
-    /// An aimed ability's shot (abi_base `Flags` & 1, a bow talent: after the conjure `0x007A4DD0` queues sub-action 37
-    /// playing Aim 249, the aim 6 and 37 playing Fire 243 before the use; DAOLib dev/ABILITIES.md): when the aim's
-    /// loop, Fire and Withdraw begin (each none once begun, or where the creature has no clip), when it strikes, and
-    /// when it ends.
-    Aimed {
-        /// The aim's wait, sub-action 6, from when until when.
-        wait: (f32, f32),
-        loop_at: Option<f32>,
-        fire_at: Option<f32>,
-        withdraw_at: Option<f32>,
-        impact_at: f32,
-        impacted: bool,
-        until: f32,
     },
     /// Every sub-action done (the last one, 8 or 37, has answered 1 and been taken off the list); the command ends with
     /// success at the creature's next step, not in this one (DAOLib 5996ac5, dev/script_commands/commands.md "Running a
@@ -257,12 +229,7 @@ impl UseAbility {
             UseStep::Conjure => SUBACTION_CONJURE,
             // UseAbility (0x007A7440) finishes immediately after CAST_START. A cast clip
             // queued behind the draw or already playing is a separate PlayAnimation.
-            UseStep::Cast
-                if matches!(
-                    self.casting.phase,
-                    CastPhase::Stance { .. } | CastPhase::Cast { .. } | CastPhase::Aimed { .. }
-                ) =>
-            {
+            UseStep::Cast if matches!(self.casting.phase, CastPhase::Stance | CastPhase::Cast { .. }) => {
                 crate::game::commands::SUBACTION_ANIMATION
             }
             UseStep::Cast => SUBACTION_CAST,
@@ -310,7 +277,7 @@ pub fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 }
 
 impl CastPhase {
-    /// Delay animation events while keeping the aim's wait and the command deadlines fixed.
+    /// Delay only animation events while the creature is away.
     fn postpone(&mut self, lost: f32) {
         match self {
             Self::Conjure {
@@ -322,18 +289,6 @@ impl CastPhase {
                 if let Some((at, ..)) = then {
                     *at += lost;
                 }
-            }
-            Self::Aimed {
-                loop_at,
-                fire_at,
-                withdraw_at,
-                impact_at,
-                ..
-            } => {
-                for at in [loop_at, fire_at, withdraw_at].into_iter().flatten() {
-                    *at += lost;
-                }
-                *impact_at += lost;
             }
             _ => {}
         }
@@ -349,7 +304,6 @@ impl Casting {
         self.away = away;
         if lost > 0.0 {
             self.phase.postpone(lost);
-            self.load = self.load.map(|t| t + lost);
         }
     }
 
@@ -371,17 +325,5 @@ impl Casting {
             self.ability
         ));
         Answer::Failed(status)
-    }
-
-    /// What every run of the conjure and the cast does first: the clip's events (a cast's impact, its projectile's load
-    /// and launch, the clips that follow it) are the animation's, which does not run while the creature is out of the
-    /// scene; and the clip's "Projectile Load" (0x006B6F60) before the launch makes the projectile, the cast record
-    /// handed to it and the caster's reset.
-    fn each_run(&mut self, world: &mut World, tables: &dyn Data, host: &dyn UseHost, object: u32) {
-        let now = host.now();
-        // A CastAnim 0 use's impact is not one (sub-action 8 queues it itself, 0x007A7440) and is scheduled in the step
-        // that raises it.
-        self.wait_for_scene(scene::away(world, object));
-        self.load_projectile(world, tables, object, now);
     }
 }

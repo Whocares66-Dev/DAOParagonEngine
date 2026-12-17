@@ -460,7 +460,6 @@ fn proof_ability_gate_during_cast_clip() {
     using(&mut w, c, USE_SPELL, OBJECT_INVALID);
     let phase = CastPhase::Cast {
         impacts: Impacts::at([0.5]),
-        until: 1.0,
         then: None,
     };
     let mut state = use_state(

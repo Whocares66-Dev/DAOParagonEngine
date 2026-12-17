@@ -40,7 +40,7 @@ impl Casting {
         spent_ms: i32,
         length_ms: &mut i32,
     ) -> Answer {
-        self.each_run(world, tables, host, object);
+        self.wait_for_scene(crate::world::objects::scene::away(world, object));
         let CastPhase::Conjure { loop_from } = self.phase else {
             return self.conjure_first_run(world, tables, host, object, length_ms);
         };

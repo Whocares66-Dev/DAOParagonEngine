@@ -319,7 +319,6 @@ fn test_casting() -> Casting {
         reach: Some(1.0),
         melee: true,
         loop_anim: None,
-        flight: None,
         stance: None,
         moves: crate::game::combat::ability::UseMoves {
             approach: true,
@@ -332,8 +331,6 @@ fn test_casting() -> Casting {
         aim_fire: false,
         timeout: None,
         phase: crate::game::cast::use_ability::CastPhase::Approach,
-        load: None,
-        shot: None,
         away: 0.0,
     }
 }

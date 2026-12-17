@@ -254,19 +254,22 @@ const ODD: u32 = 7;
 fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i32; 2]) {
     use crate::game::combat::attack::attack_record::{Hand, Swing};
     let hand = |result| Hand { result, ..Hand::RESET };
-    let swing = crate::game::swing::SwingState {
-        swing: Swing {
-            hands: [hand(results[0]), hand(results[1])],
-            ..Swing::default()
-        },
-        ..Default::default()
+    let swing = Swing {
+        hands: [hand(results[0]), hand(results[1])],
+        ..Swing::default()
     };
     blow_at(w, target, at, is_swing, Some(swing));
 }
 
 /// The target's attack at `at` with its blow (a swing, else a side turn attack) the front step of its list, set up
 /// as given.
-fn blow_at(w: &mut World, target: u32, at: u32, is_swing: bool, swing: Option<crate::game::swing::SwingState>) {
+fn blow_at(
+    w: &mut World,
+    target: u32,
+    at: u32,
+    is_swing: bool,
+    swing: Option<crate::game::combat::attack::attack_record::Swing>,
+) {
     use crate::game::carry_out::{Entry, SubAction, SubActionList};
     use crate::game::swing::carry_out::{Strike, StrikeKind};
     let kind = if is_swing {

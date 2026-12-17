@@ -50,6 +50,8 @@ use std::sync::Arc;
 
 pub use crate::world::resources::ClipEvents;
 
+mod projectiles;
+
 /// What a mark on a clip is for: its row of events.gda, the number a clip's `.evt` file holds for it. The number is
 /// turned into a kind as the event is raised ([`ClipEventKind::of`]) and back only for the body's own readers
 /// ([`ClipEventKind::id`]).
@@ -72,8 +74,7 @@ pub enum ClipEventKind {
     /// number.
     StoredNumber,
     /// 9 and 10: a projectile is made in the hand, and leaves it (`OnAnimEventProjectileLoad` 0x006B6F60,
-    /// `RaiseProjectileLaunched` 0x006AFA40). Not handed out here: a shot and a use plan both from the marks' times
-    /// (`game/swing.rs` `plan_shot`), with the projectile's flight.
+    /// `RaiseProjectileLaunched` 0x006AFA40).
     ProjectileLoad,
     ProjectileLaunch,
     /// 11: a clip begins to blend out, a mark of its `.evt` (the draw and sheathe overlays carry one, and the
@@ -299,7 +300,14 @@ fn creature_hears(game: &mut Game<'_>, body: &mut dyn ClipEventBody, event: &Cli
         body.movement_animation_hears(event);
     }
     if !taken {
-        object_reader(game, body, event);
+        // CCObject::OnAnimationEvent (0x00694EE0) calls the creature's virtual handlers after movement.
+        match event.kind {
+            ClipEventKind::ProjectileLoad => projectiles::load(game, event.owner),
+            ClipEventKind::ProjectileLaunch => projectiles::launch(game, event.owner),
+            _ => {
+                object_reader(game, body, event);
+            }
+        }
     }
 }
 

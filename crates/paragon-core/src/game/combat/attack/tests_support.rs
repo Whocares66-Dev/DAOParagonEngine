@@ -346,8 +346,13 @@ impl Data for Kit {
             _ => None,
         }
     }
-    fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-        (table == 2 && column == "CombatModelTree").then(|| "combat_humanoid".into())
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        match (table, column, row) {
+            (2, "CombatModelTree", _) => Some("combat_humanoid".into()),
+            (crate::tables::anim_base::ID, "AnimName", crate::game::swing::AIM) => Some("aim".into()),
+            (crate::tables::anim_base::ID, "AnimName", crate::game::swing::FIRE) => Some("fire".into()),
+            _ => None,
+        }
     }
 }
 

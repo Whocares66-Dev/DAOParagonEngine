@@ -102,11 +102,19 @@ fn the_scripts_swing_times_are_whole_milliseconds_on_a_creature() {
 /// clip's length. [QueueAimFireIfSeen 0x007A4DD0: the stored int tested above 0]
 #[test]
 fn under_a_millisecond_the_aim_keeps_its_own_length() {
+    use crate::game::carry_out::{PlayAddedBy, SubAction};
+
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     call(&mut w, c, SET_ATTACK_DURATION, &[O(c), F(0.0009)]);
     let duration = w.creature_data(c).combat.attack_duration_ms();
-    assert_eq!(crate::game::swing::aim_step(1.0, duration), (1.0, 1.0));
+    let mut body = crate::game::carrier::recorded::Recorded::default();
+    body.clips.insert(crate::game::swing::AIM, 1.0);
+    let [aim, ..] = crate::game::swing::aim_fire(&body, duration, c, Vec3::ZERO, PlayAddedBy::Command);
+    let SubAction::PlayAnimation(play) = aim.action else {
+        panic!("expected Aim")
+    };
+    assert_eq!(play.playing.speed(), 1.0);
 }
 
 /// When any command of a creature ends, the combat record shall immediately hold both of the scripts' times at 0.

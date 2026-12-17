@@ -80,15 +80,29 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     let starting_cast = step.step == UseStep::Cast
         && matches!(
             step.casting.phase,
-            CastPhase::Approach | CastPhase::Conjure { .. } | CastPhase::Stance { .. }
+            CastPhase::Approach | CastPhase::Conjure { .. } | CastPhase::Stance
         );
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
+    let mut shot = None;
     host.using(cx.game, now, ms, &mut |game, caster| {
         let casting = &mut step.casting;
         answer = match step.step {
             UseStep::Turn => casting.turn_run(game, caster, object),
-            UseStep::Pending => casting.pending_run(game, caster, object),
+            UseStep::Pending => {
+                let answer = casting.pending_run(game, caster, object);
+                if answer == Answer::Done && casting.aim_fire {
+                    let duration = game.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
+                    shot = Some(crate::game::swing::aim_fire(
+                        caster,
+                        duration,
+                        casting.target,
+                        casting.vector,
+                        crate::game::carry_out::PlayAddedBy::Ability(casting.ability),
+                    ));
+                }
+                answer
+            }
             UseStep::Conjure => casting.conjure_run(
                 game.world,
                 game.tables,
@@ -97,13 +111,16 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
                 entry.spent_ms,
                 &mut entry.length_ms,
             ),
-            UseStep::Cast => casting.cast_run(game, caster, object).0,
+            UseStep::Cast => casting.cast_run(game, caster, object, entry.spent_ms, &mut entry.length_ms),
         };
     });
     if let Some(o) = cx.game.world.orders_mut(object) {
         o.sub_actions.hand_on_use(&step.casting);
         if step.step == UseStep::Pending && answer == Answer::Done {
-            for queued in UseAbility::queued_by_pending(step.casting.clone()) {
+            for queued in UseAbility::queued_by_pending(step.casting.clone())
+                .into_iter()
+                .chain(shot.into_iter().flatten())
+            {
                 o.sub_actions.push(queued);
             }
         }
@@ -122,11 +139,7 @@ fn continue_cast(cx: &mut StepCx<'_, '_>, entry: &mut Entry) {
         unreachable!()
     };
     let cast = &step.casting;
-    let (CastPhase::Stance { until } | CastPhase::Cast { until, .. } | CastPhase::Aimed { until, .. }) = cast.phase
-    else {
-        return;
-    };
-    let stance = matches!(cast.phase, CastPhase::Stance { .. });
+    let stance = matches!(cast.phase, CastPhase::Stance);
     // A direct impact can leave only the draw running. It has no cast clip.
     if stance || (cast.row.cast_anim == 0 && matches!(cast.phase, CastPhase::Cast { .. })) {
         let drawn = cast.stance == Some(true);
@@ -134,11 +147,8 @@ fn continue_cast(cx: &mut StepCx<'_, '_>, entry: &mut Entry) {
             begun: true,
             on: if drawn { DrawOn::Draw } else { DrawOn::Command },
         };
-        let mut play = std::mem::replace(&mut entry.action, draw);
+        let play = std::mem::replace(&mut entry.action, draw);
         if stance && let Some(o) = cx.game.world.orders_mut(cx.object) {
-            if let SubAction::Use(step) = &mut play {
-                step.casting.phase = CastPhase::Stance { until: cx.now };
-            }
             o.sub_actions.push(Entry::new(play, true));
         }
         entry.record = Default::default();
@@ -147,11 +157,10 @@ fn continue_cast(cx: &mut StepCx<'_, '_>, entry: &mut Entry) {
         entry.record = Default::default();
     }
     entry.spent_ms = 0;
-    entry.length_ms = ((until - cx.now) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
 }
 
 /// Resume the saved step without calling UseAbilityStart. Its checks and visual effect have already run.
-pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> bool {
+pub(super) fn resume(cx: &StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> bool {
     let step = match kind {
         SUBACTION_ANIMATION => UseStep::Cast,
         _ => match UseStep::of(kind) {
@@ -159,7 +168,7 @@ pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> b
             None => return false,
         },
     };
-    let Some(command) = cx.game.world.under_way(cx.object).cloned() else {
+    let Some(command) = cx.game.world.under_way(cx.object) else {
         return false;
     };
     let empty = Default::default();
@@ -168,17 +177,9 @@ pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> b
     } else {
         &entry.record.data
     };
-    let Some(mut casting) = Casting::from_step(cx.game, cx.object, &command, data) else {
+    let Some(mut casting) = Casting::from_step(cx.game, cx.object, command, data) else {
         return false;
     };
-    let now = cx.now;
-    if kind == crate::game::commands::SUBACTION_CAST {
-        casting.aim_fire = cx
-            .game
-            .world
-            .orders_mut(cx.object)
-            .is_some_and(|o| o.sub_actions.take_queued_aim());
-    }
     if kind == SUBACTION_ANIMATION {
         // An unstarted 37 behind a saved draw proceeds straight to the cast clip.
         casting.row.cast_anim = entry
@@ -188,7 +189,7 @@ pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> b
             .first()
             .copied()
             .unwrap_or(casting.row.cast_anim);
-        casting.phase = CastPhase::Stance { until: now };
+        casting.phase = CastPhase::Stance;
     } else if step == UseStep::Conjure && entry.record.data.is_flag_set(0) {
         casting.phase = CastPhase::Conjure { loop_from: None };
     }

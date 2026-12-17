@@ -1,31 +1,16 @@
-use super::{CastPhase, Casting, Launched, PROPERTY_MANA_STAMINA, UseHost, current_of};
+use super::{CastPhase, Casting, PROPERTY_MANA_STAMINA, UseHost, current_of};
+use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, impact_event, sub_action_begin};
-use crate::game::commands::{SUBACTION_ANIMATION, SUCCESSFUL};
+use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, sub_action_begin};
+use crate::game::commands::SUBACTION_ANIMATION;
 use crate::game::performing::CASTS;
-use crate::game::swing::{self, AIM_LOOP, FIRE, WITHDRAW};
-use crate::world::World;
-use crate::world::game::Data;
 
 impl Casting {
-    /// Every sub-action of the use done (the last, 8 or 37, has answered 1): the command stays current, finished, and
-    /// ends in success at the creature's next step unless something clears it first (`World::complete`;
-    /// [`CastPhase::Done`]); its body handed back now (its melee place is let go at the command's end), with `keep` the
-    /// cast-end clip still to hand to the pause ([`UseHost::hand_back`]).
-    fn finish(
-        &mut self,
-        world: &mut World,
-        tables: &dyn Data,
-        host: &mut dyn UseHost,
-        object: u32,
-        keep: Option<(f32, i32)>,
-    ) {
-        let current = world.orders(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
-        if current == Some(self.command) {
-            world.complete(tables, object, SUCCESSFUL);
-        }
+    /// Finish only this step. RunCurrentCommand removes it and continues with any
+    /// remaining entries, including a shot queued by UseAbilityPending.
+    fn finish(&mut self, host: &mut dyn UseHost, keep: Option<(f32, i32)>) {
         self.phase = CastPhase::Done { keep };
         host.hand_back(keep);
     }
@@ -33,118 +18,58 @@ impl Casting {
     /// `CSSubActionHandler::UseAbility` (0x007A7440): one run of the use, sub-action 8. Its first, ABILITY_CAST_START
     /// (its pieces: [`crate::game::combat::ability::cast_start`] and the event's
     /// [`crate::scripting::event_types::ability_cast_start::cast_start`]) and the cast clip or the direct impact
-    /// ([`crate::scripting::event_types::ability_cast_impact::direct`]) ([`Self::cast`]); its later ones the stance's
-    /// wait, the cast's impacts and end, or an aimed ability's shot. The projectile launched in the run, where one is.
-    pub fn cast_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
-        self.each_run(game.world, game.tables, host, object);
+    /// ([`crate::scripting::event_types::ability_cast_impact::direct`]) ([`Self::cast`]); its later runs the cast clip,
+    /// impacts and end.
+    pub fn cast_run(
+        &mut self,
+        game: &mut Game<'_>,
+        host: &mut dyn UseHost,
+        object: u32,
+        spent_ms: i32,
+        length_ms: &mut i32,
+    ) -> Answer {
+        self.wait_for_scene(crate::world::objects::scene::away(game.world, object));
         match self.phase {
-            CastPhase::Stance { .. } | CastPhase::Cast { .. } | CastPhase::Aimed { .. } | CastPhase::Done { .. } => {
-                self.cast_phase(game, host, object)
-            }
-            CastPhase::Approach | CastPhase::Conjure { .. } => self.cast(game, host, object),
+            CastPhase::Approach | CastPhase::Conjure { .. } => self.cast(game, host, object, length_ms),
+            CastPhase::Stance => self.cast_clip(game, host, object, length_ms),
+            _ => self.cast_phase(game, host, object, spent_ms >= *length_ms),
         }
     }
 
     /// A later run of the use's cast, by its phase.
-    fn cast_phase(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+    fn cast_phase(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, play_done: bool) -> Answer {
         let now = host.now();
-        match self.phase {
-            // Its sub-actions done, the command finished: nothing runs it again.
-            CastPhase::Done { .. } | CastPhase::Approach | CastPhase::Conjure { .. } => (Answer::Done, None),
-            CastPhase::Aimed {
-                wait,
-                mut loop_at,
-                mut fire_at,
-                mut withdraw_at,
-                impact_at,
-                mut impacted,
-                until,
-            } => {
-                if now >= wait.0 && now < wait.1 {
-                    // The fallback point is the pending step's vector 0, the target's place at use start.
-                    let failure = swing::check_aim(game, host, object, self.target, Some(self.vector));
-                    if let Some(status) = failure {
-                        return (self.end(host, object, status), None);
-                    }
-                }
-                for (at, row, repeat, blend) in [
-                    (&mut loop_at, AIM_LOOP, true, Blend::Transition),
-                    (&mut fire_at, FIRE, false, Blend::Usual),
-                    (&mut withdraw_at, WITHDRAW, false, Blend::Transition),
-                ] {
-                    if at.is_some_and(|t| now >= t) {
-                        *at = None;
-                        if host.clip(row).is_some() {
-                            host.play(row, repeat, blend);
-                        }
-                    }
-                }
-                let mut launched = None;
-                if !impacted && now >= impact_at {
-                    impacted = true;
-                    launched = self.impact(game, host, object);
-                }
-                self.phase = CastPhase::Aimed {
-                    wait,
-                    loop_at,
-                    fire_at,
-                    withdraw_at,
-                    impact_at,
-                    impacted,
-                    until,
-                };
-                if now >= until {
-                    let tables = game.tables;
-                    self.finish(game.world, tables, host, object, None);
-                    return (Answer::Done, launched);
-                }
-                (Answer::GoingOn, launched)
-            }
-            CastPhase::Stance { until } => {
-                if now < until {
-                    return (Answer::GoingOn, None);
-                }
-                self.cast_clip(game, host, object, 0.0)
-            }
-            CastPhase::Cast {
-                ref mut impacts,
-                until,
-                then,
-            } => {
-                let due = impacts.due(now);
-                let mut launched = None;
-                let mut then = then;
-                for _ in 0..due {
-                    launched = self.impact(game, host, object).or(launched);
-                }
-                // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of
-                // the clip set when the cast clip began (`cast_clip`); here only that it has begun is noted.
-                if let Some((at, row, length, false)) = then
-                    && now >= at
-                {
-                    then = Some((at, row, length, true));
-                    if let CastPhase::Cast { then: begun, .. } = &mut self.phase {
-                        *begun = then;
-                    }
-                }
-                if now >= until {
-                    // The command is done a fifth of the cast and its end early; the end plays on and hands back to the
-                    // pause when it is over (Done, 0x00696C50). It ends at the next step (`CastPhase::Done`).
-                    let keep = match then {
-                        Some((at, row, length, true)) => host.clip(row).map(|_| (at + length, row)),
-                        _ => None,
-                    };
-                    let tables = game.tables;
-                    self.finish(game.world, tables, host, object, keep);
-                    return (Answer::Done, launched);
-                }
-                (Answer::GoingOn, launched)
-            }
+        let CastPhase::Cast {
+            ref mut impacts,
+            ref mut then,
+        } = self.phase
+        else {
+            return Answer::Done;
+        };
+        let due = impacts.due(now);
+        // The animation set plays the transition when its first clip ends (Done, 0x00696C50).
+        if let Some((at, _, _, begun)) = then {
+            *begun |= now >= *at;
         }
+        let then = *then;
+        for _ in 0..due {
+            self.impact(game, host, object);
+        }
+        // PlayAnimation calls RemainingMs (0x007A464E) on the same record a save writes.
+        if !play_done {
+            return Answer::GoingOn;
+        }
+        // A cast can finish while the transition is still playing.
+        let keep = match then {
+            Some((at, row, length, true)) => host.clip(row).map(|_| (at + length, row)),
+            _ => None,
+        };
+        self.finish(host, keep);
+        Answer::Done
     }
 
     /// Sub-action 8's first run: ABILITY_CAST_START, then the cast clip played (or none, the impact at once).
-    pub fn cast(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
+    pub fn cast(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, length_ms: &mut i32) -> Answer {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
         let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
@@ -155,7 +80,7 @@ impl Casting {
             host.say(format!(
                 "{now:.2} s: object {object}'s ability {ability} fails before ABILITY_CAST_START ({status})"
             ));
-            return (self.end(host, object, status), None);
+            return self.end(host, object, status);
         }
         let after = current_of(game.world, object, PROPERTY_MANA_STAMINA);
         host.say(format!(
@@ -166,34 +91,19 @@ impl Casting {
         let stance = self
             .stance
             .and_then(|drawn| host.full_stance(game.world, object, drawn));
-        if let Some(seconds) = stance {
-            if self.row.cast_anim > 0 {
-                self.phase = CastPhase::Stance { until: now + seconds };
-                return (Answer::GoingOn, None);
-            }
-            return self.cast_clip(game, host, object, seconds);
+        *length_ms = (stance.unwrap_or_default() * MS_PER_SECOND).round() as i32;
+        if stance.is_some() && self.row.cast_anim > 0 {
+            self.phase = CastPhase::Stance;
+            return Answer::GoingOn;
         }
-        self.cast_clip(game, host, object, 0.0)
+        self.cast_clip(game, host, object, length_ms)
     }
 
     /// The use past CAST_START and its stance: the cast clip played (or none, the impact at once where the step's flag
-    /// 1 asks it), the command lasting at least `hold`, a stance clip's time.
-    fn cast_clip(
-        &mut self,
-        game: &mut Game<'_>,
-        host: &mut dyn UseHost,
-        object: u32,
-        hold: f32,
-    ) -> (Answer, Option<Launched>) {
+    /// 1 asks it). A direct impact leaves any draw timer in place.
+    fn cast_clip(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32, length_ms: &mut i32) -> Answer {
         let now = host.now();
         let ability = self.ability;
-        // The stance's and the cast clip's sub-actions (37) begin here, as do the aim's.
-        sub_action_begin(game.world, object, SUBACTION_ANIMATION, 0);
-        // The aim steps the pending step queued (`QueueAimFireIfSeen` 0x007A4DD0) whatever clips the body has: an Aim,
-        // a Fire it lacks plays nothing and raises no event.
-        if self.aim_fire {
-            return self.aimed(game, host, object);
-        }
         let cast_anim = self.row.cast_anim;
         if cast_anim == 0 {
             // No cast row (`UseAbility` 0x007A7440, CSSubActionHandler.cpp:2742-2777): no 37 is added; the impact is
@@ -201,16 +111,15 @@ impl Casting {
             // the step's flag 1 is set, `!(Flags & 1)` (`UseAbilityPending` 0x007A83F0, :2926-2946): an aimed ability
             // raises none here, seen or not. Never a projectile: only a clip's load event makes one (0x006B6F60), and
             // this use plays no clip.
-            self.flight = None;
             let at = (self.row.flags & 1 == 0).then_some(now);
             self.phase = CastPhase::Cast {
                 impacts: Impacts::at(at),
-                until: now + hold,
                 then: None,
             };
             // The impact and the last sub-action's answer come in this same frame, the end at the next step.
-            return self.cast_phase(game, host, object);
+            return self.cast_phase(game, host, object, *length_ms <= 0);
         }
+        sub_action_begin(game.world, object, SUBACTION_ANIMATION, 0);
         let clip = host.clip(cast_anim);
         // The impact comes from the cast animation's own events (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
         // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
@@ -221,9 +130,8 @@ impl Casting {
                 "{now:.2} s: object {object} has no cast clip (row {cast_anim}) for ability {ability}: no impact"
             ));
             // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            let tables = game.tables;
-            self.finish(game.world, tables, host, object, None);
-            return (Answer::Done, None);
+            self.finish(host, None);
+            return Answer::Done;
         }
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
         // timed from the files, not by the hero's Arcane Bolt time: `own_cast_timing`.
@@ -232,6 +140,11 @@ impl Casting {
         let own = (!CASTS.contains(&cast_anim))
             .then(|| host.own_cast_timing(game.world, object, cast_anim))
             .flatten();
+        let command = own.as_ref().map_or_else(
+            || host.cast_command_seconds(game.world, object, cast_anim),
+            |own| own.command,
+        );
+        *length_ms = (command * MS_PER_SECOND).round() as i32;
         let seconds = match clip {
             Some(length) => {
                 host.play(cast_anim, false, Blend::Usual);
@@ -251,11 +164,7 @@ impl Casting {
         let events = own
             .as_ref()
             .map_or_else(|| host.cast_events(cast_anim), |own| own.events);
-        // The projectile of a use that flies one is made at the clip's event 9 (`CCCreature::OnAnimEventProjectileLoad`
-        // 0x006B6F60) and nowhere else: a clip with no event 9 makes none.
-        self.load = self.flight.and(events[1]).map(|load| now + load);
-        // The impacts at the clip's events alone ([`cast_impacts`]): each event 7, of the creature's own clip each in
-        // its turn with its text (#304: Assault's four), beside a projectile-less load's; a projectile's launch.
+        // Event 7 carries per-hit text (#304, Assault). Projectile marks are dispatched by the playing clip.
         let (times, texts): (Vec<_>, Vec<_>) = own.into_iter().flat_map(|clip| clip.impacts).unzip();
         if !texts.is_empty()
             && let Some(orders) = game.world.orders_mut(object)
@@ -263,7 +172,7 @@ impl Casting {
             orders.cast_impact_texts = texts.into_iter();
         }
         let marks = (!times.is_empty()).then_some(&times[..]);
-        let impacts = cast_impacts(marks, self.flight.is_some(), events, now);
+        let impacts = cast_impacts(marks, events[0], now);
         // The command lasts sub-action 37's time, four fifths of the cast's step length over the creature's own trees,
         // a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has no Cast Area end, so
         // its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time of 0 or less leaves
@@ -274,7 +183,6 @@ impl Casting {
         // an impact not yet due finds the record's ability 0 and raises nothing (`RaiseAbilityImpact` 0x006AF488).
         // Whatever the creature has loaded: the use adds sub-action 37 with flag 3 for any cast row but 0 (0x007A781A),
         // and its time is the row's step length's.
-        let command = host.cast_command_seconds(game.world, object, cast_anim);
         let then = match (clip, end) {
             (Some(length), Some(end_length)) => Some((now + length, end_row, end_length, false)),
             _ => None,
@@ -283,37 +191,7 @@ impl Casting {
         if then.is_some() {
             host.then_once(end_row);
         }
-        self.phase = CastPhase::Cast {
-            impacts,
-            until: now + command.max(hold),
-            then,
-        };
-        self.cast_phase(game, host, object)
-    }
-
-    /// Aimed abilities use the same Aim, wait, Fire and Withdraw as attacks (0x007A4DD0).
-    fn aimed(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> (Answer, Option<Launched>) {
-        let plan = swing::begin_aim(game, host, object);
-        // With no projectile, the load itself raises the impact (0x006B6F60).
-        self.load = self.flight.and(plan.load_at);
-        let impact_at = impact_event(self.flight.is_some(), [None, plan.load_at, plan.launch_at]);
-        host.say(format!(
-            "{:.2} s: object {object} aims ability {}: aim {:.2} s, wait {:.2} s, fire {:.2} s",
-            host.now(),
-            self.ability,
-            plan.aim_seconds,
-            plan.wait.1 - plan.wait.0,
-            plan.until - plan.wait.1
-        ));
-        self.phase = CastPhase::Aimed {
-            wait: plan.wait,
-            loop_at: plan.loop_at,
-            fire_at: plan.fire_at,
-            withdraw_at: plan.withdraw_at,
-            impact_at: impact_at.unwrap_or(plan.until),
-            impacted: impact_at.is_none(),
-            until: plan.until,
-        };
-        self.cast_phase(game, host, object)
+        self.phase = CastPhase::Cast { impacts, then };
+        self.cast_phase(game, host, object, *length_ms <= 0)
     }
 }

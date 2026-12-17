@@ -6798,7 +6798,7 @@ Game,0x0069eb40,14335,CCCreature::SEffectsHolder_SetAbilityUpkeepCost,cited,crat
 Game,0x0069eb60,14336,CCCreature::ApplyControllerInteraction,ported,crates/paragon-core/src/ai/movement/controller/interaction.rs,,
 Game,0x0069ebb0,14337,CCCreature::SetControllerInteractionCount,ported,crates/paragon-core/src/ai/movement/controller/interaction.rs,,
 Game,0x0069ebd0,14338,CCCreature::RefreshControllerInteraction,ported,crates/paragon-core/src/ai/movement/controller/interaction.rs,,CCCreature::RefreshControllerInteraction: applies the controller interaction count to the PhysX controller; physics is the host's
-Game,0x0069ebf0,14339,CastRecord::operator=,ported,crates/paragon-core/src/game/cast/use_ability.rs,yes,
+Game,0x0069ebf0,14339,CastRecord::operator=,ported,crates/paragon-core/src/game/combat/ability/dispatch.rs,yes,
 Game,0x0069ec40,14340,CCItem::RemoveAllEffectsCallback,not-needed,,yes,"CCItem::CallVisualSlot6: a thunk to the item's effects holder (the SEffectsHolder sub-object at +0x70) slot 0x18, SEffectsHolder::RemoveAllEffects 0x007A1710, which ForEachHandSlotItem 0x006A0ED0 calls in CCCreature::ReapplyGoreThreshold 0x006B19B0 (Functions::reapply_hand_item_effects, effects/hand_items.rs)."
 Game,0x0069ec50,14341,CCItem::ApplyAllEffectsCallback,not-needed,,yes,"CCItem::CallVisualSlot5Null: a thunk to the item's effects holder (+0x70) slot 0x14 with 0, SEffectsHolder::ApplyAllEffects 0x007A17D0, which ForEachHandSlotItem 0x006A0ED0 calls in CCCreature::ReapplyGoreThreshold 0x006B19B0 (Functions::reapply_hand_item_effects, effects/hand_items.rs)."
 Game,0x0069ec70,14342,TintBlock::TintBlock(const TintBlock&),not-needed,,yes,TintBlock::TintBlock(const TintBlock&): the copy constructor of a name and ten colour vectors; Rust's Clone.
