@@ -6,7 +6,7 @@ use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
-use paragon_core::rendering::emitter::{decal_file, model_for_size, tag};
+use paragon_core::rendering::emitter::{model_for_size, tag};
 use paragon_core::rendering::visual_effect::phases::PLAYED;
 use std::sync::{Arc, OnceLock};
 
@@ -27,18 +27,14 @@ pub struct EffectAsset {
     pub(crate) splat_materials: Vec<Option<Handle<DaoVfx>>>,
     /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
     pub(crate) meshes: Vec<EffectMesh>,
-    pub(crate) remote_decal_file: OnceLock<String>,
+    /// Resolve once per asset so area teardown and campaign reload also release the decal.
+    pub(crate) remote_decal: OnceLock<Handle<Image>>,
 }
 
 impl EffectAsset {
     /// Item `item`'s emitter blueprint, where it is an emitter.
     pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::rendering::emitter::blueprint::Emitter> {
         self.effect.items.get(item)?.emitter.as_ref()
-    }
-
-    pub(crate) fn remote_decal_file(&self) -> &str {
-        self.remote_decal_file
-            .get_or_init(|| decal_file(&self.effect.remote_decal))
     }
 }
 
@@ -373,7 +369,7 @@ impl EffectLibrary {
             materials,
             splat_materials,
             meshes,
-            remote_decal_file: OnceLock::new(),
+            remote_decal: OnceLock::new(),
         })
     }
 }

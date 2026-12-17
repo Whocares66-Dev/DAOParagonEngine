@@ -325,13 +325,8 @@ pub(crate) fn switch_campaign_if_needed(
         } else {
             world.insert_resource(Talks::new(new_install.clone()));
         }
-        if let Some(script_cache) = world.get_resource::<crate::scripting::ScriptCache>() {
-            script_cache.clear();
-        }
+        crate::world::level::clear_install_caches(world);
         crate::scripting::refresh_script_host_now(world);
-        if let Some(mut pictures) = world.get_resource_mut::<crate::world::level::pictures::PictureStats>() {
-            pictures.clear_cache();
-        }
         #[cfg(feature = "gui")]
         {
             if world.contains_resource::<crate::ui::gui::MovieCache>() {
@@ -1034,6 +1029,8 @@ mod tests {
     ///   `core_ep1` cleanly.
     #[test]
     fn real_install_campaign_switch_to_awakening_and_back() {
+        use crate::render::vfx::asset::EffectLibrary;
+
         let game = paragon_assets::game_install();
         if !game.join("bin_ship").join("DAOrigins.exe").is_file() {
             return;
@@ -1074,10 +1071,18 @@ mod tests {
             crate::scripting::world_of_campaign(&game, &world.resource::<crate::world::level::Install>().0);
         rules::rules_into(&mut world, base_rules);
 
+        // Cache a miss under a name that may be supplied by a different campaign.
+        world.init_resource::<EffectLibrary>();
+        world
+            .resource_mut::<EffectLibrary>()
+            .images
+            .insert("old.dds".into(), None);
+
         // Switch to Awakening (`DAO_PRC_EP_1`).
         let rebuilt = switch_campaign_if_needed(&mut world, "DAO_PRC_EP_1", true).expect("switch to Awakening");
         assert!(rebuilt, "switching Single Player -> DAO_PRC_EP_1 must rebuild Install");
         assert_eq!(world.resource::<ActiveCampaign>().0, "DAO_PRC_EP_1");
+        assert!(world.resource::<EffectLibrary>().images.is_empty());
         {
             let ep1_install = &world.resource::<crate::world::level::Install>().0;
             assert!(

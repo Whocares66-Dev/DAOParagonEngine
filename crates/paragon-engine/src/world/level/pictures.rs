@@ -191,8 +191,7 @@ impl PictureStats {
     }
 
     /// Drops all cached GPU texture handles (e.g. on mod reload or texture-quality change).
-    #[cfg(any(feature = "remote", test))]
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.cache.clear();
     }
 
@@ -220,11 +219,6 @@ impl PictureStats {
     /// Current GPU texture cache usage `(used_bytes, budget_bytes)`.
     pub(crate) fn cache_usage(&self) -> (usize, usize) {
         (self.cache.bytes(), self.cache.max_bytes())
-    }
-
-    /// Drops all cached GPU texture handles so a newly switched campaign reloads overridden textures cleanly.
-    pub(crate) fn clear_cache(&mut self) {
-        self.cache.clear();
     }
 
     pub(super) fn load_sync(&self) -> bool {

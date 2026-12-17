@@ -52,6 +52,23 @@ pub struct GameDir(pub std::path::PathBuf);
 /// The game's install, read once: every resource in the game's order.
 pub use paragon_plugin::gui::Install;
 
+/// File names, effect rows and appearance IDs are only unique within an install index.
+/// Drop both hits and misses when a campaign or its overrides change.
+pub(crate) fn clear_install_caches(world: &mut World) {
+    if let Some(cache) = world.get_resource::<crate::scripting::ScriptCache>() {
+        cache.clear();
+    }
+    if let Some(mut pictures) = world.get_resource_mut::<pictures::PictureStats>() {
+        pictures.clear();
+    }
+    if let Some(mut effects) = world.get_resource_mut::<crate::render::vfx::asset::EffectLibrary>() {
+        effects.clear_all();
+    }
+    if let Some(mut cache) = world.get_resource_mut::<loader::AreaRenderCache>() {
+        cache.clear();
+    }
+}
+
 /// The game's material definitions (materials.erf), which a material object names.
 #[derive(Resource, Clone)]
 pub struct MaterialDefinitions(pub Arc<Materials>);
