@@ -164,6 +164,38 @@ pub(super) fn installed_movie(name: &str) -> Option<Gui> {
     Some(gui)
 }
 
+/// BookBack.StartScene registers GUIBookback.ShowBlack to hide the initially visible
+/// BlackBack clip on ordinary book pages. The world map uses it during travel.
+#[test]
+fn book_back_uses_show_black_before_the_first_draw() {
+    use paragon_core::gui::{full_screen::Screen, tree::Tree};
+
+    let Some(mut gui) = installed_movie("bookback") else {
+        return;
+    };
+    let mut tree = Tree {
+        front_end: 2,
+        ..Tree::default()
+    };
+    tree.full_screens.show_only(Screen::Inventory);
+    gui.tick(16.7);
+    assert!(gui.is_ready());
+    gui.start_scene_from_game();
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    for black in [false, true, false] {
+        tree.bookback.show_black = black;
+        gui.pump_tokens(0.0167, || &tree, |t, path| t.walk(path));
+        // The movie has two Background_mc clips. Depth 1 (AS2 -16383) is the black one.
+        assert_eq!(
+            gui.invoke("_root.Background_mc", "getDepth", &[]),
+            Value::Number(-16383.0)
+        );
+        assert_eq!(gui.get_variable("_root.Background_mc._visible"), Value::Bool(black));
+        gui.tick(16.7);
+        gui.process_observer_batches();
+    }
+}
+
 fn load_screen(name: &str) -> Option<Gui> {
     let mut gui = installed_movie(name)?;
     for _ in 0..20 {

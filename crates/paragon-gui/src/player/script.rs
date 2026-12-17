@@ -82,13 +82,11 @@ impl Gui {
     }
 
     /// OpenMovie (0x00514B10) starts the scene through Rewind (0x00518E00) before the first Step's
-    /// observer scan. A freshly loaded HUD can start only after Ruffle has run frame one. Collect its new
-    /// subscriptions here so the quickbar, portraits and minimap get data before their first draw.
-    pub fn start_scene_from_game(&mut self, collect_initial_batch: bool) {
+    /// observer scan. Ruffle must run frame one before this call. Collect the subscriptions the
+    /// scene just registered so its first draw uses the game's values (including BookBack's ShowBlack).
+    pub fn start_scene_from_game(&mut self) {
         self.invoke("_root", "StartSceneFromGame", &[]);
-        if collect_initial_batch {
-            self.process_observer_batches();
-        }
+        self.process_observer_batches();
     }
 
     /// Part of `GuiMovie::Step` (0x0051ADA0, the movie driver's `step`): after the advance,

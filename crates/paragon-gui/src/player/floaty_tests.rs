@@ -8,7 +8,7 @@ fn load_real_hud(name: &str) -> Option<Gui> {
         gui.is_ready(),
         "{name} should finish its local imports on the opening frame"
     );
-    gui.start_scene_from_game(true);
+    gui.start_scene_from_game();
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     Some(gui)
 }
@@ -381,7 +381,7 @@ fn army_counter_rebinds_after_recreating_the_buttons() {
     let view = Army::default();
     gui.set_host(Box::new(view.clone()));
     gui.preload_hud();
-    gui.start_scene_from_game(true);
+    gui.start_scene_from_game();
     gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
     let button = "_root.ArmyGroupShifter_mc.ButtonGroupFader_mc.ArmyButtonGroup_mc.Army0_mc";
     let mut show = |set, health| {
