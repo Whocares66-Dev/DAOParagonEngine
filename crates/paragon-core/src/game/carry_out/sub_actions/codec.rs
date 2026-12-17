@@ -298,16 +298,18 @@ impl Entry {
         record.elapsed_ms = self.spent_ms;
         record.length_ms = self.length_ms;
         if self.write_payload {
-            if self.record.kind == 0
-                && matches!(
-                    &self.action,
-                    SubAction::MoveToMultiLocations(_)
-                        | SubAction::UseObject { .. }
-                        | SubAction::Use(_)
-                        | SubAction::AttackPrepare(_)
-                )
-                && !matches!(&self.action, SubAction::Use(step) if step.step == UseStep::Turn || record.kind == SUBACTION_ANIMATION)
-            {
+            // MoveToLocationStart (0x007456DE) and MoveToObjectStart (0x0074703F)
+            // copy the command. Other commands can build the same walks on separate data.
+            let copies_command = match &self.action {
+                SubAction::MoveToLocation(_) => command.kind == crate::game::commands::MOVE_TO_LOCATION,
+                SubAction::ApproachMelee(_) | SubAction::ApproachRanged(_) => {
+                    command.kind == crate::game::commands::MOVE_TO_OBJECT
+                }
+                SubAction::MoveToMultiLocations(_) | SubAction::UseObject { .. } | SubAction::AttackPrepare(_) => true,
+                SubAction::Use(step) => step.step != UseStep::Turn && record.kind != SUBACTION_ANIMATION,
+                _ => false,
+            };
+            if self.record.kind == 0 && copies_command {
                 record.data = command.to_saved().data;
             }
             // AttackPrepare copies the forced result into Swing and ShotPending.

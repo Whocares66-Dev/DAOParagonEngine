@@ -147,6 +147,27 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
     );
 }
 
+/// QueueMoveToLocation stores delay in int 0 and run in flag 1 (0x0069EFC8, 0x0069EF8D).
+/// A save before MoveToLocationStart must feed that same delay to the wait at 0x007456B5.
+#[test]
+fn queued_group_move_delay_survives_save_restore_independently_of_run() {
+    for (delay, run) in [(300, false), (0, true), (150, true)] {
+        let (mut s, c) = alone();
+        let spot = at([12.0, 3.0, 0.0], 0.0);
+        crate::game::party::follow::issue_move(&mut s.functions().game, c, spot, run, true, delay);
+        let (queue, current, steps) = s.w.saved_commands(c, &|_, _| None);
+        assert!(current.is_none() && steps.is_none());
+        assert_eq!(queue[0].data.ints(), &[delay]);
+        let (mut loaded, d) = alone();
+        loaded.w.load_commands(d, None, &queue, None);
+        let command = &loaded.w.orders(d).unwrap().commands[0];
+        assert_eq!(command.get_integer(0), delay);
+        assert_eq!(crate::game::performing::run_flag(command), run);
+        let list = started(&loaded.w, &crate::game::NoTables, d, command);
+        assert!(matches!(list[0].action, SubAction::Wait { ms } if ms == delay));
+    }
+}
+
 /// When a load reads a command's record, it shall take its type, its static byte, its player-issued word (0 for a
 /// record without the field) and its data block whole or none, and set its signal. [Command::Read 0x00744DF0 (SetType
 /// 0x00744E3E, +0xC 0x00744E62, HasField 0x00744E65, field 0x4156 0x00744E6C, CDataArrays::ReadFromSave 0x00744F97)]
@@ -317,7 +338,6 @@ fn a_saved_moves_places_come_back_as_written() {
     flags[10] = true;
     let go = CommandData {
         kind: MOVE_TO_LOCATION,
-        ints: vec![1],
         flags,
         vectors: at([1.0, 2.0, 3.0], 90.0).command_vectors(),
         ..CommandData::default()
@@ -856,6 +876,41 @@ fn a_play_saved_mid_way_comes_back_at_its_phase_and_time() {
     assert!(back[0].uninterruptible, "a script's play keeps its byte");
 }
 
+/// MoveToLocationStart (0x007456DE) and MoveToObjectStart (0x0074703F) copy the command block.
+/// SubAction::Write (0x00743D1E) clears only the walk's setup flag in that copy.
+#[test]
+fn fresh_walk_saves_keep_the_destination_facing_and_run_flag() {
+    let (mut stage, actor, target) = duel();
+    let mut point = of(MOVE_TO_LOCATION);
+    point.vectors = vec![Vec3::new(8.0, 10.0, 0.0), -Vec3::X];
+    point.set_flag(FLAG_RUN, true);
+    point.set_flag(crate::game::commands::FLAG_PLAYER, true);
+    let steps = started(&stage.w, &crate::game::NoTables, actor, &point);
+    let saved = SubActionList::of(steps).saved(&point);
+    let walk = &saved[1];
+    assert_eq!(walk.kind, SUBACTION_APPROACH_POINT);
+    assert_eq!(walk.data.vectors(), point.vectors);
+    assert!(walk.data.is_flag_set(FLAG_RUN));
+    assert!(walk.data.is_flag_set(crate::game::commands::FLAG_PLAYER));
+    assert!(!walk.data.is_flag_set(0));
+
+    let placeable = stage.w.add(ObjectType::Placeable, "p", "p", stage.area, Vec3::ZERO);
+    for (target, action) in [
+        (target, SUBACTION_APPROACH_OBJECT),
+        (placeable, SUBACTION_APPROACH_MELEE),
+    ] {
+        let mut object = of(MOVE_TO_OBJECT);
+        object.objects = vec![target];
+        object.set_flag(FLAG_RUN, true);
+        let steps = started(&stage.w, &crate::game::NoTables, actor, &object);
+        let saved = SubActionList::of(steps).saved(&object);
+        assert_eq!(saved[0].kind, action);
+        assert_eq!(saved[0].data.objects(), [target]);
+        assert!(saved[0].data.is_flag_set(FLAG_RUN));
+        assert!(!saved[0].data.is_flag_set(0));
+    }
+}
+
 /// When a load reads a list a start made (a move's wait, walk and turn; a drawn owner's switch and draw), it shall give
 /// back the same steps in order with their times, the walk not begun, the switch uninterruptible. [MoveToLocationStart
 /// 0x00745630, SwitchWeaponSetsStart 0x00743570, SubAction::Write 0x00743C70, CurrentActionQueue::Read 0x00747100]
@@ -887,7 +942,8 @@ fn a_starts_saved_list_comes_back_as_its_steps() {
     let SubAction::MoveToLocation(walk) = &walk.action else {
         panic!("the walk second");
     };
-    assert!(!walk.walk.begun && walk.place.is_none());
+    assert!(!walk.walk.begun);
+    assert_eq!(walk.place, Some(Vec3::ZERO));
     assert_eq!(walk.mode, crate::ai::drive::creature_movement_mode(&world, hero));
     assert!(matches!(
         turn.action,
@@ -1158,4 +1214,22 @@ fn resaving_a_loaded_queue_only_clears_walk_setup() {
     walk.data.set_flag(0, 0);
     assert_eq!(list.saved(&command), [walk, play]);
     assert!(list.entries()[0].record.data.is_flag_set(0));
+}
+
+#[test]
+fn retargeting_a_loaded_walk_saves_the_new_goal() {
+    let (mut stage, c) = alone();
+    let mut point = of(MOVE_TO_LOCATION);
+    point.vectors = vec![Vec3::X, Vec3::Y];
+    let steps = started(&stage.w, &crate::game::NoTables, c, &point);
+    let saved = SubActionList::of(steps).saved(&point);
+    stage.w.restore_commands(c, Some(point), vec![], Some(saved));
+    let goal = at([3.0, 4.0, 0.0], 0.0);
+    crate::game::party::follow::issue_move(&mut stage.functions().game, c, goal, true, true, 300);
+    let (_, current, saved) = stage.w.saved_commands(c, &|_, _| None);
+    assert_eq!(current.unwrap().data.vectors(), [goal.position, Vec3::Y]);
+    let steps = saved.unwrap();
+    assert_eq!(steps[1].data.vectors()[0], goal.position);
+    assert!(steps[1].data.is_flag_set(FLAG_RUN));
+    assert_eq!(steps[1].data.ints()[0], 300);
 }

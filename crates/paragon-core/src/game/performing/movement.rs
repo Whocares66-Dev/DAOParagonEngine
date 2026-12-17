@@ -17,7 +17,7 @@ pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
 /// #34, #277: flag 1 (run) of the sub-action a command walks by, as each command's start sets it (read 2026-10-25):
 /// - a move to a location (sub-action 14 on a copy of the command's data), to an object (0x00746F00, sub-action 4 or 15
 ///   on a copy) and to several places (sub-action 52 on a copy, 0x007457C0): the command's flag 1, the script's bRun
-///   (CommandMoveToLocation's int 0 holds it too, Paragon's own), the follow's always 1 (DAOLib dev/PARTY.md:344);
+///   and the follow's always 1 (DAOLib dev/PARTY.md:344);
 /// - an attack (`Commands::AttackStep` 0x00742FD0): 1 for the melee approach (sub-action 4); the ranged one (15) sets
 ///   none, which the attack's approach gives itself, so this is the melee's;
 /// - an ability (0x00743F50): 1 for each approach, 4, 14 and 15;
@@ -26,8 +26,7 @@ pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
 /// - an interaction's reposition (0x00743690, sub-action 15 or 14) sets none, and nothing else walks.
 pub fn run_flag(command: &CommandData) -> bool {
     match command.kind {
-        MOVE_TO_LOCATION => command.flag(FLAG_RUN) || command.ints.first().is_some_and(|r| *r != 0),
-        MOVE_TO_OBJECT | MOVE_TO_POINTS => command.flag(FLAG_RUN),
+        MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS => command.flag(FLAG_RUN),
         ATTACK | USE_ABILITY | USE_OBJECT | START_CONVERSATION => true,
         _ => false,
     }

@@ -65,7 +65,7 @@ fn a_group_move_sends_the_controlled_creature_to_the_point() {
         let c = &orders[0];
         assert_eq!(c.location().unwrap().position, point, "{case}");
         assert!(c.flag(FLAG_PLAYER), "{case}");
-        assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
+        assert_eq!(c.flag(FLAG_RUN), run, "{case}");
         assert_eq!(c.ints[MOVE_DELAY], 0, "{case}");
     }
     // Holding, a selected member is moved all the same.

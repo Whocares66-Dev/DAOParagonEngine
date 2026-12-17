@@ -104,7 +104,6 @@ pub fn parse_move(spec: &str) -> Option<(&str, f32, f32)> {
 pub(crate) fn test_move_command(x: f32, y: f32) -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
-        ints: vec![0, 0],
         vectors: vec![Vec3::new(x, y, 0.0)],
         ..CommandData::default()
     }

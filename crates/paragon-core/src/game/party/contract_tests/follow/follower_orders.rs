@@ -105,7 +105,7 @@ fn a_followers_move_under_way_is_retargeted_in_place() {
             || {
                 let (mut w, f) = party(1, BEHIND);
                 let mut c = script_move();
-                c.ints = vec![0, 0, 300];
+                c.ints = vec![300];
                 c.floats = vec![0.5];
                 w.add_command(f[0], c);
                 w.start_next(f[0], &crate::game::NoTables);

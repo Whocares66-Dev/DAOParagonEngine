@@ -101,7 +101,7 @@ fn follow_with(w: &mut World, grid: &dyn crate::world::game::Data) {
 fn goal(w: &World, o: u32) -> Option<(i32, Vec3, bool)> {
     let o = w.orders(o)?;
     let c = o.current.as_ref().or(o.commands.front())?;
-    Some((c.kind, c.location()?.position, c.ints.first() == Some(&1)))
+    Some((c.kind, c.location()?.position, c.flag(FLAG_RUN)))
 }
 
 /// Within 1e-4 m on each axis.
@@ -252,7 +252,6 @@ fn moves(w: &mut World, follower: u32) -> bool {
 fn script_move() -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
-        ints: vec![0, 0],
         vectors: Location::default().command_vectors(),
         ..CommandData::default()
     }

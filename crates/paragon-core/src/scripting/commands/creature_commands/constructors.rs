@@ -55,21 +55,20 @@ impl Functions<'_> {
     /// The handler of `COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION`.
     pub(crate) fn command_move_to_location(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
-        // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
-        // host reads it (Paragon's own).
+        // flag 10 bDeactivateAtEnd, no ints.
         let l = script_commands::pop_location(m)?;
         // Vector 0 the position and vector 1 the orientation, the zero one too (0x0066F1D2).
-        let (ints, flags, objects) = if command == COMMAND_MOVE_TO_LOCATION {
+        let (flags, objects) = if command == COMMAND_MOVE_TO_LOCATION {
             let run = m.pop_int()? != 0;
             let deactivate = opt_bool(m, args, 3, false)?; // 0x0066F104
             let mut flags = vec![false; FLAG_DEACTIVATE + 1];
             (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
-            (vec![i32::from(run)], flags, Vec::new())
+            (flags, Vec::new())
         } else {
             // CommandJumpToLocation (0x00670010): flag 0 set, the jump's GetSafeLocation asked reachable
             // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef), and object 0
             // the location's area (`SetObject(0, ..)` at 0x0067012A).
-            (Vec::new(), vec![true], vec![l.area])
+            (vec![true], vec![l.area])
         };
         self.push_command(
             m,
@@ -79,7 +78,6 @@ impl Functions<'_> {
                 } else {
                     JUMP_TO_LOCATION
                 },
-                ints,
                 flags,
                 objects,
                 vectors: l.command_vectors(),

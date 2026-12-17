@@ -42,7 +42,7 @@ fn raised_on(w: &mut World, o: u32) -> Vec<i32> {
 fn following(w: &mut World, o: u32) -> u64 {
     let mut c = CommandData {
         kind: MOVE_TO_LOCATION,
-        ints: vec![0, 0, 300],
+        ints: vec![300],
         floats: vec![FOLLOW_MOVE_DISTANCE],
         vectors: vec![Vec3::new(1.0, 1.0, 0.0)],
         ..CommandData::default()
@@ -109,7 +109,7 @@ fn a_players_move_retargets_a_move_under_way() {
             c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL),
             "{case}: the player's, flag 3 set"
         );
-        assert_eq!((c.flag(FLAG_RUN), c.ints[0]), (run, i32::from(run)), "{case}");
+        assert_eq!(c.flag(FLAG_RUN), run, "{case}");
         assert_eq!((c.floats.first(), c.ints[MOVE_DELAY]), (Some(&0.0), delay), "{case}");
         assert!(queued(&w, f[0]).is_empty(), "{case}: nothing queued");
         assert!(w.next_given().is_none(), "{case}: no event");
@@ -133,7 +133,7 @@ fn a_players_move_retargets_a_move_under_way() {
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            ints: vec![0, 0, 300],
+            ints: vec![300],
             ..CommandData::default()
         },
     );

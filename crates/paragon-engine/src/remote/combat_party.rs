@@ -108,7 +108,6 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 } else {
                     paragon_core::game::commands::JUMP_TO_LOCATION
                 },
-                ints: vec![run.into(), 0],
                 // A jump's area is its object 0 (`CommandJumpToLocation` 0x00670010).
                 objects: if kind == "jump" { vec![to.area] } else { Vec::new() },
                 vectors: to.command_vectors(),

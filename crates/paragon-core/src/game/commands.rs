@@ -341,8 +341,7 @@ pub(crate) fn get_facing_from_location(l: &Location) -> f32 {
     Vec3::new(v.x, v.y * FACING_FROM_LOCATION_Y_SCALE, v.z).to_angle()
 }
 
-/// #34: a move's flag 1, run (as `flags` holds it; CommandMoveToLocation keeps its run in int 0
-/// too).
+/// #34: a move's flag 1, run.
 pub const FLAG_RUN: usize = 1;
 /// #34: a move's flag 6, given by the player: the click's move sets it (0x006ADF70, for the
 /// controlled creature and each member moved with it), CommandMoveToLocation (559) never (it sets
@@ -417,8 +416,9 @@ impl CommandData {
 
     /// Its integer `index` as the exe's parameter block holds it (`CDataArrays::GetInteger` 0x00A5A220): the ints of
     /// [`Self::to_saved`]'s layout, where a wait keeps its whole milliseconds in int 0 (`CommandWait` 0x0066FDB0), an
-    /// attack its forced result in int 2 (0x0066E710), an animation its eight ints (0x0066FC20) and a move to a
-    /// location none (0x0066F080); 0 past the list. `GetCommandInt` (0x0066EC70) reads it.
+    /// attack its forced result in int 2 (0x0066E710) and an animation its eight ints (0x0066FC20).
+    /// `QueueMoveToLocation` keeps its delay in int 0 (0x0069EFC8). The script constructor (0x0066F080)
+    /// sets no ints. `GetCommandInt` (0x0066EC70) reads 0 past the list.
     pub(crate) fn get_integer(&self, index: usize) -> i32 {
         self.with_saved_ints(|ints| ints.get(index).copied().unwrap_or(0))
     }
