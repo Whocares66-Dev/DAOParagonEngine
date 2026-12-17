@@ -76,18 +76,14 @@ pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
     };
     bars.slots
         .iter()
-        .map(|(&(bar, number), s)| {
-            // The copies, rewritten from the item while it exists (0x0062D760).
-            let live = world.get(s.item(world, id));
-            SavedQuickslot {
-                ability: s.ability,
-                item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
-                template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
-                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its
-                // index in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
-                number: Some(number),
-                bar,
-            }
+        .map(|(&(bar, number), s)| SavedQuickslot {
+            ability: s.ability,
+            // SaveQuickbars writes the entry's own tag and resref (0x0062B2C4..0x0062B31E).
+            item_tag: s.tag.clone(),
+            template: s.template.clone(),
+            // The map key is written even for a slot loaded without an explicit number (0x0062B36C).
+            number: Some(number),
+            bar,
         })
         .collect()
 }

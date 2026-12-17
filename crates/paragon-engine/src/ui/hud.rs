@@ -252,6 +252,11 @@ pub(crate) fn quickbar_key(world: &mut World, key: crate::input::KeyMessage) {
             return;
         };
         let (ability, item) = (entry.ability, entry.item(w, caster));
+        // The movie disables a depleted slot. Sending a tagless request here would
+        // instead let the command pick a different item that grants the same ability.
+        if entry.is_item() && item == paragon_core::scripting::value::OBJECT_INVALID {
+            return;
+        }
         let selected = w.input().explore.selected_target;
         crate::input::aim::perform_ability(
             w,
@@ -658,5 +663,73 @@ fn quickslot_uses_the_character_selected_at_the_press_in_either_key_order() {
             rules::rules(app.world()).input().aim.aim().is_some(),
             expected.0 == member
         );
+    }
+}
+
+#[cfg(test)]
+mod spent_slots {
+    use super::*;
+    use paragon_core::game::combat::HEALTH;
+    use paragon_core::game::commands::USE_ABILITY;
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::game::party::item_abilities::ItemInstance;
+    use paragon_core::gui::quickbar::{SavedQuickslot, load_quickbars, quickslot_usable, rebuild_movie_quick_slots};
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::properties::PropertyValue;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// The shipped Quickbar's UseAbility simulates a button press. The spent tome's button
+    /// is disabled even when a different tome with the same ability can be used.
+    #[test]
+    fn a_spent_tome_key_does_not_use_the_other_tome_after_load() {
+        const TOME: i32 = 200260;
+        const SPENT: &str = "gen_im_qck_book_attribute";
+        const LIVE: &str = "gen_im_qck_book_attribute2";
+        let Some((mut app, hero, _)) = quickslot_app() else {
+            return;
+        };
+        let w = rules::rules_mut(app.world_mut());
+        w.store_property(hero, HEALTH, PropertyValue::Current, 5.0);
+        let slots = [SPENT, LIVE].map(|tag| SavedQuickslot {
+            ability: TOME,
+            item_tag: tag.into(),
+            template: tag.into(),
+            ..default()
+        });
+        load_quickbars(w, hero, &slots, 0, false, 0);
+
+        // The pack loads before the movie rebuilds spent instances, so a tagless
+        // lookup would find the live tome first.
+        let pack = w.pack_of(hero);
+        let item = w.add(ObjectType::Item, LIVE, LIVE, OBJECT_INVALID, default());
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: 39,
+            stack: 1,
+            ..default()
+        });
+        data.owner = pack;
+        data.ability = TOME;
+        w.insert_part(item, data);
+        w.holdings_mut(pack).unwrap().inventory.push(item);
+        w.party_state_mut().item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: TOME,
+                tag: LIVE.into(),
+                item,
+            }],
+        );
+        rules::with_game(app.world_mut(), |f| {
+            rebuild_movie_quick_slots(&mut f.game, hero);
+            assert_eq!(quickslot_usable(&mut f.game, hero, 0), Err(Some(244342)));
+            assert_eq!(quickslot_usable(&mut f.game, hero, 1), Ok(()));
+        })
+        .unwrap();
+
+        quickbar_key(app.world_mut(), crate::input::KeyMessage::ActivateQuickslot(1));
+        assert!(rules::rules(app.world()).orders(hero).unwrap().commands.is_empty());
+        quickbar_key(app.world_mut(), crate::input::KeyMessage::ActivateQuickslot(2));
+        let order = rules::rules(app.world()).orders(hero).unwrap().commands.back().unwrap();
+        assert_eq!((order.kind, order.int(0), order.object(1)), (USE_ABILITY, TOME, item));
     }
 }

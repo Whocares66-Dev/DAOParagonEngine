@@ -226,6 +226,72 @@ fn ability_slot(install: &paragon_assets::Index, talks: &Talks, ability: i32) ->
 mod tests {
     use super::*;
 
+    /// RebuildMovieQuickSlots (0x0062E680) keeps a spent slot's tag and template.
+    /// QuickBarAbilityIcon.OnButtonAction passes SourceItem.ID to PerformAbility.
+    #[test]
+    fn a_spent_quickslot_never_publishes_another_tags_item_to_the_movie() {
+        use paragon_core::game::items::ItemData;
+        use paragon_core::game::party::item_abilities::ItemInstance;
+        use paragon_core::gui::quickbar::QuickSlot;
+        use paragon_core::scripting::value::OBJECT_INVALID;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut w = paragon_core::world::World::default();
+        let (hero, party) = (w.hero(), w.party());
+        let other = w.add(ObjectType::Item, "b", "book_b", party, default());
+        let mut item = ItemData::of(&default());
+        item.owner = party;
+        item.ability = 200260;
+        item.stack = 1;
+        w.insert_part(other, item);
+        w.holdings_mut(party).unwrap().inventory.push(other);
+        let mut slot = QuickSlot::ability(200260);
+        slot.tag = "a".into();
+        slot.template = "book_a".into();
+        w.interface_mut()
+            .quickbars
+            .entry(hero)
+            .or_default()
+            .slots
+            .insert((0, 0), slot);
+        w.party_state_mut().item_abilities.insert(
+            hero,
+            [("a", OBJECT_INVALID), ("b", other)]
+                .map(|(tag, item)| ItemInstance {
+                    ability: 200260,
+                    tag: tag.into(),
+                    item,
+                })
+                .to_vec(),
+        );
+
+        let install =
+            paragon_assets::Index::build(&std::env::temp_dir().join("paragon-quickslot-source"), None, None).unwrap();
+        let talks = Talks::from_tables(default());
+        let mut tree = Tree {
+            front_end: 2,
+            ..default()
+        };
+        tree.members.push(default());
+        tree.members[0].id = hero;
+        let mut cache = HashMap::from([(
+            200260,
+            Slot {
+                ability: 200260,
+                ..default()
+            },
+        )]);
+        let mut items = ItemCache::default();
+        for pressed in [None, Some(0)] {
+            refresh(&mut tree, &w, &install, &talks, hero, (&mut cache, &mut items), pressed);
+            let field = |name: &str| tree.get(&format!("GUI.SelectedChar.Stats.QuickSlots.0.{name}"));
+            assert_eq!(field("SourceItem.ID"), Some(OBJECT_INVALID.to_string()));
+            assert_eq!(field("SourceItemTag").as_deref(), Some("a"));
+            assert_eq!(field("RefTemplate").as_deref(), Some("book_a"));
+            assert_eq!(field("SourceItem.StackSize").as_deref(), Some("0"));
+        }
+    }
+
     #[test]
     fn reused_slot_restores_the_ability_icon_and_clears_the_old_item() {
         let ability = Slot {
