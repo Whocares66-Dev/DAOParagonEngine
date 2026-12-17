@@ -271,6 +271,39 @@ fn party_movie() -> (App, Hook, u32, u32) {
     (app, hook, hero, follower)
 }
 
+/// GUIChanters uses the generic scene close. Chanters.FinishScene sends the journal's
+/// ClearChanterBoardMessage (0x006F3BC0) through the movie's SendMessage fscommand.
+#[test]
+fn chanters_close_releases_only_the_view_until_finish_scene_sends_clear() {
+    use crate::ui::scenes::{SceneChange, hooks};
+    use bevy::ecs::system::RunSystemOnce;
+
+    let (mut app, mut hook, _, _) = party_movie();
+    hook.movie = Screen::Chanters.movie().into();
+    app.add_message::<SceneChange>();
+    let world = app.world_mut();
+    *rules::rules_mut(world).chanter_board_mut() = Some(Default::default());
+    hook.tree.lock().full_screens.show_and_push(Screen::Chanters);
+    world.run_system_once(hooks).unwrap();
+    assert!(hook.tree.lock().chanters.is_some());
+
+    hook.tree.lock().full_screens.pop();
+    world.run_system_once(hooks).unwrap();
+    assert!(hook.tree.lock().chanters.is_none());
+    assert!(rules::rules(world).chanter_board().is_some());
+    assert_eq!(hook.tree.lock().full_screens.take_closed(), [Screen::Chanters]);
+
+    let lend = hook.lend.clone();
+    let mut spare = None;
+    {
+        let _loan = Lending::new(&lend, world, &mut spare);
+        hook.fscommand("SendMessage", "Journal.ClearChanterBoard");
+        assert!(lend.with(|lent| lent.world.chanter_board().is_none()).unwrap());
+    }
+    assert!(hook.messages.lock().unwrap().is_empty());
+    assert!(rules::rules(world).chanter_board().is_none());
+}
+
 /// `CCParty::OnSelectionChanged` (0x00637220) ends with `SetSelectedChar(GetControlledCreatureId())` (0x0063743A)
 /// inside the message that changed the selection, so the screens' creature is the controlled one before the movie's
 /// next message: the portraits' select-all (0x00636E40) drops the follower the arrows had picked, and the next arrow

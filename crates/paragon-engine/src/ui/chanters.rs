@@ -42,11 +42,10 @@ pub(crate) fn on_show(cx: &mut Cx) {
     }
 }
 
-/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is
-/// not played).
+/// Close drops the screen's copy. The journal owns the board until the movie's FinishScene
+/// sends ClearChanterBoardMessage (0x006F3BC0).
 pub(crate) fn close(cx: &mut Cx) {
     cx.tree.lock().close_panel(Screen::Chanters);
-    clear_chanter_board(cx.world);
     info!("gui: chanter's board closed");
 }
 
