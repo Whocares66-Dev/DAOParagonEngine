@@ -215,11 +215,12 @@ impl CameraRig {
         self.has_behaviour(POSITION_BLEND, POSITION_KEY)
     }
 
-    /// `HasOrbit` (0x006C3260) and `HasLookAt` (0x006C3250).
+    /// `HasOrbit` (0x006C3260).
     pub fn has_orbit(&self) -> bool {
         self.has_behaviour(ORBIT, POSITION_KEY)
     }
 
+    /// `HasLookAt` (0x006C3250).
     pub fn has_look_at(&self) -> bool {
         self.has_behaviour(LOOK_AT, LOOK_AT_KEY)
     }

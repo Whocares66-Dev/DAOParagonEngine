@@ -378,19 +378,9 @@ pub(super) fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         // when this answers, in a paused game and in a mode that does not run the world too.
         RulesWorld::from_ecs_mut(world).deliver_now(object, e, None);
     } else {
-        use paragon_core::world::state::timer::{DAY_SECONDS, seconds_to_day_milliseconds, seconds_to_days};
-        // DelayEvent (0x00657F30) removes whole days before converting the remainder. Refuse
-        // out-of-range remote values that would never leave the timer's subtraction loop.
-        if delay - DAY_SECONDS == delay {
-            return Err(bad("event delay is too large"));
-        }
-        RulesWorld::from_ecs_mut(world).add_event_delta_time(
-            object,
-            seconds_to_days(delay),
-            seconds_to_day_milliseconds(delay),
-            e,
-            None,
-        );
+        let (days, ms) =
+            paragon_core::world::state::timer::event_delay(delay).ok_or_else(|| bad("event delay is too large"))?;
+        RulesWorld::from_ecs_mut(world).add_event_delta_time(object, days, ms, e, None);
     }
     Ok(json!({ "object": object }))
 }

@@ -5,9 +5,9 @@
 
 A port is a Rust function, outside test code, whose doc comment opens by naming one function of the exe and its GOG
 address, or which is named after an exe method (`fn set_location`) and cites that method anywhere in its doc: `/// `CCObject::Play` (0x0069B3D0) ...`. That opening is the claim "this is the exe's function", and
-one exe function has exactly one such claim. Every other caller of the behaviour calls that port; it does not copy it,
-and it does not open its doc with the exe function's name. A function that implements a part of an exe function the
-port itself delegates (a Bevy system holding one half, a helper the port calls) opens with "Part of" instead:
+one exe function has exactly one such claim. When a single implementation covers two methods, join their
+opening claims with "and". Other callers use that port and leave the opening claim to its implementation.
+A function that implements a part of an exe function the port itself delegates (a Bevy system holding one half, a helper the port calls) opens with "Part of" instead:
 `/// Part of `CCObject::Play` (0x0069B3D0): the clip handed to the body.` and the port's doc says which
 parts it delegates. Parts are not counted; a second opening claim is.
 
@@ -26,7 +26,8 @@ DOC = re.compile(r"^\s*///\s?(.*)$")
 ATTR = re.compile(r"^\s*#\[")
 FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+\"[^\"]*\"\s+)?fn\s+(\w+)")
 # The opening claim: the exe function's name in backticks, then its address in parentheses.
-CLAIM = re.compile(r"^`([^`]+)`\s*\((0x[0-9A-Fa-f]{6,8})\b")
+CLAIM = re.compile(r"`([^`]+)`\s*\((0x[0-9A-Fa-f]{6,8})\b")
+NEXT_CLAIM = re.compile(r"\) and " + CLAIM.pattern)
 # Any citation of an exe function in a doc: its name in backticks, then its address (in parentheses or not).
 PART = re.compile(r"^Part of `([^`]+)`\s*\((0x[0-9A-Fa-f]{6,8})\b")
 CITE = re.compile(r"`([A-Za-z_][\w:~<>]*)`\s*\(?\s*(0x[0-9A-Fa-f]{6,8})\b")
@@ -71,7 +72,9 @@ def declarations(text, rel):
             continue
         claim = CLAIM.match(first)
         if claim:
-            yield int(claim.group(2), 16), claim.group(1), rust, where
+            while claim:
+                yield int(claim.group(2), 16), claim.group(1), rust, where
+                claim = NEXT_CLAIM.match(first, claim.end())
         elif not first.startswith("Part of"):
             # A port can also name itself after the cited exe method.
             for exe, addr in CITE.findall(" ".join(doc)):

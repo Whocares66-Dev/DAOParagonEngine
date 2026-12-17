@@ -207,6 +207,18 @@ fn delay_event_files_the_event_its_seconds_later() {
     }
 }
 
+#[test]
+fn a_delay_too_large_to_subtract_a_day_does_not_stall_the_script_or_queue_an_event() {
+    let mut w = bare_world();
+    let hero = w.hero();
+    for seconds in [f32::MAX, f32::INFINITY] {
+        let event = event_cell(&mut w, 0);
+        let args = [Value::Float(seconds), Value::Object(hero), event];
+        call(&mut w, hero, crate::scripting::commands::names::DELAY_EVENT, &args);
+        assert!(written(&w).is_empty());
+    }
+}
+
 #[derive(Debug)]
 struct Insert {
     name: &'static str,
