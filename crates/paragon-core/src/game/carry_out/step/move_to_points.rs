@@ -228,10 +228,7 @@ impl<N> Mover for Through<'_, '_, '_, N> {
             Walked::Arrived => SUCCESSFUL,
             Walked::Failed(status) => status,
             Walked::Barred(_) => PATH_ACTION_REQUIRED,
-            Walked::NoPath => {
-                host.controller_mut().stop_movement(true);
-                INVALID_PATH
-            }
+            Walked::NoPath => INVALID_PATH,
         };
         swap_slot(self.slots.current(), host);
         queue::filter_move_result(cx.game.world, cx.game.tables, cx.object, answer)

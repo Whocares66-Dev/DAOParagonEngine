@@ -279,9 +279,14 @@ impl<N> MovementController<N> {
     pub fn stop_movement(&mut self, request_stop: bool) {
         self.clear_path();
         self.obstacle_due = true;
-        if !request_stop {
-            return;
+        if request_stop {
+            self.request_stop();
         }
+    }
+
+    /// MovementController::RequestStop (0x00A63AC0) changes only the movement state.
+    /// EndShared calls it directly, retaining the path and any pending obstacle update.
+    pub(crate) fn request_stop(&mut self) {
         match self.motion {
             Motion::Moving => {
                 self.stop_at_end();

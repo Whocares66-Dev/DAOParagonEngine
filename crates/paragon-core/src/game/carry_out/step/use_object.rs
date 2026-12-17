@@ -194,7 +194,7 @@ pub(super) fn approach<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>
 fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &mut ApproachMelee, walked: Walked) -> Answer {
     match walked {
         Walked::Barred(held) if !is_creature(cx.game.world, step.target) => respot_barred(cx, host, step, held),
-        other => move_to_location::answer(cx, host, &mut step.walk, other),
+        other => move_to_location::answer(cx, other),
     }
 }
 
@@ -314,7 +314,7 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     if approach::use_arrived(cx.game.world, target, here, step.spot) {
         step.walk.searching = None;
         step.walk.growing = None;
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
         return Some(arrived(cx, host, &mut step.walk));
     }
     let there = cx.game.world.place(target).map_or(Vec2::ZERO, |t| t.position.xy());
@@ -378,7 +378,7 @@ fn follow_ring<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: 
     {
         step.walk.searching = None;
         step.walk.growing = None;
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
         return Some(arrived(cx, host, &mut step.walk));
     }
     if !moved {
@@ -459,7 +459,6 @@ fn respot_barred<N>(
         // `skip_primary = false` (near side), and if even that repeats the barred spot leave `renew_ms` unreset so
         // the normal 1500 ms re-ask still fires.
         let Some(spot) = host.use_spot(g, cx.game.world, target, here, step.personal_space, eye, true, &probe) else {
-            step.walk.let_go(host);
             return Answer::Failed(crate::game::swing::NO_SPACE);
         };
         let mut goal = approach_goal(cx, here, spot, (0.0, 0.0));
@@ -480,7 +479,6 @@ fn respot_barred<N>(
         step.walk.searching = Some(Searching::new(Search::Respot, goal, (0.0, 0.0)));
         return Answer::GoingOn;
     }
-    step.walk.let_go(host);
     Answer::Failed(cx.game.world.no_path_status(object))
 }
 

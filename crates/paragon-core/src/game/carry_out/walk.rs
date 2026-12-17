@@ -25,7 +25,6 @@
 
 use super::step::CommandHost;
 use super::step::StepCx;
-use super::step::stand;
 use crate::ai::move_update;
 use crate::ai::move_update::{PathCall, plain_goal};
 use crate::ai::movement;
@@ -204,22 +203,14 @@ pub enum Walked {
 
 /// Part of `MoveUpdate` (0x007A9130): its `result == 6`, which holds the current waypoint (`HoldAtWaypoint` 0x00A62BC0) and clears the
 /// path without stopping movement (`StopMovement(false)`).
-fn barred_path<N>(host: &mut dyn CommandHost<N>) -> Walked {
+fn barred_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Walked {
     let w = host.controller_mut();
     let held = w.hold_at_waypoint();
-    w.stop_movement(false);
+    cx.stop_movement(w, false);
     Walked::Barred(held)
 }
 
 impl Walk {
-    /// A walk that has stopped where it is, its path's state let go, a move under way stopping where it is with its
-    /// pause (the retarget's: 0x00A62BC0, 0x006A9430).
-    pub(super) fn let_go<N>(&mut self, host: &mut dyn CommandHost<N>) {
-        if std::mem::take(&mut self.moving) {
-            stand(host);
-        }
-    }
-
     /// MoveUpdate (0x007A935F) decides the gait on a fresh path, at waypoint zero, or when the controller
     /// is no longer moving. Growing a path keeps the follower's waypoint even when the gait changes.
     fn set_walking<N>(
@@ -384,7 +375,7 @@ pub(super) fn step_search<N>(
         if !request_stop {
             held = w.hold_at_waypoint();
         }
-        w.stop_movement(request_stop);
+        cx.stop_movement(w, request_stop);
         host.carrying_mut().blocked.searched();
         if search.kind != Search::Repath {
             walk.stall.restart();
@@ -417,7 +408,7 @@ pub(super) fn step_search<N>(
         // The 4 is above. A 1 at the head is not met here: a fresh search's first call cleared the walker's search (its
         // stop, `MovementPath::Clear`).
         Answer::Searching | Answer::Found => return Walked::GoingOn,
-        Answer::Barred(_) => return barred_path(host),
+        Answer::Barred(_) => return barred_path(cx, host),
         Answer::NoPath => return Walked::NoPath,
     };
     let (goal, (most, least)) = (search.goal, search.range);
@@ -475,7 +466,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
             Some(Walked::GoingOn)
         }
         Answer::Found => None,
-        Answer::Barred(_) => Some(barred_path(host)),
+        Answer::Barred(_) => Some(barred_path(cx, host)),
         Answer::NoPath => Some(Walked::NoPath),
     }
 }
@@ -504,6 +495,10 @@ impl Walk {
         let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);
         if let Answer::Path { done: false, .. } = &answer {
             self.growing = Some(Growing { goal });
+        } else if answer == Answer::NoPath {
+            // Both a fresh search and a growing path stop on failure, including a look-ahead leg.
+            cx.stop_movement(w, true);
+            self.moving = false;
         } else if let Answer::Barred(barred) = &answer {
             let blocker = cx.game.world.path_blocker(object);
             host.debug(&format!(

@@ -7,7 +7,7 @@
 //!   0x006A2A20), so the stop after finds the state 0 and asks no stop clip; a turn's end (`Commands::TurnEnd`
 //!   0x00746E10) first zeroes the desired facing and sets the state 0
 //!   (`paragon_core::game::end_shared::end_controller`).
-//! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 through [`Walker::stop`]), its move
+//! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 at 0x00746A1D), its move
 //!   target dropped in the same branch (the inline `ClearMoveTarget` stores, 0x00746A0C-0x00746A4C);
 //!   `SelectPrimaryPath` (0x00A632C0) always, which is nothing here: a walker has one path.
 //!
@@ -102,7 +102,8 @@ mod tests {
         }]));
         app.update();
         let walker = app.world().get::<Walker>(creature).unwrap();
-        assert!(walker.path.is_empty(), "its path dropped by the stop");
+        assert_eq!(walker.path, [Vec3::ZERO], "RequestStop keeps the path");
+        assert!(!walker.obstacle_due, "a wait ending does not place an obstacle");
         assert_eq!(walker.move_target, None, "its move target dropped");
         assert!(app.world().get::<CommandEnds>(object).is_none(), "the end let go");
     }

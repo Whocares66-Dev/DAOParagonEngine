@@ -148,24 +148,21 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ste
     if step.walk.searching.is_none()
         && let Some(walked) = retarget(cx, host, &mut step.walk)
     {
-        return answer(cx, host, &mut step.walk, walked);
+        return answer(cx, walked);
     }
     let walked = move_update(cx, host, &mut step.walk, Walking::ToGoal, MOVE_WALK);
-    answer(cx, host, &mut step.walk, walked)
+    answer(cx, walked)
 }
 
 /// What sub-actions 14 and 15 (ApproachRanged) answer for their walk's run: arrived, it is done; with no path, the
 /// command fails with -9 and the creature's PathBlocker or -4 (`World::no_path_status`), a move under way stopping
 /// where it is.
-pub(super) fn answer<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, walked: Walked) -> Answer {
+pub(super) fn answer(cx: &StepCx<'_, '_>, walked: Walked) -> Answer {
     match walked {
         Walked::GoingOn => Answer::GoingOn,
         Walked::Arrived => Answer::Done,
         Walked::Failed(status) => Answer::Failed(status),
-        Walked::NoPath | Walked::Barred(_) => {
-            walk.let_go(host);
-            Answer::Failed(cx.game.world.no_path_status(cx.object))
-        }
+        Walked::NoPath | Walked::Barred(_) => Answer::Failed(cx.game.world.no_path_status(cx.object)),
     }
 }
 
@@ -215,7 +212,7 @@ fn first_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
     step.walk.asked = location_move.then_some(place);
     step.walk.searching = Some(Searching::new(Search::First, place, (most, least)));
     let walked = step_search(cx, host, &mut step.walk, Walking::ToGoal);
-    answer(cx, host, &mut step.walk, walked)
+    answer(cx, walked)
 }
 
 /// #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's on a move under way): the
@@ -336,7 +333,7 @@ pub(super) fn move_update<N>(
     // 0x007A9770): not on the path's end, not on the speed. Slot 33's arrival of a use (0x0074D0A0) answers 1 before
     // the update on the later runs of ApproachMelee.
     if walk.ends_in_band(cx, host, here) {
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
     } else if met_controlled {
         walk.band = None;
     } else if let Some(walked) = stands(cx, host, walk, here) {
@@ -493,7 +490,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     }
     let met = verdict == Verdict::Done;
     if met {
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
     }
     match verdict {
         Verdict::Done => host.say(format!("{now:.2} s: object {object} met the controlled creature")),
@@ -505,7 +502,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
 
 /// A walk not in its band: standing too long fails it; a walk still going holds (the hold position's -8). None where
 /// the walk has ended its moving and goes on to its arrival.
-fn stands<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
+fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk, here: Vec3) -> Option<Walked> {
     let object = cx.object;
     // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in the
     // move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under 300 ms (2
@@ -522,7 +519,7 @@ fn stands<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, walk: &mut Walk
     if (walk.band.is_some() || walking) && walk.stall.stood(here.xy(), cx.update_ms, quick, level) {
         // The standing failure asks for a stop (0x007A9894). DropWalk belongs to the command end,
         // which a walk through places need not reach at an intermediate waypoint.
-        host.controller_mut().stop_movement(true);
+        cx.stop_movement(host.controller_mut(), true);
         announce(host, format!("{} s: object {object} stood too long", cx.now));
         return Some(Walked::Failed(INVALID_PATH));
     }

@@ -463,6 +463,32 @@ fn a_walk_that_arrives_ends_with_success_at_the_next_step() {
     }
 }
 
+/// MoveUpdate calls StopMovement (0x007A9776) before the next creature's command step.
+#[test]
+fn arriving_blocks_the_next_walk_before_frame_sync() {
+    for drawn in [true, false] {
+        let (mut s, c) = walker(drawn);
+        let from = GOAL.xy() - Vec2::Y * 2.0;
+        let to = GOAL.xy() + Vec2::Y * 2.0;
+        let crosses = |grid: &WalkGrid| grid.direct(from, to, crate::ai::pathfinding::Mover::default());
+        assert!(crosses(s.w.walk_grid_of(c).unwrap()));
+        send(&mut s, c, GOAL);
+        until_finished(&mut s, c);
+        let grid = s.w.walk_grid_of(c).unwrap();
+        assert!(
+            !crosses(grid),
+            "a later path crosses the stopped creature, drawn={drawn}"
+        );
+        let stamp = grid.creature_stamp(c).unwrap();
+        assert_eq!(stamp.position, s.w.place(c).unwrap().position.xy());
+        assert!(!stamp.soft);
+        assert!(
+            !s.bodies[&c].controller.obstacle_due,
+            "no second placement at frame sync"
+        );
+    }
+}
+
 /// Stop an active command after it has moved a metre on a completed path search.
 fn hard_stopped_walker(drawn: bool) -> (Stage, u32, Vec3) {
     let (mut s, c) = walker(drawn);

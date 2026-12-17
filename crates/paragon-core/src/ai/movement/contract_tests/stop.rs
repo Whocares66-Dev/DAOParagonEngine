@@ -350,6 +350,18 @@ fn another_commands_end_stops_only_a_walk_the_keys_do_not_drive() {
     crate::game::end_shared::end_controller(&mut walk, false, false);
     let l = look(&walk);
     assert_eq!((l.state, l.stop_clip_asked, l.desired_facing), (3, true, Vec3::X));
+    assert_eq!((l.waypoints, l.next, l.stamp_asked), (3, 1, false), "RequestStop alone");
+    let mut cancelled = walker_in(1);
+    crate::game::end_shared::end_controller(&mut cancelled, true, false);
+    let dropped = look(&cancelled);
+    assert_eq!(
+        (dropped.waypoints, dropped.stamp_asked),
+        (0, false),
+        "DropWalk then RequestStop"
+    );
+    walk.stop_movement(true);
+    crate::game::end_shared::end_controller(&mut walk, false, false);
+    assert!(walk.obstacle_due, "an earlier StopMovement still counts");
     let mut driven = walker_in(1);
     crate::game::end_shared::end_controller(&mut driven, false, false);
     assert_eq!((look(&driven).state, look(&driven).move_target), (1, Some(MOVE_TARGET)));
