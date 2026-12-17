@@ -147,6 +147,7 @@ fn a_new_way_cuts_the_stop_clip_and_sets_off_in_the_same_update() {
     let far = Vec3::new(0.0, 5.0, 0.0);
     c.path = vec![Vec3::ZERO, far];
     c.next = 1;
+    c.set_moving(false);
     let (updated, _) = update_drawn(&mut c, Vec3::ZERO, &mut clips);
     assert_eq!((clips.cleared, c.anim.held()), (1, None));
     assert_eq!(c.anim.mode(), &Mode::Motion, "no start clip: the loops at once");

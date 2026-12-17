@@ -74,8 +74,7 @@ fn a_creature_sets_off_with_the_start_its_way_chooses_or_the_loops() {
     // No start clip (strafing, the combat tree, a missing row): the loops at once, in the same update.
     let mut w = walker_to(Vec3::new(0.0, 5.0, 0.0));
     let mut clips = Stage::default();
-    w.set_off();
-    w.set_state(Motion::Idle);
+    w.set_moving(false);
     update(&mut w, Vec3::ZERO, &mut clips);
     assert_eq!(w.anim.mode(), &Mode::Motion);
     assert_eq!(w.motion, Motion::Moving);

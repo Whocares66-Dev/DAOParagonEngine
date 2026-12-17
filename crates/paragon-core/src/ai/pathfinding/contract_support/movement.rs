@@ -16,6 +16,7 @@ pub(crate) static NO_TARGET: fn(Vec3) -> Option<Vec3> = |_| None;
 pub(crate) fn on_path(points: &[Vec3]) -> MovementController {
     MovementController {
         path: points.to_vec(),
+        motion: Motion::Moving,
         next: 1,
         ..MovementController::default()
     }

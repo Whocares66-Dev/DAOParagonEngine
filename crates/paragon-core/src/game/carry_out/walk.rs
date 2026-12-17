@@ -122,8 +122,7 @@ pub enum Search {
     /// A walk to an object whose target moved (ApproachRanged's re-goal, 0x007AA2F0: `SetApproachGoal`, flag 3): the
     /// goal chosen again, the band's goal moved, its float 2 kept.
     Regoal,
-    /// A walk under way searched afresh to its goal (state 2 after a creature in its way, 0x007A9190; or a path a stop
-    /// from outside the command dropped): its standing count kept.
+    /// A blocker requested another search to the same goal (state 2, 0x007A9190). Keep the standing count.
     Repath,
     /// A use spot asked again (ApproachMelee's later run, 0x007AA9BD; or after a -9 whose blocker is the target).
     Respot,
@@ -247,7 +246,7 @@ impl Walk {
                 (run_flag(c) && !self.no_run, fighting(cx.game.world, object))
             });
             w.driven = false;
-            w.running = runs(flag, fighting, points[0], goal, &points);
+            w.set_moving(runs(flag, fighting, points[0], goal, &points));
         }
         w.next = if growing {
             movement::grown_path_next(w.next, points.len(), first)

@@ -392,13 +392,8 @@ fn a_driven_controller_steps_along_its_drive() {
     c.desired_facing = s.desired_facing.unwrap().extend(0.0);
     assert_eq!(c.turn_target(None), Some(Vec3::Y));
     // Undrawn, a driven controller steps by no more than its pace.
-    let mut c = MovementController::<()> {
-        desired: Some(Vec2::Y),
-        driven: true,
-        move_dir: Vec2::Y,
-        desired_facing: Vec3::Y,
-        ..Default::default()
-    };
+    let mut c = MovementController::<()>::default();
+    c.give_drive(&drive_ask(false));
     assert_eq!(c.driving(), Some(Vec2::Y));
     let at = step_undrawn(&mut c, Vec3::ZERO, 50).unwrap();
     assert!(at.y > 0.0 && at.y <= PACE * 0.05 + 1e-6 && at.x == 0.0, "{at:?}");

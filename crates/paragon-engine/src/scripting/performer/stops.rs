@@ -5,7 +5,7 @@ use bevy::prelude::*;
 /// Part of `MovementController::HardStop` (0x00A63AF0) (core's `MovementController::hard_stop`): the host's clips and
 /// root motion as the controller goes idle at once, with no clip left (`SetState(0)`, then
 /// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the
-/// path dropped, the motion idle, the start, stop or turn clip let go (`held`) and that clip's root motion ended:
+/// path retained, the motion idle, the start, stop or turn clip let go (`held`) and that clip's root motion ended:
 /// `SetMode(1, 0)` enters idle from a transition, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition` (0x00A6B6ED),
 /// which resets the root motion (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) only where its held clip is the
 /// controller's transition clip (0x00A6A2CA): a knockback's, a lunge's or a placed clip's root motion runs on. A
@@ -13,7 +13,7 @@ use bevy::prelude::*;
 /// 0x006B363B.
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
     let held = walker.anim.held().map(|h| (h.node, h.row));
-    stop_controller_hard(walker);
+    walker.hard_stop();
     let enter_idle = walker.anim.take_enter() == Some(paragon_core::ai::movement::transition::EndsIn::Idle);
     if let Some((_, row)) = held {
         crate::creature::root_motion::with_record(commands, entity, move |record| {
@@ -71,22 +71,13 @@ pub(crate) fn state_zero(walker: &mut crate::world::level::Walker) {
     walker.drop_walk();
 }
 
-/// [`hard_stop`] on the performer and walker alone (`MovementController::hard_stop`); the caller resets the root motion
-/// (`RootMotion::Reset` 0x00A65CF0). The path is dropped too: the exe's HardStop keeps it and the move sub-action sets
-/// the controller moving again on its next run (`SetMoving`, 0x007A935F), where Paragon's walk system sets off from any
-/// path left at once; a walk under way finds its path gone and searches its goal afresh (core's move update).
-pub(crate) fn stop_controller_hard(walker: &mut crate::world::level::Walker) {
-    walker.clear_path();
-    walker.hard_stop();
-}
-
 #[cfg(test)]
 mod run_tests {
     use super::*;
     use crate::scripting::performer::tests_support::figure_of_row;
 
     /// 0x00A63D28: a new row (a shape taken) asks the hard stop (`HardStop` 0x00A63AF0), which leaves the controller
-    /// idle with no path.
+    /// idle while retaining the path and current waypoint.
     #[test]
     fn only_a_new_appearance_row_stops_the_walk() {
         let mut performer = figure_of_row(1);
@@ -103,7 +94,15 @@ mod run_tests {
             },
             ..Default::default()
         };
-        stop_controller_hard(&mut walker);
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        hard_stop(&mut world.commands(), entity, &mut walker);
+        world.flush();
+        assert_eq!(
+            walker.path,
+            [paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X]
+        );
+        assert_eq!(walker.next, 1);
         assert!(!walker.is_walking());
         assert_eq!(walker.motion, paragon_core::ai::movement::Motion::Idle);
     }

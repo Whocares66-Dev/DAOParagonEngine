@@ -29,7 +29,7 @@
 //! 7. the ends: a standing turn once faced and free of a root-motion clip, a stop once no start, stop or turn plays;
 //! 8. the lean reset out of a move, the anim input pushed and the loops weighed by it.
 //!
-//! For a creature not drawn: 3 (the controller set off by a way given), 5 (with no stop clip), the facing taken, 7.
+//! For a creature not drawn: 5 (with no stop clip), the facing taken, 7.
 //!
 //! In the exe: `MovementController::Update` 0x00A644E0 with its anim controller's `UpdateAnimController` 0x00A63CE0
 //! (`MovementAnimController::Update` 0x00A6BF00: `UpdateMotion` 0x00A6BD80, `UpdateNoMotion` 0x00A6BCC0, `EnterStart`
@@ -37,10 +37,7 @@
 //! `CCCreature::UpdateMovement` 0x006BB890 for a drawn creature and by the command steps for one not drawn
 //! (`CSSubActionHandler::MoveUpdate` 0x007A9130, [`super::undrawn_step`]).
 //!
-//! Departures in order, none of which a player sees: the anim controller's ask of the standing turn (its mode 1's
-//! `UpdateNoMotion`) and the moving state given by the move update (`SetMoving` 0x007A93D0) come before the step, where
-//! the exe has them in the update before; the anim input is pushed and the loops weighed after the ends, where the exe
-//! pushes it before its anim update: the ends read neither.
+//! A standing turn is requested before the step. The anim input is pushed and the loops weighed after the ends.
 
 use super::anim_controller::{Mode, MovementAnimController};
 use super::frame_step::{Frame, StopClip};
@@ -142,15 +139,11 @@ impl<N> MovementController<N> {
         }
     }
 
-    /// The update of a creature not drawn: it sets off where it has a way, steps, takes the frame's facing, and ends a
-    /// stop or a standing turn with no clip to wait for.
+    /// A creature not drawn steps, takes the frame's facing and ends a stop or a turn with no clip to wait for.
     fn update_unanimated(&mut self, frame: &mut Frame<'_>) -> Updated {
         // No clip is held for a creature that plays none.
         const NO_CLIP: bool = false;
 
-        if self.is_walking() && self.motion != Motion::Moving {
-            self.set_off();
-        }
         // A script's facing ask, made once (`SetDesiredFacing` 0x00A638B0): a creature not drawn is free of any clip.
         if let Some(asked) = self.facing_asked.take() {
             const NO_CLIP_HELD: bool = false;
@@ -180,23 +173,15 @@ impl<N> MovementController<N> {
         self.play_mode_enter(animation);
         self.set_combat(animation);
         self.end_heard_transition(animation, start, drawn, &mut began);
-        // A new path after a stop asked and not yet played (`RequestStop` 0x00A63AC0's state 3, then the move update's
-        // `SetMoving` 0x00A639C0 before the anim controller's update): the controller moves again, its loops going on
-        // with no stop and no start (`UpdateMotion` 0x00A6BD80 does nothing from mode 2).
-        if moving && self.motion == Motion::Stopping && self.stop_pending {
-            self.stop_pending = false;
-            self.set_state(Motion::Moving);
-        }
         began |= self.stop_asked(animation);
-        if moving && matches!(self.motion, Motion::Stopping | Motion::Turning) {
-            self.cut_for_a_new_move(animation);
+        // SetMoving has already changed the state. A new move interrupts a held stop or turn,
+        // but keeps loops playing if RequestStop had not yet started its clip.
+        if moving && (self.holds(Kind::Stop) || self.holds(Kind::Turn)) {
+            self.clear_transition(animation);
+            self.anim.set_mode(Mode::Idle);
         }
-        // The anim controller in its start, held from an earlier frame: only from there is the start begun again.
         let start_held = self.motion == Motion::Moving && self.holds(Kind::Start);
-        let setting_off = moving && self.motion == Motion::Idle;
-        if setting_off {
-            self.set_off();
-        }
+        let setting_off = moving && self.anim.mode().kind() == AnimMode::Idle;
         if let Some(asked) = self.facing_asked.take() {
             began |= self.take_facing_asked(animation, asked, drawn);
         }
@@ -370,14 +355,6 @@ impl<N> MovementController<N> {
             && self.motion == Motion::Stopping
             && self.anim.held().is_none()
             && self.enter_stop(animation, NO_DISTANCE)
-    }
-
-    /// A new move cuts a stop or a turn at once: its clip and its root motion (`UpdateMotion` from mode 8 or 0x10 to
-    /// the start, `PlayTransition`'s reset of the clip held, 0x00A6A2B0), the controller back to idle to set off.
-    fn cut_for_a_new_move(&mut self, animation: &mut dyn MovementAnimation<N>) {
-        self.clear_transition(animation);
-        self.anim.set_mode(Mode::Idle);
-        self.set_state(Motion::Idle);
     }
 
     /// A script's facing ask (`ScriptBackend::SetFacing` 0x00655170 for an active creature), made of the controller
@@ -689,6 +666,7 @@ mod drop_walk_idle_tests {
         let mut controller = MovementController::<u32> {
             path: vec![Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0)],
             next: 1,
+            motion: Motion::Moving,
             walk_speed: 1.54,
             run_speed: 6.0,
             ..Default::default()
@@ -736,6 +714,7 @@ mod drop_walk_idle_tests {
         let mut controller = MovementController::<u32> {
             path: vec![Vec3::ZERO, Vec3::Y * 10.0],
             next: 1,
+            motion: Motion::Moving,
             walk_speed: 1.54,
             run_speed: 6.0,
             ..Default::default()
@@ -767,6 +746,7 @@ mod drop_walk_idle_tests {
         controller.stop_movement(true);
         controller.path = vec![Vec3::ZERO, Vec3::Y * 10.0];
         controller.next = 1;
+        controller.set_moving(false);
         let mut frame = Frame {
             ms: 16,
             position: Vec3::ZERO,

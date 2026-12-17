@@ -29,9 +29,8 @@ impl<N> MovementController<N> {
     /// the stop ends in. The state is read as [`Self::mover`] reads +0xB20: a drive given and not yet stepped is the
     /// exe's state 1 or 2 (`SetMoving` sets it at once) and goes to 3 as they do, so the stop's end clears its drive
     /// flag; left idle, the flag would outlive the drive. Paragon's bookkeeping of state 3, as [`Self::stop_movement`]
-    /// keeps it: the drive's direction and the waypoints are dropped, since the controller's update steps nothing in
-    /// state 3 (0x00A644E0) and the walk system takes whatever way is left for a new move; the speed is 0 as that
-    /// update makes it; and the stop clip is asked of the walk system (`stop_pending`) where no clip is held.
+    /// keeps it: the drive's direction and the waypoints are dropped, the speed is 0 as that update makes it,
+    /// and the stop clip is asked of the walk system (`stop_pending`) where no clip is held.
     pub fn stop_moving(&mut self) {
         if !matches!(self.mover(), Mover::Moving | Mover::Turning) {
             return; // JZ at 0x00763820 (state 0) and at 0x00763825 (state 3)
@@ -52,7 +51,7 @@ impl<N> MovementController<N> {
         // `SetDesiredDirection` stores `Vector3::Normalized` (0x00451A30, called at 0x007A23D5) of what it is given:
         // (1, 0) for a direction of 1 mm or less.
         let direction = apply.direction.normalized();
-        self.running = apply.run;
+        self.set_moving(apply.run);
         if !self.driven || self.desired != Some(direction) {
             self.path.clear();
             self.next = 0;
@@ -65,11 +64,9 @@ impl<N> MovementController<N> {
         self.driven = true;
     }
 
-    /// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the
-    /// walk system takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
+    /// The controller's state as the drive reads it (the creature's +0xB20).
     pub fn mover(&self) -> Mover {
         match self.motion {
-            Motion::Idle if self.is_walking() => Mover::Moving,
             Motion::Idle => Mover::Idle,
             Motion::Moving => Mover::Moving,
             Motion::Stopping => Mover::Stopping,

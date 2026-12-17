@@ -83,13 +83,7 @@ fn a_drive_sets_the_controller_walking_or_running_by_its_flag() {
     for case in cases {
         let mut c = walker_in(case.from);
         c.give_drive(&drive_ask(case.run));
-        assert_eq!(
-            c.sound_state(),
-            case.state,
-            "{}: given, before the step sets it moving",
-            case.name
-        );
-        c.set_state(Motion::Moving);
+        assert_eq!(c.sound_state(), case.state, "{}: before the first step", case.name);
         let l = look(&c);
         assert_eq!(l.state, case.state, "{}", case.name);
         assert_eq!((l.move_target, l.speed), (Some(MOVE_TARGET), WALKING), "{}", case.name);

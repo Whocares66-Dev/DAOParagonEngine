@@ -307,11 +307,9 @@ pub(super) fn move_update<N>(
         }
     } else {
         // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing count
-        // kept (0x007A9250 resets it only for another state). So is a walk whose path a stop from outside its command
-        // dropped (a hard stop, an effect's pose, a conversation's start: departure, the exe's `HardStop` 0x00A63AF0
-        // keeps the path, which the walk's next run walks on, where Paragon's stops drop it).
-        let lost = walk.moving && host.parts().1.path.is_empty();
-        if blocked == Blocked::Repath || lost {
+        // kept (0x007A9250 resets it only for another state). Neither an empty path nor an idle controller
+        // requests a new search.
+        if blocked == Blocked::Repath {
             let goal = walk.goal.or_else(|| host.parts().1.path.last().copied());
             if let Some(goal) = goal {
                 host.say(format!("{now:.2} s: object {object} searches its way again"));

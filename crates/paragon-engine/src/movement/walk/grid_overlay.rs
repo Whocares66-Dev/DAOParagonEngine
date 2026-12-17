@@ -392,6 +392,7 @@ pub(crate) fn click_route(
             route.start = None;
             walker.path = path;
             walker.next = 1;
+            walker.set_moving(false);
         } else {
             info!("no route to {hit:?}");
         }

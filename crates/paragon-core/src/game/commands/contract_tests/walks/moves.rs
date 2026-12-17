@@ -463,26 +463,64 @@ fn a_walk_that_arrives_ends_with_success_at_the_next_step() {
     }
 }
 
-/// After a hard stop from outside the command drops a walker's path, the walk shall search its goal afresh and walk on,
-/// its move ending with success at the place. [MovementController::HardStop 0x00A63AF0, MoveUpdate 0x007A9130]
-#[test]
-fn a_walk_whose_path_a_hard_stop_dropped_walks_on_to_its_place() {
-    /// How far the walker is on its way when it is stopped, metres.
-    const ON_ITS_WAY: f32 = 1.0;
-    let (mut s, c) = walker(false);
+/// Stop an active command after it has moved a metre on a completed path search.
+fn hard_stopped_walker(drawn: bool) -> (Stage, u32, Vec3) {
+    let (mut s, c) = walker(drawn);
     send(&mut s, c, GOAL);
-    let mut frames = 0;
-    while away(&s, c, START) < ON_ITS_WAY {
+    for _ in 0..MOST_FRAMES {
         s.frame(FRAME_MS);
-        frames += 1;
-        assert!(frames < MOST_FRAMES, "never on its way");
+        if away(&s, c, START) >= 1.0 {
+            break;
+        }
     }
+    assert!(away(&s, c, START) >= 1.0);
+    let at = s.w.place(c).unwrap().position;
     let controller = &mut s.bodies.get_mut(&c).unwrap().controller;
-    controller.clear_path();
+    let path = controller.path.clone();
+    let next = controller.next;
+    assert!(next < path.len());
     controller.hard_stop();
-    until_over(&mut s, c);
-    assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
-    assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    s.frame(FRAME_MS);
+    let controller = &s.bodies[&c].controller;
+    assert_eq!(controller.motion, Motion::Idle);
+    assert_eq!(controller.sound_state(), 0);
+    assert!(!controller.stamps_soft());
+    assert_eq!(controller.path, path);
+    assert_eq!(controller.next, next);
+    assert_eq!(s.w.place(c).unwrap().position, at);
+    (s, c, at)
+}
+
+/// HardStop leaves the waypoint intact. MoveUpdate issues SetMoving only in its path request block,
+/// so a completed search stays stopped and the ordinary standing limit ends the command.
+/// [HardStop 0x00A63AF0, MoveUpdate 0x007A9130, Update 0x00A644E0]
+#[test]
+fn a_hard_stopped_walk_keeps_its_path_without_setting_off_again() {
+    for drawn in [false, true] {
+        let (mut s, c, at) = hard_stopped_walker(drawn);
+        stood_until_over(&mut s, c);
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, INVALID_PATH)]);
+        assert_eq!(s.w.place(c).unwrap().position, at);
+    }
+}
+
+/// A separate Clear leaves the walker stopped. In-the-way state 2 requests the replacement path
+/// and starts movement again. [MoveUpdate 0x007A9190, 0x007A935F]
+#[test]
+fn a_hard_stopped_walk_resumes_on_repath_but_not_on_clear() {
+    for drawn in [false, true] {
+        let (mut s, c, at) = hard_stopped_walker(drawn);
+        s.bodies.get_mut(&c).unwrap().controller.clear_path();
+        s.frame(FRAME_MS);
+        let controller = &s.bodies[&c].controller;
+        assert_eq!(controller.motion, Motion::Idle);
+        assert!(controller.path.is_empty());
+        assert_eq!(s.w.place(c).unwrap().position, at);
+        s.bodies.get_mut(&c).unwrap().carrying.blocked = Blocked::Repath;
+        until_over(&mut s, c);
+        assert!(away(&s, c, GOAL) < ARRIVED_WITHIN);
+        assert_eq!(s.completes(c), [(MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
 }
 
 /// If a walker above AI level 1 moves under 2 cm an update for over two seconds of updates, then its move shall fail

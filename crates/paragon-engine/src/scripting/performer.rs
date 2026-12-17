@@ -191,7 +191,7 @@ impl Performer {
     /// to the pause) are dropped with it. The new figure's appearance row is the controller's as
     /// `MovementController::SetAppearanceType` (0x00A63D10, from `CCCreature::BuildModel` 0x006BDC70) keeps it: answers
     /// whether it differs from the last built (a shape taken), for which the caller stops the controller hard
-    /// ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
+    /// ([`stops::hard_stop`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
     pub fn refigure(
         &mut self,
         figure: Self,

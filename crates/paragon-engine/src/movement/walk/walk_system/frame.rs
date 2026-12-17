@@ -279,7 +279,6 @@ pub(in crate::movement::walk) fn walk(
                         || !walker.anim.shares().is_empty()
                         || walker.motion != Motion::Idle
                     {
-                        walker.clear_path();
                         walker.hard_stop();
                     }
                     if let (Some(mut player), Some(mut set)) = (player, transitions) {
