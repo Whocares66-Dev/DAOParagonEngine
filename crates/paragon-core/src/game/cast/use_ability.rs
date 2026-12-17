@@ -58,8 +58,6 @@ pub trait UseHost: CarrierHost {
     fn plays_clips(&self) -> bool;
     /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
     fn then_once(&mut self, row: i32);
-    /// Stopped where it is, its pause playing.
-    fn stand(&mut self);
     /// The walk dropped where it stands (the conjure's first run with a ConjureAnim).
     fn drop_walk(&mut self);
     /// The body handed back as the use's cast is done: with `until` (a time and a row) that end clip handing to the
@@ -143,11 +141,8 @@ pub struct Casting {
 #[derive(Clone)]
 pub enum CastPhase {
     Approach,
-    /// The conjure, until when, and when its loop clip takes over from its start.
+    /// Only the handoff between animation clips uses the scene clock.
     Conjure {
-        /// When the conjure sub-action began, for its progress bar (`CSSubActionHandler::StoreProgress` 0x007A3130).
-        from: f32,
-        until: f32,
         loop_from: Option<(f32, i32)>,
     },
     /// The use's own draw or sheathe before its cast clip (`CSSubActionHandler::UseAbility` 0x007A7440 puts sub-action

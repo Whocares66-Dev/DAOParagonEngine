@@ -18,11 +18,7 @@ use crate::game::party::membership::set_follower_state;
 /// A spell's conjure under way from 0 to 2 s, its caster's effects' flags `flags`, run again at `now`.
 fn later_conjure(flags_held: i32, now: f32) -> (Answer, Recorded) {
     let mut world = World::default();
-    let phase = CastPhase::Conjure {
-        from: 0.0,
-        until: 2.0,
-        loop_from: None,
-    };
+    let phase = CastPhase::Conjure { loop_from: None };
     let (caster, _, mut state) = casting(&mut world, phase);
     state.row.ability_type = 2;
     state.row.conjure_anim = CONJURE_ANIM;
@@ -33,7 +29,14 @@ fn later_conjure(flags_held: i32, now: f32) -> (Answer, Recorded) {
         ..Recorded::default()
     };
     // The following UseAbility step asks for a separate ability row. Stop at Conjure's answer.
-    let answer = state.conjure_run(&mut world, &crate::game::NoTables, &mut host, caster, &mut 0);
+    let answer = state.conjure_run(
+        &mut world,
+        &crate::game::NoTables,
+        &mut host,
+        caster,
+        (now * 1000.0).round() as i32,
+        &mut 2000,
+    );
     (answer, host)
 }
 
@@ -175,10 +178,7 @@ fn a_conjure_drops_the_walk_plays_its_clip_then_sets_the_weapons() {
         Some(false),
         "its held effect started"
     );
-    let CastPhase::Conjure { from, until, .. } = left.expect("the conjure goes on").phase else {
-        panic!("the use is not in its conjure");
-    };
-    assert_eq!((from, until), (3.0, 3.5), "until its time is out");
+    assert!(conjuring(left.as_ref()));
 }
 
 /// If a conjure has no ConjureAnim, then the use-ability command shall immediately be done with it, never dropping the

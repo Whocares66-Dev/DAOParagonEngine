@@ -1,6 +1,6 @@
 //! Read and animate the caster’s body.
 
-use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
+use crate::creature::clipset::{ClipSet, Next};
 use crate::scripting::performer::{BLEND, Performer, weapons::play_stance};
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
@@ -97,14 +97,6 @@ impl Caster<'_> {
             if repeat {
                 active.repeat();
             }
-        }
-    }
-
-    /// Stopped where it is, its pause playing (a Performer's; the hero's walk.rs plays its own).
-    pub(super) fn stand(&mut self) {
-        self.walker.stop_movement(true);
-        if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
-            self.play(PAUSE_ROW, pause, true);
         }
     }
 }

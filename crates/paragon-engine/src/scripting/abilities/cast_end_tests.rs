@@ -204,6 +204,20 @@ fn due(world: &mut World) -> Vec<(i32, Vec<i32>)> {
         .collect()
 }
 
+/// Finishing a cast with no animation does not call StopMovement. The following command end
+/// requests a stop but leaves the route and the walk grid alone (0x00746D41, 0x00746A1D).
+#[test]
+fn finishing_an_instant_cast_does_not_request_an_obstacle() {
+    let Some(install) = install() else { return };
+    let mut world = World::default();
+    let (caster, _, mut state) = casting(&mut world);
+    hosted(&mut world, &install, |f, host| {
+        state.cast_run(&mut f.game, host, caster);
+        assert!(matches!(state.phase, CastPhase::Done { keep: None }));
+        assert!(!host.body.walker.obstacle_due);
+    });
+}
+
 #[test]
 fn a_use_with_no_cast_anim_is_current_when_its_impact_runs() {
     let Some(install) = install() else { return };

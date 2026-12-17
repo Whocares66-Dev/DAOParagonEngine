@@ -872,16 +872,7 @@ pub(super) fn fatigued(w: &mut World, c: u32, base: f32, modifier: f32) {
 /// reads it).
 pub(super) fn conjuring(w: &mut World, c: u32, ability: i32) {
     use crate::game::cast::use_ability::UseAbility;
-    let mut state = use_state(
-        1,
-        ability,
-        OBJECT_INVALID,
-        CastPhase::Conjure {
-            from: 0.0,
-            until: 1.0,
-            loop_from: None,
-        },
-    );
+    let mut state = use_state(1, ability, OBJECT_INVALID, CastPhase::Conjure { loop_from: None });
     state.reach = None;
     state.conjure = 1.0;
     if let Some(o) = w.orders_mut(c) {
@@ -1353,33 +1344,27 @@ pub(super) fn run_use(
     let mut length_ms = 0;
     let mut launched = None;
     let answer = (|| {
-        match state.phase {
-            CastPhase::Approach => {
-                if state.moves.turn {
-                    let answer = state.turn_run(&mut f.game, host, caster);
-                    if answer != Answer::Done {
-                        return answer;
-                    }
-                }
-                if state.row.conjure_unread {
-                    return Answer::Done;
-                }
-                let answer = state.pending_run(&mut f.game, host, caster);
-                if answer != Answer::Done {
-                    return answer;
-                }
-                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
+        if matches!(state.phase, CastPhase::Approach) {
+            if state.moves.turn {
+                let answer = state.turn_run(&mut f.game, host, caster);
                 if answer != Answer::Done {
                     return answer;
                 }
             }
-            CastPhase::Conjure { .. } => {
-                let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, &mut length_ms);
-                if answer != Answer::Done {
-                    return answer;
-                }
+            if state.row.conjure_unread {
+                return Answer::Done;
             }
-            _ => {}
+            let answer = state.pending_run(&mut f.game, host, caster);
+            if answer != Answer::Done {
+                return answer;
+            }
+            let answer = state.conjure_run(f.game.world, f.game.tables, host, caster, 0, &mut length_ms);
+            if answer == Answer::GoingOn {
+                assert_eq!(length_ms, (state.conjure * 1000.0).round() as i32);
+            }
+            if answer != Answer::Done {
+                return answer;
+            }
         }
         let (answer, projectile) = state.cast_run(&mut f.game, host, caster);
         launched = projectile;

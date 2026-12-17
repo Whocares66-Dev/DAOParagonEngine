@@ -184,10 +184,8 @@ fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
     let bar = progress(&world, caster);
     assert_eq!((bar.value, bar.held), (0.0, false), "cleared before the conjure");
     let left = left.expect("the use goes on");
-    let CastPhase::Conjure { from, until, .. } = left.phase else {
-        panic!("the conjure is not the step under way");
-    };
-    assert_eq!((from, until), (3.0, 3.5), "the conjure first, the use after it");
+    assert!(matches!(left.phase, CastPhase::Conjure { .. }));
+    assert_eq!(left.conjure, 0.5);
     assert!(world.command_ends(caster).is_empty());
 }
 

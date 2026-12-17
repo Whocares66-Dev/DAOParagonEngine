@@ -89,7 +89,14 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         answer = match step.step {
             UseStep::Turn => casting.turn_run(game, caster, object),
             UseStep::Pending => casting.pending_run(game, caster, object),
-            UseStep::Conjure => casting.conjure_run(game.world, game.tables, caster, object, &mut entry.length_ms),
+            UseStep::Conjure => casting.conjure_run(
+                game.world,
+                game.tables,
+                caster,
+                object,
+                entry.spent_ms,
+                &mut entry.length_ms,
+            ),
             UseStep::Cast => casting.cast_run(game, caster, object).0,
         };
     });
@@ -183,12 +190,7 @@ pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> b
             .unwrap_or(casting.row.cast_anim);
         casting.phase = CastPhase::Stance { until: now };
     } else if step == UseStep::Conjure && entry.record.data.is_flag_set(0) {
-        let from = now - entry.spent_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
-        casting.phase = CastPhase::Conjure {
-            from,
-            until: from + entry.length_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND,
-            loop_from: None,
-        };
+        casting.phase = CastPhase::Conjure { loop_from: None };
     }
     entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
     true

@@ -142,52 +142,38 @@ impl UseHost for Host<'_, '_, ()> {
         }
     }
 
-    fn stand(&mut self) {
-        self.body.stand();
-    }
-
     fn drop_walk(&mut self) {
         self.body.walker.drop_walk();
     }
 
     fn hand_back(&mut self, until: Option<(f32, i32)>) {
         let body = &mut *self.body;
-        let stop_if_undriven = |walker: &mut crate::world::level::Walker| {
-            if walker.driven {
-                walker.path.clear();
-                walker.next = 0;
-            } else {
-                walker.drop_walk();
-            }
+        // Only the animation is handed back. Conjure drops a walk when required (0x007A6728)
+        // and UseAbilityEnd calls EndShared at 0x00746D41. Neither is a StopMovement here.
+        let Some(pause) = body.performer.as_ref().map(|p| p.pause) else {
+            return;
         };
-        let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
-        if let (Some(clip), Some(performer)) = (end_clip, body.performer.as_deref_mut()) {
-            stop_if_undriven(body.walker);
-            // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken
-            // over.
+        if let Some((clip, _)) = until.and_then(|(_, row)| body.clip(row)) {
+            // Done (0x00696C50) hands the end clip to the pause unless another clip has taken over.
             if let Some(clips) = body.transitions.as_deref_mut()
                 && clips.main() == Some(clip)
             {
-                clips.then(Next::looping(performer.pause, PAUSE_ROW));
+                clips.then(Next::looping(pause, PAUSE_ROW));
             }
+            return;
+        }
+        // Without an end row, let a one-shot cast finish instead of cutting it at four fifths.
+        let playing = match (body.player.as_deref(), body.transitions.as_deref()) {
+            (Some(player), Some(clips)) => clips
+                .main()
+                .and_then(|m| player.animation(m))
+                .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()),
+            _ => false,
+        };
+        if playing {
+            body.then(Next::looping(pause, PAUSE_ROW));
         } else {
-            // A use with no end clip (a talent with no end row) lets its cast clip play on to its own end, where
-            // Done hands to the pause (0x00696C50), rather than cutting it at four fifths; with none playing, the
-            // pause now.
-            let playing = body.performer.is_some()
-                && match (body.player.as_deref(), body.transitions.as_deref()) {
-                    (Some(player), Some(clips)) => clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
-                        a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
-                    }),
-                    _ => false,
-                };
-            if playing {
-                stop_if_undriven(body.walker);
-                let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
-                body.then(Next::looping(pause, PAUSE_ROW));
-            } else {
-                body.stand();
-            }
+            body.play(PAUSE_ROW, pause, true);
         }
     }
 

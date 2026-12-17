@@ -194,9 +194,6 @@ pub(crate) mod recorded {
         fn then_once(&mut self, _row: i32) {
             self.asked.push("then_once");
         }
-        fn stand(&mut self) {
-            self.asked.push("stand");
-        }
         fn drop_walk(&mut self) {
             self.asked.push("drop_walk");
         }

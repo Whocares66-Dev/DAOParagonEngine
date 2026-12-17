@@ -238,18 +238,12 @@ impl UseHost for Carrier<'_, '_, ()> {
         self.host.then_once(row);
     }
 
-    fn stand(&mut self) {
-        *self.walker_changed = true;
-        self.host.stand();
-    }
-
     fn drop_walk(&mut self) {
         *self.walker_changed = true;
         self.host.drop_walk();
     }
 
     fn hand_back(&mut self, until: Option<(f32, i32)>) {
-        *self.walker_changed = true;
         *self.next_changed = true;
         self.host.hand_back(until);
     }

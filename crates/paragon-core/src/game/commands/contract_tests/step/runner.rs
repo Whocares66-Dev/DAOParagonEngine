@@ -307,12 +307,8 @@ fn a_start_puts_its_types_sub_actions_on_the_list() {
     }
 }
 
-/// When a UseAbility starts, its start shall put its approach, turn and pending step on the list giving way to a soft
-/// clear, and its pending step the conjure and the cast not giving way. [UseAbilityStart 0x00743F50; UseAbilityPending
-/// 0x007A83F0: AddSubAction(7, .., 0, 1, 0), AddSubAction(8, .., 0, 1, 0)]
-#[test]
-fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
-    let casting = Casting {
+fn test_casting() -> Casting {
+    Casting {
         command: 1,
         ability: 3,
         target: 7,
@@ -339,7 +335,36 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         load: None,
         shot: None,
         away: 0.0,
-    };
+    }
+}
+
+/// Conjure (0x007A66A0) finishes when the actor has spent the full duration,
+/// even when adding 50 ms to the frame clock loses a fraction of a millisecond.
+#[test]
+fn a_conjure_ends_on_the_last_granted_millisecond() {
+    let (mut stage, c) = alone();
+    begin(&mut stage.w, c, of(crate::game::commands::USE_ABILITY));
+    let mut casting = test_casting();
+    casting.row.conjure_anim = 40;
+    casting.conjure = 1.2;
+    let [conjure, _] = UseAbility::queued_by_pending(casting);
+    stage.w.orders_mut(c).unwrap().sub_actions = SubActionList::of(vec![conjure]);
+    stage.frame(50.0);
+    for _ in 0..23 {
+        stage.frame(50.0);
+    }
+    let front = &stage.w.orders(c).unwrap().sub_actions.entries()[0];
+    assert_eq!((front.spent_ms, front.length_ms), (1150, 1200));
+    stage.frame(50.0);
+    assert!(stage.w.orders(c).unwrap().sub_actions.is_empty());
+}
+
+/// When a UseAbility starts, its start shall put its approach, turn and pending step on the list giving way to a soft
+/// clear, and its pending step the conjure and the cast not giving way. [UseAbilityStart 0x00743F50; UseAbilityPending
+/// 0x007A83F0: AddSubAction(7, .., 0, 1, 0), AddSubAction(8, .., 0, 1, 0)]
+#[test]
+fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
+    let casting = test_casting();
     let bytes = |steps: &[Entry]| -> Vec<(u32, bool)> {
         steps.iter().map(|e| (e.action.number(), e.uninterruptible)).collect()
     };
