@@ -163,10 +163,7 @@ impl Driver {
                 return Slice::NoPath;
             }
             match grid.end_nodes(self.start, self.goal) {
-                // No coarse level: the fine search alone. Not the exe's: Setup answers 5 for a grid with no map
-                // abstraction (0x00A4D933). Paragon keeps such a grid as its own fixture, one fine search over the
-                // whole grid (the flat-grid tests and the survey's comparison); a level's grid has its abstraction.
-                None if grid.levels.is_empty() => self.setup(Vec::new()),
+                // No node for an end, or no map abstraction at all (Setup's 5 at 0x00A4D933): no path.
                 None => return Slice::NoPath,
                 // 7: one node for both ends, the route emptied (0x00A4DA66) and the leg in this call.
                 Some((from, to)) if from == to => self.setup(Vec::new()),
@@ -259,12 +256,9 @@ impl Driver {
             self.active = false;
             return Slice::NoPath;
         };
-        // BuildPath (0x00A54EF0) keeps the goal-side cell of a shut door. Limit that
-        // choice to the first contiguous crossing. A later door can itself block
-        // both approaches to its use spots while an earlier door is still shut
-        // (Fort Drakon, second floor), leaving UseObject retrying forever.
-        let door = |&&(r, c): &&(i32, i32)| grid.is_door_cell(r, c);
-        if let Some(&barred) = path.iter().skip_while(|cell| !door(cell)).take_while(door).last() {
+        // BuildPath (0x00A54EF0) scans its goal-first chain and keeps the first door cell alone: the travel-order
+        // path's last door cell, whichever crossing it belongs to.
+        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.is_door_cell(r, c)) {
             self.active = false;
             return Slice::Barred(barred);
         }

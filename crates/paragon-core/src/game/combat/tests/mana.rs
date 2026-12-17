@@ -203,24 +203,27 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_the_total_truncated_not_t
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]), [I(30)]);
 }
 
-/// GetCreatureMaxMana and GetCreatureMaxStamina are one handler: both answer property 8's total, a warrior's and a
-/// mage's alike.
+/// GetCreatureMaxMana/Stamina (0x0066CDC0) and both setters (0x0066CE90)
+/// share a single property for warriors and mages.
 #[test]
-fn get_creature_max_mana_or_stamina_0x0066cdc0_is_one_property_whatever_the_class() {
+fn both_maximum_resource_names_read_the_last_write_for_either_class() {
     for class in [1.0, 2.0] {
         let (mut w, c) = mana_world(true);
         w.properties_mut(c).unwrap().store(27, BASE, class);
-        call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(25)]);
-        assert_eq!(
-            call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]),
-            [I(25)],
-            "class {class}"
-        );
-        assert_eq!(
-            call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]),
-            [I(25)],
-            "class {class}"
-        );
+        for (set, value) in [
+            (SET_CREATURE_MAX_STAMINA, 25),
+            (SET_CREATURE_MAX_STAMINA, 22),
+            (SET_CREATURE_MAX_MANA, 17),
+        ] {
+            call(&mut w, c, set, &[O(c), I(value)]);
+            for get in [GET_CREATURE_MAX_STAMINA, GET_CREATURE_MAX_MANA] {
+                assert_eq!(
+                    call(&mut w, c, get, &[O(c)]),
+                    [I(value)],
+                    "class {class}, setter {set}, getter {get}"
+                );
+            }
+        }
     }
 }
 
@@ -257,32 +260,22 @@ fn get_creature_attribute_0x0066d0a0_answers_total_base_current_modifier_by_type
     assert_eq!(ask(&mut w, MODIFIER), [I(6)]);
 }
 
-/// The float is truncated toward zero (`_ftol2_sse` at 0x0066D0BB): 7.9 answers 7, -2.5 answers -2.
+/// GetCreatureAttribute (0x0066D0A0, truncation at 0x0066D0BB) and GetCreatureProperty
+/// (0x0066D0E0) expose the same property as an integer and a float, respectively.
 #[test]
-fn get_creature_attribute_0x0066d0a0_truncates_toward_zero() {
+fn creature_attributes_truncate_fractional_properties_toward_zero() {
     use crate::world::properties::MODIFIER;
-    let (mut w, c) = mana_world(true);
-    let x = w.properties_mut(c).unwrap();
-    x.store(MANA_STAMINA, CURRENT, 7.9);
-    x.store(MANA_STAMINA, MODIFIER, -2.5);
-    assert_eq!(
-        call(
-            &mut w,
-            c,
-            GET_CREATURE_ATTRIBUTE,
-            &[O(c), I(MANA_STAMINA), I(CURRENT.number())]
-        ),
-        [I(7)]
-    );
-    assert_eq!(
-        call(
-            &mut w,
-            c,
-            GET_CREATURE_ATTRIBUTE,
-            &[O(c), I(MANA_STAMINA), I(MODIFIER.number())]
-        ),
-        [I(-2)]
-    );
+    for (field, kind, property, attribute) in [
+        (BASE, TOTAL, 12.75, 12),
+        (CURRENT, CURRENT, 7.9, 7),
+        (MODIFIER, MODIFIER, -2.5, -2),
+    ] {
+        let (mut w, c) = mana_world(true);
+        w.properties_mut(c).unwrap().store(MANA_STAMINA, field, property);
+        let args = [O(c), I(MANA_STAMINA), I(kind.number())];
+        assert_eq!(call(&mut w, c, GET_CREATURE_ATTRIBUTE, &args), [I(attribute)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_PROPERTY, &args), [F(property)]);
+    }
 }
 
 /// A value type outside 1 to 4 leaves the helper's -1.0 (0x00AE2E00, the JA at 0x0066CFE9): -1.
@@ -322,32 +315,6 @@ fn get_creature_attribute_0x0066d0a0_answers_minus_1_for_anything_not_a_creature
     }
 }
 
-/// GetCreatureAttribute pushes the helper's value as an int; GetCreatureProperty (0x0066D0E0) pushes the same helper's
-/// float: a total of 12.75 is 12 here and 12.75 there.
-#[test]
-fn get_creature_attribute_0x0066d0a0_is_the_int_of_get_creature_property() {
-    let (mut w, c) = mana_world(true);
-    w.properties_mut(c).unwrap().store(MANA_STAMINA, BASE, 12.75);
-    assert_eq!(
-        call(
-            &mut w,
-            c,
-            GET_CREATURE_ATTRIBUTE,
-            &[O(c), I(MANA_STAMINA), I(TOTAL.number())]
-        ),
-        [I(12)]
-    );
-    assert_eq!(
-        call(
-            &mut w,
-            c,
-            GET_CREATURE_PROPERTY,
-            &[O(c), I(MANA_STAMINA), I(TOTAL.number())]
-        ),
-        [F(12.75)]
-    );
-}
-
 /// On a creature, property 8's base becomes the int (FILD at 0x0066CEEA, the property's SetBase, slot +0x10, at
 /// 0x0066CF3A); the modifier held stays and adds to the total. SetCreatureMaxManaOrStamina (0x0066CE90) pops the object
 /// (0x0066CE9D), then the int (0x0066CEBC), and pushes nothing.
@@ -379,26 +346,4 @@ fn set_creature_max_mana_or_stamina_0x0066ce90_pulls_the_current_down_but_does_n
     call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(50)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(50)]);
     assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(15)]);
-}
-
-/// SetCreatureMaxMana and SetCreatureMaxStamina are one handler: either sets property 8's base, a warrior's and a
-/// mage's alike, and both getters read it.
-#[test]
-fn set_creature_max_mana_or_stamina_0x0066ce90_is_one_property_for_both_commands_whatever_the_class() {
-    for class in [1.0, 2.0] {
-        let (mut w, c) = mana_world(true);
-        w.properties_mut(c).unwrap().store(27, BASE, class);
-        call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(22)]);
-        assert_eq!(
-            call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]),
-            [I(22)],
-            "class {class}"
-        );
-        call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(17)]);
-        assert_eq!(
-            call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]),
-            [I(17)],
-            "class {class}"
-        );
-    }
 }

@@ -1,18 +1,10 @@
-//! `GameModePartyPicker`'s stage rules: the figures' order, opening poses and effect steps.
+//! `GameModePartyPicker`'s stage rules: the figures' sort key, opening poses and effect steps.
 
 use crate::world::game::Data;
 
 /// The sort key of a stage entry whose creature has no row in the `partypicker` table
 /// (`GameModePartyPicker::BuildEntries` 0x0076C170 starts the entry's key at 0x7FFFFFFF and the row's ID replaces it).
 pub const STAGE_NO_ROW_KEY: i32 = 0x7FFF_FFFF;
-
-/// The order the picker's stage places its figures in (`GameModePartyPicker::SortAndPlaceEntries` 0x0076AE90 sorts the
-/// entries by key before it gives each its mark; `operator<(PartyPickerEntry, PartyPickerEntry)` 0x007657C0 is `a.key <
-/// b.key`, and the sort 0x00769F60 is an insertion sort for the few entries a pool has, so entries of one key keep
-/// their order). Each entry is (creature, key), the key its `partypicker` row's ID or [`STAGE_NO_ROW_KEY`].
-pub fn order_stage_entries(entries: &mut [(u32, i32)]) {
-    entries.sort_by_key(|e| e.1);
-}
 
 /// The party picker's stage (the app's ui/picker_stage.rs): whether an event at `at` seconds was passed as a clip's
 /// time went from `before` to `after` (a looping clip's wrapping past its end passes the events on both sides of it;

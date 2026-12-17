@@ -345,19 +345,17 @@ mod tests {
             kind: 1,
             name: "t".into(),
         };
-        // (case, the owner, the answer, the creature's tree orders after)
-        let cases = [
-            ("a creature applies", c, Answer::Done, vec![order.clone()]),
-            ("no creature fails", p, Answer::Failed(-1), vec![order.clone()]),
-        ];
-        for (case, owner, answer, orders) in cases {
-            assert_eq!(run_apply_tree(&mut w, owner, &order), answer, "{case}");
-            assert_eq!(
-                w.creature(c).map(|d| d.tree_orders.clone()),
-                Some(orders),
-                "{case}: the creature's trees"
-            );
-        }
+        assert_eq!(run_apply_tree(&mut w, c, &order), Answer::Done);
+        assert_eq!(
+            w.creature(c).unwrap().tree_orders.as_slice(),
+            std::slice::from_ref(&order)
+        );
+        assert_eq!(run_apply_tree(&mut w, p, &order), Answer::Failed(-1));
+        assert_eq!(
+            w.creature(c).unwrap().tree_orders,
+            [order],
+            "a failed step leaves the creature alone"
+        );
         assert!(w.creature(p).is_none(), "the placeable has no trees to change");
     }
 }

@@ -33,56 +33,43 @@ fn cloth_acceleration_is_replaced_even_by_a_calm() {
     }
 }
 
-// AttachToShapes 0x008304F0: type dispatch at 0x00830581 onward,
-// attachToShape at 0x008306A3/0x008306FC, vertex path 0x00830713 onward.
+// AttachToShapes 0x008304F0: type dispatch at 0x00830581 onward, attachToShape at 0x008306A3/0x008306FC, the vertex
+// path 0x00830713 onward, and the walk's end at a named shape the object lacks (0x008306FA).
 #[test]
-fn cloth_constraints_distinguish_shape_attachments_and_vertex_pins() {
-    let pin = |vertex| cloth::Attachment {
-        kind: cloth::ATTACH_VERTEX,
-        vertex: Some(vertex),
+fn cloth_attachments_are_walked_in_order_and_end_at_a_missing_shape() {
+    let entry = |kind, vertex: Option<u32>, shape: &str| cloth::Attachment {
+        kind,
+        vertex,
+        shape: shape.into(),
     };
-    assert_eq!(cloth::held(&[], 8), cloth::Held::default());
+    let found = |name: &str| (name == "pole").then_some(0);
+    let inside = |shape: Option<usize>, v: usize| shape.is_none_or(|s| s == 0) && v == 6;
+    assert!(cloth::held(&[], 8, &found, &inside).is_empty());
     for kind in [cloth::ATTACH_TO_OBJECT, cloth::ATTACH_TO_SHAPE] {
-        let held = cloth::held(&[cloth::Attachment { kind, vertex: None }, pin(5), pin(1)], 8);
-        assert!(held.by_shapes);
-        assert_eq!(held.vertices, [5, 1]);
+        let list = [
+            entry(kind, None, "pole"),
+            entry(3, Some(5), "pole"),
+            entry(3, Some(1), "pole"),
+        ];
+        assert_eq!(cloth::held(&list, 8, &found, &inside), [6, 5, 1]);
     }
-    assert_eq!(cloth::held(&[pin(7), pin(0)], 8).vertices, [7, 0]);
-}
-
-// Host projection, NOT PhysX validation: original passes vertex IDs through.
-// AttachToShapes 0x00830713 onward; missing names/local positions cannot be tested here.
-#[test]
-fn cloth_pin_projection_is_ordered_unique_and_bounded() {
-    let attachments = [
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(2),
-        },
-        cloth::Attachment {
-            kind: 99,
-            vertex: Some(1),
-        },
-        cloth::Attachment { kind: 3, vertex: None },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(2),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(0),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(3),
-        },
-        cloth::Attachment {
-            kind: 3,
-            vertex: Some(u32::MAX),
-        },
+    // A shape the object lacks ends the walk: the pin after it is never read.
+    let list = [
+        entry(3, Some(2), "pole"),
+        entry(2, None, "missing"),
+        entry(3, Some(0), "pole"),
     ];
-    assert_eq!(cloth::held(&attachments, 3).vertices, [2, 0]);
-    assert_eq!(cloth::held(&attachments, 0), cloth::Held::default());
+    assert_eq!(cloth::held(&list, 8, &found, &inside), [2]);
+    // Host projection, not PhysX's: each vertex once, an index past the count dropped, an unknown type skipped.
+    let list = [
+        entry(3, Some(2), "pole"),
+        entry(99, Some(1), "pole"),
+        entry(3, None, "pole"),
+        entry(3, Some(2), "pole"),
+        entry(3, Some(0), "pole"),
+        entry(3, Some(u32::MAX), "pole"),
+    ];
+    assert_eq!(cloth::held(&list, 3, &found, &inside), [2, 0]);
 }
 
 // ObjectNodeCloth::Update 0x00563AC3, 0x00563B6A–0x00563B93;
@@ -601,8 +588,12 @@ fn wind_gust_direction_uses_axis_ratios_and_reverse_random_draw_order() {
     block.gust_axis_ratio = [1.0, 2.0, 3.0];
     block.gust_direction_change = 0.5;
     let mut train = wind::GustTrain::new(block);
+    // The stream starts at 0 (`ClothWindRandomSeed` 0x00C32238, a static never seeded).
     train.update(0.05, &mut wind::ClothRandom::default());
-    near(train.get_wind_vector(), Vec3::new(0.227_702_35, 7.607_52, -2.464_507));
+    near(
+        train.get_wind_vector(),
+        Vec3::new(-1.494_465_8, 7.308_137_4, 2.890_967_8),
+    );
 }
 
 // ObjectNodeCloth::Update returns before wind update while disabled or

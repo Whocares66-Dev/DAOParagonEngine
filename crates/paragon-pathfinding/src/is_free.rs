@@ -3,6 +3,7 @@
 use crate::grid::WalkGrid;
 
 use paragon_math::math::Vec2;
+use paragon_math::polygon::point_in_triangle;
 
 impl WalkGrid {
     /// The engine's IsFree (0x00A46FC0) and the end test RequestPath and IsLocationSafe use (0x00A62A90): half the
@@ -103,11 +104,4 @@ pub(super) fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
     let d = a - b;
     let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
     f64::from(squared) <= f64::from(r) * f64::from(r)
-}
-
-pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let d = |x: f32, y: f32| f64::from(x) - f64::from(y);
-    let cross = |o: Vec2, u: Vec2, v: Vec2| d(p.x, o.x) * d(v.y, u.y) - d(v.x, u.x) * d(p.y, o.y);
-    let holds = |x: f64| x >= 0.0 || x.is_nan();
-    holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
 }

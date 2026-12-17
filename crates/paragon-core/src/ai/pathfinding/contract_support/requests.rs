@@ -44,10 +44,11 @@ impl<'a> PathAsk<'a> {
 
     /// The call, over `g` with `search` and `rng`.
     pub(crate) fn on(self, g: &WalkGrid, search: &mut Option<PathSearch>, rng: &mut Randoms) -> Request {
+        // The ends on the grid's floor, as a walk no creature makes asks them.
         g.request(
             search,
-            self.from,
-            self.to,
+            self.from.extend(g.cell_height(self.from)),
+            self.to.extend(g.cell_height(self.to)),
             self.mover,
             self.follower,
             self.far,

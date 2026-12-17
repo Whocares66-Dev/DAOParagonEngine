@@ -6,7 +6,7 @@
 //! events (a position change, a stop, a death, a revive, activation, the ghost flag) come to the same two calls here,
 //! [`WalkGrid::place_creature`] and [`WalkGrid::lift_creature`].
 
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use crate::ai::movement::path_search::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
 use std::collections::HashMap;
@@ -50,7 +50,11 @@ pub struct CreatureStamp {
 impl CreatureStamp {
     /// The radius of the footprint: max(0.6 x PersonalSpace, 0.1) (`SetupMovementPath` 0x006A2A40).
     pub fn radius(&self) -> f32 {
-        (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
+        Mover {
+            size: self.personal_space,
+            ..Mover::default()
+        }
+        .stamp_radius()
     }
 
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`,

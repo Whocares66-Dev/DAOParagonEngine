@@ -204,28 +204,10 @@ fn solver() -> Solver {
     }
 }
 
-/// A cloth shall be held at the vertices its attachments name; attached to its object's shapes it is held along
-/// its top, which stands for the vertices inside them; with no attachment it is held nowhere. [AttachToShapes
-/// 0x008304F0]
-#[test]
-fn a_cloth_is_held_where_its_attachments_say() {
-    let (places, _) = banner();
-    let vertex = |v| Attachment {
-        kind: paragon_core::physics::cloth::ATTACH_VERTEX,
-        vertex: Some(v),
-    };
-    let pole = [vertex(0), vertex(4), vertex(8), vertex(12)];
-    assert_eq!(held_vertices(&places, &pole), vec![0, 4, 8, 12]);
-    assert_eq!(held_vertices(&places, &to_object()), vec![0, 1, 2, 3]);
-    assert_eq!(held_vertices(&places, &[]), Vec::<usize>::new());
-}
-
-/// The banners' one attachment: to the shapes of their object.
-fn to_object() -> Vec<Attachment> {
-    vec![Attachment {
-        kind: paragon_core::physics::cloth::ATTACH_TO_OBJECT,
-        vertex: None,
-    }]
+/// The vertices along the top of a sheet in the game's z (within 2 cm): the pins the tests hold a banner by.
+pub(in crate::render::cloth) fn top_row(rest: &[Vec3]) -> Vec<usize> {
+    let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    (0..rest.len()).filter(|&i| rest[i].z >= top - 0.02).collect()
 }
 
 /// The same, as the install's reader gives it.
@@ -1097,4 +1079,36 @@ fn shape_held_vertices_respects_named_shape_attachment() {
     };
     let shapes = cloth_shapes_for_node(&nodes, 0, &phy);
     assert_eq!(shape_held_vertices(&cloth, &shapes), vec![1]);
+}
+
+/// PhysicsCloth::AttachToShapes 0x008304F0 returns at the missing name, before the later pin.
+#[test]
+fn clip_sites_missing_shape_ends_cloth_attachments() {
+    use paragon_core::physics::cloth::{ATTACH_TO_SHAPE, ATTACH_VERTEX};
+    let rest = [Vec3::Z, Vec3::X, Vec3::Y];
+    let mut cloth = cloth_of(&rest, vec![0, 1, 2]);
+    cloth.attachments = vec![
+        paragon_assets::ClothAttachment {
+            kind: ATTACH_TO_SHAPE,
+            shape: "missing".into(),
+            ..default()
+        },
+        paragon_assets::ClothAttachment {
+            kind: ATTACH_VERTEX,
+            vertex: Some(2),
+            ..default()
+        },
+    ];
+    let node = ClothNode::with_shape_held(&cloth, default(), shape_held_vertices(&cloth, &[]));
+    assert_eq!(node.held, Vec::<usize>::new());
+}
+
+/// ObjectNodeCloth::Update 0x00563950 returns before ClothWind::Update when numIndices is zero.
+#[test]
+fn clip_sites_unindexed_cloth_does_not_consume_wind() {
+    let mut app = world_with(Some(block()));
+    let cloth = cloth_of(&[Vec3::Z, Vec3::X, Vec3::Y], Vec::new());
+    place_cloth(&mut app, &cloth, Vec3::ZERO, InheritedVisibility::VISIBLE);
+    frame(&mut app, 0.02);
+    assert!(!wind_ran(&app));
 }

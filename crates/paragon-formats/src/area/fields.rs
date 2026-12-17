@@ -7,11 +7,6 @@ pub(super) fn text(s: &gff3::Struct<'_>, label: &str) -> String {
     s.text(label).unwrap_or_default()
 }
 
-/// A ResRef's text alone.
-pub(super) fn resref(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
-    s.resref(label).map(|b| String::from_utf8_lossy(b).into_owned())
-}
-
 /// CResGFF::ReadFieldBYTE (0x00A36E90). Keep absence until the object's current value is known.
 pub(super) fn flag(s: &gff3::Struct<'_>, label: &str) -> Option<bool> {
     s.u8(label).map(|value| value != 0)

@@ -102,8 +102,7 @@ impl GeodesicSphere {
 
     /// 0x00A3C9E0: the vertex a draw of the generator `seed` (advanced here) picks.
     pub fn random_vertex(&self, seed: &mut u32) -> Vec3 {
-        *seed = seed.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        self.vertices[((*seed >> 16) & 0x7FFF) as usize % self.vertices.len()]
+        self.vertices[crate::random::lcg_draw(seed) as usize % self.vertices.len()]
     }
 }
 

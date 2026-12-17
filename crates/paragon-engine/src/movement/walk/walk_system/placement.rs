@@ -4,7 +4,7 @@ use crate::movement::ground::Ground;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::prelude::*;
-use paragon_core::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use paragon_core::ai::movement::path_search::Mover;
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::world::game::Data;
 use paragon_core::world::placement::{self, Controller, Placed, SafeProbe};
@@ -141,7 +141,11 @@ where
                     )
             },
             || SafeProbe {
-                half: (RADIUS_FACTOR * input.radius).max(MIN_RADIUS),
+                half: Mover {
+                    size: input.radius,
+                    ..Mover::default()
+                }
+                .stamp_radius(),
                 others: other_controllers().collect(),
                 mover: Some(Placed {
                     controller: input.capsule,

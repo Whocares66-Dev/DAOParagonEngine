@@ -5,7 +5,6 @@ use crate::path_search::HeapState;
 use crate::path_search::Mover;
 use crate::path_search::pushed_g2;
 use crate::path_search::relaxed_g2;
-use crate::stopwatch::Clock;
 use crate::stopwatch::Stopwatch;
 
 /// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394):
@@ -229,7 +228,7 @@ impl WalkGrid {
         });
         let mut best = (start_estimate, 0usize);
         let mut reached = None;
-        let watch = Stopwatch::start(&self.clock, m.budget);
+        let mut watch = Stopwatch::start(m.budget);
         'search: while let Some(top) = open.pop() {
             let current = nodes[top.key];
             let (r, c) = (current.row, current.col);
@@ -292,7 +291,7 @@ impl WalkGrid {
                 }
                 // After each neighbour the environment's slot +0x10 asks the stopwatch (0x00A555B0): out of time, the
                 // leg fails at the node it kept.
-                if watch.out(&self.clock) {
+                if watch.out() {
                     break 'search;
                 }
             }
@@ -332,7 +331,6 @@ pub(crate) fn coarse_astar<I>(
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     estimate: impl Fn((u32, u8)) -> f32,
     budget: Option<f32>,
-    clock: &Clock,
 ) -> Option<Vec<(u32, u8)>>
 where
     I: IntoIterator<Item = (u32, u8)>,
@@ -341,7 +339,7 @@ where
         return Some(vec![from]);
     }
     // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
-    let watch = Stopwatch::start(clock, budget);
+    let mut watch = Stopwatch::start(budget);
     // Records by node: a dense key for the heap.
     let mut keys = KeyTable::<(u32, u8)>::with_capacity(INITIAL_COARSE_NODES * 2);
     let mut nodes: Vec<(u32, u8)> = Vec::with_capacity(INITIAL_COARSE_NODES);
@@ -403,7 +401,7 @@ where
                 }
             }
             // After each neighbour, the stopwatch.
-            if watch.out(clock) {
+            if watch.out() {
                 return None;
             }
         }

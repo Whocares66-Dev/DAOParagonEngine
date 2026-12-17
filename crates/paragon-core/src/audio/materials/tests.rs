@@ -617,7 +617,7 @@ fn only_a_spider_footstep_type_takes_a_new_instance_each_step() {
 #[test]
 fn the_hash_the_handler_compares_the_footstep_type_with_is_spiders() {
     let lowered: Vec<u16> = SPIDER_FOOTSTEP_TYPE.to_ascii_lowercase().encode_utf16().collect();
-    assert_eq!(crate::world::pool::crc_32_wide(&lowered), 0x9378_FA6A);
+    assert_eq!(paragon_formats::gda::crc32_wide(lowered.iter().copied()), 0x9378_FA6A);
 }
 
 /// `BuildFootDownSoundKey` (0x006AAAA0): the key's scuff flag is `|Scuff` found anywhere in the event's text, case

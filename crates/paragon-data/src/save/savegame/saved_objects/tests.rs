@@ -388,8 +388,10 @@ fn update_saved_death(world: &mut World, id: u32, now: f64) -> Vec<paragon_core:
     if paragon_core::ai::ai_level::ai_level(world, id) < 0 {
         paragon_core::ai::ai_level::set_ai_level(world, id, 0);
     }
-    let frame_ms = ((now - world.clock().now) * 1000.0) as f32;
-    world.clock_mut().now = now;
+    // The frame's head advances the world clock by the frame (`EC::WorldTimer::Advance` 0x00A35A10, which
+    // `update_creatures` stands for), so the frame is the time from the clock to `now`, in the whole milliseconds the
+    // test's times are given in (the clock's float steps leave it a hair off them).
+    let frame_ms = ((now - world.clock().now) * 1000.0).round() as f32;
     update_creatures(&mut functions(world).game, frame_ms, false, &OpenHost, &mut |_, _| {});
     world.mod_core_events_mut().take_creature_died()
 }

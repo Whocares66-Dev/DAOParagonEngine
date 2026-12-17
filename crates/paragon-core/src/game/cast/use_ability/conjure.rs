@@ -6,6 +6,7 @@ use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{conjure_loop_from, sub_action_end};
 use crate::game::commands::SUBACTION_CONJURE;
 use crate::game::effects::engine_adds;
+use crate::game::performing::BLEND_CODE_FIFTH;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -106,9 +107,10 @@ impl Casting {
         if conjures {
             host.drop_walk();
             // The ConjureAnim at the step's float 0, its speed, for a conjure of some time (int 4 above 0, 0x007A673B;
-            // the float at 0x007A6742, the call at 0x007A676C).
-            if seconds > 0.0 && start.is_some() {
-                host.play_at_speed(self.row.conjure_anim, self.conjure_speed);
+            // the float at 0x007A6742, the call at 0x007A676C): `Play(anim, speed, -2.0, 1)`.
+            if seconds > 0.0 {
+                let (row, speed, fifth) = (self.row.conjure_anim, self.conjure_speed, BLEND_CODE_FIFTH);
+                crate::animation::play::played(world, tables, object, row, speed, fifth, true);
             }
             // Then the conjure's own draw or sheathe over its clip, also with no clip for a conjure time of 0
             // (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).

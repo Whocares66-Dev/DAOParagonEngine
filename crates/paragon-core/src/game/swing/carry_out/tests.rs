@@ -263,7 +263,7 @@ fn an_attack_whose_target_is_gone_ends_target_destroyed() {
     let mut f = functions(&mut world);
     let destroyed = TARGET_DESTROYED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
-    assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-7));
     assert_eq!(current_kind(f.game.world, attacker), None);
 }
 
@@ -382,7 +382,7 @@ fn attack_prepare_0x007a6150_fails_a_dead_target_before_drawing() {
     let destroyed = TARGET_DESTROYED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.0), Answer::Failed(destroyed));
     assert!(host.asked.is_empty() && host.played.is_empty());
-    assert!(host.lines.last().unwrap().ends_with(&format!(": {destroyed}")));
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-7));
 }
 
 /// The dead test is `ForScript_IsDead` (0x00695300 at 0x007A61D5): health at or below 0 for a target of any kind. A
@@ -409,7 +409,7 @@ fn attack_prepare_0x007a6150_fails_a_placeable_with_no_health_before_drawing() {
         let mut host = reach_host(&mut world, attacker, Some(1.0));
         let mut f = functions(&mut world);
         let answer = step(&mut f, &mut host, attacker, 0.0);
-        let drew = host.lines.iter().any(|l| l.contains("draws before its swing"));
+        let drew = host.asked.contains(&"draw");
         assert_eq!(drew, goes_on, "{health}: {:?}", host.lines);
         if goes_on {
             assert_eq!(answer, Answer::GoingOn, "the draw is waited for");
@@ -583,29 +583,21 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
     blow(f.game.world, attacker).until
 }
 
-/// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false,
-/// 0x006A41B4) plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
+/// PlayAttackAnimationRow (0x006A41A0) falls back to Attack v1 only for a missing node.
+/// Starting at 1 s, each chosen clip runs for its own length less its 20% fade.
 #[test]
-fn a_swing_row_the_creature_lacks_plays_attack_v1_timed_by_its_clip() {
-    let mut host = host();
-    host.clips.insert(ATTACK_SWING, 2.0);
-    let until = swing_played(&mut host, &one_hit_row(ATTACK_SWING + 1));
-    assert_eq!(host.played, [ATTACK_SWING]);
-    // Attack v1's 2000 ms less its fade of 400 ms, from the swing's start at 1.0 s.
-    assert!((until - (1.0 + 1.6)).abs() < 1e-6, "{until}");
-}
-
-/// A picked row the creature has is played as given and timed by its own clip, not Attack v1's.
-#[test]
-fn a_swing_row_the_creature_has_plays_itself_timed_by_its_own_clip() {
+fn the_swing_is_timed_by_the_clip_that_actually_plays() {
     let row = ATTACK_SWING + 1;
-    let mut host = host();
-    host.clips.insert(ATTACK_SWING, 2.0);
-    host.clips.insert(row, 1.0);
-    let until = swing_played(&mut host, &one_hit_row(row));
-    assert_eq!(host.played, [row]);
-    // 1000 ms less its fade of 200 ms.
-    assert!((until - (1.0 + 0.8)).abs() < 1e-6, "{until}");
+    for (available, played, end) in [(false, ATTACK_SWING, 2.6), (true, row, 1.8)] {
+        let mut host = host();
+        host.clips.insert(ATTACK_SWING, 2.0);
+        if available {
+            host.clips.insert(row, 1.0);
+        }
+        let until = swing_played(&mut host, &one_hit_row(row));
+        assert_eq!(host.played, [played]);
+        assert!((until - end).abs() < 1e-6, "row {played} ended at {until}");
+    }
 }
 
 /// A swing under way (`CSSubActionHandler::Swing` 0x007A87C0, its later runs): the command strikes nothing itself,
@@ -621,7 +613,6 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     let mut host = Recorded { now: 1.0, ..host() };
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
-    assert!(host.lines.is_empty(), "no blow is struck by the command's step");
     assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
     assert_eq!(step(&mut f, &mut host, attacker, 2.0), Answer::Done);
     assert_eq!(current_kind(f.game.world, attacker), Some(ATTACK));
@@ -647,11 +638,7 @@ fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
     let mut f = functions(&mut world);
     let disabled = DISABLED;
     assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
-    assert!(
-        host.lines.last().unwrap().ends_with(&format!(": {disabled}")),
-        "{:?}",
-        host.lines
-    );
+    assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-8));
     assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
 }
 

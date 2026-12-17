@@ -4,7 +4,9 @@
 //! `FWS` or `CWS`, and the tags past 1000 are Scaleform's own. The ones the game's movies carry are `1000`
 //! (ExporterInfo) and `1001` (DefineExternalImage: a picture left out of the movie, named by file, which the engine
 //! gives from its texture atlases). Here the external image becomes a `DefineBitsLossless2` of the same character id,
-//! so the shapes that fill with it need no change, and the exporter's tags go.
+//! so the shapes that fill with it need no change, and the exporter's tags go. A gradient's external image (`1003`,
+//! DefineExternalGradientImage) becomes a `DefineBitsLossless2` of its own id, which the gradient fills it stands for
+//! are made to fill with (`smooth.rs`'s `gradient_images_as_bitmaps`).
 
 use paragon_assets::atlas::Image;
 use std::borrow::Cow;
@@ -77,6 +79,19 @@ fn encode_png_with_level(image: &Image, compression: flate2::Compression) -> Vec
     chunk(&mut out, *b"IDAT", &z.finish().expect("memory"));
     chunk(&mut out, *b"IEND", &[]);
     out
+}
+
+/// `GFxExporterInfo::EXF_GradientTexturesExported`: the exporter's flag (ExporterInfo, tag 1000, read by
+/// `ReadExporterInfoTag`) under which a gradient fill draws its external image (`GFxFillStyle::Read`).
+const EXF_GRADIENT_TEXTURES_EXPORTED: u32 = 0x02;
+
+/// The exporter's flags of an ExporterInfo tag (`GFxExporterInfoImpl::ReadExporterInfoTag`): the tool's version (u16),
+/// then, from version 0x10A, the flags (u32); none before.
+fn exporter_flags(payload: &[u8]) -> u32 {
+    match u16_at(payload, 0) {
+        Some(version) if version >= 0x10A => u32_at(payload, 2).unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// What a movie's header says and what was made of it.
@@ -154,13 +169,47 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     }
     let mut at = rect + 4;
     let mut out = body.get(..at).ok_or("cut frame rate or count")?.to_vec();
+    // The gradient images, (the gradient's index among the movie's gradient fills, its picture's character id, its
+    // side), and whether the exporter flagged them as the gradients' pictures.
+    let mut gradient_images: Vec<(u16, u16, u16)> = Vec::new();
+    let mut gradients_exported = false;
     if body.len() + header.len() < u32_at(header, 4).unwrap() as usize {
         return Err("cut movie body".into());
     }
     while at < body.len() {
         let tag = read_tag(&body[at..]).ok_or("cut tag")?;
         report.tags += 1;
+        if tag.code == 1000 {
+            gradients_exported = exporter_flags(tag.payload) & EXF_GRADIENT_TEXTURES_EXPORTED != 0;
+        }
         match tag.code {
+            // `GFx_DefineExternalGradientImageLoader` (0x00911290): the gradient's index (u16), the picture's format
+            // (u16) and side (u16), the file name (u8 length); the picture is made the gradient's image resource at
+            // that side (`GFx_CreateImageFileResource` with the side as both sizes). Here a `DefineBitsLossless2` of a
+            // character id of its own, the ids from the top of the range down (a movie's own run up from 1).
+            1003 => {
+                let data = tag.payload;
+                report.external += 1;
+                let gradient = u16_at(data, 0).ok_or("short 1003")?;
+                let side = u16_at(data, 4).ok_or("short 1003")?;
+                let name_len = *data.get(6).ok_or("short 1003")? as usize;
+                let name = String::from_utf8_lossy(data.get(7..7 + name_len).ok_or("short 1003")?).into_owned();
+                match image(&name) {
+                    Some(img) => {
+                        report.resolved += 1;
+                        let size = u32::from(side);
+                        let img = if size > 0 && (img.width, img.height) != (size, size) {
+                            img.scaled(size, size)
+                        } else {
+                            img
+                        };
+                        let id = u16::MAX - gradient_images.len() as u16;
+                        push_lossless2(&mut out, id, &img);
+                        gradient_images.push((gradient, id, side));
+                    }
+                    None => report.missing.push(name),
+                }
+            }
             1001 => {
                 let data = tag.payload;
                 report.external += 1;
@@ -215,6 +264,14 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
     swf.push(version.max(8));
     swf.extend_from_slice(&((out.len() + 8) as u32).to_le_bytes());
     swf.extend_from_slice(&out);
+    // The shapes' gradient fills drawn with their pictures; the shapes are read with Ruffle's SWF reader, so a build
+    // with no player draws no movie and has no need of it.
+    #[cfg(feature = "ruffle")]
+    if gradients_exported && !gradient_images.is_empty() {
+        swf = crate::smooth::gradient_images_as_bitmaps(&swf, &gradient_images);
+    }
+    #[cfg(not(feature = "ruffle"))]
+    let _ = gradients_exported;
     Ok((swf, report))
 }
 
@@ -353,4 +410,23 @@ mod tests {
         assert_eq!(report.missing, vec!["a.dds".to_owned()]);
     }
 
+    /// GFx_DefineExternalGradientImageLoader 0x00911290 requests the image file in tag 1003.
+    #[test]
+    fn proof_bridge_gradient_tag_requests_its_external_image() {
+        let mut gfx = b"GFX\x08\0\0\0\0\0\0\x1e\x01\0".to_vec();
+        let mut gradient = vec![7, 0, 14, 0, 64, 0, 5];
+        gradient.extend_from_slice(b"g.dds");
+        push_tag(&mut gfx, 1003, &gradient);
+        push_tag(&mut gfx, 1, &[]);
+        push_tag(&mut gfx, 0, &[]);
+        let len = gfx.len() as u32;
+        gfx[4..8].copy_from_slice(&len.to_le_bytes());
+        let mut requested = Vec::new();
+        to_swf(&gfx, &mut |file| {
+            requested.push(file.to_owned());
+            None
+        })
+        .unwrap();
+        assert_eq!(requested, ["g.dds"]);
+    }
 }

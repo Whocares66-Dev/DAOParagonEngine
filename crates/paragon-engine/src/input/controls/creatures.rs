@@ -359,7 +359,8 @@ pub(crate) fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32>
 }
 
 fn capsule_hit(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    crate::creature::body_shapes::ray_capsule(origin, direction, reach, a, b, radius)
+    use crate::vector::ToCore;
+    paragon_core::world::placement::ray_capsule(origin.core(), direction.core(), reach, a.core(), b.core(), radius)
 }
 #[cfg(test)]
 mod tests {

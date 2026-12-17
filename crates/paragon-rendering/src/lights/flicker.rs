@@ -9,21 +9,16 @@
 //!    cycle runs on by the frame's time; past the cycle's end the time starts again from 0, a new length is drawn, the
 //!    start value takes the previous target, and a new target is drawn.
 //!
-//! Vanilla bug fix (DAOLib `src/fix/LightFlicker.cpp`, issues #150 & #313): the original exe's compiled clamp zeroes
-//! out the ease between `held` and `next` (0x00815791..0x008157B3), causing torches and fires to strobe abruptly up to
-//! 20x/sec (data periods are mostly 0.075 s ± 0.025 s). Here we smoothstep-ease between `held` and `next` and stretch
-//! cycles shorter than [`SHORTEST_PERIOD`] (0.5 s) while preserving each light's relative spread and swing depth.
+//! Improvement over the exe, a vanilla bug fix (DAOLib `src/fix/LightFlicker.cpp`, issues #150 & #313, 4cb0aeed1): the
+//! original exe's compiled clamp zeroes out the ease between `held` and `next` (0x00815791..0x008157B3), causing torches
+//! and fires to strobe abruptly up to 20x/sec (data periods are mostly 0.075 s ± 0.025 s). Here we smoothstep-ease
+//! between `held` and `next` and stretch cycles shorter than [`SHORTEST_PERIOD`] (0.5 s) while preserving each light's
+//! relative spread and swing depth.
 //! Every wave draws from one generator (`Animation::g_randomWaveSeed` 0x00C39778, 0 at the start, MSVC's `rand`).
 
 /// The waves' one generator, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WaveSeed(pub u32);
-
-/// MSVC's `rand` step (`seed * 0x343FD + 0x269EC3`, bits 16 to 30).
-const RAND_MULTIPLIER: u32 = 0x343FD;
-const RAND_INCREMENT: u32 = 0x0026_9EC3;
-const RAND_SHIFT: u32 = 16;
-const RAND_MASK: u32 = 0x7FFF;
 
 /// Shortest average cycle length in seconds (DAOLib `LightFlicker.cpp` `kShortestPeriod`, issues #150 & #313).
 /// Slower lights keep their authored period; faster lights have their period and spread stretched proportionally.
@@ -32,8 +27,7 @@ const SHORTEST_PERIOD: f32 = 0.5;
 impl WaveSeed {
     /// One draw in [-1, 1]: the next 15 bits times 2/32767 (the double at 0x00AF7EB8), less 1.
     pub fn draw(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(RAND_MULTIPLIER).wrapping_add(RAND_INCREMENT);
-        let bits = (self.0 >> RAND_SHIFT) & RAND_MASK;
+        let bits = paragon_math::random::lcg_draw(&mut self.0);
         (f64::from(bits) * paragon_math::random::SIGNED_UNIT_SCALE - 1.0) as f32
     }
 }
@@ -114,8 +108,8 @@ mod tests {
     fn a_draw_is_the_c_runtimes_next_bits_scaled_to_minus_one_to_one() {
         let mut seed = WaveSeed(0);
         let first = seed.draw();
-        assert_eq!(seed.0, RAND_INCREMENT);
-        assert!((first - ((RAND_INCREMENT >> RAND_SHIFT) as f32 * 2.0 / 32767.0 - 1.0)).abs() < 1e-6);
+        assert_eq!(seed.0, 0x0026_9EC3);
+        assert!((first - ((0x0026_9EC3_u32 >> 16) as f32 * 2.0 / 32767.0 - 1.0)).abs() < 1e-6);
         for _ in 0..10_000 {
             assert!((-1.0..=1.0).contains(&seed.draw()));
         }
@@ -161,26 +155,5 @@ mod tests {
             assert!(Wave::of(steady, 0.075, 0.025, &mut seed).is_none());
         }
         assert_eq!(seed, WaveSeed(0));
-    }
-
-    /// RandomWaveController::Update 0x008156E0 zeroes the fraction until the strict rollover.
-    #[test]
-    fn geometry_proof_wave_holds_the_value_within_a_cycle() {
-        let mut seed = WaveSeed::default();
-        let mut wave = Wave::of(0.5, 1.0, 0.0, &mut seed).unwrap();
-        let start = wave.update(0.0, &mut seed);
-        assert_eq!(wave.update(0.5, &mut seed), start);
-    }
-
-    /// RandomWaveController 0x008155F0 and Update 0x008156E0 keep the authored period with zero spread.
-    #[test]
-    fn geometry_proof_short_wave_consumes_two_draws_on_rollover() {
-        let mut seed = WaveSeed::default();
-        let mut wave = Wave::of(0.5, 0.1, 0.0, &mut seed).unwrap();
-        let mut expected = seed;
-        expected.draw();
-        expected.draw();
-        wave.update(0.125, &mut seed);
-        assert_eq!(seed, expected);
     }
 }

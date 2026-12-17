@@ -17,10 +17,6 @@ use paragon_core::world::state::object_table::Objects;
 /// apr_base, the appearances.
 pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 
-/// The interact command's initiator flag (Commands::InteractStart).
-const INTERACT_INITIATOR: usize = 2;
-const INTERACT_POSE_PHASE: u8 = 1;
-
 /// The clips of the PlayAnimation a creature is about to begin, made as it is asked, from its
 /// appearance's trees (core's anb::ClipOf): the animation and what its `TransitionTo`s lead on to
 /// (650 "Crouch Pray Enter", 652 its loop, 654 its exit), added to its graph and to its
@@ -46,27 +42,18 @@ pub(in crate::scripting) fn fetch_clips(
         let orders = orders.get(entity).ok()?;
         orders.current.as_ref().or(orders.commands.front())
     };
-    let creature_partner = |command: &paragon_core::game::commands::CommandData| {
-        command.objects.first().copied().filter(|&partner| {
-            table
-                .entity(partner)
-                .and_then(|entity| objects.get(entity).ok())
-                .is_some_and(|object| object.kind == ObjectType::Creature)
-        })
+    let is_creature = |id: u32| {
+        table
+            .entity(id)
+            .and_then(|entity| objects.get(entity).ok())
+            .is_some_and(|object| object.kind == ObjectType::Creature)
     };
     // The actor's step also readies the other side's clips, even if the partner has no command of its own.
     if let Some(command) = table.entity(pass.id).and_then(command_of)
-        && command.kind == INTERACT
-        && let Some(partner) = creature_partner(command).filter(|&partner| partner != pass.id)
+        && let Some((partner, rows)) = interact::partner_rows(&data, pass.id, command, is_creature)
         && let Some(entity) = figures.objects.entity(partner)
     {
-        let table = paragon_core::tables::synccreatureanimations::ID;
-        figures.load(
-            install,
-            entity,
-            interaction_rows(&data, table, !command.flag(INTERACT_INITIATOR), command.int(0)),
-            None,
-        );
+        figures.load(install, entity, rows, None);
     }
 
     let Some(entity) = pass.entity else { return };
@@ -76,21 +63,7 @@ pub(in crate::scripting) fn fetch_clips(
     }
     let Some(command) = command_of(draws.0) else { return };
     match command.kind {
-        INTERACT => {
-            let creature = creature_partner(command).is_some();
-            let table = if creature {
-                paragon_core::tables::synccreatureanimations::ID
-            } else {
-                paragon_core::tables::syncplaceableanimations::ID
-            };
-            let first = command.flag(INTERACT_INITIATOR) || !creature;
-            figures.load(
-                install,
-                entity,
-                interaction_rows(&data, table, first, command.int(0)),
-                None,
-            );
-        }
+        INTERACT => figures.load(install, entity, interact::clip_rows(&data, command, is_creature), None),
         PLAY_ANIMATION => figures.load(install, entity, [command.int(0)], Some(&data)),
         USE_ABILITY => {
             if let Some(row) = AbilityRow::read(&data, command.int(0)) {
@@ -108,21 +81,6 @@ pub(in crate::scripting) fn fetch_clips(
         }
         _ => {}
     }
-}
-
-/// The enter, three poses, and exit for one side, omitting missing rows and consecutive duplicates.
-fn interaction_rows(data: &InstallData, table: i32, first: bool, id: i32) -> impl Iterator<Item = i32> {
-    let mut last = 0;
-    [
-        (interact::ENTER, 0),
-        (INTERACT_POSE_PHASE, 1),
-        (INTERACT_POSE_PHASE, 2),
-        (INTERACT_POSE_PHASE, 3),
-        (interact::EXIT, 0),
-    ]
-    .into_iter()
-    .map(move |(phase, pose)| interact::clip_of(data, table, first, phase, id, pose))
-    .filter(move |&row| row > 0 && row != std::mem::replace(&mut last, row))
 }
 
 /// What [`fetch_clips`] loads the clips with and on: the graphs, the clips, the figures and the index of their objects.

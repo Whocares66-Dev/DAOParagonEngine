@@ -12,7 +12,7 @@ use std::collections::HashMap;
 /// below the probed X keeps that index as the upper end; an `x` above it, or one unordered with it (`TEST AH,0x41` /
 /// `JP` at 0x0067CD80), moves past it. `None` when the list is empty, or when every object is below `x` (the last one
 /// is compared, 0x0067CD34, and passed).
-pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -> Option<usize> {
+pub fn find_index_by_x<T: Copy>(ids: &[T], x: f32, x_of: impl Fn(T) -> Option<f32>) -> Option<usize> {
     let last = ids.len().checked_sub(1)?; // an empty list: the upper end -1 is below 0, and lo != hi (0x0067CD92)
     let (mut lo, mut hi) = (0usize, last);
     loop {

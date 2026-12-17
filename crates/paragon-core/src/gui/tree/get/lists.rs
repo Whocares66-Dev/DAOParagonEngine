@@ -5,8 +5,12 @@ use crate::gui::tree::Tree;
 use crate::gui::views::{ChainView, ItemView};
 
 impl Tree {
-    /// How many members a list has (`GetNumMembers`): 0 for a path that is no list.
+    /// How many members a list or an object has (`GetNumMembers` 0x0051BE40, the attribute's `GetMemberCount`): an
+    /// object's whose members the tree models ([`Tree::member_names`]), else a list's; 0 for a path that is neither.
     pub fn count(&self, path: &str) -> usize {
+        if let Some(names) = self.member_names(path) {
+            return names.len();
+        }
         match path {
             "WorldMap.PrimaryMap.Locations" => return self.worldmap.pins.len(),
             "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),

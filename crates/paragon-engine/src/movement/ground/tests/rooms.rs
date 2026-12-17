@@ -369,3 +369,52 @@ fn proof_room_probe_uses_zero_height_for_modelless_placeables() {
     .unwrap();
     assert_eq!(g.0.rooms.lock().unwrap()[&id].0.z, probe.z);
 }
+
+/// A49's case (`157201bf2`): a body bag (`gen_ip_bodybag`, whose type names no model) snapped exactly onto the floor,
+/// fresh or decayed, probed by the typed room lookup the visibility asks. `CCObject::UpdateRoom` (0x00695D70) adds its
+/// `GetHeight(0)`, 0 for a placeable with no model (`GetModelTopHeight` 0x0074CC80), and `IAreaLayout::RoomAt`
+/// (0x005D1E00) casts from 2 m above that point down, so the floor under it is met and the bag is in the floor's room:
+/// the same room a point a metre above the floor finds, a room of the level's list. The 0.25 m floor the typed probe
+/// took before stood in for the missing box branch and a ray that could lose a floor it started on; with both ported,
+/// the exe's own rule finds the room and the floor is gone.
+#[test]
+fn a_body_bag_snapped_to_the_floor_is_in_the_floors_room() {
+    let Some(ground) = crate::test_support::shared_ground("lak303d") else {
+        return;
+    };
+    let (mut w, a, _) = two();
+    let area = w.place(a).unwrap().area;
+    for (x, y) in [(4.017, 3.053), (5.51, 4.92), (7.151, 6.859)] {
+        let floor = ground.ground_height([x, y, 10.0]).expect("the floor").point[2];
+        let room = ground.room_at([x, y, floor + 1.0]);
+        assert_ne!(room, LAYOUT_CHUNK, "a room of the level at ({x}, {y})");
+        for decayed in [false, true] {
+            let bag = w.add(
+                ObjectType::Placeable,
+                "gen_ip_bodybag",
+                "gen_ip_bodybag",
+                area,
+                CoreVec3::new(x, y, floor),
+            );
+            w.model_state_mut(bag).unwrap().appearance = 16;
+            let container = &mut w.placeable_mut(bag).unwrap().container;
+            container.is_body_bag = i32::from(!decayed);
+            container.body_bag_appearance = i32::from(decayed);
+            let typed = ground.room_of_parts(
+                bag,
+                w.get(bag).unwrap(),
+                w.place(bag).unwrap(),
+                true,
+                w.model_state(bag),
+                None,
+            );
+            assert_eq!(typed, Some(room), "decayed {decayed} at ({x}, {y})");
+            assert_eq!(
+                ground.0.rooms.lock().unwrap()[&bag].0.z,
+                floor,
+                "probed at the floor itself"
+            );
+            assert_eq!(ground.room_of(&w, bag), Some(room));
+        }
+    }
+}

@@ -33,8 +33,8 @@ fn path_call(object: u32, from: Vec2, to: Vec2) -> PathCall {
         object,
         follower: 0,
         level: None,
-        from,
-        to,
+        from: from.extend(0.0),
+        to: to.extend(0.0),
     }
 }
 

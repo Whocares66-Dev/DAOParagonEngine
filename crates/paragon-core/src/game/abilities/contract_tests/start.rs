@@ -14,7 +14,6 @@ use crate::game::commands::{
     SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT,
     SUBACTION_TURN_POINT,
 };
-use crate::game::effects::{FLAG_DISABLE_COMBAT, FLAG_DISABLE_SPELLS};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::game::party::membership::{ACTIVE, AVAILABLE, set_follower_state};
 use crate::test_support::{ANY, Tables};
@@ -379,17 +378,7 @@ fn a_refused_spell_finishes_successfully_without_retargeting_or_conjuring() {
         Casting::begin(&mut f.game, &mut host, caster, &command)
     });
     assert!(cast.is_none());
-    assert_eq!(
-        host.lines,
-        [
-            format!(
-                "0.00 s: object {caster} begins command {USE_ABILITY} [{USE_SPELL}] [-1.0]: ability {USE_SPELL} at {friendly}"
-            ),
-            format!(
-                "0.00 s: object {caster} may not use ability {USE_SPELL}: -1 (the target is not valid for the ability's target type)"
-            ),
-        ]
-    );
+    assert!(host.played.is_empty());
     assert!(w.finished(caster));
     assert_eq!(attack_target(&w, caster), Some(prior));
     assert!(!w.effects(caster).unwrap().iter().any(|e| e.ability == USE_SPELL));
@@ -419,7 +408,6 @@ fn a_use_replaced_inside_the_callback_leaves_the_new_commands_steps_alone() {
         (spells[0].caster, spells[0].ability, spells[0].target),
         (caster, USE_SPELL, None)
     );
-    assert_eq!(host.carrier.lines.len(), 1, "the use passed validation");
     let orders = w.orders(caster).unwrap();
     assert_eq!(orders.current.as_ref().unwrap().kind, crate::game::commands::WAIT);
     let steps = orders.sub_actions.entries();
@@ -732,12 +720,7 @@ fn the_start_writes_the_attack_target_unless_on_itself_or_ground() {
 /// AbilityType. [UseAbilityStart 0x00743F50: 0x007447F8..0x00744804]
 #[test]
 fn the_use_carries_the_types_disable_mask() {
-    for (kind, mask) in [
-        (0, FLAG_DISABLE_COMBAT),
-        (1, 4 << 1),
-        (2, FLAG_DISABLE_SPELLS),
-        (4, 4 << 4),
-    ] {
+    for (kind, mask) in [(0, 4), (1, 8), (2, 16), (4, 64)] {
         assert_eq!(disabled_mask(kind), mask, "type {kind}");
     }
 }

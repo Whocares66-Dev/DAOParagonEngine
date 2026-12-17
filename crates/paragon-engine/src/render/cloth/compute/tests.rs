@@ -139,7 +139,7 @@ fn fixture() -> (Sheet, Solver) {
         (rest, indices)
     };
     (
-        Sheet::new(&rest, &indices, &super::super::top_row(&rest)),
+        Sheet::new(&rest, &indices, &super::super::tests::top_row(&rest)),
         Solver {
             stretch: 1.0,
             bend: 0.1,

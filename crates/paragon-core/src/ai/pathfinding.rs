@@ -9,11 +9,11 @@
 //! 1. The grid changes at run time by three stamps, each where its cause is: a creature's footprint (`stamps`), a
 //!    placeable's patch for its state ([`patch_stamp`], [`placeable_patch`]: its traps' counters too), an area effect's
 //!    counter ([`area_effect_marks`]).
-//! 2. The questions read the cells: the end test ([`is_free`], `CircleClear` 0x00A46FC0), the straight walk
+//! 2. The questions read the cells: the end test (`paragon_pathfinding::is_free`, `CircleClear` 0x00A46FC0), the straight walk
 //!    ([`pathfinder`], `CanWalkStraight` 0x00A4BB80), the cell search's step rules and costs ([`search_environment`]).
 //! 3. A walk's search (`CCObject::RequestPath` 0x0073EA80, [`request_path`]) settles its ends, then runs one slice a
 //!    call ([`pathfinder`]'s driver, `Pathfinder::Step` 0x00A4E1B0): the coarse plans (4), the legs and the smoothing
-//!    passes (3, [`crate::ai::movement::walksmooth`]), done (1), barred by a shut door (6) or no path (5, 8). Each A*
+//!    passes (3, `paragon_pathfinding::walksmooth`), done (1), barred by a shut door (6) or no path (5, 8). Each A*
 //!    is timed by the host's clock ([`stopwatch`]).
 //! 4. A safe place for a mover (`IsLocationSafe`, `GetSafeLocation`, `NearestFree`, `FanSearch`: [`placement`]) joins
 //!    the end test with the host's physics answers ([`placement::Scene`]).
@@ -29,7 +29,6 @@ pub(crate) mod contract_support;
 #[cfg(test)]
 mod contract_tests;
 pub mod grid;
-pub mod is_free;
 pub mod placeable_patch;
 pub mod placement;
 pub mod request_path;
@@ -39,13 +38,3 @@ pub use crate::ai::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;
 
 pub use paragon_pathfinding::*;
-
-impl From<Mover> for paragon_pathfinding::Mover {
-    fn from(m: Mover) -> Self {
-        Self {
-            size: m.size,
-            class: m.class,
-            budget: m.budget,
-        }
-    }
-}

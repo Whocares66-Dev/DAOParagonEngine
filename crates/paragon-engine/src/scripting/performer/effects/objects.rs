@@ -69,27 +69,15 @@ impl PoseObjects<'_, '_> {
     }
 
     pub(super) fn take_sync_flags(&mut self, holder: Entity, kind: i32, looping: bool) {
-        use paragon_core::game::effects::sync_pair::Taken;
+        use paragon_core::game::effects::sync_pair;
         if !self.objects.get(holder).is_ok_and(|o| o.kind == ObjectType::Creature) {
             return;
         }
         let Ok(mut effects) = self.effects.get_mut(holder) else {
             return;
         };
-        let Some(effect) = effects.0.valid_mut().find(|e| e.kind == kind) else {
-            return;
-        };
-        if effect.took(Taken::Tree) {
-            effect.engine.set_flag(Taken::Tree as usize, 0);
-        }
-        if !looping {
-            let clip = Taken::Clip as usize;
-            if effect.engine.is_flag_set(clip) {
-                effect.engine.set_flag(clip, 0);
-            }
-            if effect.took(Taken::Controller) {
-                effect.engine.set_flag(Taken::Controller as usize, 0);
-            }
+        if let Some(effect) = effects.0.valid_mut().find(|e| e.kind == kind) {
+            sync_pair::taken_over_by_its_command(effect, looping);
         }
     }
 

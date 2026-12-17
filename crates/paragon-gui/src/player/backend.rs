@@ -38,6 +38,8 @@ pub(super) struct Shared {
     /// Last cursor transition reported by Ruffle's `UiBackend::set_mouse_cursor`, forwarded to Scaleform's
     /// `Mouse.setCursorType`.
     pub(super) mouse_cursor: Cell<Option<MouseCursor>>,
+    /// The variables kept for clips not yet made (`sticky.rs`), given each clip made at their path as it is made.
+    pub(super) sticky: RefCell<crate::sticky::Sticky<Value>>,
 }
 
 impl Default for Shared {
@@ -53,6 +55,7 @@ impl Default for Shared {
             commands: RefCell::default(),
             record_commands: Cell::new(true),
             mouse_cursor: Cell::new(None),
+            sticky: RefCell::default(),
         }
     }
 }
@@ -84,6 +87,16 @@ impl UiBackend for Ui {
 
     fn set_mouse_cursor(&mut self, cursor: MouseCursor) {
         self.shared.mouse_cursor.set(Some(cursor));
+    }
+
+    fn has_avm1_clip_variables(&self) -> bool {
+        !self.shared.sticky.borrow().is_empty()
+    }
+
+    /// `FUN_00958480` (`GFxMovieRoot::ResolveStickyVariables`), called from a clip's making: the variables kept for its
+    /// path, the ones not permanent let go as they are given.
+    fn avm1_clip_variables(&mut self, path: &str) -> Vec<(String, Value)> {
+        self.shared.sticky.borrow_mut().resolve(path)
     }
 
     fn clipboard_content(&mut self) -> String {

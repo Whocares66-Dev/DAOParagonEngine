@@ -30,7 +30,6 @@ fn a_missing_node_counts_minus_a_second() {
         290 | 291 => 1,
         _ => 0,
     };
-    let cut = |l: i32| l - l * 20 / 100;
     let step = |row: i32, node: &dyn Fn(i32) -> i32, looping: &dyn Fn(i32) -> bool, next: &dyn Fn(i32) -> i32| {
         crate::animation::animation_step_length(
             &crate::animation::StepRows {
@@ -44,15 +43,16 @@ fn a_missing_node_counts_minus_a_second() {
             row,
         )
     };
-    assert_eq!(step(246, &node, &looping, &next), 2067);
-    assert_eq!(cut(2067), 1654);
-    assert_eq!(step(247, &node, &looping, &next), 1267);
-    assert_eq!(cut(1267), 1014);
+    // PlayAnimation (0x007A4390) subtracts BlendLength from the whole chain.
+    for (row, expected_ms, seconds) in [(246, 2067, 1.654), (247, 1267, 1.014)] {
+        let ms = step(row, &node, &looping, &next);
+        assert_eq!(ms, expected_ms, "row {row}");
+        assert!((cast_command_seconds(ms) - seconds).abs() < 1e-6, "row {row}");
+    }
     // A loop answers its own length; a chain stops after five nodes.
     assert_eq!(step(1, &node, &looping, &next), 1267);
     let endless = |r: i32| r + 1;
     assert_eq!(step(10, &|_| 100, &|_| false, &endless), 500);
-    assert!((cast_command_seconds(1267) - 1.014).abs() < 1e-6);
 }
 
 /// The impacts fall due in their order, each once, however many frames pass between.
@@ -75,16 +75,12 @@ fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
     let plan = plan_aimed(10.0, 1.0, 0.5, Some(0.8), Some(0.4), true, Some(0.6));
     assert_eq!(plan.wait, (11.0, 11.5));
     assert_eq!(plan.loop_at, Some(11.0));
-    let (fire, withdraw) = (plan.fire_at.unwrap(), plan.withdraw_at.unwrap());
-    assert!(plan.wait.1 <= fire && fire <= withdraw);
-    assert!(
-        plan.impact_at.is_some_and(|at| at >= fire && at <= fire + 0.8),
-        "the impact is inside Fire's clip"
-    );
-    assert!(
-        (plan.until - (withdraw + 0.4)).abs() < 1e-5,
-        "it ends after the Withdraw"
-    );
+    // QueueAimFireIfSeen (0x007A4DD0) queues Fire after the wait. Its launch event
+    // is 600 ms into the 800 ms clip, followed by a 400 ms Withdraw.
+    assert_eq!(plan.fire_at, Some(11.5));
+    assert!(plan.impact_at.is_some_and(|at| (at - 12.1).abs() < 1e-5));
+    assert!((plan.withdraw_at.unwrap() - 12.3).abs() < 1e-5);
+    assert!((plan.until - 12.7).abs() < 1e-5);
     let no_fire = plan_aimed(10.0, 1.0, 0.5, None, Some(0.4), true, None);
     assert_eq!((no_fire.fire_at, no_fire.withdraw_at), (None, None));
     assert!((no_fire.until - 11.5).abs() < 1e-5);

@@ -127,8 +127,18 @@ fn movie() -> Vec<u8> {
     out
 }
 
-/// Windows' software adapter (WARP), so that no GPU is needed; where there is none (macOS), the machine's own.
-fn device() -> Device {
+/// The one device the GPU tests share, Windows' software adapter (WARP) so that no GPU is needed, and where there is
+/// none (macOS) the machine's own, with the lock each test holds while it draws. One device, one test drawing at a time:
+/// the players keep one device's descriptors for the process (player.rs `descriptors`), and the tests running in
+/// parallel, each on a device of its own, crashed the test binary in wgpu's resource storage.
+fn device() -> (Device, std::sync::MutexGuard<'static, ()>) {
+    static DEVICE: std::sync::OnceLock<Device> = std::sync::OnceLock::new();
+    static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let drawing = DRAWING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (DEVICE.get_or_init(new_device).clone(), drawing)
+}
+
+fn new_device() -> Device {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = |force_fallback_adapter| {
         futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -285,9 +295,8 @@ fn a_clip_placed_past_the_twips_reach_gives_its_width() {
 /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a movie with an image under the name is given the target, which
 /// its shapes then draw in the picture's place.
 #[test]
-#[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
 fn bind_render_target_image_0x0051a5d0_binds_an_image_under_the_name() {
-    let device = device();
+    let (device, _drawing) = device();
     let mut g = gui(&device);
     assert!(g.bind_bitmap("pic", halves(&device, PICTURE)));
     assert_eq!(drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2)), [0xFF, 0, 0, 0xFF]);
@@ -296,9 +305,8 @@ fn bind_render_target_image_0x0051a5d0_binds_an_image_under_the_name() {
 /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: no resource under the name (the lookup at 0x0051A673 gives none,
 /// 0x0051A6A6) gives the empty handle; the movie draws its own picture as before.
 #[test]
-#[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
 fn bind_render_target_image_0x0051a5d0_binds_nothing_without_the_name() {
-    let device = device();
+    let (device, _drawing) = device();
     let mut g = gui(&device);
     assert!(!g.bind_bitmap("none", halves(&device, PICTURE)));
     assert_eq!(drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2)), [0xFF; 4]);
@@ -307,9 +315,8 @@ fn bind_render_target_image_0x0051a5d0_binds_nothing_without_the_name() {
 /// `GuiMovie::BindRenderTargetImage` 0x0051A5D0: a resource under the name that is not an image (its type's high
 /// byte not 1, 0x0051A6BA) gives the empty handle.
 #[test]
-#[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
 fn bind_render_target_image_0x0051a5d0_binds_no_resource_but_an_image() {
-    let device = device();
+    let (device, _drawing) = device();
     let mut g = gui(&device);
     assert!(!g.bind_bitmap("clip", halves(&device, PICTURE)));
 }
@@ -319,9 +326,8 @@ fn bind_render_target_image_0x0051a5d0_binds_no_resource_but_an_image() {
 /// of another size is stretched over the picture: one twice as wide shows its right half over the picture's right
 /// half.
 #[test]
-#[ignore = "needs a graphics device: a software one made beside the other tests crashed the test binary"]
 fn bind_render_target_image_0x0051a5d0_stretches_the_target_over_the_picture() {
-    let device = device();
+    let (device, _drawing) = device();
     let mut g = gui(&device);
     assert!(g.bind_bitmap("pic", halves(&device, PICTURE * 2)));
     let left = drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2));
@@ -370,7 +376,7 @@ fn fill(device: &Device, texture: &wgpu::Texture, rgba: [u8; 4]) {
 #[test]
 fn a_bound_picture_url_shows_what_is_drawn_into_its_target_with_no_reload() {
     const SIDE: u32 = 146;
-    let device = device();
+    let (device, _drawing) = device();
     let files: Files = Box::new(|url| {
         (url == "img://portrait_a0").then(|| {
             crate::smooth::image_as_swf(
@@ -424,4 +430,174 @@ fn a_bound_picture_url_shows_what_is_drawn_into_its_target_with_no_reload() {
         assert_eq!(width(&mut g), ExternalValue::Number(f64::from(SIDE)), "never empty");
     }
     assert_eq!(drawn(&device, &mut g, (10, 10)), [0, 0, 0xFF, 0xFF], "drawn in place");
+}
+
+/// A GFX movie of `STAGE` with the exporter's gradient-images flag, one gradient image (`g.dds`, gradient 0, 256 a side)
+/// and a rectangle over the stage filled with a linear gradient (green to green) whose square spans the stage.
+fn gradient_movie() -> Vec<u8> {
+    use ruffle_core::swf::{
+        self, Color, FillStyle, Fixed8, Fixed16, Gradient, GradientInterpolation, GradientRecord, GradientSpread,
+        Header, Matrix, PlaceObject, PlaceObjectAction, Point, PointDelta, Rectangle, Shape, ShapeFlag, ShapeRecord,
+        ShapeStyles, StyleChangeData, Tag, Twips,
+    };
+    let (w, h) = (
+        Twips::from_pixels(f64::from(STAGE.0)),
+        Twips::from_pixels(f64::from(STAGE.1)),
+    );
+    let bounds = Rectangle {
+        x_min: Twips::ZERO,
+        x_max: w,
+        y_min: Twips::ZERO,
+        y_max: h,
+    };
+    let green = Color::from_rgba(0xFF00FF00);
+    let gradient = Gradient {
+        matrix: Matrix {
+            a: Fixed16::from_f64(f64::from(w.get()) / 32768.0),
+            d: Fixed16::from_f64(f64::from(h.get()) / 32768.0),
+            tx: Twips::new(w.get() / 2),
+            ty: Twips::new(h.get() / 2),
+            ..Matrix::IDENTITY
+        },
+        spread: GradientSpread::Pad,
+        interpolation: GradientInterpolation::Rgb,
+        records: vec![
+            GradientRecord { ratio: 0, color: green },
+            GradientRecord {
+                ratio: 255,
+                color: green,
+            },
+        ],
+    };
+    let edge = |dx: Twips, dy: Twips| ShapeRecord::StraightEdge {
+        delta: PointDelta::new(dx, dy),
+    };
+    let shape = Shape {
+        version: 3,
+        id: 1,
+        shape_bounds: bounds,
+        edge_bounds: bounds,
+        flags: ShapeFlag::empty(),
+        styles: ShapeStyles {
+            fill_styles: vec![FillStyle::LinearGradient(gradient)],
+            line_styles: Vec::new(),
+        },
+        shape: vec![
+            ShapeRecord::StyleChange(Box::new(StyleChangeData {
+                move_to: Some(Point::new(Twips::ZERO, Twips::ZERO)),
+                fill_style_0: None,
+                fill_style_1: Some(1),
+                line_style: None,
+                new_styles: None,
+            })),
+            edge(w, Twips::ZERO),
+            edge(Twips::ZERO, h),
+            edge(-w, Twips::ZERO),
+            edge(Twips::ZERO, -h),
+        ],
+    };
+    let place = PlaceObject {
+        version: 2,
+        action: PlaceObjectAction::Place(1),
+        depth: 1,
+        matrix: None,
+        color_transform: None,
+        ratio: None,
+        name: None,
+        clip_depth: None,
+        class_name: None,
+        filters: None,
+        background_color: None,
+        blend_mode: None,
+        clip_actions: None,
+        has_image: false,
+        is_bitmap_cached: None,
+        is_visible: None,
+        amf_data: None,
+    };
+    let header = Header {
+        compression: swf::Compression::None,
+        version: 8,
+        stage_size: bounds,
+        frame_rate: Fixed8::from_f32(30.0),
+        num_frames: 1,
+    };
+    let mut fws = Vec::new();
+    swf::write_swf(
+        &header,
+        &[
+            Tag::DefineShape(Box::new(shape)),
+            Tag::PlaceObject(Box::new(place)),
+            Tag::ShowFrame,
+        ],
+        &mut fws,
+    )
+    .unwrap();
+    // The exporter's tags after the frame's header: ExporterInfo (tool 0x10A, flags 2: the gradient images), then the
+    // gradient image (gradient 0, format 0, 256 a side, "g.dds").
+    let header_end = 8 + (5 + 4 * usize::from(fws[8] >> 3)).div_ceil(8) + 4;
+    let mut exporter = vec![0x0A, 0x01];
+    exporter.extend(2u32.to_le_bytes());
+    exporter.extend([0, 0, 0, 0]);
+    let mut image = vec![0, 0, 0, 0, 0, 1, 5];
+    image.extend_from_slice(b"g.dds");
+    let mut tags = Vec::new();
+    for (code, data) in [(1000u16, exporter), (1003, image)] {
+        tags.extend((code << 6 | 0x3F).to_le_bytes());
+        tags.extend((data.len() as u32).to_le_bytes());
+        tags.extend(data);
+    }
+    let mut gfx = b"GFX".to_vec();
+    gfx.extend_from_slice(&fws[3..header_end]);
+    gfx.extend(tags);
+    gfx.extend_from_slice(&fws[header_end..]);
+    let len = gfx.len() as u32;
+    gfx[4..8].copy_from_slice(&len.to_le_bytes());
+    gfx
+}
+
+/// A gradient fill whose gradient has an external image, the exporter's flag set, draws that image across its square in
+/// place of its ramp. [GFx_DefineExternalGradientImageLoader 0x00911290; GFxFillStyle::GetFillTexture 0x009D0350]
+#[test]
+fn a_gradient_with_an_external_image_draws_the_image() {
+    let (device, _drawing) = device();
+    let halves = |_: &str| {
+        Some(paragon_assets::atlas::Image {
+            width: 256,
+            height: 256,
+            rgba: (0..256 * 256)
+                .flat_map(|i| {
+                    if i % 256 < 128 {
+                        [0xFF, 0, 0, 0xFF]
+                    } else {
+                        [0, 0, 0xFF, 0xFF]
+                    }
+                })
+                .collect(),
+        })
+    };
+    let (swf, report) = crate::gfx::to_swf(&gradient_movie(), &mut |name| halves(name)).unwrap();
+    assert_eq!((report.external, report.resolved), (1, 1));
+    let mut g = Gui::on_device(
+        device.clone(),
+        &swf,
+        "test",
+        STAGE,
+        Box::new(|_| None),
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.tick(0.0);
+    assert_eq!(
+        drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2)),
+        [0xFF, 0, 0, 0xFF],
+        "the picture's left half"
+    );
+    assert_eq!(
+        drawn(&device, &mut g, (3 * STAGE.0 / 4, STAGE.1 / 2)),
+        [0, 0, 0xFF, 0xFF],
+        "its right half"
+    );
 }

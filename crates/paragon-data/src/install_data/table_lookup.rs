@@ -25,6 +25,17 @@ impl InstallData<'_> {
 }
 
 impl ScriptTable<'_> {
+    /// A cell's four bytes as an int, as the tables' int getter reads any cell (`M2DA::GetIntByRowId` 0x004EBE20 over
+    /// `GetIntByIndices` 0x004EC420; a table file's `G2DA::GetIntByRowId` 0x004ED0A0): a float cell gives its bits.
+    pub(super) fn int(&self, tables: &GdaTables, install: &Index, row: i32, column: u32) -> Option<i32> {
+        match self {
+            Self::Worksheet(id) => {
+                tables::with_worksheet_in(tables, install, *id, |merged| merged.int_by_id(row, column))
+            }
+            Self::File(file) => file.int_by_id(row, column),
+        }
+    }
+
     pub(super) fn cell(&self, tables: &GdaTables, install: &Index, row: i32, column: &str) -> Option<Cell> {
         let hash = gda::hash(column);
         match self {

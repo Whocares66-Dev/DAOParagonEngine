@@ -119,30 +119,51 @@ impl GdaTables {
     }
 }
 
-/// A data table's cell, as `effect.rs` reads a VFX row (`Index::effect_row`).
+/// A data table's cell: a number (an int, a bool or a float, as a float) or a text; the one view the assets' and the
+/// data's readers take of a [`gda::Cell`].
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Cell {
+pub enum Cell {
     Number(f64),
     Text(String),
 }
 
 impl Cell {
-    pub(crate) fn number(&self) -> Option<f64> {
+    pub fn number(&self) -> Option<f64> {
         if let Self::Number(n) = self { Some(*n) } else { None }
     }
 
-    pub(crate) fn text(&self) -> Option<&str> {
+    pub fn text(&self) -> Option<&str> {
+        if let Self::Text(t) = self { Some(t) } else { None }
+    }
+
+    pub fn into_text(self) -> Option<String> {
         if let Self::Text(t) = self { Some(t) } else { None }
     }
 }
 
-/// A merged table's row read whole (`Index::worksheet_cells`): each cell with its column's hash, in the columns' order.
+impl From<gda::Cell> for Cell {
+    fn from(cell: gda::Cell) -> Self {
+        match cell {
+            gda::Cell::Int(n) => Self::Number(n as f64),
+            gda::Cell::Float(f) => Self::Number(f),
+            gda::Cell::Text(t) => Self::Text(t),
+        }
+    }
+}
+
+/// A table's row read whole: each cell with its column's hash, in the columns' order; a cell that is neither number
+/// nor text left out.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Row(pub(crate) Vec<(u32, Cell)>);
+pub struct Row(pub Vec<(u32, Cell)>);
 
 impl Row {
-    /// The cell of a column by its hash.
-    pub(crate) fn hashed(&self, column: u32) -> Option<&Cell> {
+    /// The cell of a column by its name, in any case.
+    pub fn get(&self, column: &str) -> Option<&Cell> {
+        self.hashed(gda::hash(column))
+    }
+
+    /// The cell of a column by its hash ([`gda::hash`]).
+    pub fn hashed(&self, column: u32) -> Option<&Cell> {
         self.0.iter().find(|(hash, _)| *hash == column).map(|(_, cell)| cell)
     }
 }
@@ -162,11 +183,7 @@ impl Index {
         let cells = columns
             .iter()
             .enumerate()
-            .filter_map(|(col_idx, col)| match merged.cell(row_idx, col_idx)? {
-                gda::Cell::Int(n) => Some((col.hash, Cell::Number(n as f64))),
-                gda::Cell::Float(f) => Some((col.hash, Cell::Number(f))),
-                gda::Cell::Text(s) => Some((col.hash, Cell::Text(s))),
-            })
+            .filter_map(|(col_idx, col)| Some((col.hash, Cell::from(merged.cell(row_idx, col_idx)?))))
             .collect();
         Ok(Row(cells))
     }

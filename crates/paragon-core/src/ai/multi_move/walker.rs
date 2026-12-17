@@ -118,8 +118,8 @@ impl<N> MultiMoveWalker<'_, '_, N> {
                     object: self.object,
                     follower: slot.next,
                     level: self.walker.model_lod,
-                    from: from.xy(),
-                    to: goal.xy(),
+                    from,
+                    to: goal,
                 };
                 let tables = self.game.tables;
                 request_path(self.game.world, tables, &self.ctx, &mut slot.search, call)

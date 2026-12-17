@@ -16,8 +16,9 @@
 //! (scripting/scene_model.rs: mml_fOpacityMultiplier on the character materials, blended), in the next frame's update,
 //! as the exe's object applies its stored fade in its own update after the camera's (`CCObject::ApplyFade` 0x00695080).
 
-use crate::creature::body_shapes::{BodyShapes, body_shapes, point_segment_dist_sq};
+use crate::creature::body_shapes::{BodyShapes, body_shapes};
 use crate::scripting::Draws;
+use crate::vector::ToCore;
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
@@ -53,7 +54,7 @@ fn within(shape: &paragon_assets::PhysicsShape, at: Affine3A, point: Vec3, reach
             let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
             let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
             let sum = radius + reach;
-            point_segment_dist_sq(point, a, b) <= sum * sum
+            paragon_core::world::placement::point_segment_dist_sq(point.core(), a.core(), b.core()) <= sum * sum
         }
         paragon_assets::ShapeKind::Sphere => {
             let radius = shape.radius * scale;

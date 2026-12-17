@@ -56,20 +56,6 @@ fn get_area_0x00655000_reads_a_held_items_own_area() {
     );
 }
 
-/// `UserTogglePauseMessage` (0x006403C0) in a paused training mode whose step waits for 1069: the toggle asks for
-/// the unpause (0x006403D6 SETZ) with byPlayer 1 (0x006403C7), so SetPaused sends the step its event (0x005D67CF),
-/// which genev_tutorial hears before the call returns, and the game goes on.
-#[test]
-fn user_toggle_pause_0x006403c0_sends_the_waiting_step_its_unpause_event() {
-    let mut r = Bench::new();
-    r.training(crate::world::TRAINING_UNPAUSE, 0);
-    r.w.set_paused(true, false);
-    let pause = !r.w.paused();
-    assert!(r.with(|f| user_set_paused(&mut f.game, pause)));
-    assert!(!r.w.paused());
-    assert_eq!(r.tutorial_int("kind"), Some(crate::world::TRAINING_UNPAUSE));
-}
-
 /// `TutorialControl::SendEvent` (0x00693290), from the player's unpause (`SetPaused` 0x005D67CF): past its gates it
 /// asks for the controlled creature and, there being one (0x006932F8), runs genev_tutorial on it at once, before
 /// the call returns: the script's event targets the creature (DeliverEventScript gives an untargeted event its

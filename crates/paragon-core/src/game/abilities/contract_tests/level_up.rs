@@ -186,8 +186,10 @@ struct ScanCase {
 /// When the ability chains are built, the level-up's ability records shall immediately put a row in its type's tree
 /// only if it qualifies, a row left out not stopping the scan. [`AbilityChains::Build` 0x0062E050:
 /// 0x0062E170..0x0062E1CC, 0x0062E176, 0x0062E17F, 0x0062E190, 0x0062E1A7; walked at 0x0062E1DC]
+/// If a row's UseType or GUIType read fails, then the level-up's ability records shall immediately end the scan
+/// there, that row and every one after it in no tree. [`AbilityChains::Build` 0x0062E050: 0x0062E1B4, 0x0062E120]
 #[test]
-fn a_row_is_in_its_types_tree_only_when_it_qualifies() {
+fn the_tree_scan_skips_ineligible_rows_and_stops_at_unreadable_cells() {
     #[rustfmt::skip]
     let cases = [
         ScanCase { name: "a qualifying root is depth 1", rows: ROOT_AND_CHILD, ability: 5, depth: 1 },
@@ -202,18 +204,6 @@ fn a_row_is_in_its_types_tree_only_when_it_qualifies() {
         ScanCase { name: "a talent under a skill: another type's tree", rows: TWO_TREES, ability: 6, depth: 0 },
         ScanCase { name: "a talent under a talent", rows: TWO_TREES, ability: 8, depth: 2 },
         ScanCase { name: "rows left out do not stop the scan", rows: LEFT_OUT_FIRST, ability: 6, depth: 2 },
-    ];
-    for c in cases {
-        assert_eq!(rank_needed(&Scan(c.rows), c.ability), Some(c.depth), "{}", c.name);
-    }
-}
-
-/// If a row's UseType or GUIType read fails, then the level-up's ability records shall immediately end the scan
-/// there, that row and every one after it in no tree. [`AbilityChains::Build` 0x0062E050: 0x0062E1B4, 0x0062E120]
-#[test]
-fn the_scan_ends_at_the_first_row_that_does_not_read() {
-    #[rustfmt::skip]
-    let cases = [
         ScanCase { name: "a row before the stop is built", rows: NO_USE_TYPE, ability: 5, depth: 1 },
         ScanCase { name: "a root after an unread UseType", rows: NO_USE_TYPE, ability: 7, depth: 0 },
         ScanCase { name: "a row after it under a built one", rows: NO_USE_TYPE, ability: 8, depth: 0 },

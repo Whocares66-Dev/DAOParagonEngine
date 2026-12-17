@@ -47,8 +47,8 @@ pub trait Scene {
 }
 
 /// The scene of a search over the walk grid alone, with no host's physics: a point's height is the one it is asked at,
-/// no line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's creatures
-/// ([`SafeProbe::creatures_clear`]), as the engine's casts answer with no physics scene.
+/// no line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's controllers and creatures
+/// ([`SafeProbe::ray_clear`] with no level hit).
 pub struct GridAlone;
 
 impl Scene for GridAlone {
@@ -65,7 +65,7 @@ impl Scene for GridAlone {
     }
 
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        probe.creatures_clear(at.xy())
+        probe.ray_clear(at, |_, _| None)
     }
 
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
@@ -100,8 +100,7 @@ impl WalkGrid {
         safe: &dyn Fn(Vec2) -> bool,
         line: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        self.deref()
-            .fan_search_with(start, dir, reach, m.into(), rng, safe, line)
+        self.deref().fan_search_with(start, dir, reach, m, rng, safe, line)
     }
     #[cfg(test)]
     pub(crate) fn ring(at: Vec2, r: f32, step: f32) -> Vec<Vec2> {

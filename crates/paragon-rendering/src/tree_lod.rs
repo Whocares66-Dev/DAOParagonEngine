@@ -121,12 +121,7 @@ pub fn wind_tag(k: u32, offset: u32) -> u32 {
 /// MSVC's `rand()` after `srand(seed)`, the `n`th value (1-based): the generator 0x00531E33 seeds with the time.
 pub fn msvc_rand(seed: u32, n: u32) -> u32 {
     let mut state = seed;
-    let mut value = 0;
-    for _ in 0..n {
-        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
-        value = (state >> 16) & 0x7fff;
-    }
-    value
+    (0..n).fold(0, |_, _| paragon_math::random::lcg_draw(&mut state))
 }
 
 /// The offset every instance of an area takes (DAOLib dev/TREES.md 5): each constructor calls `srand(time)` and draws

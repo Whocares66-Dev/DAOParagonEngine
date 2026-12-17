@@ -461,8 +461,8 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         object,
         follower: w.next,
         level: w.model_lod,
-        from: here.xy(),
-        to: goal.xy(),
+        from: here,
+        to: goal,
     };
     let tables = cx.game.tables;
     let answer = move_update::request_path(cx.game.world, tables, &cx.ctx, &mut w.search, call);

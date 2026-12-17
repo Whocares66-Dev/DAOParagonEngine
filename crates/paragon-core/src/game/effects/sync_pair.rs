@@ -290,9 +290,10 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
     }
 }
 
-/// What the command that shows a holder's effect of `kind` takes on of what the effect's start took: step 4 of the
-/// module's head (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, on a creature). The effect is left owing nothing
-/// for what the command took, so its removal gives back only the rest:
+/// What the command that shows a creature's effect `e` takes on of what the effect's start took: step 4 of the module's
+/// head (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, on a creature; the caller finds the holder's effect the
+/// sub-action shows). The effect is left owing nothing for what the command took, so its removal gives back only the
+/// rest:
 /// - the lent tree ([`Taken::Tree`], cleared at 0x007AB169): the command finds the tree lent and lends none itself;
 /// - for an animation that does not loop (`IsAnimationLooping` 0x00695390, the jump at 0x007AB19A), the clip
 ///   ([`Taken::Clip`], any value but 0 read at 0x007AB1A5, cleared at 0x007AB252: the command does not play the
@@ -300,16 +301,7 @@ fn take_holder(world: &mut World, data: &dyn Data, holder: u32, e: &mut EffectDa
 ///   out of the others' way itself, until its own end gives it back, `Commands::ExecuteEffectEnd` 0x00747250).
 ///
 /// A looping animation leaves the clip and the controller to the removal.
-pub fn taken_over_by_its_command(world: &mut World, holder: u32, kind: i32, looping: bool) {
-    if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
-        return;
-    }
-    let Some(e) = world
-        .effects_mut(holder)
-        .and_then(|listed| listed.valid_mut().find(|e| e.kind == kind))
-    else {
-        return;
-    };
+pub fn taken_over_by_its_command(e: &mut EffectData, looping: bool) {
     if e.took(Taken::Tree) {
         e.give_back(Taken::Tree);
     }

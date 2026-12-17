@@ -20,6 +20,7 @@
 
 use super::World;
 use crate::math::Vec3;
+use paragon_formats::gda::crc32_wide;
 
 /// A pool's slot not yet filled (`CCArea::CreatePool` writes -1).
 pub const EMPTY_SLOT: u32 = u32::MAX;
@@ -58,31 +59,10 @@ pub fn pool_key(name: &str) -> String {
     name.chars().take(RESREF_LEN).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// `Crc32Wide`'s start value and the reflected polynomial of its table (0x00AF07E0, whose entry 1 is 0x77073096): `OR
-/// EAX,-1` at 0x004CA9A4.
-pub(crate) const CRC_START: u32 = u32::MAX;
-pub(crate) const CRC_POLYNOMIAL: u32 = -306_674_912_i32 as u32; // entry 0x80 of the table at 0x00AF09E0 (0x00AF07E0 + 0x80 * 4), 0xEDB88320
 /// An insert grows the map when `maxidx <= size / 4` (0x004C6A5B: `maxidx <= (size) >> 2`).
 const MAP_LOAD_SHIFT: u32 = 2; // 0x004C6A50
 /// The mask doubles as `2 mask + 1` (0x004C6A8F).
 const MASK_GROWTH_FACTOR: u32 = 2; // 0x004C6A8F
-
-/// `Crc32Wide` (0x004CA9A0): the standard CRC-32 (the table at 0x00AF07E0 starts 0, 0x77073096) over the characters'
-/// two bytes each, low byte first, which `StringMap` hashes its keys with.
-pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
-    let mut crc = CRC_START;
-    for byte in key.iter().flat_map(|c| c.to_le_bytes()) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ CRC_POLYNOMIAL
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
 
 /// The order a `StringMap` (`stdext::hash_map<wstring, void*>`, `CCArea` +0x1D0) lists its keys in, which
 /// `CreatePoolCreatures` (0x00687570) walks: the keys given in the order they were inserted (`CCArea::CreatePool`). The
@@ -95,7 +75,7 @@ pub(crate) fn crc_32_wide(key: &[u16]) -> u32 {
 /// 7, 28 keys; a map of more is ordered as if it could be.)
 pub fn string_map_order(keys: &[String]) -> Vec<usize> {
     let units: Vec<Vec<u16>> = keys.iter().map(|k| k.encode_utf16().collect()).collect();
-    let crcs: Vec<u32> = units.iter().map(|k| crc_32_wide(k)).collect();
+    let crcs: Vec<u32> = units.iter().map(|k| crc32_wide(k.iter().copied())).collect();
     let (mut mask, mut maxidx) = (1u32, 1u32);
     let bucket = |crc: u32, mask: u32, maxidx: u32| {
         let b = crc & mask;
@@ -314,6 +294,11 @@ mod tests {
             assert_eq!(pool_key(name), key, "{case}");
         }
         assert_ne!(pool_key("wolf.utc"), pool_key("wolf"));
+    }
+
+    /// A key's units through [`crc32_wide`].
+    fn crc_32_wide(key: &[u16]) -> u32 {
+        crc32_wide(key.iter().copied())
     }
 
     /// `Crc32Wide` (0x004CA9A0) is the standard CRC-32 (table 0x00AF07E0) over two bytes per character: a length of 0

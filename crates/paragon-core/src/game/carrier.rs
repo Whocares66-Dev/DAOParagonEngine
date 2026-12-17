@@ -148,8 +148,7 @@ pub(crate) mod recorded {
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
-        /// The rows played at a speed of their own, with it
-        /// ([`crate::game::cast::use_ability::UseHost::play_at_speed`]).
+        /// The rows played, with their speeds.
         pub speeds: Vec<(i32, f32)>,
         /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
         pub handed_back: Option<(bool, Option<(f32, i32)>)>,
@@ -176,6 +175,7 @@ pub(crate) mod recorded {
             for p in told.iter().skip(self.heard).filter(|p| p.object == object) {
                 self.asked.push("play_at");
                 self.played.push(p.row);
+                self.speeds.push((p.row, p.speed));
                 self.playing = Some((p.row, self.now, p.speed));
             }
             self.heard = told.len();
@@ -209,7 +209,9 @@ pub(crate) mod recorded {
             self.played.push(row);
             self.playing = Some((row, self.now, 1.0));
         }
-        fn overlay_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) {
+        fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {
+            // The plays made before it are heard first, so the order asked is the order made.
+            self.hear_plays(world, object);
             self.asked.push("overlay_stance");
         }
         fn full_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) -> Option<f32> {
@@ -378,74 +380,37 @@ mod tests {
         assert_eq!(crate::game::combat::attack::turn_toward::TURN_DISABLED, -8);
     }
 
-    /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers
-    /// 0.
+    /// TurnToward (0x007A51F0) skips the disable check for a negligible angle.
+    /// A turn already in progress takes its last controller step before stopping.
     #[test]
-    fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
-        let (mut world, c) = at_rest(false);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, -Vec3::Y, &mut turning),
-            TurnRun::Turning
-        );
-        assert_eq!(host.asked, ["turn_toward"]);
-        // `CCObject::SetOrientation` at 0x007A53E2: the creature faces as the step left its body.
-        assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
-    }
-
-    /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and
-    /// answers 1.
-    #[test]
-    fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
-        let (mut world, c) = at_rest(false);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::from_angle(0.5), &mut turning),
-            TurnRun::Done
-        );
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-    }
-
-    /// `JP 0x007a5311` at 0x007A52F5: within a degree the disabled test is not made, so a disabled creature's later run
-    /// still steps, lets go and answers 1.
-    #[test]
-    fn turn_toward_0x007a51f0_within_a_degree_skips_the_disabled_test() {
-        let (mut world, c) = at_rest(true);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = true;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
-            TurnRun::Done
-        );
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-        // The first run is done at 0x007A52D3, before the effects' test is reached at all: nothing more is asked.
-        let mut turning = false;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::Y, &mut turning),
-            TurnRun::Done
-        );
-        assert!(!turning);
-        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
-    }
-
-    /// `JNP 0x007a5408` at 0x007A522A comes before the effects are read (0x007A52FA): a way of no length is done for a
-    /// creature whose movement is disabled too, with nothing asked of the controller and flag 0 left clear.
-    #[test]
-    fn turn_toward_0x007a51f0_a_way_of_no_length_is_done_before_the_effects() {
-        let (mut world, c) = at_rest(true);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        let mut host = Recorded::default();
-        let mut turning = false;
-        assert_eq!(
-            turn_to_face(&mut f.game, &mut host, c, Vec3::ZERO, &mut turning),
-            TurnRun::Done
-        );
-        assert!(!turning && host.asked.is_empty());
+    fn turn_toward_steps_an_existing_turn_and_releases_it_within_a_degree() {
+        use TurnRun::{Done, Turning};
+        let step = &["turn_toward"][..];
+        let finish = &["turn_toward", "turn_done"][..];
+        for (disabled, started, way, result, calls) in [
+            (false, true, -Vec3::Y, Turning, step),
+            (false, true, Vec3::from_angle(0.5), Done, finish),
+            (true, true, Vec3::Y, Done, finish),
+            (true, false, Vec3::Y, Done, &[]),
+            (true, false, Vec3::ZERO, Done, &[]),
+        ] {
+            let (mut world, c) = at_rest(disabled);
+            let mut f = crate::scripting::delivery::functions(&mut world);
+            let mut host = Recorded::default();
+            let mut turning = started;
+            assert_eq!(
+                turn_to_face(&mut f.game, &mut host, c, way, &mut turning),
+                result,
+                "{way:?}"
+            );
+            assert_eq!(host.asked, calls, "{way:?}");
+            if !started {
+                assert!(!turning);
+            }
+            if result == Turning {
+                assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
+            }
+        }
     }
 
     /// 0x007A52EE..0x007A52F5 (`FCOMPP; TEST AH, 0x5; JP 0x007a5311`): an angle that is not a number compares

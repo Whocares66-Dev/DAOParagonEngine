@@ -39,8 +39,15 @@ pub(crate) fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
         padding: TEST_PADDING,
         cells: bytes,
         heights: vec![0; (side * side) as usize],
+        levels: vec![whole(side)],
         ..Grid::default()
     })
+}
+
+/// Fixture: one first-level block over a grid of `side` cells, of one entrance, so every cell is in its one region and
+/// both ends of a walk are one node: the walk is one fine search (`Pathfinder::Setup` 0x00A4D8E0's 7).
+pub(crate) fn whole(side: i32) -> GridLevel {
+    coarse_level(side, 1, 1, vec![vec![entrance((0, 0), Vec::new())]])
 }
 
 pub(crate) fn entrance((row, column): (i32, i32), edges: Vec<(u32, u8)>) -> Entrance {
@@ -320,6 +327,7 @@ pub(crate) fn grid_of(rows: i32, columns: i32, bytes: Vec<u8>) -> WalkGrid {
     let mut g = make(bytes, rows);
     g.rows = rows;
     g.columns = columns;
+    g.levels = Arc::new(vec![whole(rows.max(columns))]);
     g
 }
 
@@ -591,10 +599,11 @@ impl<'a> PathAsk<'a> {
 
     /// The call, over `g` with `search` and `rng`.
     pub(crate) fn on(self, g: &WalkGrid, search: &mut Option<PathSearch>, rng: &mut Randoms) -> Request {
+        // The ends on the grid's floor, as a walk no creature makes asks them.
         g.request(
             search,
-            self.from,
-            self.to,
+            self.from.extend(g.cell_height(self.from)),
+            self.to.extend(g.cell_height(self.to)),
             self.mover,
             self.follower,
             self.far,

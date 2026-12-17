@@ -126,52 +126,111 @@ pub struct Placed {
 }
 
 impl Placed {
-    /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical
-    /// segment within the radius.
-    pub fn meets_segment(&self, from: Vec3, to: Vec3) -> bool {
+    /// How far along the ray from `origin` (`direction`, any length, up to `reach`) it enters the capsule: none where it
+    /// does not within `reach`, 0 where it starts inside. Standalone geometry for the controller PhysX casts against.
+    pub fn ray_entry(&self, origin: Vec3, direction: Vec3, reach: f32) -> Option<f32> {
         let (base, top) = self.controller.span(self.feet.z);
-        let base = Vec3::new(self.feet.x, self.feet.y, base);
-        let top = Vec3::new(self.feet.x, self.feet.y, top);
-        segment_distance(from, to, base, top) <= self.controller.radius
+        let (a, b) = (
+            Vec3::new(self.feet.x, self.feet.y, base),
+            Vec3::new(self.feet.x, self.feet.y, top),
+        );
+        ray_capsule(origin, direction, reach, a, b, self.controller.radius)
     }
 }
 
-/// The least distance between two segments (Ericson, Real-Time Collision Detection, 5.1.9).
-fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
-    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
-    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
-    let eps = 1e-9;
-    let (s, t);
-    if a <= eps && e <= eps {
-        (s, t) = (0.0, 0.0);
-    } else if a <= eps {
-        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
-    } else {
-        let c = d1.dot(r);
-        if e <= eps {
-            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
-        } else {
-            let b = d1.dot(d2);
-            let denom = a * e - b * b;
-            let mut sv = if denom > eps {
-                ((b * f - c * e) / denom).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let mut tv = (b * sv + f) / e;
-            if tv < 0.0 {
-                tv = 0.0;
-                sv = (-c / a).clamp(0.0, 1.0);
-            } else if tv > 1.0 {
-                tv = 1.0;
-                sv = ((b - c) / a).clamp(0.0, 1.0);
+/// Squared Euclidean distance from `point` to the closed line segment `[a, b]`.
+#[inline]
+pub fn point_segment_dist_sq(point: Vec3, a: Vec3, b: Vec3) -> f32 {
+    let ab = b - a;
+    let ab_len_sq = ab.length_squared();
+    if ab_len_sq <= 1e-12 {
+        return point.distance_squared(a);
+    }
+    let t = ((point - a).dot(ab) / ab_len_sq).clamp(0.0, 1.0);
+    point.distance_squared(a + ab * t)
+}
+
+#[inline]
+fn ray_sphere_entry(origin: Vec3, unit_dir: Vec3, center: Vec3, radius: f32) -> Option<f32> {
+    let m = origin - center;
+    let c = m.length_squared() - radius * radius;
+    if c <= 0.0 {
+        return Some(0.0);
+    }
+    let b = m.dot(unit_dir);
+    if b > 0.0 {
+        return None;
+    }
+    let discr = b * b - c;
+    if discr < 0.0 {
+        return None;
+    }
+    Some((-b - discr.sqrt()).max(0.0))
+}
+
+/// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against the
+/// capsule with segment `[a, b]` and `radius`. `direction` need not be unit length. Returns `Some(0.0)` when `origin`
+/// starts inside or on the capsule (even for zero-length probes with `reach == 0.0`), and `None` for non-finite inputs
+/// or non-positive radii.
+pub fn ray_capsule(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
+    let finite = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
+    if !finite(origin)
+        || !finite(direction)
+        || !finite(a)
+        || !finite(b)
+        || !reach.is_finite()
+        || !radius.is_finite()
+        || reach < 0.0
+        || radius <= 0.0
+    {
+        return None;
+    }
+    if point_segment_dist_sq(origin, a, b) <= radius * radius {
+        return Some(0.0);
+    }
+    let dir_len_sq = direction.length_squared();
+    if reach <= 0.0 || dir_len_sq <= 1e-12 {
+        return None;
+    }
+    let d = direction.divide_scalar(dir_len_sq.sqrt());
+    let ab = b - a;
+    let ab_len_sq = ab.length_squared();
+    if ab_len_sq <= 1e-12 {
+        return ray_sphere_entry(origin, d, a, radius).filter(|&t| t <= reach);
+    }
+    let mut best: Option<f32> = None;
+    let mut consider = |t: f32| {
+        if t <= reach {
+            best = Some(best.map_or(t, |cur| cur.min(t)));
+        }
+    };
+    if let Some(t) = ray_sphere_entry(origin, d, a, radius) {
+        consider(t);
+    }
+    if let Some(t) = ray_sphere_entry(origin, d, b, radius) {
+        consider(t);
+    }
+    // Infinite cylinder wall around axis `u`, clamped to the finite segment `[a, b]`.
+    let u = ab.divide_scalar(ab_len_sq.sqrt());
+    let ao = origin - a;
+    let d_perp = d - u * d.dot(u);
+    let m_perp = ao - u * ao.dot(u);
+    let qa = d_perp.length_squared();
+    if qa > 1e-12 {
+        let qb = m_perp.dot(d_perp);
+        let qc = m_perp.length_squared() - radius * radius;
+        let discr = qb * qb - qa * qc;
+        if discr >= 0.0 {
+            let t_cyl = (-qb - discr.sqrt()) / qa;
+            if t_cyl >= 0.0 && t_cyl <= reach {
+                let h = (ao + d * t_cyl).dot(ab);
+                if h >= 0.0 && h <= ab_len_sq {
+                    consider(t_cyl);
+                }
             }
-            (s, t) = (sv, tv);
         }
     }
-    let c1 = p1 + d1 * s;
-    let c2 = p2 + d2 * t;
-    (c1 - c2).dot(c1 - c2).sqrt()
+    best
 }
 
 /// Component-ref view of a creature for querying its physics controller without borrowing `&World`.

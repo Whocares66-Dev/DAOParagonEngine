@@ -304,10 +304,10 @@ fn geometry_proof_one_leg_reports_the_door_nearest_the_goal() {
 fn geometry_proof_no_abstraction_cannot_start_a_fine_detour() {
     use crate::pathfinder::{Driver, Slice};
     let mut g = open();
+    g.levels = Arc::new(Vec::new());
     g.set_kind(4, 5, WALL);
     let mover = Mover::default();
     let ends = (centre(&g, 4, 2), centre(&g, 4, 7));
-    assert!(g.levels.is_empty());
     assert!(!g.direct(ends.0, ends.1, mover));
     let mut driver = Driver::new((4, 2), (4, 7), Some(ends), mover, true);
     assert_eq!(driver.step(&g, mover, Some(0), false), Slice::NoPath);

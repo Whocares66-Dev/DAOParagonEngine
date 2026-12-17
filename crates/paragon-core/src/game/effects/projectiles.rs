@@ -38,7 +38,6 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::tables::prj_base;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// The mask of the dynamic sweep's `RaycastObjectIds` (the push at 0x007E8D5A and 0x007E8E14).
 pub(crate) const DYNAMIC_MASK: u32 = 0x20002;
@@ -214,21 +213,16 @@ impl Projectile {
     }
 }
 
-/// The projectile of `o` whose model is drawn on its own while the area `shown` is: one in flight
+/// Whether a projectile's model is drawn on its own while the area `shown` is: one in flight
 /// ([`Projectile::in_flight`]: its model is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in
-/// the area shown, with no creature owning it (a creature's are drawn from its hand, the host's arrows): its start puts
-/// the model in the scene (+0x62C) of the area it takes (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731:
-/// a placeable's own, else the controlled creature's, which is a script's). One in no area is drawn too, for a host
-/// with no areas: the exe puts that model in no scene (the `JZ` at 0x007E69D9), a case play does not reach, a script
-/// firing only while a creature is controlled in an area. None for any other object.
-pub fn drawn_projectile(world: &World, o: u32, shown: Option<u32>) -> Option<&Projectile> {
-    let shown = shown.unwrap_or(OBJECT_INVALID);
-    let area = world.place(o).map_or(OBJECT_INVALID, |at| at.area);
-    world.projectile(o).filter(|p| {
-        p.in_flight()
-            && (area == OBJECT_INVALID || area == shown)
-            && !world.get(p.owner).is_some_and(|w| w.kind == ObjectType::Creature)
-    })
+/// the area shown (`area`, its object's), with no creature owning it (`owner_is_creature`: a creature's are drawn from
+/// its hand, the host's arrows): its start puts the model in the scene (+0x62C) of the area it takes
+/// (`CProjectile::AddModelToArea` 0x007E69B0, CALL at 0x007E8731: a placeable's own, else the controlled creature's,
+/// which is a script's). One in no area is drawn too, for a host with no areas: the exe puts that model in no scene
+/// (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is controlled in an
+/// area.
+pub fn drawn_projectile(projectile: &Projectile, area: u32, shown: Option<u32>, owner_is_creature: bool) -> bool {
+    projectile.in_flight() && (area == OBJECT_INVALID || area == shown.unwrap_or(OBJECT_INVALID)) && !owner_is_creature
 }
 
 /// What `CProjectile::Arrive` (0x007E90B0) does with the object a projectile ends on ([`arrival_on`]).

@@ -78,9 +78,11 @@ pub fn animation_step_length(rows: &StepRows, row: i32) -> i32 {
         return (rows.length_ms)(row);
     }
     if (rows.has_node)(row) {
-        let other = if (rows.event_ms)(row, 0x1f).is_some() {
+        // `GetEventTimeMs(..) != -1` (daodecomp `CCObject.cpp:703-705`): an event at -1 ms is as none.
+        let has = |id| (rows.event_ms)(row, id).is_some_and(|ms| ms != -1);
+        let other = if has(0x1f) {
             Some(true)
-        } else if (rows.event_ms)(row, 0x20).is_some() {
+        } else if has(0x20) {
             Some(false)
         } else {
             None

@@ -2,18 +2,9 @@
 
 use super::Cell;
 use paragon_assets::{GdaTables, Index};
-use paragon_formats::gda;
-use std::borrow::Cow;
+use paragon_formats::{ascii_lowercase, gda};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-
-pub(crate) fn ascii_lowercase(name: &str) -> Cow<'_, str> {
-    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        Cow::Owned(name.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(name)
-    }
-}
 
 /// A table file as read, with its rows indexed on demand.
 pub(crate) struct File {

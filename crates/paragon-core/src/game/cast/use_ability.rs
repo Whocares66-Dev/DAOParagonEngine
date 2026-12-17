@@ -55,10 +55,6 @@ pub struct OwnCast {
 pub trait UseHost: CarrierHost {
     /// Whether the creature has a body that plays clips (the hero's use is timed without them).
     fn plays_clips(&self) -> bool;
-    /// The row's clip played once now at `speed`, faded in as a step's own play
-    /// ([`crate::game::carrier::Blend::Usual`]): a sub-action 37 whose float 3 is set (the Aim of `QueueAimFireIfSeen`
-    /// 0x007A4DD0, applied by `PlayAnimation` 0x007A4390).
-    fn play_at_speed(&mut self, row: i32, speed: f32);
     /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
     fn then_once(&mut self, row: i32);
     /// Stopped where it is, its pause playing.

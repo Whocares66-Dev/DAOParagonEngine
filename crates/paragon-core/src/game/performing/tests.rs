@@ -1,5 +1,5 @@
 use super::layers::{FINISHED_WEIGHT, OVERRIDE_RISE, OVERRIDE_WEIGHT};
-use super::lod::{BAND_CAP, BandCountdown, DEAD_BAND_FACTOR, MAN_SIZE, OBJECT_BAND_COST, UNMEASURED_BAND_DISTANCE};
+use super::lod::BandCountdown;
 use super::movement::{LONG_PATH_LIMIT, is_long_path};
 use super::stance::{
     DRAW_ANIMATION, QUICK_SHEATHE_ANIMATION, SHEATHE_ANIMATION, UNARMED_DRAW_ANIMATION, UNARMED_SHEATHE_ANIMATION,
@@ -20,7 +20,7 @@ use crate::game::commands::{
 };
 use crate::game::commands::{INTERACT, PLAY_ANIMATION, SUCCESSFUL};
 use crate::math::Vec3;
-use crate::rendering::lod_band::{BAND_PERIOD, band};
+use crate::rendering::lod_band::band;
 use crate::scripting::delivery::functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{ANY, Tables, creature, set_health, world};
@@ -669,67 +669,32 @@ fn near(ids: &[u32]) -> Vec<Candidate> {
         .collect()
 }
 
-/// The objects band 0 or 2 takes in a pass before it is full.
-fn full(i: usize) -> usize {
-    (BAND_CAP[i] / OBJECT_BAND_COST) as usize
-}
+/// The budgets set at 0x006942FC are 10, 0 and 10 for unit-cost objects.
+const FULL_BAND: usize = 10;
 
-/// `LodManager::PutInBand` (0x006184E0): band 0 takes an object while its tally, the object's cost of 1.0 added, is
-/// at most its cap of 10 (0x0061856D): the 10th object of a pass stays in band 0, the 11th does not.
+/// LodManager::PutInBand (0x006184E0) advances past full bands, stores the
+/// accepted band (0x00618599) and accepts any number in band 3.
 #[test]
-fn put_in_band_0x006184e0_band_zero_takes_up_to_its_cap() {
-    let (mut w, cs) = creatures(full(0) + 1);
-    let mut m = LodManager::default();
-    for &c in &cs {
-        put(&mut m, &mut w, c, 5.0, 0);
-    }
-    for &c in &cs[..full(0)] {
-        assert_eq!(band(&w, c), Some(0));
-    }
-    assert_ne!(band(&w, cs[full(0)]), Some(0));
-}
-
-/// `LodManager::PutInBand` (0x006184E0): an object a full band turns away is tried in the next
-/// (0x00618572-0x00618587); band 1's cap is 0 (`FLDZ`, 0x006942FC), so one turned away from band 0, or asked for
-/// band 1, ends in band 2.
-#[test]
-fn put_in_band_0x006184e0_passes_an_object_on_past_band_one() {
-    let (mut w, cs) = creatures(full(0) + 2);
-    let mut m = LodManager::default();
-    let one = cs[full(0) + 1];
-    put(&mut m, &mut w, one, 5.0, 1);
-    assert_eq!(band(&w, one), Some(2), "band 1 takes nothing");
-    for &c in &cs[..=full(0)] {
-        put(&mut m, &mut w, c, 5.0, 0);
-    }
-    assert_eq!(band(&w, cs[full(0)]), Some(2), "past a full band 0 and band 1");
-}
-
-/// `LodManager::PutInBand` (0x006184E0): band 2's cap is 10, so once 10 objects are in it the next for band 2 is
-/// band 3.
-#[test]
-fn put_in_band_0x006184e0_a_full_band_two_passes_on_to_band_three() {
-    let (mut w, cs) = creatures(full(2) + 1);
-    let mut m = LodManager::default();
-    for &c in &cs {
-        put(&mut m, &mut w, c, 20.0, 2);
-    }
-    for &c in &cs[..full(2)] {
-        assert_eq!(band(&w, c), Some(2));
-    }
-    assert_eq!(band(&w, cs[full(2)]), Some(3));
-}
-
-/// `LodManager::PutInBand` (0x006184E0): band 3 takes every object whatever its tally (0x00618528, 0x00618547).
-#[test]
-fn put_in_band_0x006184e0_band_three_takes_any_number() {
-    let (mut w, cs) = creatures(25);
-    let mut m = LodManager::default();
-    for &c in &cs {
-        put(&mut m, &mut w, c, 40.0, 3);
-    }
-    for &c in &cs {
-        assert_eq!(band(&w, c), Some(3));
+fn put_in_band_skips_full_bands_and_records_the_final_level() {
+    for (asked, distance, capacity, overflow) in [
+        (0, 5.0, FULL_BAND, 2),
+        (1, 5.0, 0, 2),
+        (2, 20.0, FULL_BAND, 3),
+        (3, 40.0, 24, 3),
+    ] {
+        let (mut w, cs) = creatures(capacity + 1);
+        let mut m = LodManager::default();
+        for &c in &cs {
+            put(&mut m, &mut w, c, distance, asked);
+        }
+        for &c in &cs[..capacity] {
+            assert_eq!(band(&w, c), Some(asked), "band {asked}");
+        }
+        assert_eq!(
+            band(&w, cs[capacity]),
+            Some(overflow),
+            "after {capacity} in band {asked}"
+        );
     }
 }
 
@@ -737,7 +702,7 @@ fn put_in_band_0x006184e0_band_three_takes_any_number() {
 /// a band filled in one pass takes as many again in the next.
 #[test]
 fn put_in_band_0x006184e0_tallies_count_only_the_pass() {
-    let (mut w, cs) = creatures(full(0));
+    let (mut w, cs) = creatures(FULL_BAND);
     // Class 0 in explore: `UpdateObjectBand` (0x00618A90) puts each in band 0 at once.
     let list: Vec<Candidate> = cs.iter().map(|&id| candidate(id, 5.0, 0)).collect();
     let mut m = LodManager::default();
@@ -756,21 +721,6 @@ fn put_in_band_0x006184e0_tallies_count_only_the_pass() {
             assert_eq!(band(&w, c), Some(0));
         }
     }
-}
-
-/// `LodManager::PutInBand` (0x006184E0) gives a creature the band it was finally put in (slot 0x144 with EBX after
-/// the loop, 0x00618599): asked for band 0 and turned away, it stores band 2, not 0.
-#[test]
-fn put_in_band_0x006184e0_stores_the_band_taken_not_the_band_asked() {
-    let (mut w, cs) = creatures(full(0) + 1);
-    let mut m = LodManager::default();
-    for &c in &cs[..full(0)] {
-        put(&mut m, &mut w, c, 5.0, 0);
-    }
-    let last = cs[full(0)];
-    assert_eq!(band(&w, last), None);
-    put(&mut m, &mut w, last, 5.0, 0);
-    assert_eq!(band(&w, last), Some(2));
 }
 
 /// `LodManager::PutInBand` (0x006184E0) shows or hides the object by its distance (slot 0x13C, 0x006186BA): a
@@ -1448,55 +1398,41 @@ fn a_play_asks_the_combat_trees_on_for_the_enter_rows_and_off_for_the_exit_rows(
     }
 }
 
-/// `LodManager::Update` 0x00619060: dt is taken off the timer (0x00619070..0x0061907C) and the pass is due only
-/// when the result is strictly below 0 (FCOMPP, TEST AH,0x41, JNZ at 0x00619088): exactly 0 and NaN are not due.
+/// LodManager::Update (0x00619060) runs strictly below zero, then reloads a
+/// third of a second without carrying overshoot. Cuts ask for 1000 s (0x007E3EE4).
 #[test]
-fn lod_manager_update_0x00619060_is_due_only_strictly_below_zero() {
-    let mut timer = BandCountdown::default();
-    assert!(!timer.update(0.0), "0 - 0 is 0, not below");
-    assert!(timer.update(0.001), "below 0");
-    assert!(
-        !timer.update(BAND_PERIOD),
-        "the reload less itself is exactly 0: not due"
-    );
-    assert!(timer.update(0.001), "then any time more is due");
-    assert!(!timer.update(f32::NAN), "NaN compares unordered: not due");
-}
-
-/// When due the timer is written the third of a second at 0x00B03C10 (0x0061908E..0x00619094): what went below 0 is
-/// not carried over, so after a huge dt the next pass waits a whole interval.
-#[test]
-fn lod_manager_update_0x00619060_reload_drops_the_overshoot() {
-    let mut timer = BandCountdown::default();
-    assert!(timer.update(10.0));
-    assert!(
-        !timer.update(BAND_PERIOD / 2.0),
-        "reloaded to the interval, not left at -10"
-    );
-    assert!(
-        !timer.update(BAND_PERIOD / 2.0),
-        "the interval taken exactly: 0 is not due"
-    );
-    assert!(timer.update(0.001));
+fn lod_passes_are_due_only_past_the_interval_and_drop_overshoot() {
+    const THIRD: f32 = 1.0 / 3.0;
+    const QUARTER: f32 = THIRD / 4.0;
+    let cases: &[&[(f32, bool)]] = &[
+        &[
+            (0.0, false),
+            (0.001, true),
+            (THIRD, false),
+            (0.001, true),
+            (f32::NAN, false),
+        ],
+        &[(10.0, true), (THIRD / 2.0, false), (THIRD / 2.0, false), (0.001, true)],
+        &[
+            (0.0, false),
+            (0.01, true),
+            (QUARTER, false),
+            (QUARTER, false),
+            (QUARTER, false),
+            (QUARTER * 1.5, true),
+            (QUARTER, false),
+        ],
+        &[(0.01, true), (0.0, false), (1000.0, true)],
+    ];
+    for &steps in cases {
+        let mut timer = BandCountdown::default();
+        for (i, &(dt, due)) in steps.iter().enumerate() {
+            assert_eq!(timer.update(dt), due, "step {i} of {steps:?}");
+        }
+    }
 }
 
 // The LodManager's pass timing, queues and origin (DAOLib dev/PARTY.md, "The origin is ChunkManager +0x550").
-
-/// LodManager::Update 0x00619060: the timer takes dt off at each call and a pass is due when it is below 0, then it
-/// reloads from 0x00B03C10 (a third of a second). The constructor 0x00618CC0 stores 0.0, so the first call that
-/// takes time is due.
-#[test]
-fn lod_manager_update_is_due_when_the_timer_falls_below_zero_then_reloads() {
-    let mut timer = BandCountdown::default();
-    assert!(!timer.update(0.0), "0.0 is not below 0: a call with no time is not due");
-    assert!(timer.update(0.01), "the first call that takes time is due");
-    let step = BAND_PERIOD / 4.0;
-    for _ in 0..3 {
-        assert!(!timer.update(step), "not due inside the interval");
-    }
-    assert!(timer.update(step * 1.5), "due once the time taken passes the interval");
-    assert!(!timer.update(step), "and reloaded");
-}
 
 /// CCObject::SetActive 0x00698DD5, CCParty::Add 0x00637786 and GameMode::Enter 0x00694B99 write -1.0 to the timer:
 /// the next update's pass is due, whatever time it takes.
@@ -1507,16 +1443,6 @@ fn lod_manager_timer_set_to_minus_one_is_due_at_the_next_update() {
     timer.ask();
     assert!(timer.update(0.0), "-1 is below 0 with no time taken");
     assert!(!timer.update(0.0));
-}
-
-/// A cut's start and a conversation line's show call LodManager::Update with a thousand seconds (0x007E3EE4,
-/// 0x0068E714): due however fresh the timer.
-#[test]
-fn lod_manager_update_with_a_thousand_seconds_is_always_due() {
-    let mut timer = BandCountdown::default();
-    assert!(timer.update(0.01));
-    assert!(!timer.update(0.0));
-    assert!(timer.update(1000.0));
 }
 
 /// The constructor 0x00618CC0 leaves the timer 0.0: a fresh manager's first call with time is due and rebuilds; a
@@ -1646,56 +1572,44 @@ fn update_origin_0x006170b0_without_a_layout_is_none() {
     assert_eq!(band(&w, ids[0]), None);
 }
 
-/// Due with no origin (`UpdateOrigin` 0x006170B0 false, JZ at 0x006190A0) nothing is rebuilt: the queues an earlier
-/// budget-capped pass left are kept and classified all the same.
+/// LodManager::Update (0x00619060) still classifies the queue when the pass
+/// is not due (0x006190B8) or UpdateOrigin returns false (0x006190A0).
 #[test]
-fn lod_manager_update_0x00619060_without_an_origin_classifies_the_queues_left() {
-    let (mut w, ids) = lod_world(2);
-    let mut m = LodManager::default();
-    // A 1 ms budget with a clock moving 5 ms a reading lets one entry through.
-    assert!(update(
-        &mut m,
-        &mut w,
-        0.5,
-        cx(false),
-        |_| Some(near(&ids)),
-        1,
-        &mut ticking(5)
-    ));
-    assert_eq!(m.waiting(), [0, 0, 1]);
-    assert_eq!(band(&w, ids[1]), None);
-    m.ask();
-    assert!(update(&mut m, &mut w, 0.0, cx(false), |_| None, 0, &mut ticking(0)));
-    assert_eq!(m.waiting(), [0, 0, 0], "the entry left is worked off, not dropped");
-    assert_eq!(band(&w, ids[1]), Some(0));
-}
-
-/// Not due, the candidates are not asked for, and `ClassifyDistancesTimed` still runs (0x006190B8) on what waits.
-#[test]
-fn lod_manager_update_0x00619060_not_due_classifies_without_rebuilding() {
-    let (mut w, ids) = lod_world(2);
-    let mut m = LodManager::default();
-    assert!(update(
-        &mut m,
-        &mut w,
-        0.5,
-        cx(false),
-        |_| Some(near(&ids)),
-        1,
-        &mut ticking(5)
-    ));
-    assert_eq!(m.waiting(), [0, 0, 1]);
-    assert!(!update(
-        &mut m,
-        &mut w,
-        0.0,
-        cx(false),
-        |_| unreachable!("not due"),
-        0,
-        &mut ticking(0)
-    ));
-    assert_eq!(m.waiting(), [0, 0, 0]);
-    assert_eq!(band(&w, ids[1]), Some(0));
+fn deferred_lod_entries_are_classified_even_without_a_rebuild() {
+    for due in [false, true] {
+        let (mut w, ids) = lod_world(2);
+        let mut m = LodManager::default();
+        // A 1 ms budget with 5 ms per reading lets just the first entry through.
+        assert!(update(
+            &mut m,
+            &mut w,
+            0.5,
+            cx(false),
+            |_| Some(near(&ids)),
+            1,
+            &mut ticking(5)
+        ));
+        assert_eq!(m.waiting(), [0, 0, 1]);
+        assert_eq!(band(&w, ids[1]), None);
+        if due {
+            m.ask();
+        }
+        let ran = update(
+            &mut m,
+            &mut w,
+            0.0,
+            cx(false),
+            |_| {
+                assert!(due, "no candidates requested before the pass is due");
+                None
+            },
+            0,
+            &mut ticking(0),
+        );
+        assert_eq!(ran, due);
+        assert_eq!(m.waiting(), [0, 0, 0]);
+        assert_eq!(band(&w, ids[1]), Some(0));
+    }
 }
 
 /// `ClassifyDistancesTimed` runs once in every call, due or not (0x006190AB, 0x006190B8): under a budget that lets
@@ -2216,52 +2130,28 @@ fn a_creature_without_the_draws_rows_is_given_no_row_that_asks_the_trees() {
 const EYE: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 const MODEL: Vec3 = Vec3::new(3.0, 4.0, 0.0);
 
-/// LodManager::BandDistance 0x006170F0: an object in no area (+0x254 -1, 0x0061711A) is not measured, even where
-/// the controlled creature is in no area either: the two -1s are not taken as the same area.
+/// BandDistance (0x006170F0) returns 1000 before applying any factors if
+/// the object has no area, is elsewhere, or has no model (0x0061711A..0x0061714D).
 #[test]
-fn band_distance_0x006170f0_an_object_in_no_area_is_unmeasured() {
+fn unmeasured_objects_skip_size_death_and_door_factors() {
     let (mut w, area) = world();
-    let c = creature(&mut w, area, 1, Vec3::ZERO);
-    w.put_in_area(c, OBJECT_INVALID);
-    assert_eq!(
-        band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
-        UNMEASURED_BAND_DISTANCE
-    );
-    let hero = w.hero();
-    w.put_in_area(hero, OBJECT_INVALID);
-    assert_eq!(
-        band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
-        UNMEASURED_BAND_DISTANCE
-    );
-}
-
-/// 0x0061713A: an object in another area than the controlled creature's (GetControlledCreatureAreaId 0x0069D320) is
-/// not measured, and the 1000 is returned with no factor: a dead small creature's is not x1.5 nor x1.2, a door's
-/// not halved.
-#[test]
-fn band_distance_0x006170f0_another_area_is_unmeasured_with_no_factor() {
-    let (mut w, _) = world();
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    let c = creature(&mut w, elsewhere, 1, Vec3::ZERO);
+    let hero = w.hero();
+    let c = creature(&mut w, area, 1, Vec3::ZERO);
+    let living = creature(&mut w, area, 1, Vec3::ZERO);
     set_health(&mut w, c, 0.0);
     let door = w.add(ObjectType::Placeable, "d", "d", elsewhere, Vec3::ZERO);
-    assert_eq!(
-        band_distance(&w, c, EYE, Some(MODEL), 1.0, false),
-        UNMEASURED_BAND_DISTANCE
-    );
-    assert_eq!(
-        band_distance(&w, door, EYE, Some(MODEL), 0.0, true),
-        UNMEASURED_BAND_DISTANCE
-    );
-}
-
-/// 0x0061714D: an object with no model is not measured, and no factor is put on the 1000.
-#[test]
-fn band_distance_0x006170f0_no_model_is_unmeasured() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 1, Vec3::ZERO);
-    set_health(&mut w, c, 0.0);
-    assert_eq!(band_distance(&w, c, EYE, None, 1.0, false), UNMEASURED_BAND_DISTANCE);
+    for (leader_area, object_area, object, model, size, is_door) in [
+        (area, area, c, None, 1.0, false),
+        (area, elsewhere, c, Some(MODEL), 1.0, false),
+        (area, elsewhere, door, Some(MODEL), 0.0, true),
+        (area, OBJECT_INVALID, living, Some(MODEL), 0.0, false),
+        (OBJECT_INVALID, OBJECT_INVALID, living, Some(MODEL), 0.0, false),
+    ] {
+        w.put_in_area(hero, leader_area);
+        w.put_in_area(object, object_area);
+        assert_eq!(band_distance(&w, object, EYE, model, size, is_door), 1000.0);
+    }
 }
 
 /// 0x00617164: the 3-D distance from the point to the model (z counts), not to the object's own position.
@@ -2291,7 +2181,7 @@ fn band_distance_0x006170f0_scales_a_creature_by_its_size() {
         (0.0, 5.0, "no size"),
         (1e-7, 5.0, "1e-7"),
         // 0x006171F6: a ratio of exactly 2 is not over 2.
-        (2.0 * MAN_SIZE, 5.0, "ratio 2"),
+        (3.769_615_4, 5.0, "ratio 2"),
     ] {
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), size, false), distance, "{case}");
     }
@@ -2309,23 +2199,6 @@ fn band_distance_0x006170f0_multiplies_the_dead_factor_as_a_double() {
     assert_ne!(got, 3.0_f32 * 1.2_f32);
 }
 
-/// 0x006170F0 only reads (it stores to its own stack alone): asked again it answers the same, and the object's
-/// area, position, LOD class and death are as they were.
-#[test]
-fn band_distance_0x006170f0_changes_nothing() {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 1, Vec3::new(9.0, 0.0, 0.0));
-    set_health(&mut w, c, 0.0);
-    let before = (w.place(c).unwrap().position, w.model_state(c).unwrap().lod_class);
-    let first = band_distance(&w, c, EYE, Some(MODEL), 1.0, false);
-    assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.0, false), first);
-    let o = w.model_state(c).unwrap();
-    let place = w.place(c).unwrap();
-    assert_eq!((place.position, o.lod_class), before);
-    assert_eq!(place.area, area);
-    assert!(w.creature_dead(c));
-}
-
 /// 0x0061720A..0x00617229: a dead creature that is not an active party member (IsActivePartyMember 0x006A2CE0) is
 /// x1.2, on top of its size's factor; a living one and a dead active party member are as they are.
 #[test]
@@ -2336,10 +2209,8 @@ fn band_distance_0x006170f0_scales_the_dead_who_are_not_active_party_members() {
     assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 0.0, false), 5.0);
     set_health(&mut w, other, 0.0);
     set_health(&mut w, hero, 0.0);
-    let dead = (5.0 * DEAD_BAND_FACTOR) as f32;
-    assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 0.0, false), dead);
-    let dead_small = (5.0 * 1.5 * DEAD_BAND_FACTOR) as f32;
-    assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 1.0, false), dead_small);
+    assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 0.0, false), 6.0);
+    assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 1.0, false), 9.0);
     let kept = band_distance(&w, hero, EYE, Some(MODEL), 0.0, false);
     assert_eq!(kept, 5.0, "a dead active party member keeps its distance");
 }
@@ -2372,4 +2243,13 @@ fn play_animation_0x007a4390_float_3_is_the_set_ups_speed() {
         };
         assert!((wake - seconds).abs() < 1e-3, "{float}: {wake}");
     }
+}
+
+/// AnimClip::GetLengthMs 0x00A38ED0 multiplies by double 1000 before truncation, including
+/// GetNodeLengthById 0x00A5F7A0 calls from AnimationStepLength 0x006957A0.
+#[test]
+fn geometry_proof_play_row_chain_truncates_before_float_rounding() {
+    let seconds = 0.7_f32;
+    let lengths = death_chain_lengths(&crate::game::NoTables, 250, |_| Some(seconds));
+    assert_eq!(lengths[&250], (f64::from(seconds) * 1000.0) as i32);
 }

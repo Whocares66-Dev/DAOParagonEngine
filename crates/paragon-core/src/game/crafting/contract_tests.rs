@@ -451,23 +451,18 @@ fn a_message_crafts_a_recipe_without_a_skill_cell() {
     assert_eq!(counts(&mut b), [0, 0, 0, 1]);
 }
 
-/// Counts are checked independently before any ingredient is removed, then consumed in column
-/// order; duplicate tags are not combined. [0x0073FF81..0x0073FFA9, 0x00740087..0x00740141]
+/// CraftRecipe checks duplicate columns separately before consuming them and skips
+/// nonpositive quantities (0x0073FF81..0x0073FFA9, 0x00740087..0x00740141).
 #[test]
-fn duplicate_ingredient_tags_are_checked_separately() {
-    let (mut b, hero) = learnt(vec![4], Tables);
-    give(&mut b, "elfroot", 2);
-    assert!(craft(&mut b, 4, hero));
-    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
-}
-
-/// Nonpositive counts skip both the availability check and removal.
-/// [0x0073FF81..0x0073FF86, 0x0074008B..0x0074008D]
-#[test]
-fn nonpositive_ingredients_do_not_require_items() {
-    let (mut b, hero) = learnt(vec![5], Tables);
-    assert!(craft(&mut b, 5, hero));
-    assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+fn crafting_checks_each_positive_ingredient_column_independently() {
+    for (recipe, roots) in [(4, 2), (5, 0)] {
+        let (mut b, hero) = learnt(vec![recipe], Tables);
+        if roots > 0 {
+            give(&mut b, "elfroot", roots);
+        }
+        assert!(craft(&mut b, recipe, hero), "recipe {recipe}");
+        assert_eq!(counts(&mut b), [0, 0, 0, 1]);
+    }
 }
 
 /// The location removes and destroys an ingredient without the script RemoveItem handler's

@@ -102,7 +102,7 @@ pub(crate) fn register(app: &mut App) {
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
 /// let through by the modes that take them (Input::RegisterInputMessages 0x006DC900).
 fn party_keys(input: Option<(Res<Objects>, ResMut<PartyData>, MessageReader<KeyMessage>)>, mut commands: Commands) {
-    use paragon_core::game::party::selection;
+    use paragon_core::game::party::{options, selection};
     let Some((_, mut party, mut messages)) = input else {
         return;
     };
@@ -126,10 +126,10 @@ fn party_keys(input: Option<(Res<Objects>, ResMut<PartyData>, MessageReader<KeyM
                 );
             }),
             KeyMessage::ToggleHoldParty => {
-                party.hold = !party.hold;
+                options::handle_message_toggle_hold_party_message(&mut party);
             }
             KeyMessage::ToggleRunWalk => {
-                party.run = !party.run;
+                options::handle_message_toggle_run_walk_message(&mut party);
             }
             _ => {}
         }

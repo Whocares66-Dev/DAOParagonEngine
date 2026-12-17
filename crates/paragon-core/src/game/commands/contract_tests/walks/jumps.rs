@@ -139,14 +139,14 @@ fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
 /// 0x007A4375]
 #[test]
 fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
-    // (case, dead, the location's area (None: its own), over open ground, the result, the pause played)
+    // (case, dead, the location's area (None: its own), over open ground, the pause played)
     #[rustfmt::skip]
-    let cases: [(&str, bool, Option<u32>, bool, Option<i32>, bool); 3] = [
-        ("dead", true, None, false, None, false),
-        ("a location in no area: fails unplayed", false, Some(OBJECT_INVALID), false, Some(FAILED), false),
-        ("no safe spot: fails, the path cleared", false, None, true, Some(FAILED), true),
+    let cases: [(&str, bool, Option<u32>, bool, bool); 3] = [
+        ("dead", true, None, false, false),
+        ("a location in no area: fails unplayed", false, Some(OBJECT_INVALID), false, false),
+        ("no safe spot: fails, the path cleared", false, None, true, true),
     ];
-    for (case, dead, area, ground, result, paused) in cases {
+    for (case, dead, area, ground, paused) in cases {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, area);
         if dead {
             set_health(&mut w, c, 0.0);
@@ -158,16 +158,26 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
         } else {
             step(&mut w, &mut host, c, 0.0);
         }
-        if let Some(result) = result {
-            assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, result)], "{case}");
+        if !dead {
+            assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, FAILED)], "{case}");
         }
         assert_eq!(w.place(c).unwrap().position, Vec3::ZERO, "{case}");
         assert_eq!(
-            crate::animation::play::pause_plays_told(&w) == [c],
-            paused,
+            crate::animation::play::pause_plays_told(&w),
+            if paused { vec![c] } else { Vec::new() },
             "{case}: the pause"
         );
     }
+}
+
+/// RunCurrentCommand (0x0073CB60) dispatches the step even for a dead owner.
+/// JumpToLocation (0x007A4100) then returns -1 and StepCommands (0x0073D320) ends it.
+#[test]
+fn a_dead_owners_jump_to_a_location_ends_in_failure() {
+    let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+    set_health(&mut w, c, 0.0);
+    step(&mut w, &mut on_a_path(None), c, 0.0);
+    assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
 }
 
 /// While the hero is in no area, its jump to a location shall stay under way, nothing played or moved. [JumpToLocation

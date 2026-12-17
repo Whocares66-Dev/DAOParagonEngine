@@ -25,21 +25,14 @@ pub struct ClothWindBlock {
     pub world_direction: [f32; 3],
 }
 
-/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream (\[0x00C32238\],
-/// 0x00586770), never seeded in the game; the seed is inferred.
-#[derive(Debug, Clone)]
+/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream
+/// (`ClothWindRandomSeed` 0x00C32238, 0x00586770), a static never seeded in the game, so 0 at the start.
+#[derive(Debug, Clone, Default)]
 pub struct ClothRandom(u32);
-
-impl Default for ClothRandom {
-    fn default() -> Self {
-        Self(1)
-    }
-}
 
 impl ClothRandom {
     fn raw(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
-        ((self.0 >> 16) & 0x7FFF) as f32
+        paragon_math::random::lcg_draw(&mut self.0) as f32
     }
 
     /// `RandomFloatInRange` (0x00586770): the next 15 bits times the double at 0x00AF7EB0 (1/32767 as a float,

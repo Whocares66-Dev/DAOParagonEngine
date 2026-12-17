@@ -16,7 +16,7 @@ use crate::game::party::membership::set_follower_state;
 // The file's own situations.
 
 /// A spell's conjure under way from 0 to 2 s, its caster's effects' flags `flags`, run again at `now`.
-fn later_conjure(flags_held: i32, now: f32) -> (Option<Casting>, Recorded) {
+fn later_conjure(flags_held: i32, now: f32) -> (Answer, Recorded) {
     let mut world = World::default();
     let phase = CastPhase::Conjure {
         from: 0.0,
@@ -32,8 +32,9 @@ fn later_conjure(flags_held: i32, now: f32) -> (Option<Casting>, Recorded) {
         clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
         ..Recorded::default()
     };
-    let (left, _) = step_use(&mut world, None, state, &mut host, caster);
-    (left, host)
+    // The following UseAbility step asks for a separate ability row. Stop at Conjure's answer.
+    let answer = state.conjure_run(&mut world, &crate::game::NoTables, &mut host, caster, &mut 0);
+    (answer, host)
 }
 
 /// Whether the use left is still in its conjure.
@@ -135,11 +136,11 @@ fn a_conjures_first_run_answers_in_order() {
             assert_eq!(conjure_effect(&w, c, id).map(|e| e.3), Some(held), "{}", row.case);
         }
     }
-    let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+    let (left, host, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
         flagged(w, c, FLAG_DISABLE_SPELLS, false);
     });
     assert!(
-        left.is_none() && ended_with(&host, DISABLED),
+        left.is_none() && world.command_ends(caster).last().is_some_and(|e| e.status == DISABLED),
         "disabled: the use ends -8"
     );
     assert!(
@@ -165,9 +166,9 @@ fn a_conjure_drops_the_walk_plays_its_clip_then_sets_the_weapons() {
         .asked
         .iter()
         .copied()
-        .filter(|a| ["drop_walk", "play", "overlay_stance"].contains(a))
+        .filter(|a| ["drop_walk", "play_at", "overlay_stance"].contains(a))
         .collect();
-    assert_eq!(order, ["drop_walk", "play", "overlay_stance"]);
+    assert_eq!(order, ["drop_walk", "play_at", "overlay_stance"]);
     assert_eq!(host.speeds, [(CONJURE_ANIM, 2.4)], "at the step's speed");
     assert_eq!(
         conjure_effect(&world, caster, id).map(|e| e.3),
@@ -216,44 +217,19 @@ fn a_conjure_of_no_time_plays_no_clip_and_is_done_at_once() {
 /// 0x007A66F5, the flag set at 0x007A678F, RemainingMs < 1 at 0x007A67A2]
 #[test]
 fn a_conjures_later_run_fails_ends_or_goes_on_and_starts_nothing() {
-    /// What a later run answers.
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Then {
-        Fails,
-        Done,
-        GoesOn,
-    }
-    struct Row {
-        case: &'static str,
-        flags: i32,
-        now: f32,
-        then: Then,
-    }
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "spells disabled since: -8", flags: FLAG_DISABLE_SPELLS, now: 1.0, then: Then::Fails },
-        Row { case: "talents disabled: another type's bit", flags: FLAG_DISABLE_TALENTS, now: 1.0, then: Then::GoesOn },
-        Row { case: "time left", flags: 0, now: 1.9, then: Then::GoesOn },
-        Row { case: "its time out", flags: 0, now: 2.0, then: Then::Done },
-    ];
-    for row in rows {
-        let (left, host) = later_conjure(row.flags, row.now);
-        let then = match (&left, ended_with(&host, DISABLED)) {
-            (None, true) => Then::Fails,
-            _ if conjuring(left.as_ref()) => Then::GoesOn,
-            _ => Then::Done,
-        };
-        assert_eq!(then, row.then, "{}", row.case);
+    for (case, flags, now, expected) in [
+        ("spells disabled since", FLAG_DISABLE_SPELLS, 1.0, Answer::Failed(-8)),
+        ("another type's bit", FLAG_DISABLE_TALENTS, 1.0, Answer::GoingOn),
+        ("time left", 0, 1.9, Answer::GoingOn),
+        ("its time out", 0, 2.0, Answer::Done),
+    ] {
+        let (answer, host) = later_conjure(flags, now);
+        assert_eq!(answer, expected, "{case}");
         assert!(
             !host.asked.contains(&"drop_walk") && !host.asked.contains(&"overlay_stance"),
-            "{}",
-            row.case
+            "{case}"
         );
-        assert!(
-            host.speeds.is_empty() && !host.played.contains(&CONJURE_ANIM),
-            "{}",
-            row.case
-        );
+        assert!(host.speeds.is_empty() && !host.played.contains(&CONJURE_ANIM), "{case}");
     }
 }
 
@@ -484,10 +460,14 @@ fn proof_ability_missing_cast_anim() {
         .int(abi_base::ID, "AbilityType", USE_SPELL, 2)
         .int(abi_base::ID, "TargetType", USE_SPELL, 0x24)
         .int(abi_base::ID, "Range", USE_SPELL, 1);
-    let result = rule_with(&mut w, &rows, |f| cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID));
+    let result = rule_with(&mut w, &rows, |f| {
+        cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID)
+    });
     assert_eq!(result, Err(FAILED));
     let rows = rows.int(abi_base::ID, "CastAnim", USE_SPELL, 0);
-    let result = rule_with(&mut w, &rows, |f| cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID));
+    let result = rule_with(&mut w, &rows, |f| {
+        cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID)
+    });
     assert_eq!(result, Ok(()));
 }
 
@@ -529,7 +509,9 @@ fn a_use_that_did_not_succeed_takes_its_conjure_off_at_its_end() {
         let (mut w, area) = world();
         let c = living(&mut w, area);
         let rows = use_rows();
-        let id = rule_with(&mut w, &rows, |f| add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500));
+        let id = rule_with(&mut w, &rows, |f| {
+            add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500)
+        });
         with_effect_ints(&mut w, c, id, 12, 12);
         let cmd = CommandData {
             kind,

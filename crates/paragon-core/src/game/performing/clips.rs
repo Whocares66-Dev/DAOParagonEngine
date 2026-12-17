@@ -239,8 +239,8 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
 }
 
 /// The lengths in milliseconds of the clips of a death's row and what its `TransitionTo`s lead on to (up to six rows),
-/// for `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4): `seconds` is a row's clip length, none
-/// for a row the creature has no clip for.
+/// for `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4), each `AnimBase::GetNodeLengthById`'s
+/// (0x00A5F7A0): `seconds` is a row's clip length, none for a row the creature has no clip for.
 pub fn death_chain_lengths(
     data: &dyn Data,
     shown: i32,
@@ -250,7 +250,7 @@ pub fn death_chain_lengths(
     let mut at = shown;
     for _ in 0..6 {
         if let Some(seconds) = seconds(at) {
-            lengths.insert(at, (seconds * 1000.0) as i32);
+            lengths.insert(at, crate::animation::get_node_length_by_id(at, Some(seconds), false));
         }
         at = row_transition(data, at);
         if at <= 0 {

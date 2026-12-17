@@ -3,16 +3,10 @@
 
 use crate::game::items::inventory::InventoryList;
 use crate::game::party::membership;
-use crate::save::labels;
 use crate::world::World;
 use crate::world::state::object::{ObjectType, Purse};
 use crate::world::state::record;
-use crate::world::state::record::{Handle, Sink, Width};
 use std::collections::BTreeMap;
-
-/// MaxItems (16226), a list location's most slots in its save: written after its list (`ListItemLocation::SaveItemList`
-/// 0x007CA810), read before it (`ListItemLocation::LoadItemList` 0x007CA990).
-pub const MAX_ITEMS: Handle<i32> = Handle::saved(labels::MAX_ITEMS, Width::I32);
 
 /// What an object holds and wears: a creature's equipment (`CCCreature` +0xBE0, the slots of its active weapon set and
 /// the weapons of the other), and what its `Inventory` keeps (+0xBF0: the backpack's and the plot items' locations,
@@ -154,14 +148,6 @@ impl World {
     pub fn max_slots(&self, o: u32) -> i32 {
         self.holdings(self.pack_of(o))
             .map_or(crate::game::items::loot::BACKPACK_MAX as i32, |p| p.purse.max_slots)
-    }
-
-    /// `ListItemLocation::SaveItemList` (0x007CA810), its own part: after the list's items
-    /// (`ItemLocation::SaveItemList` 0x00761D10, called at 0x007CA823) the location's most slots are set as MaxItems
-    /// (`SetInt32(0x3F62)` at 0x007CA840) whatever they are, a script's limit, 0 and no limit alike, with no `HasField`
-    /// before it (the sink sets nothing in a struct whose template lacks the field).
-    pub fn save_max_slots(&self, o: u32, s: &mut dyn Sink) {
-        MAX_ITEMS.write_save(s, &self.max_slots(o));
     }
 
     /// Whether an object's items are kept in an `Inventory` (a creature's, the party's: with the plot items' and the

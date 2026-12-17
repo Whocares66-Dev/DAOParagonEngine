@@ -108,7 +108,7 @@ fn alone(fill: impl FnOnce(&mut Gff4, &Shapes, At)) -> Vec<u8> {
     b.bytes()
 }
 
-/// The grid's fields and its lists of cells shall read as written, the normal normalized, the padding half the
+/// The grid's fields and its lists of cells shall read as written, the normal too, the padding half the
 /// cell where the struct has none, and the 16-bit light subsets read where it has no 8-bit list.
 #[test]
 fn a_grid_reads_its_cells() {
@@ -116,7 +116,7 @@ fn a_grid_reads_its_cells() {
     assert_eq!((g.columns, g.rows, g.cell_size, g.clearance), (4, 2, 0.5, 0.75));
     assert_eq!(g.padding, 0.25);
     assert_eq!(g.base, [-1.0, -2.0, 0.0]);
-    assert_eq!(g.normal, [0.0, 0.0, 1.0]);
+    assert_eq!(g.normal, [0.0, 0.0, 2.0]);
     assert_eq!(g.cells, [1, 1, 9, 10, 1, 1, 1, 1]);
     assert_eq!(g.heights, [16, -16, 0, 0, 0, 0, 0, 32]);
     assert_eq!(g.sounds, [-1, 5, 5, 5, 5, 5, 5, -1]);
@@ -166,7 +166,7 @@ fn the_coarse_levels_decode() {
 }
 
 /// A cell size under the floor shall be raised to it, the padding still half the size as written; a normal of no
-/// length shall be (1, 0, 0); sectors that fit neither cut give no coarse levels.
+/// length shall be kept as written; sectors that fit neither cut give no coarse levels.
 #[test]
 fn the_load_floors_the_cell_and_keeps_a_normal() {
     let bytes = alone(|b, _, g| {
@@ -179,7 +179,7 @@ fn the_load_floors_the_cell_and_keeps_a_normal() {
     let grid = Grid::of(&file.root().expect("a root"));
     assert_eq!(grid.cell_size, MIN_CELL_SIZE);
     assert_eq!(grid.padding, 0.002);
-    assert_eq!(grid.normal, UNIT_X);
+    assert_eq!(grid.normal, [0.0; 3]);
     assert!(grid.levels.is_empty());
 }
 

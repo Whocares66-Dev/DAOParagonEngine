@@ -6,15 +6,16 @@ pub const HALF_TURN: f32 = 180.0;
 
 /// `Angle::Wrap` (0x004EDD70): an angle in degrees brought into [`min`, `max`] by adding or taking off whole turns of
 /// 360 one at a time, so an angle already inside is untouched, to the bit, and the ends themselves stay (-180 is -180,
-/// not 180). The steering, turning and look-at callers pass -180 and 180. A value that is not finite is answered as it
-/// is (the exe's loop would never end).
+/// not 180). The steering, turning and look-at callers pass -180 and 180. Improvement over the exe (A25): a value that
+/// is not finite is answered as it is, and a huge one is reduced first (the exe's loops would never end).
 pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
     if !angle.is_finite() || !min.is_finite() || !max.is_finite() || max - min < 360.0 {
         return angle;
     }
-    // A turn count too large for single steps to move the value would spin: take most of it off at once.
+    // Improvement over the exe: a turn count too large for single steps to move the value would spin, so whole turns
+    // are taken off at once, keeping the sign (`%` is exact): the side the loops then reach an end from is the exe's.
     if angle.abs() > 1.0e6 {
-        angle = angle.rem_euclid(360.0);
+        angle %= 360.0;
     }
     while angle < min {
         angle += 360.0;
@@ -123,6 +124,21 @@ mod tests {
     fn wrap_0x004edd70_answers_nan_as_nan() {
         assert!(wrap_degrees(f32::NAN, -HALF_TURN, HALF_TURN).is_nan());
         assert!(wrap_degrees(f32::NAN, 0.0, 360.0).is_nan());
+    }
+
+    /// Improvement over the exe (A25): an infinite angle, or one so large a single turn no longer moves it, would spin
+    /// Angle::Wrap 0x004EDD70's loops forever; here the first comes back as it is and the second is wrapped.
+    #[test]
+    fn wrap_0x004edd70_terminates_on_infinite_and_huge_angles() {
+        assert_eq!(wrap_degrees(f32::INFINITY, -HALF_TURN, HALF_TURN), f32::INFINITY);
+        assert_eq!(
+            wrap_degrees(f32::NEG_INFINITY, -HALF_TURN, HALF_TURN),
+            f32::NEG_INFINITY
+        );
+        for huge in [1.0e30_f32, -1.0e30, f32::MAX, f32::MIN] {
+            let wrapped = wrap_degrees(huge, -HALF_TURN, HALF_TURN);
+            assert!((-HALF_TURN..=HALF_TURN).contains(&wrapped), "{huge}: {wrapped}");
+        }
     }
 
     /// Angle::Wrap 0x004EDD70 adds turns to the inclusive lower endpoint, even above a million degrees.

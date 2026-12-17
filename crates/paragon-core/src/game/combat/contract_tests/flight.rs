@@ -140,28 +140,32 @@ fn a_launch_takes_the_initial_speed_along_its_turn_and_moves_nothing() {
     }
 }
 
-/// When a ballistic projectile not held is launched, the projectile shall immediately pitch it by its arc's launch
-/// angle, the low root's or the high one's when wide, toward the aim across the ground. [GetLaunchRotation 0x007E7F20:
-/// 0x007E7F86, 0x007E7FA4; the angle to 1e-2 degrees]
+/// GetLaunchRotation (0x007E7F20) takes yaw from the horizontal direction and pitch
+/// from ComputeLaunchAngle (0x007E7CF0). At speed 30 and mass 2 the level arcs
+/// solve sin(2θ) = 19.62 × 30 / 900. The raised target is 20 m across and 3 m up.
 #[test]
 fn a_ballistic_launch_pitches_by_its_arcs_angle() {
-    // (case, from, the aim's offset, wide, the horizontal distance and the height the angle is asked of)
-    #[rustfmt::skip]
+    // (from, offset, wide, pitch and yaw in degrees)
     let cases = [
-        ("a level aim, the low arc", Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), false, 30.0, 0.0),
-        ("a level aim, the high arc", Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), true, 30.0, 0.0),
-        ("the height apart from the distance", Vec3::new(1.0, 1.0, 2.0), Vec3::new(12.0, 16.0, 3.0), false, 20.0, 3.0),
+        (Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), false, 20.421_934, -90.0),
+        (Vec3::ZERO, Vec3::new(30.0, 0.0, 0.0), true, 69.578_064, -90.0),
+        (
+            Vec3::new(1.0, 1.0, 2.0),
+            Vec3::new(12.0, 16.0, 3.0),
+            false,
+            21.973_66,
+            -36.869_9,
+        ),
     ];
-    for (case, from, offset, wide, x, y) in cases {
+    for (from, offset, wide, pitch, yaw) in cases {
         let mut p = Flying::new(from).with_wide_angle(wide);
         step(&mut p, &TRAP, 0.1, from + offset);
-        let want = launch_angle(TRAP.initial, TRAP.mass, x, y, wide).unwrap();
-        let got = p.heading().elevation();
-        assert!(want > 1.0 && (got - want).abs() < 1e-2, "{case}: {got} {want}");
+        let heading = p.heading();
         assert!(
-            (p.heading().to_angle() - offset.to_angle()).abs() < 1e-3,
-            "{case}: the yaw"
+            (heading.elevation() - pitch).abs() < 1e-2,
+            "{offset:?} wide={wide} pitch {heading:?}"
         );
+        assert!((heading.to_angle() - yaw).abs() < 1e-3, "{offset:?} yaw {heading:?}");
     }
 }
 

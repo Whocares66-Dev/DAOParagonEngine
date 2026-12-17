@@ -405,11 +405,9 @@ mod tests {
             })
         };
         let at = facings()
-            .find(|&o| angle(o) == AIM_CONE)
+            .find(|&o| angle(o) == 67.5)
             .expect("a facing exactly on the cone");
-        let over = facings()
-            .find(|&o| angle(o) > AIM_CONE)
-            .expect("a facing past the cone");
+        let over = facings().find(|&o| angle(o) > 67.5).expect("a facing past the cone");
         let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
         assert_eq!(run(at), None);
         assert_eq!(run(over), Some(crate::game::combat::attack::FAILED));
@@ -448,7 +446,8 @@ mod tests {
         // No point is the origin (`GetVector`'s zero vector).
         for facing in [Vec3::Y, -Vec3::Y] {
             let failure = |point| aim_wait_failure(&w, shooter, gone, point, facing, || true, |_| true);
-            assert_eq!(failure(None), failure(Some(Vec3::ZERO)));
+            assert_eq!(failure(None), Some(-1));
+            assert_eq!(failure(Some(Vec3::ZERO)), Some(-1));
         }
     }
 
@@ -593,24 +592,19 @@ mod tests {
         // The scripts' attack time of 2 s stretches the 1 s aim: it plays at half speed, so its event comes at twice
         // its time.
         let plan = plan_shot(now, 2000, 500, &clips, &events);
-        let load = plan.load_at.expect("an arrow is made");
-        assert!((load - (now + 0.3 / plan.aim_speed)).abs() < 1e-5);
-        assert!(load <= plan.fire_at, "the arrow is made before the string is let go");
-        assert!(
-            plan.launched <= clips.fire.unwrap(),
-            "the projectile leaves inside Fire's clip"
-        );
-        assert!(
-            (plan.fire_seconds - 1.2).abs() < 1e-5,
-            "the shot lasts through Fire and its Withdraw"
-        );
-        assert!(
-            plan.steps.windows(2).all(|w| w[0].0 <= w[1].0),
-            "the steps follow in order"
-        );
+        assert_eq!(plan.aim_speed, 0.5);
+        assert!((plan.load_at.unwrap() - 5.6).abs() < 1e-5);
+        assert_eq!(plan.fire_at, 7.5);
+        assert_eq!(plan.launched, 0.5);
+        assert!((plan.fire_seconds - 1.2).abs() < 1e-5);
         assert_eq!(
-            plan.steps.last().map(|s| (s.1, s.3)),
-            Some((WITHDRAW, Blend::Transition))
+            plan.steps,
+            [
+                (7.0, 242, true, Blend::Transition),
+                (7.5, 243, false, Blend::Usual),
+                (8.3, 248, false, Blend::Transition),
+            ],
+            "anim_base Aim Loop, Fire, Withdraw"
         );
         // With no load event on the aim, Fire's makes it, in Fire's own time.
         let events = ShotEvents {
@@ -618,7 +612,8 @@ mod tests {
             ..events
         };
         let plan = plan_shot(now, 0, 0, &clips, &events);
-        assert_eq!(plan.load_at, Some(plan.fire_at + 0.1));
+        assert_eq!(plan.fire_at, 6.0);
+        assert_eq!(plan.load_at, Some(6.1));
         // A creature with no Fire clip fires nothing and has no Withdraw to play.
         let none = ShotClips { fire: None, ..clips };
         let plan = plan_shot(now, 0, 0, &none, &events);

@@ -370,8 +370,8 @@ fn later_run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, step: &m
 /// searched; uncut, it is searched afresh. The arrival is the move update's band about vector 1 (float 2 is 0).
 ///
 /// Improvement over the exe ("fix combat stalls", 33a7a18d0; PROTECTED_IMPROVEMENTS A18): `InMeleeReach` (0x006A3D00)
-/// is asked again on a later run whose ring place has moved, whose walker has nothing left to walk (a search that
-/// answered a path of its one point) or has begun to stand ([`crate::game::combat::melee_ring::Stall::is_stalling`]),
+/// is asked again on a later run whose ring place has moved, whose walker has nothing left to walk (its path
+/// walked out) or has begun to stand ([`crate::game::combat::melee_ring::Stall::is_stalling`]),
 /// so an attacker or a melee caster already beside its target, held off its ring place by a crowd of allies, strikes
 /// rather than standing until the -4 (or, at AI levels 0 and 1, which count no standing, for ever); the exe asks it at
 /// the first run alone (0x007AA749).

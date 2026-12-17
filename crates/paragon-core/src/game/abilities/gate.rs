@@ -291,7 +291,6 @@ mod cost_tests {
     /// float]
     #[test]
     fn a_caster_pays_a_cost_whose_fatigue_factor_is_made_in_double() {
-        let held = 47.6_f32;
-        assert!(super::engine_cost(40.0, 19.0) <= held);
+        assert_eq!(super::engine_cost(40.0, 19.0), 47.6_f32);
     }
 }

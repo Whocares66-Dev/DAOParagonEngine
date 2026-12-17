@@ -199,30 +199,30 @@ fn set_appearance_type_0x00674c80_skips_an_object_not_a_creature() {
     assert!(set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0).is_empty());
 }
 
-/// SetOriginalType (0x00747B40 at 0x00674D4E): a row with bSetAsOriginal is the original a later -1 goes back to.
+/// SetAppearanceType (0x00674C80) saves the original even when the row is unchanged.
+/// A request for -1 restores that row, or the initial one if none was saved.
 #[test]
-fn set_appearance_type_0x00674c80_a_row_set_as_original_is_where_minus_one_returns() {
-    let mut w = World::default();
-    let c = creature_of_row(&mut w, APR_HUMANOID);
-    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 1);
-    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
-    set_appearance_type(&mut w, c, APR_BEAR, 0);
-    set_appearance_type(&mut w, c, -1, 0);
-    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
-}
-
-/// SetOriginalType (0x00674D4E) comes before the row's compare (0x00674D57): the row the creature has, set as original,
-/// changes nothing else but becomes the original.
-#[test]
-fn set_appearance_type_0x00674c80_the_same_row_set_as_original_is_kept_as_original() {
-    let mut w = World::default();
-    let c = creature_of_row(&mut w, APR_HUMANOID);
-    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
-    set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 1);
-    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
-    set_appearance_type(&mut w, c, APR_BEAR, 0);
-    set_appearance_type(&mut w, c, -1, 0);
-    assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+fn minus_one_restores_the_original_appearance() {
+    for (already_worn, save, original) in [
+        (false, false, APR_HUMANOID),
+        (false, true, APR_OTHER_HUMANOID),
+        (true, true, APR_OTHER_HUMANOID),
+    ] {
+        let mut w = World::default();
+        let c = creature_of_row(&mut w, APR_HUMANOID);
+        if already_worn {
+            set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 0);
+            assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+        }
+        if save {
+            set_appearance_type(&mut w, c, APR_OTHER_HUMANOID, 1);
+            assert_eq!(row_of(&w, c), APR_OTHER_HUMANOID);
+        }
+        set_appearance_type(&mut w, c, APR_BEAR, 0);
+        assert_eq!(row_of(&w, c), APR_BEAR);
+        set_appearance_type(&mut w, c, -1, 0);
+        assert_eq!(row_of(&w, c), original, "already worn {already_worn}, save {save}");
+    }
 }
 
 /// SetOriginalType (0x00674D4E) comes before the model's kind test (0x00674E02): a row the model refuses is not taken,
@@ -236,19 +236,19 @@ fn set_appearance_type_0x00674c80_a_refused_row_set_as_original_is_still_the_ori
     assert_eq!(w.creature_data(c).original_appearance, Some(APR_UNFIT));
 }
 
-/// 0x00674D57: the row the creature has already returns before SetAppearance (0x006C1400), whose LOD class 1 is not
-/// given.
+/// SetAppearanceType (0x00674C80) skips SetAppearance both for the current row
+/// (0x00674D57) and an incompatible model mask (0x00674DF6). Neither resets party LOD.
 #[test]
-fn set_appearance_type_0x00674c80_the_row_it_has_changes_nothing() {
-    let mut w = World::default();
-    let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
-    set_appearance_type(&mut w, c, APR_HUMANOID, 0);
-    assert_eq!(row_of(&w, c), APR_HUMANOID);
-    assert_eq!(
-        w.model_state(c).unwrap().lod_class,
-        crate::rendering::model_lod_level::LOD_CLASS_PARTY
-    );
+fn set_appearance_type_skips_unchanged_and_incompatible_rows() {
+    use crate::rendering::model_lod_level::LOD_CLASS_PARTY;
+    for row in [APR_HUMANOID, APR_UNFIT] {
+        let mut w = World::default();
+        let c = creature_of_row(&mut w, APR_HUMANOID);
+        w.model_state_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
+        set_appearance_type(&mut w, c, row, 0);
+        assert_eq!(row_of(&w, c), APR_HUMANOID, "row {row}");
+        assert_eq!(w.model_state(c).unwrap().lod_class, LOD_CLASS_PARTY, "row {row}");
+    }
 }
 
 /// The compare (MOVZX/CMP word at 0x00674D57) and SizeFromAprBase (0x00748A40) take the low 16 bits: 65536 + r is row
@@ -264,32 +264,6 @@ fn set_appearance_type_0x00674c80_takes_the_low_16_bits_of_the_row() {
     assert_eq!(
         w.model_state(c).unwrap().lod_class,
         crate::rendering::model_lod_level::LOD_CLASS_PARTY
-    );
-}
-
-/// -1 (0x00674D9A): the copy takes the original row (+0x5A), the row the creature was made with where none was set.
-#[test]
-fn set_appearance_type_0x00674c80_minus_one_goes_back_to_the_original() {
-    let mut w = World::default();
-    let c = creature_of_row(&mut w, APR_HUMANOID);
-    set_appearance_type(&mut w, c, APR_BEAR, 0);
-    assert_eq!(row_of(&w, c), APR_BEAR);
-    set_appearance_type(&mut w, c, -1, 0);
-    assert_eq!(row_of(&w, c), APR_HUMANOID);
-}
-
-/// 0x00674DF6 to 0x00674E04: a row whose kind does not overlap the first model's mask is refused, the row kept.
-#[test]
-fn set_appearance_type_0x00674c80_a_row_the_first_model_cannot_take_is_refused() {
-    let mut w = World::default();
-    let c = creature_of_row(&mut w, APR_HUMANOID);
-    w.model_state_mut(c).unwrap().lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
-    set_appearance_type(&mut w, c, APR_UNFIT, 0);
-    assert_eq!(row_of(&w, c), APR_HUMANOID);
-    assert_eq!(
-        w.model_state(c).unwrap().lod_class,
-        crate::rendering::model_lod_level::LOD_CLASS_PARTY,
-        "no SetAppearance"
     );
 }
 

@@ -90,7 +90,7 @@ pub(in crate::scripting) fn die(
             // The death's clip played out: the clip set's Done rule hands it to the loop.
             // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played
             // looping at the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the
-            // rule asks. A looping Dead asked for again is not started again (the clip set's play).
+            // rule asks. A looping Dead asked for again is not started again (the one play's restart test).
             (true, true) if !restarted.contains(&object) => {
                 let Some(playing) = access.p1().rows.of(entity).map(PlayingRows::current) else {
                     continue;
@@ -103,31 +103,13 @@ pub(in crate::scripting) fn die(
                 ) {
                     continue;
                 }
-                let DeathBodies {
-                    mut assets,
-                    mut creatures,
-                    mut rows,
-                    ..
-                } = access.p1();
-                let Ok((_, _, mut performer, mut player, mut transitions, _, _, _, figure)) = creatures.get_mut(entity)
-                else {
-                    continue;
-                };
-                let clip = match figure {
-                    Some((graph, rest, tree)) => assets.load_row(&install.0, graph, rest, *tree, &mut performer, DEAD),
-                    None => performer.clips.get(&DEAD).copied(),
-                };
-                if let Some((dead, length)) = clip
-                    && let Some(mut recorded) = rows.of_mut(entity)
-                {
-                    let ms = paragon_core::game::performing::blend_length(
-                        (length * 1000.0) as i32,
-                        paragon_core::game::performing::BLEND_CODE_FIFTH,
-                    );
-                    let blend = std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0));
-                    // slot 0xB0 at 0x007AB388, 0x007AB3B8
-                    transitions.play(&mut recorded, &mut player, DEAD, dead, blend).repeat();
-                }
+                // slot 0xB0 at 0x007AB388, 0x007AB3B8: `Play(3, 1.0, -2.0, 1)`, the one play's.
+                commands.queue(move |world: &mut World| {
+                    crate::scripting::rules::with_tables(world, |game| {
+                        let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
+                        paragon_core::animation::play::played(game.world, game.tables, object, DEAD, 1.0, fifth, true);
+                    });
+                });
             }
             (_, true) => {
                 startup::start_death(&mut access, &install.0, &data, &mut commands, &clock, entity, object);

@@ -888,7 +888,7 @@ fn is_follower_answers_true_exactly_for_the_active_list() {
 
 /// If there is no party, then the party's queries shall immediately answer that nothing is a member, and nothing shall
 /// join. [GetFollowerState 0x0065E6AF, IsFollower 0x00660D20, AddNonPartyFollower 0x006613A0, GetParty 0x006A2CC0,
-/// IsActivePartyMember 0x006A2CEA, CollectActivePartyMembers 0x00770EC6, ~CCCreature 0x006BB109]
+/// IsActivePartyMember 0x006A2CEA, ~CCCreature 0x006BB109]
 #[test]
 fn without_a_party_nothing_is_a_member() {
     let (mut w, hero, a, b) = hero_a_b();
@@ -907,7 +907,6 @@ fn without_a_party_nothing_is_a_member() {
     }
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(0)]);
     assert!(!is_non_party_follower(&w, dog) && !w.activity(dog).unwrap().is_active());
-    assert!(collect_active_party_members(&w).is_empty());
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(b);
     assert_eq!(controlled(w.party_state()), b, "nothing taken out");
@@ -916,7 +915,7 @@ fn without_a_party_nothing_is_a_member() {
     let (mut w, _) = hero_alone();
     w.create_party();
     assert_eq!(get_party(&w), Some(w.party()), "a party with no member");
-    assert!(pool(&w).is_empty() && collect_active_party_members(&w).is_empty());
+    assert!(pool(&w).is_empty() && members(&w).is_empty());
 }
 
 /// When a script runs GetFollowerState, IsFollower or AddNonPartyFollower, the command shall immediately pop one object
@@ -1280,13 +1279,23 @@ fn a_load_rebuilds_the_party_from_the_saved_states() {
 }
 
 /// When the camera asks for the party's members, the party shall immediately answer the active list in its order, each
-/// marked with whether it is selected. [CollectActivePartyMembers 0x00770E80: 0x00770EE5, 0x00770F62]
+/// marked with whether it is selected, and none with no party. [CollectActivePartyMembers 0x00770E80: 0x00770EC6,
+/// 0x00770EE5, 0x00770F62]
 #[test]
 fn the_cameras_members_are_the_active_list_with_the_selected_marked() {
     let (mut w, hero, a, b) = hero_a_b();
     set_leader(&mut w, b);
     w.party_state_mut().selection.put(&[b, hero]);
-    assert_eq!(collect_active_party_members(&w), [(b, true), (hero, true), (a, false)]);
+    let party = Some(w.party_state());
+    assert_eq!(
+        collect_active_party_members(party),
+        [(b, true), (hero, true), (a, false)]
+    );
+    assert!(collect_active_party_members(None).is_empty(), "no party");
     w.party_state_mut().selection.put(&[]);
-    assert!(collect_active_party_members(&w).iter().all(|&(_, s)| !s));
+    assert!(
+        collect_active_party_members(Some(w.party_state()))
+            .iter()
+            .all(|&(_, s)| !s)
+    );
 }

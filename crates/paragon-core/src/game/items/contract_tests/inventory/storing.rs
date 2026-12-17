@@ -46,16 +46,27 @@ fn store_party_inventory_leaves_plot_items_and_what_is_worn() {
     assert!(note(&p.g, p.plot).is_none() && note(&p.g, p.boots).is_none());
 }
 
-/// When StorePartyInventory is run with a placeable, the item script commands shall immediately make the placeable
-/// interactive, holding nothing too. [`StorePartyInventory` 0x00638D10: `SetObjectInteractive` 0x0069BA70 at
-/// 0x00638E85]
+/// StorePartyInventory (0x00638D10) and StoreFollowerInventory (0x00638EB0)
+/// enable interaction with the destination even if nothing was stored.
 #[test]
-fn store_party_inventory_makes_the_placeable_interactive_though_nothing_moved() {
-    let mut g = Bench::new();
-    let (hero, chest) = (g.w.hero(), g.chest());
-    g.call(hero, STORE_PARTY_INVENTORY, &[O(chest)]);
-    assert!(g.w.standing(chest).unwrap().interaction.interactive);
-    assert!(held(&g, chest).is_empty());
+fn storing_an_empty_inventory_enables_the_placeable() {
+    for command in [STORE_PARTY_INVENTORY, STORE_FOLLOWER_INVENTORY] {
+        let mut g = Bench::new();
+        let chest = g.chest();
+        g.w.standing_mut(chest).unwrap().interaction.interactive = false;
+        if command == STORE_PARTY_INVENTORY {
+            let hero = g.w.hero();
+            g.call(hero, command, &[O(chest)]);
+        } else {
+            let c = g.stranger();
+            g.call(c, command, &[O(c), O(chest)]);
+        }
+        assert!(
+            g.w.standing(chest).unwrap().interaction.interactive,
+            "command {command}"
+        );
+        assert!(held(&g, chest).is_empty());
+    }
 }
 
 /// If StorePartyInventory is given what is no placeable, then the item script commands shall immediately store and note
@@ -100,17 +111,6 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
     assert_eq!(f.g.w.party_state().stored_items.len(), 2);
     assert_eq!(f.g.w.backpack(f.c).to_vec(), [f.carried]);
     assert!(note(&f.g, f.carried).is_none());
-}
-
-/// When StoreFollowerInventory is run, the item script commands shall immediately make the placeable interactive though
-/// the follower wore nothing. [`StoreFollowerInventory` 0x00638EB0: `SetObjectInteractive` 0x0069BA70 at 0x00639043]
-#[test]
-fn store_follower_inventory_makes_the_placeable_interactive_though_nothing_was_worn() {
-    let mut g = Bench::new();
-    let (c, chest) = (g.stranger(), g.chest());
-    g.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
-    assert!(g.w.standing(chest).unwrap().interaction.interactive);
-    assert!(held(&g, chest).is_empty());
 }
 
 /// If StoreFollowerInventory is given its follower and placeable the other way round, or a store, or what is no

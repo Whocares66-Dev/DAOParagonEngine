@@ -18,7 +18,8 @@ table! { placeable_types = 93 {
     /// 0x0074C2B0).
     open_container_sound: Text "OpenContainerSound" 0x98094859, absent "";
     /// Whether the placeable is removed when its health reaches 0; 0 where absent (`CCPlaceable::IsRemovedWhenDead`
-    /// 0x0074D1B0).
+    /// 0x0074D1B0), read as every int is (`GetIntByRowId` 0x004EBE20: the cell's four bytes, 0x004EC420), so a float
+    /// cell's bits: 0.5 is not 0.
     remove_when_dead: Int "RemoveWhenDead" 0x1DEAA1EA, absent 0;
     /// The model of a placeable of this appearance; empty where absent, when none is loaded (`CCPlaceable::FinishLoad`
     /// 0x007528D0, `CRules::GetString(0x5d, appearance, 0xFD8403D5)`).

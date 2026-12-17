@@ -11,6 +11,7 @@
 //! entropy.
 
 mod lcg;
+pub use lcg::lcg_draw;
 mod tausworthe;
 
 #[cfg(test)]

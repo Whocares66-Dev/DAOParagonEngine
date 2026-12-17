@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod module_overrides;
 mod placeables;
 mod table_lookup;
+use table_lookup::ScriptTable;
 mod templates;
 
 pub use module_overrides::{module_override_tags, module_overrides, worksheet_named};
@@ -199,9 +200,7 @@ impl Data for InstallData<'_> {
 
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         self.script_table(table, file)?
-            .cell(&self.tables, self.install, row, column)?
-            .number()
-            .map(|n| n as i32)
+            .int(&self.tables, self.install, row, paragon_formats::gda::hash(column))
     }
 
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
@@ -277,9 +276,7 @@ impl Data for InstallData<'_> {
     /// of the row"): the command calls the same getter of the table (its slot 10, 0x00654700 as
     /// 0x006544F0), and ai_main_h_2 asks the AI packages' tactics 1 to `GetM2DARows`.
     fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-        tables::worksheet_cell_in(&self.tables, self.install, table, row, column_hash as u32)?
-            .number()
-            .map(|n| n as i32)
+        ScriptTable::Worksheet(table).int(&self.tables, self.install, row, column_hash as u32)
     }
 
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
@@ -484,6 +481,52 @@ pub fn is_combat_humanoid(install: &paragon_assets::Index, appearance: i32) -> b
 #[cfg(test)]
 mod tests {
     use super::{RowSlots, model_length_and_width, row_slot};
+
+    #[test]
+    fn proof_placeable_death_and_grid_use_the_same_raw_word() {
+        // CCPlaceable::IsRemovedWhenDead (0x0074D1B0) asks GetIntByRowId (0x004EBE20).
+        // GetIntByIndices (0x004EC420) reads the dword, so 0.5f's bits are nonzero.
+        use paragon_assets::{GdaTables, Index};
+        use paragon_core::tables::placeable_types::remove_when_dead;
+        use paragon_formats::gda;
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let game = std::env::temp_dir().join("proof_placeable_death");
+        let index = std::sync::Arc::new(Index::build(&game, None, None).unwrap());
+        for (file, column, kind) in [
+            ("m2da_base.gda", "Worksheet", Type::String),
+            ("plc_base.gda", "RemoveWhenDead", Type::F32),
+        ] {
+            let mut w = Writer::new("G2DA", "V0.2");
+            let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
+            let rows = w.add_template("rows", &[F::scalar(10005, Type::S32), F::scalar(10006, kind)]);
+            let fields = [F::of_struct(10002, cols, LIST), F::of_struct(10003, rows, LIST)];
+            let root = w.root("gtop", &fields);
+            let columns = w.structs(root, 10002, 2);
+            w.u32(columns[0], 10001, gda::ID);
+            w.u32(columns[1], 10001, gda::hash(column));
+            let row = w.structs(root, 10003, 1)[0];
+            if file == "m2da_base.gda" {
+                w.i32(row, 10005, 93);
+                w.string(row, 10006, "plc_");
+            } else {
+                w.i32(row, 10005, 7);
+                w.f32(row, 10006, 0.5);
+            }
+            index.add_virtual_file("test", file, w.save());
+        }
+        let tables = GdaTables::of(&index);
+        let sheet = tables.worksheet(&index, 93).unwrap();
+        assert_eq!(sheet.int_by_id(7, 0x1dea_a1ea), Some(0x3f00_0000));
+        let data = super::InstallData::new(&index, None);
+        let grid = paragon_core::world::objects::walk_patch::PlaceableTypes::removed_when_dead(
+            &crate::placeable_types::InstallPlaceableTypes::new(index.clone()),
+            7,
+        );
+        let death = remove_when_dead(&data, 7) != 0;
+        assert_eq!((grid, death), (true, true));
+    }
 
     #[test]
     fn proof_prc_script_parts_require_id_in_column_zero() {

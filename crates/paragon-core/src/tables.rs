@@ -365,33 +365,19 @@ pub struct Column {
     pub read: fn(&dyn Data, i32, i32) -> Cell,
 }
 
-/// `Crc32Wide` (0x004CA9A0) of a column's name lowered, as the exe hashes a column: each ASCII character lowered and
-/// widened to two bytes, low first (`CCItem::GetStatColumnHash` 0x007530A0 lowers a Label before hashing it, and the
-/// scripts' `GetM2DA*` lower the column they pop). The names of the game's tables are ASCII; any other byte fails the
-/// build where it is asked at compile time.
+/// A column's hash made at compile time, `crc32_byte` a byte: `Crc32Wide` (0x004CA9A0) of the name lowered, as the exe
+/// hashes a column: each ASCII character lowered and widened to two bytes, low first (`CCItem::GetStatColumnHash`
+/// 0x007530A0 lowers a Label before hashing it, and the scripts' `GetM2DA*` lower the column they pop). The names of the
+/// game's tables are ASCII; any other byte fails the build where it is asked at compile time.
 pub const fn column_hash(name: &str) -> u32 {
     let bytes = name.as_bytes();
-    let mut crc = crate::world::pool::CRC_START;
+    let mut crc = !0;
     let mut i = 0;
     while i < bytes.len() {
         assert!(bytes[i].is_ascii(), "a column's name is ASCII");
         // The character's low byte, then its high byte (0 for ASCII).
-        let mut unit = [bytes[i].to_ascii_lowercase(), 0];
-        let mut b = 0;
-        while b < unit.len() {
-            crc ^= unit[b] as u32;
-            let mut bit = 0;
-            while bit < 8 {
-                crc = if crc & 1 != 0 {
-                    (crc >> 1) ^ crate::world::pool::CRC_POLYNOMIAL
-                } else {
-                    crc >> 1
-                };
-                bit += 1;
-            }
-            unit[b] = 0;
-            b += 1;
-        }
+        crc = paragon_formats::gda::crc32_byte(crc, bytes[i].to_ascii_lowercase());
+        crc = paragon_formats::gda::crc32_byte(crc, 0);
         i += 1;
     }
     !crc
@@ -524,7 +510,11 @@ mod tests {
             "",
         ] {
             let wide: Vec<u16> = name.to_ascii_lowercase().encode_utf16().collect();
-            assert_eq!(column_hash(name), crate::world::pool::crc_32_wide(&wide), "{name}");
+            assert_eq!(
+                column_hash(name),
+                paragon_formats::gda::crc32_wide(wide.iter().copied()),
+                "{name}"
+            );
         }
     }
 

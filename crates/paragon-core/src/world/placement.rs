@@ -42,7 +42,8 @@ mod safety;
 
 pub use controller::{
     Controller, ControllerState, EXTENTS_AS_MADE, EXTENTS_MASK, LEAST_RADIUS, Placed, controller_of, controller_stands,
-    controller_wanted, get_controller_height, grow_controller_extents, has_controller, update_controller_extents,
+    controller_wanted, get_controller_height, grow_controller_extents, has_controller, point_segment_dist_sq,
+    ray_capsule, update_controller_extents,
 };
 pub use position::{
     NEAREST_FREE_REACH, SNAP_REACH, position_to_set, put_with_snap, snap_ground, snap_placement, snap_placement_forced,

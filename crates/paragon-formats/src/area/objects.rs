@@ -1,6 +1,7 @@
-use super::fields::{flag, resref, text, variables};
+use super::fields::{flag, text, variables};
 use super::{Creature, EventListener, NO_OBJECT_ID, NO_ROOM, Placeable, Placed, Sound, Trigger, Waypoint};
 use crate::gff3;
+use crate::template::resref;
 
 /// The w of a turn the struct lacks: no turn.
 const NO_TURN_W: f32 = 1.0;

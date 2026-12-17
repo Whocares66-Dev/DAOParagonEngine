@@ -19,7 +19,7 @@ fn astar(
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     estimate: impl Fn((u32, u8)) -> f32,
 ) -> Option<Vec<(u32, u8)>> {
-    coarse_astar(s, g, edges, step, estimate, None, &Clock::default())
+    coarse_astar(s, g, edges, step, estimate, None)
 }
 
 /// When a search is set up, the pathfinder shall answer by its ends: no route without a region or a route, the cell
@@ -303,26 +303,24 @@ fn a_search_out_of_time_gives_up() {
 /// 0x00A53451, 0x00A535C5-0x00A535D0]
 #[test]
 fn a_coarse_search_stops_at_the_first_look_past_its_limit() {
-    use std::sync::atomic::{AtomicU64, Ordering};
     struct Limit {
         name: &'static str,
         budget: Option<f32>,
         reaches: bool,
     }
-    // The clock reads one second later at each look: S's neighbour A at 1 s, A's S (closed) at 2 s, G at 3 s.
+    // Each look is one look's time later: S's neighbour A at 1, A's S (closed) at 2, G at 3.
+    let looks = |n: f64| Some((n * crate::stopwatch::SECONDS_PER_LOOK) as f32);
     #[rustfmt::skip]
     let rows = [
         Limit { name: "no limit", budget: None, reaches: true },
-        Limit { name: "3 s is not under 3 s elapsed", budget: Some(3.0), reaches: true },
-        Limit { name: "out at G's look", budget: Some(2.0), reaches: false },
-        Limit { name: "out at the closed S's look", budget: Some(1.0), reaches: false },
-        Limit { name: "out at the first look", budget: Some(0.5), reaches: false },
+        Limit { name: "not under 3 looks' time at G's look", budget: looks(3.5), reaches: true },
+        Limit { name: "out at G's look", budget: looks(2.5), reaches: false },
+        Limit { name: "out at the closed S's look", budget: looks(1.5), reaches: false },
+        Limit { name: "out at the first look", budget: looks(0.5), reaches: false },
         Limit { name: "a NaN limit", budget: Some(f32::NAN), reaches: true },
     ];
     let (s, a, g) = ((0, 0), (1, 0), (2, 0));
     for row in rows {
-        let ticks = Arc::new(AtomicU64::new(0));
-        let clock = Clock::new(move || ticks.fetch_add(1, Ordering::SeqCst) as f64);
         let route = coarse_astar(
             s,
             g,
@@ -330,7 +328,6 @@ fn a_coarse_search_stops_at_the_first_look_past_its_limit() {
             |_, _| 1.0,
             |_| 0.0,
             row.budget,
-            &clock,
         );
         assert_eq!(route, row.reaches.then(|| vec![s, a, g]), "{}", row.name);
     }

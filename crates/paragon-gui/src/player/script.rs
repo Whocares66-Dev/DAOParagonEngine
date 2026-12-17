@@ -33,32 +33,6 @@ fn value_list(value: Value) -> Vec<Value> {
 }
 
 impl Gui {
-    /// `FUN_00958480`, a clip made at a path with variables kept for it: the engine sets them as the clip is made; here
-    /// a path that resolves after it did not (Ruffle has no hook on a clip's creation) is the clip made. The variables
-    /// not permanent are dropped as they are set; a permanent one is set again for the next clip made there.
-    pub(super) fn apply_sticky(&mut self) {
-        if self.sticky.is_empty() {
-            return;
-        }
-        for path in self.sticky.paths() {
-            if !self.resolves(&path) {
-                self.appeared.remove(&path);
-                continue;
-            }
-            if !self.appeared.insert(path.clone()) {
-                continue;
-            }
-            for (name, value) in self.sticky.resolve(&path) {
-                let mut full = String::with_capacity(path.len() + 1 + name.len());
-                full.push_str(&path);
-                full.push('.');
-                full.push_str(&name);
-                self.dirty = true;
-                self.call_bridge(bridge::SET, [Value::String(full), value]);
-            }
-        }
-    }
-
     /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs):
     /// `daoGet` answers something. Check `hasOwnProperty("")` first so plain ActionScript objects (`TokenManager`,
     /// `FloatyLayer`, `SharedLibrary.SharedMap`) answer a boolean in O(1) instead of recursively serializing the
@@ -212,14 +186,10 @@ impl Gui {
         let kept = sticky::keeps(took, set_type);
         if took {
             if kept {
-                self.sticky.keep(path, value.clone(), set_type);
+                self.shared.sticky.borrow_mut().keep(path, value.clone(), set_type);
             }
             self.dirty = true;
             self.call_bridge(bridge::SET, [Value::String(path.to_owned()), value]);
-            // A clip already there is not made again: its path is seen from now.
-            if kept && let Some((key, _)) = sticky::sticky_key(path) {
-                self.appeared.insert(key);
-            }
         } else {
             if set_type == SetType::Normal {
                 self.shared
@@ -228,7 +198,7 @@ impl Gui {
                     .push(format!("Error: SetVariable failed: can't resolve the path \"{path}\""));
             }
             if kept {
-                self.sticky.keep(path, value, set_type);
+                self.shared.sticky.borrow_mut().keep(path, value, set_type);
             }
         }
         took

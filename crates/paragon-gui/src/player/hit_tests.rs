@@ -496,6 +496,25 @@ fn proof_bridge_fscommand_answer_survives_a_second_read() {
     assert_eq!(movie.get_variable("_root.fsc_retval"), Value::Number(3.0));
 }
 
+/// GFxMovieRoot::SetVariable 0x0095A3B0 keeps a permanent set even on success.
+/// ResolveStickyVariables 0x00958480 applies it to every new clip at that path.
+#[test]
+fn proof_bridge_permanent_value_reaches_replacement_between_ticks() {
+    let mut movie = gui((80, 60), (80, 60));
+    movie.tick(0.0);
+    let args = [Value::String("panel".into()), Value::Number(5.0)];
+    movie.invoke("_root", "createEmptyMovieClip", &args);
+    let path = "_root.panel.mark";
+    assert!(movie.set_variable_typed(path, Value::Number(42.0), crate::sticky::SetType::Permanent));
+    assert_eq!(movie.get_variable(path), Value::Number(42.0));
+    movie.invoke("_root.panel", "removeMovieClip", &[]);
+    assert!(!movie.resolves("_root.panel"));
+    movie.invoke("_root", "createEmptyMovieClip", &args);
+    movie.tick(1.0);
+    assert!(movie.resolves("_root.panel"));
+    assert_eq!(movie.get_variable(path), Value::Number(42.0));
+}
+
 /// GuiExternal::AddTokenObserverWithID 0x0051CEA0 installs the id and delay via
 /// GuiMovie::AddTokenObserverWithID 0x0051A4A0 and answers the supplied id.
 #[test]

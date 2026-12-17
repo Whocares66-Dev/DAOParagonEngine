@@ -1074,8 +1074,8 @@ fn the_hero_walks_from_the_prisoners_cage_up_the_ramp_to_alistair() {
             let here = Vec2::new(feet[0], feet[1]);
             let request = grid.request(
                 &mut search,
-                here.core(),
-                to.core(),
+                paragon_core::math::Vec3::from_array(feet),
+                to.core().extend(grid.cell_height(to.core())),
                 mover,
                 Some(next),
                 &|_| false,
@@ -1275,4 +1275,65 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
     assert!(near.distance(origin.truncate() + Vec2::new(0.5, 0.5)) < 0.01, "{near}");
     let far = spot(starts[0], DEFAULT_HEAD);
     assert!((before(far) - 1.056).abs() < 0.01, "{far}");
+}
+
+/// RequestPath's time limit for each A* call of a creature's search at AI level 3 or below (0.003 s, the double at
+/// 0x00B1B7E0, `paragon_core::game::approach::search_limit`).
+const SEARCH_LIMIT: f32 = 0.003;
+
+/// Issues #300 and #315: Fort Drakon's second floor, its doors as on arrival. The walks vanilla gives up on are given
+/// up on: east past the locked `cli210ip_door_blocked` the hero stops at its face, with no door named; from the east
+/// hall to the west rooms the search is barred at the near `genip_door_tev_lrg` (30.8, -100.1), as vanilla's is, not at
+/// the west door round the far side (-4.5, -95.3), whose own patch bars both its use spots, so that its use looped. The
+/// near door's use spot is then reached. All this however fast the host runs the search. [`AbstractSearch::Search`
+/// 0x00A53440's limit, `RequestPath` 0x0073EA80 at
+/// 0x0073EDEA; `FineSearch::BuildPath` 0x00A54EF0]
+#[test]
+fn fort_drakons_second_floor_walks_give_up_and_bar_where_vanillas_do() {
+    let Some((app, bare, area, _)) = area_on_grid("cli210ar_fort_second_floor") else {
+        return;
+    };
+    let install = app.world().resource::<crate::world::level::Install>().0.clone();
+    let ground = Some(Ground::read(&install, &area.layout));
+    let world = rules::rules(app.world());
+    // However fast the host searches: a clock that stands still, as a release build's search all but does (#300: the
+    // whole long leg in about 2.6 ms).
+    let g = &grid(&app)
+        .clone()
+        .with_clock(paragon_core::ai::pathfinding::stopwatch::Clock::default());
+    let walker = Mover {
+        budget: Some(SEARCH_LIMIT),
+        ..Default::default()
+    };
+    let walk = |from: Vec2, to: Vec2| g.find_route(from.core(), to.core(), walker).expect("an answer");
+    let near = area
+        .placeables
+        .iter()
+        .find(|p| p.template == "genip_door_tev_lrg" && p.at.truncate().distance(Vec2::new(30.77, -100.11)) < 0.1)
+        .expect("the near door");
+    // East past the locked door: given up at its face.
+    let past = walk(Vec2::new(20.0, -105.0), Vec2::new(45.0, -104.7));
+    let end = past.points.last().expect("as far as it goes").xy().glam();
+    assert!(past.barred.is_none() && end.x < 27.6, "{end:?}");
+    for to in [Vec2::new(5.0, -100.0), Vec2::new(25.0, -100.0)] {
+        let from = Vec2::new(39.09, -118.94);
+        let barred = walk(from, to).barred.expect("barred by a door");
+        assert!(
+            shuts(&install, near, &bare, g.cell_of(barred)),
+            "to {to:?}: barred at {barred:?}, not in the near door"
+        );
+        let id = world
+            .ids()
+            .into_iter()
+            .find(|&id| {
+                world
+                    .place(id)
+                    .is_some_and(|p| p.position.xy().glam().distance(near.at.truncate()) < 0.01)
+            })
+            .expect("the near door's object");
+        let spot = walker_spot(&install, g, world, id, ground.as_ref(), from.extend(0.0), false).expect("a spot");
+        let there = walk(from, spot);
+        assert!(there.barred.is_none(), "the near door's spot {spot:?} is barred");
+        assert!(there.points.last().expect("a path").xy().glam().distance(spot) < 0.5);
+    }
 }

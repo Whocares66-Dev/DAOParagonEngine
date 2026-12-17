@@ -9,7 +9,8 @@ fn a_path_whose_start_the_fan_search_found_is_walked_from_its_first_point() {
     let g = grid();
     let (open, blocked) = (centre(&g, 8, 1), centre(&g, 2, 2));
     let mut search = None;
-    let Answer::Path { points, .. } = request_once(&g, &mut search, blocked, open, None).answer else {
+    let ground = Ground::flat(0.0);
+    let Answer::Path { points, .. } = request_once(&g, &mut search, blocked, open, Some(&ground)).answer else {
         panic!("the first call answers with the path");
     };
     assert!(search.as_ref().is_some_and(PathSearch::starts_away_from_mover));

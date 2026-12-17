@@ -8,7 +8,6 @@ use bevy::prelude::*;
 use paragon_assets::{Effect, EffectRow};
 use paragon_core::rendering::emitter::{decal_file, tag};
 use paragon_core::rendering::visual_effect::phases::PLAYED;
-use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use paragon_core::animation::controllers::Channel;
@@ -205,7 +204,7 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         model: &str,
     ) -> Option<Arc<EffectAsset>> {
-        let key = ascii_lowercase(model.trim());
+        let key = paragon_formats::ascii_lowercase(model.trim());
         if let Some(found) = self.models.get(key.as_ref()) {
             return found.clone();
         }
@@ -251,7 +250,7 @@ impl EffectLibrary {
         model: &str,
         crust: bool,
     ) -> Option<Arc<EffectAsset>> {
-        let key = ascii_lowercase(model.trim()).into_owned();
+        let key = paragon_formats::ascii_lowercase(model.trim()).into_owned();
         if let Some(found) = self.cutscene_models.get(&(key.clone(), crust)) {
             return found.clone();
         }
@@ -398,14 +397,6 @@ impl EffectLibrary {
             meshes,
             remote_decal_file: OnceLock::new(),
         })
-    }
-}
-
-fn ascii_lowercase(name: &str) -> Cow<'_, str> {
-    if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        Cow::Owned(name.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(name)
     }
 }
 

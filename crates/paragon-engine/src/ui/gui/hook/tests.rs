@@ -471,6 +471,17 @@ fn proof_bridge_manual_save_name_is_text_even_when_it_spells_nan() {
     assert_eq!(hook.tree.lock().get(Tree::SAVE_NAME).as_deref(), Some("NaN"));
 }
 
+/// GuiFSCommand::SetValue 0x0051BD40 ignores an unresolved path. ScaleformManager
+/// 0x00517790 registers only EnableDebugMovie and Platform on this object.
+#[test]
+fn proof_bridge_set_value_cannot_create_a_missing_platform_attribute() {
+    let (_, mut hook, _, _) = party_movie();
+    let args = [ExternalValue::String("Scaleform.IsMac".into())];
+    assert_eq!(hook.external("GetValue", &args), ExternalValue::Null);
+    hook.fscommand("SetValue", "Scaleform.IsMac 1");
+    assert_eq!(hook.external("GetValue", &args), ExternalValue::Null);
+}
+
 /// GuiFSCommand::GetValue 0x0051D3B0 sets fsc_retval to the resolved token's text.
 /// ScaleformManager 0x00517790 registers Platform with the value PC.
 #[test]
@@ -480,6 +491,61 @@ fn proof_bridge_fscommand_get_value_reads_the_same_platform() {
     let pc = ExternalValue::String("PC".into());
     assert_eq!(hook.external("GetValue", &[ExternalValue::String(path.into())]), pc);
     assert_eq!(hook.fscommand("GetValue", path).map(|r| r.0), Some(pc));
+}
+
+/// GuiFSCommand::ListMemberNames 0x00520340 enumerates the members registered
+/// on Scaleform by ScaleformManager 0x00517790.
+#[test]
+fn proof_bridge_list_member_names_exposes_the_scaleform_object() {
+    let (_, mut hook, _, _) = party_movie();
+    let answer = hook.fscommand("ListMemberNames", "Scaleform").map(|r| r.0);
+    let mut names = Vec::new();
+    if let Some(ExternalValue::List(values)) = answer {
+        for value in values {
+            if let ExternalValue::String(name) = value {
+                names.push(name);
+            }
+        }
+    }
+    names.sort();
+    assert_eq!(names, ["EnableDebugMovie", "Platform"]);
+}
+
+/// GuiFSCommand::GetNumMembers 0x0051BE40 asks the resolved attribute for its
+/// member count. ScaleformManager 0x00517790 registers two members.
+#[test]
+fn proof_bridge_get_num_members_counts_named_members() {
+    let (_, mut hook, _, _) = party_movie();
+    let count = hook.fscommand("GetNumMembers", "Scaleform").map(|r| r.0);
+    assert_eq!(count, Some(ExternalValue::Number(2.0)));
+}
+
+/// GuiFSCommand::GetTlkString 0x0051EAE0 answers the talk table's text unchanged to every movie; the options screen's
+/// online options are marked as doing nothing, which pins A43 (the dead online services, their functionality off).
+#[test]
+fn proof_bridge_get_tlk_string_marks_only_the_options_screens_online_labels() {
+    use paragon_formats::{talk_tables, tlk};
+    let (_, mut hook, _, _) = party_movie();
+    let mut tables = talk_tables::TalkTables::new();
+    tables.push(talk_tables::Entry {
+        name: "core_en-us.tlk".into(),
+        file: "core_en-us.tlk".into(),
+        female: false,
+        table: Arc::new(tlk::Table::parse(tlk::encode(&[(376834, Some("Telemetry"))])).unwrap()),
+    });
+    hook.talks = Talks::from_tables(tables);
+    let label = |hook: &mut Hook| hook.fscommand("GetTlkString", "376834").map(|r| r.0);
+    assert_eq!(
+        label(&mut hook),
+        Some(ExternalValue::String("Telemetry".into())),
+        "another movie"
+    );
+    hook.movie = "optionsmenu".into();
+    assert_eq!(
+        label(&mut hook),
+        Some(ExternalValue::String("Telemetry *".into())),
+        "the options screen"
+    );
 }
 
 /// GuiExternal::GetGender 0x007140C0 calls CCCreature::GetGender 0x006A3650

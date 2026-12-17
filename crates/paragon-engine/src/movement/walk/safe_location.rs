@@ -10,8 +10,7 @@ use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
 use paragon_core::math::Vec3 as CoreVec3;
-use paragon_core::physics::physics_scene::SEGMENT_MIN_SQUARED;
-use paragon_core::world::placement::{Placed, SafeProbe, SafeSearch};
+use paragon_core::world::placement::{SafeProbe, SafeSearch};
 
 /// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving
 /// creature, 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least
@@ -52,44 +51,13 @@ pub fn get_safe_location(grid: &WalkGrid, at: [f32; 3], ask: SafeLocationAsk, pr
     grid.get_safe_location(Some(&scene), CoreVec3::from_array(at), ask, probe)
 }
 
-/// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and
-/// 0x0067CFA0, mask 0x02011134): from (x + s, y + s, z + 2 s) down to (x - s, y - s, z), both ends lifted 0.500001
-/// (0xB0DAA0), s the probe's half. `CCArea::IsLocationSafe` (0x0073DE70) gives `IsSegmentClearExceptMover` (0x0067CFA0)
-/// the low corner first and the high one second (stored at 0x0073DEEA and 0x0073DF01), and that casts from its second
-/// point to its first (the pushes at 0x0067D091..0x0067D09F: the ray's origin `to`, its end `from`), so the ray runs
-/// down. The closest hit alone decides: it passes when nothing is hit, or the closest is the mover's own controller
-/// (flag 0x10 and the mover's id, 0x0067D0C9); the creatures' controllers, the mover's own among them, are tested here
-/// as capsules in the scene's order (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
+/// Part of `CCArea::IsLocationSafe`: its ray at a candidate ([`SafeProbe::ray_clear`], 0x0073DEA1..0x0073DF06 over
+/// `IsSegmentClearExceptMover` 0x0067CFA0, mask 0x02011134) with the level's closest hit along it, `None` with no static
+/// physics.
 pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]) -> bool {
-    const LIFT: f32 = paragon_core::world::placement::RAY_LIFT;
-    if !probe.creatures_clear(Vec2::new(at[0], at[1]).core()) {
-        return false;
-    }
-    let s = probe.half;
-    let from = Vec3::new(at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT);
-    let to = Vec3::new(at[0] - s, at[1] - s, at[2] + LIFT);
-    let direction = to - from;
-    let reach = direction.length();
-    let along = |placed: Placed| {
-        let c = placed.controller;
-        let CoreVec3 { x, y, z } = placed.feet;
-        let mid = z + c.above;
-        let a = Vec3::new(x, y, mid - c.height * 0.5);
-        let b = Vec3::new(x, y, mid + c.height * 0.5);
-        crate::creature::body_shapes::ray_capsule(from, direction, reach, a, b, c.radius)
-    };
-    // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
-    // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller;
-    // a segment no longer than `Math::EPSILON` (0x00B26DD8) is not cast and meets nothing (0x0082DEB0).
-    let mover = probe.mover.and_then(along);
-    let blocks = |hit: f32| reach > SEGMENT_MIN_SQUARED && !matches!(mover, Some(own) if own <= hit);
-    if ground
-        .and_then(|g| g.segment_hit_distance(from.to_array(), to.to_array()))
-        .is_some_and(blocks)
-    {
-        return false;
-    }
-    !probe.others.iter().filter_map(|&c| along(c)).any(blocks)
+    probe.ray_clear(CoreVec3::from_array(at), |from, to| {
+        ground.and_then(|g| g.segment_hit_distance(from.to_array(), to.to_array()))
+    })
 }
 
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe`
@@ -108,7 +76,7 @@ mod physics_tests {
     use super::*;
     use crate::vector::ToCore;
     use paragon_core::math::Vec2 as CoreVec2;
-    use paragon_core::world::placement::Controller;
+    use paragon_core::world::placement::{Controller, Placed};
 
     #[test]
     fn safety_rays_meet_controllers_at_the_correct_height() {

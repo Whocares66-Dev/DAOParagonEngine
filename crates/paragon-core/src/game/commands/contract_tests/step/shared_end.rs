@@ -143,26 +143,15 @@ fn every_end_clears_the_root_motion_flags() {
     assert!(!w.creature_data(c).root_motion.is_lunging());
 }
 
-/// When a creature's command ends, signalled or silent, the command's end shall immediately ask its body to resume its
-/// look-at. [EndShared 0x00746900: ResumeLookAt 0x006A0040 at 0x00746A88]
+/// EndShared (0x00746900) resumes look-at and resets the idle twitch even for silent commands.
 #[test]
-fn every_end_resumes_the_look_at() {
+fn every_end_resumes_the_look_at_and_resets_the_idle_twitch() {
     for silent in [false, true] {
         let (mut w, _, c) = owner();
         w.clear_look_at_writes();
-        failed(&mut w, c, CommandData { silent, ..of(WAIT) }, FAILURE);
-        assert!(crate::test_support::look_at_resumes(&w, c) > 0, "silent {silent}");
-    }
-}
-
-/// When a creature's command ends, signalled or silent, the command's end shall immediately roll its idle twitch's
-/// countdown again. [EndShared 0x00746900: ResetTwitchCountdown(0) 0x006A59D0 at 0x00746A90]
-#[test]
-fn every_end_resets_the_idle_twitch() {
-    for silent in [false, true] {
-        let (mut w, _, c) = owner();
         w.take_twitch_reset(c);
         failed(&mut w, c, CommandData { silent, ..of(WAIT) }, FAILURE);
+        assert!(crate::test_support::look_at_resumes(&w, c) > 0, "silent {silent}");
         assert!(w.twitch_reset_due(c), "silent {silent}");
     }
 }

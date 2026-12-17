@@ -340,11 +340,11 @@ fn an_emitter_is_born_at_a_draw_over_32767_of_its_move() {
     let mut sim = EmitterSim::bare(&emitter);
     let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
     Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
-    // The first draw of a state of 1: (1 * 0x343FD + 0x269EC3) >> 16 & 0x7FFF = 41.
+    // The first draw of a state of 0: 0x269EC3 >> 16 & 0x7FFF = 38.
     let mut first = Lcg::default();
-    assert_eq!(first.raw(), 41);
+    assert_eq!(first.raw(), 38);
     assert_eq!(sim.particles.len(), 1);
-    assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
+    assert_eq!(sim.particles[0].position.x, 1000.0 * (38.0 / 32767.0));
 }
 
 /// Update 0x00552CF0, 0x00553212-0x00553284: four births a step over shapes of volume 1 and 3 give the first a

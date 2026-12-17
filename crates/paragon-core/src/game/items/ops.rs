@@ -299,15 +299,13 @@ pub fn destroy_item(game: &mut Game<'_>, item: u32) {
 }
 
 #[test]
-fn snapshot_preserves_order_and_duplicates_across_the_inline_limit() {
+fn item_property_walks_keep_the_insertion_order_and_duplicates_after_growth() {
     let mut ids = Snapshot::new([0; 4]);
     assert_eq!(ids.iter().next(), None);
     for id in [7, 3, 7, 2] {
         ids.push(id);
     }
     assert!(ids.iter().eq([7, 3, 7, 2]));
-    assert_eq!(ids.overflow.capacity(), 0);
     ids.push(3);
-    assert_eq!(ids.overflow, [3]);
     assert!(ids.iter().eq([7, 3, 7, 2, 3]));
 }

@@ -141,9 +141,9 @@ fn object_node_emitter_mesh_update_births_at_a_draw_of_the_move() {
         ..at_rest(0.1)
     }
     .run(&mut sim, &emitter, &mut Lcg::default());
-    // The first draw of a state of 1: 41.
+    // The first draw of a state of 0: 38.
     assert_eq!(sim.particles.len(), 1);
-    assert_eq!(sim.particles[0].position.x, 10.0 + 1000.0 * (41.0 / 32767.0));
+    assert_eq!(sim.particles[0].position.x, 10.0 + 1000.0 * (38.0 / 32767.0));
 }
 
 /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x0058451C-0x0058457A: bound, each shape's share takes
@@ -263,7 +263,7 @@ fn object_node_emitter_mesh_update_leaves_the_shares_at_a_count_of_zero() {
 
 /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x0058447C: births go to the shape records only while
 /// +0x4C0 is set, which the binding sets only as it adds a record (`BindToPhysicsShapes` 0x005420F0, 0x005422A0),
-/// so an emitter bound to no shape is born on its move, the first at the draw of 41 over 32767.
+/// so an emitter bound to no shape is born on its move, the first at the draw of 38 over 32767.
 #[test]
 fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
     let (emitter, mut sim) = on_shapes(&[]);
@@ -271,7 +271,7 @@ fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
     let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
     Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
     assert_eq!(sim.particles.len(), 4);
-    assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
+    assert_eq!(sim.particles[0].position.x, 1000.0 * (38.0 / 32767.0));
 }
 
 /// `MeshParticle::InitRoll` 0x005AC9A0: a mesh particle's roll axis is the RollAxis turned by the emitter's

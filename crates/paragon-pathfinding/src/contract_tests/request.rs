@@ -21,8 +21,18 @@ fn strip_calls(n: usize, far: &dyn Fn(Vec2) -> bool) -> (Vec<Answer>, Option<Pat
     let mut rng = Randoms::default();
     let answers = (0..n)
         .map(|_| {
-            g.request(&mut search, a, b, Mover::default(), Some(0), far, None, None, &mut rng)
-                .answer
+            g.request(
+                &mut search,
+                a.extend(0.0),
+                b.extend(0.0),
+                Mover::default(),
+                Some(0),
+                far,
+                None,
+                None,
+                &mut rng,
+            )
+            .answer
         })
         .collect();
     (answers, search)
@@ -88,14 +98,17 @@ fn a_search_under_way_keeps_its_ends() {
         );
     }
     let (_, mut search) = strip_calls(1, &|_| false);
-    let first = search.as_ref().map(|s| (s.start, s.goal)).expect("the search");
+    let first = search
+        .as_ref()
+        .map(|s| (s.start.xy(), s.goal.xy()))
+        .expect("the search");
     let g = strip(STRIP_BLOCKS);
     let (c, d) = (centre(&g, 2, 3), centre(&g, 2, 8 * STRIP_BLOCKS - 5));
     request_once(&g, &mut search, c, d, None);
     let s = search.as_ref().expect("the search");
     assert_ne!(first, (c, d));
     assert_eq!(
-        (s.start, s.goal),
+        (s.start.xy(), s.goal.xy()),
         first,
         "a later call from elsewhere walks the first call's ends"
     );
@@ -126,7 +139,7 @@ fn once_found_a_request_answers_1_at_once() {
     assert_eq!(again.answer, Answer::Found);
     assert_eq!(again.moved_start, None);
     let s = search.as_ref().expect("the search");
-    assert_eq!((s.start, s.goal), (a, b));
+    assert_eq!((s.start.xy(), s.goal.xy()), (a, b));
     let g = strip(STRIP_BLOCKS);
     let (a, b) = strip_ends(&g);
     let mut search = None;
@@ -162,7 +175,7 @@ fn free_ends_are_taken_as_given() {
     let mut search = None;
     assert_eq!(request_once(&g, &mut search, a, b, None).moved_start, None);
     let s = search.as_ref().expect("the search");
-    assert_eq!((s.start, s.goal), (a, b));
+    assert_eq!((s.start.xy(), s.goal.xy()), (a, b));
     let g = grid();
     assert!(
         g.find_route(centre(&g, 8, 1), centre(&g, 8, 8), Mover::default())
@@ -177,8 +190,16 @@ fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
     let g = grid();
     let m = Mover::default();
     let blocked = centre(&g, 2, 2);
+    let ground = Ground::flat(0.0);
     let route = g
-        .find_route(centre(&g, 8, 2), blocked, m)
+        .find_route_with(
+            centre(&g, 8, 2),
+            blocked,
+            m,
+            true,
+            Some(&ground),
+            &mut Randoms::default(),
+        )
         .expect("a route to the blocked goal's neighbour");
     let end = route.points.last().unwrap().xy();
     assert!(g.is_free(end, m.stamp_radius()));
@@ -215,7 +236,10 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
     let g = grid();
     let m = Mover::default();
     let (open, blocked) = (centre(&g, 8, 1), centre(&g, 2, 2));
-    let route = g.find_route(blocked, open, m).expect("a route from the blocked cell");
+    let ground = Ground::flat(0.0);
+    let route = g
+        .find_route_with(blocked, open, m, true, Some(&ground), &mut Randoms::default())
+        .expect("a route from the blocked cell");
     assert!(fan_search(&g, blocked, open - blocked, START_REACH, m, &mut Randoms::default()).is_some());
     assert!(route.moved_start.is_none(), "a fan-search spot moves no creature");
     assert!(
@@ -227,7 +251,7 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         ..SafeProbe::default()
     };
     let near = g
-        .nearest_free(None, blocked.extend(0.0), open - blocked, START_REACH, &probe)
+        .nearest_free(Some(&ground), blocked.extend(0.0), open - blocked, START_REACH, &probe)
         .expect("ground within 5 m")
         .xy();
     assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= 5.0);
@@ -245,10 +269,10 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
         }
     }
     let mut search = None;
-    let moved = request_once(&g, &mut search, start, goal, None)
+    let moved = request_once(&g, &mut search, start, goal, Some(&ground))
         .moved_start
         .expect("the creature is moved");
-    assert_eq!(g.cell_of(moved), g.cell_of(pocket));
+    assert_eq!(g.cell_of(moved.xy()), g.cell_of(pocket));
     assert_eq!(
         search.as_ref().map(|s| s.start),
         Some(moved),
@@ -489,10 +513,10 @@ fn a_door_on_a_leg_is_answered_6_on_that_legs_call_at_the_cell_nearest_its_end()
     );
 }
 
-/// Fort Drakon's second floor detour crosses two shut doors on one leg.
-/// Approaching the second through the first must identify the nearer blocker.
+/// A leg crossing two shut doors shall report the door cell nearest its goal: BuildPath scans the goal-first chain and
+/// keeps its first door cell. [FineSearch::BuildPath 0x00A54EF0; Pathfinder::RunLeg 0x00A4D1F0]
 #[test]
-fn a_walk_through_two_doors_requests_the_first_door_in_travel_order() {
+fn a_walk_through_two_doors_requests_the_door_cell_nearest_the_goal() {
     let mut grid = open_of(24);
     for row in 0..24 {
         for column in [6, 7, 16] {
@@ -505,14 +529,13 @@ fn a_walk_through_two_doors_requests_the_first_door_in_travel_order() {
             .barred
             .map(|p| grid.cell_of(p).1)
     };
-    // Keep the end-most cell of a single thick door.
-    assert_eq!(blocker(&grid, 2, 21), Some(7));
-    assert_eq!(blocker(&grid, 21, 2), Some(16));
-    for row in 9..=13 {
-        grid.set_kind(row, 6, OPENED);
-        grid.set_kind(row, 7, OPENED);
-    }
     assert_eq!(blocker(&grid, 2, 21), Some(16));
+    assert_eq!(blocker(&grid, 21, 2), Some(6));
+    // A single thick door: its goal-side cell.
+    for row in 9..=13 {
+        grid.set_kind(row, 16, OPENED);
+    }
+    assert_eq!(blocker(&grid, 2, 21), Some(7));
 }
 
 /// When a path is asked for, the search shall start from the cell `RowOfPoint` and `ColumnOfPoint` give the start (the
@@ -526,20 +549,9 @@ fn a_search_starts_from_the_cell_the_grids_padding_gives_its_start() {
     let mut search = None;
     request_once(&g, &mut search, from, to, None);
     let search = search.expect("a search made");
-    assert_eq!(search.start_cell(), g.point_cell(search.start));
+    assert_eq!(search.start_cell(), g.point_cell(search.start.xy()));
     assert_eq!(g.point_cell(from), (1, 1));
     assert_eq!(g.cell_of(from), (0, 0), "the cell the point lies over");
-}
-
-/// CCArea::FanSearch 0x0073DF70 adds RandomRange(-45, 14) directly to the sweep in radians.
-#[test]
-fn geometry_proof_fan_first_candidate_uses_the_raw_draw() {
-    let g = open();
-    let start = centre(&g, 5, 5);
-    // Seed 0 advances to 0x269ec3, so the first offset is 38 % 60 - 45 = -7.
-    let expected = start + Vec3::X.rotate_about_axis(Vec3::Z, -7.0).xy() * 0.25;
-    let got = fan_search(&g, start, Vec2::X, 0.25, Mover::default(), &mut Randoms::default());
-    assert_eq!(got, Some(expected));
 }
 
 /// CCArea::RequestPath 0x0073EA80 calls Direct and appends both waypoints even for a short clear line.

@@ -346,4 +346,32 @@ mod tests {
         assert_eq!(r5.entered, vec![b]);
         assert!(r5.staying.is_empty());
     }
+
+    /// RaisePlaceableCollisionEvent (0x0074DAA0) suppresses repeats for every
+    /// placeable in one step, even when the controller overlaps many twins.
+    #[test]
+    fn entering_many_pairs_of_twins_queues_one_collision_per_placeable() {
+        let mut w = World::default();
+        let hero = w.hero();
+        crate::game::party::selection::set_selection(&mut w, hero, false);
+        w.set_moving(hero, true);
+        let mut reports = TriggerReports::default();
+        let mut places = Vec::new();
+        for _ in 0..12 {
+            let p = w.add(ObjectType::Placeable, "p", "", 0, Vec3::ZERO);
+            places.push(p);
+            reports.entered.push((hero, p, PlaceableShape::Twin(0)));
+        }
+        for &p in &places {
+            reports.entered.push((hero, p, PlaceableShape::Twin(1)));
+        }
+        on_trigger(&mut w, &crate::game::NO_TABLES, &reports);
+        let mut collisions = Vec::new();
+        while let Some((_, q)) = w.next_due_to() {
+            if q.event.kind == 77 {
+                collisions.push(q.event.target);
+            }
+        }
+        assert_eq!(collisions, places);
+    }
 }

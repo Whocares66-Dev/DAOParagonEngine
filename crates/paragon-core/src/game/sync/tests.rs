@@ -824,45 +824,28 @@ fn sync_effect_placement_asks_no_ground_height() {
     assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
 }
 
-/// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int
-/// 1 of 1 turns the holder to the effect's float 0; with any other value it turns to its partner.
+/// SyncEffectPlacement reads the facing from float 0 for mode 1 (0x007A6E38)
+/// or vector 2 for mode 2 (0x007A6E58). Other modes face the partner along -Y.
 #[test]
-fn sync_effect_placement_faces_float_0_only_where_int_1_is_1() {
+fn a_sync_effects_facing_mode_selects_the_angle_point_or_partner() {
     let (w, ogre, hero) = ogre_and_hero(2.0);
-    let facing = |int1: i32| {
-        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.set_ints(vec![0, int1]);
-        e.engine.set_floats(vec![degrees(EIGHTH)]);
-        placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
-    };
-    assert_eq!(facing(FACE_FLOAT0), degrees(EIGHTH));
-    for other in [0, 3, -1] {
-        assert!(
-            (facing(other).abs() - 180.0).abs() < 1e-3,
-            "int 1 of {other} faces the ogre, along -y"
-        );
-    }
-}
-
-/// `SyncEffectPlacement` (0x007A6E58..0x007A6E7D): the record's byte +0x31 is `GetInteger(1) == 2` and its point
-/// the effect's vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its
-/// partner.
-#[test]
-fn sync_effect_placement_faces_the_point_only_where_int_1_is_2() {
-    let (w, ogre, hero) = ogre_and_hero(2.0);
-    let facing = |int1: i32| {
-        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
-        e.engine.set_ints(vec![0, int1]);
-        e.engine
-            .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
-        placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap()
-    };
-    assert!(near(facing(FACE_POINT), -degrees(1.0)), "faces the point, along +x");
-    for other in [0, 3, -1] {
-        assert!(
-            (facing(other).abs() - 180.0).abs() < 1e-3,
-            "int 1 of {other} faces the ogre, along -y"
-        );
+    for (by_point, mode) in [(false, 1), (true, 2)] {
+        for int1 in [mode, 0, 3, -1] {
+            let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+            e.engine.set_ints(vec![0, int1]);
+            if by_point {
+                e.engine
+                    .set_vectors(vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)]);
+            } else {
+                e.engine.set_floats(vec![degrees(EIGHTH)]);
+            }
+            let facing = placement(&w, &ROWS, hero, &e).unwrap().facing.unwrap();
+            match int1 {
+                1 => assert_eq!(facing, degrees(EIGHTH)),
+                2 => assert!(near(facing, -degrees(1.0)), "along +X"),
+                _ => assert!((facing.abs() - 180.0).abs() < 1e-3, "mode {int1}"),
+            }
+        }
     }
 }
 

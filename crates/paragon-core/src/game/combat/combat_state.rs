@@ -277,13 +277,8 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.push_combat_body(c, BodyChange::Trees(true));
-        assert_eq!(w.pending_combat_body(c), [BodyChange::Trees(true)]);
-        assert_eq!(w.take_pending_combat_body(c), [BodyChange::Trees(true)]);
-        assert!(w.pending_combat_body(c).is_empty());
-        assert!(w.ecs().get::<PendingCombatBody>(w.entity_of(c).unwrap()).is_none());
-
         w.push_combat_body(c, BodyChange::Trees(false));
+        assert_eq!(w.all_pending_combat_body(), [(c, BodyChange::Trees(false))]);
         w.destroy(c);
         assert!(w.all_pending_combat_body().is_empty());
 

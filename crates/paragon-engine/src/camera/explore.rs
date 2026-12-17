@@ -135,18 +135,8 @@ pub(super) fn camera_rules(
         .entity(world.active_party.0)
         .and_then(|entity| world.kinds.get(entity).ok())
         .is_some();
-    let collected: Vec<(u32, bool)> = if has_party {
-        let selection = world.party.selection.ids();
-        world
-            .party
-            .membership
-            .active()
-            .iter()
-            .map(|&member| (member, selection.contains(&member)))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let collected =
+        paragon_core::game::party::membership::collect_active_party_members(has_party.then_some(&*world.party));
     targets.clear();
     targets.extend(collected.iter().filter_map(|&(member, _)| {
         world

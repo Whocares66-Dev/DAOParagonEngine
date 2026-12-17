@@ -31,7 +31,8 @@ fn a_ray_meets_a_creature_only_within_its_capsules_radius() {
             feet: ray.feet,
         };
         let (from, to) = (Vec3::new(-0.3, -0.3, ray.from_z), Vec3::new(0.3, 0.3, ray.from_z + 0.6));
-        assert_eq!(placed.meets_segment(from, to), ray.met, "{}", ray.name);
+        let entry = placed.ray_entry(from, to - from, from.distance(to));
+        assert_eq!(entry.is_some(), ray.met, "{}", ray.name);
     }
 }
 
@@ -233,5 +234,5 @@ fn geometry_proof_nearer_mover_masks_the_other_controller() {
         others: vec![body(-0.1)],
         ..SafeProbe::default()
     };
-    assert!(probe.controllers_clear_of_ray(Vec3::ZERO));
+    assert!(probe.ray_clear(Vec3::ZERO, |_, _| None));
 }

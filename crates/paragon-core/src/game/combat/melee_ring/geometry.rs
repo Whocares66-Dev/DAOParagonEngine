@@ -2,6 +2,7 @@ use crate::game::combat::attack::reach::MELEE_REACH;
 use crate::math::{Quat, Vec2, Vec3};
 use crate::world::objects::shapes::touches_edge;
 use crate::world::state::object::place::Place as ObjectPlace;
+use paragon_math::polygon::point_in_triangle;
 
 /// The places of a ring and the degrees of each (the table at `0x00B230F8`).
 pub(super) const PLACES: usize = 40;
@@ -291,20 +292,6 @@ fn point_fits(centre: Vec3, p: Vec2, fits: &dyn Fn(Vec2) -> Option<f32>) -> Opti
     // `Vector3::Normalized` (0x00451A30) gives (1, 0, 0), level, for a vector within a millimetre.
     let slope = Vec3::new(p.x - cx, p.y - cy, z - cz).normalized().elevation();
     (slope.abs() <= SLOPE_DEGREES).then_some(Vec3::new(p.x, p.y, z))
-}
-
-/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when
-/// `(p - a).cross(b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as
-/// inside; only one winding can hold a point). The ring's places run clockwise from +Y, so centre, vertex, next vertex
-/// is the winding that does. Only a product below 0 is outside: a product that is not a number passes each test
-/// (0x004EB0A3 `TEST AH, 0x41` and 0x004EB0D1, 0x004EB0F4 `JNP` all take unordered as at least 0). The products stay on
-/// the x87 stack unrounded: f64 here. Also `WalkGrid::triangle_clear`'s test (`Pathfinding::Grid::TriangleClear`
-/// 0x00A471E0, 0x00A47353).
-pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    let d = |x: f32, y: f32| f64::from(x) - f64::from(y);
-    let cross = |o: Vec2, u: Vec2, v: Vec2| d(p.x, o.x) * d(v.y, u.y) - d(v.x, u.x) * d(p.y, o.y);
-    let holds = |x: f64| x >= 0.0 || x.is_nan();
-    holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
 }
 
 /// `MeleeRing::PlaceOfPoint` (0x007CAF60): the place under a point's [`bearing`] from the ring's centre, the point at

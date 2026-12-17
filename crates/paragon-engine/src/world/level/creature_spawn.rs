@@ -188,8 +188,8 @@ pub(super) fn spawn_creature_with(
             base,
             &mut lods,
             |loader, file, drawable, lods| {
-                let model_key = crate::world::level::loader::ascii_lowercase(model);
-                let file_key = crate::world::level::loader::ascii_lowercase(file);
+                let model_key = paragon_formats::ascii_lowercase(model);
+                let file_key = paragon_formats::ascii_lowercase(file);
                 if let Some(tint) = assembly.item_tints.get(model_key.as_ref()).copied() {
                     assembly.set_item_tint(file_key.as_ref(), tint);
                 }

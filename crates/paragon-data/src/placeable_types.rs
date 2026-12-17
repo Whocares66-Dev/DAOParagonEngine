@@ -113,14 +113,6 @@ pub fn groups_mask(install: &Index, appearance: i32) -> Option<u32> {
     })
 }
 
-/// Part of `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0, `paragon_core::world::objects::placeable::removed_when_dead`):
-/// the type's `RemoveWhenDead` read from the install for [`InstallPlaceableTypes`], the walk grid's tables.
-fn removed_when_dead(install: &Index, appearance: i32) -> bool {
-    cell(install, appearance, "RemoveWhenDead")
-        .and_then(|c| c.number())
-        .is_some_and(|n| n != 0.0)
-}
-
 /// The install's placeable types as the walk grid's stamps ask them ([`paragon_core::world::objects::walk_patch`]),
 /// each type's patches read once and kept on the install.
 pub struct InstallPlaceableTypes {
@@ -139,6 +131,7 @@ impl paragon_core::world::objects::walk_patch::PlaceableTypes for InstallPlaceab
     }
 
     fn removed_when_dead(&self, appearance: i32) -> bool {
-        removed_when_dead(&self.install, appearance)
+        let data = crate::install_data::InstallData::new(&self.install, None);
+        paragon_core::world::objects::placeable::removed_when_dead(&data, appearance)
     }
 }

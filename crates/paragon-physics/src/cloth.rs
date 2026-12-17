@@ -33,47 +33,52 @@ pub const ATTACH_TO_SHAPE: u32 = 2;
 pub const ATTACH_VERTEX: u32 = 3;
 
 /// One entry of a cloth's attachment list (`ModelHierarchyReader::ReadClothAttachment` 0x0058F3E0), as far as the
-/// install's reader hands it over: the type and the vertex. Left: the shape's name and the local position (types 2 and
-/// 3) and the tearable flag, which DAOLib's `model::ClothAttachment` holds and Paragon's shim does not pass on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// install's reader hands it over: the type, the vertex and the named shape. Left: the local position (type 3) and the
+/// tearable flag.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attachment {
     pub kind: u32,
     /// The vertex's index, none for the file's null.
     pub vertex: Option<u32>,
+    /// The shape's name (types 2 and 3).
+    pub shape: String,
 }
 
-/// What a cloth's attachments hold, [`held`]'s answer.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Held {
-    /// Whether an entry attaches the cloth to shapes of its object (types 1 and 2): the vertices inside them are held,
-    /// which only the host's shapes can say.
-    pub by_shapes: bool,
-    /// The vertices held by their index (type 3), each once, in the list's order.
-    pub vertices: Vec<usize>,
-}
-
-/// `PhysicsCloth::AttachToShapes` (0x008304F0) over a cloth's attachment list: what holds a cloth of `vertex_count`
-/// vertices is what its file lists, and nothing else. A cloth with no attachment is held nowhere.
+/// `PhysicsCloth::AttachToShapes` (0x008304F0): the vertices of a cloth of `vertex_count` vertices its attachment
+/// list holds, walked in the file's order. Type 1 holds the vertices inside any of the object's shapes; any other type
+/// first finds its named shape (`FindShapeByName` 0x008391A0, `find`, the shape's index), and where the object has none
+/// the walk ends there, the entries after it unread (the return at 0x008306FA); type 2 then holds the vertices inside
+/// that shape (`NxCloth::attachToShape` 0x008306FC), type 3 its one vertex (`attachVertexToShape`, 0x00830713 on).
+/// `inside(shape, vertex)` answers whether the vertex at rest lies in the shape (none: in any of the object's). Each
+/// vertex is held once, in the order held; a cloth with no attachment is held nowhere.
 ///
-/// Left: an entry of type 2 or 3 whose named shape the object lacks ends the walk, the entries after it unread
-/// (`FindShapeByName` 0x008391A0 answering none, the return at 0x008306FA); the names are not handed over (see
-/// [`Attachment`]), so every such shape is taken as found. A type-3 vertex is pinned at its local position in the
-/// shape's frame; the host, with no position, holds it where it rests. An index at or past the count is dropped here,
-/// where the exe hands it to PhysX as it is.
-pub fn held(attachments: &[Attachment], vertex_count: usize) -> Held {
-    let mut held = Held::default();
+/// Not ported: a type-3 vertex is pinned at its local position in the shape's frame; the host, with no position, holds
+/// it where it rests. An index at or past the count is dropped here, where the exe hands it to PhysX as it is.
+pub fn held(
+    attachments: &[Attachment],
+    vertex_count: usize,
+    find: &dyn Fn(&str) -> Option<usize>,
+    inside: &dyn Fn(Option<usize>, usize) -> bool,
+) -> Vec<usize> {
+    let mut held = Vec::new();
+    let mut hold = |vertex: usize| {
+        if vertex < vertex_count && !held.contains(&vertex) {
+            held.push(vertex);
+        }
+    };
     for attachment in attachments {
-        match attachment.kind {
-            ATTACH_TO_OBJECT | ATTACH_TO_SHAPE => held.by_shapes = true,
-            ATTACH_VERTEX => {
-                if let Some(vertex) = attachment.vertex.map(|v| v as usize)
-                    && vertex < vertex_count
-                    && !held.vertices.contains(&vertex)
-                {
-                    held.vertices.push(vertex);
-                }
-            }
-            _ => {}
+        let shape = match attachment.kind {
+            ATTACH_TO_OBJECT => None,
+            ATTACH_TO_SHAPE | ATTACH_VERTEX => match find(&attachment.shape) {
+                Some(shape) => Some(shape),
+                None => break,
+            },
+            _ => continue,
+        };
+        match (attachment.kind, attachment.vertex) {
+            (ATTACH_VERTEX, Some(vertex)) => hold(vertex as usize),
+            (ATTACH_VERTEX, None) => {}
+            _ => (0..vertex_count).filter(|&v| inside(shape, v)).for_each(&mut hold),
         }
     }
     held
@@ -96,28 +101,23 @@ mod tests {
     }
 
     /// Where a cloth's attachment list has entries of type 3, the cloth shall be held at those vertices by their
-    /// index; where it has an entry of type 1 or 2 it shall be held by its object's shapes; a cloth with no attachment
-    /// shall be held nowhere. [PhysicsCloth::AttachToShapes 0x008304F0; ReadClothAttachment 0x0058F3E0]
+    /// index; where it has an entry of type 1 or 2 it shall be held by the vertices inside its object's shapes; a cloth
+    /// with no attachment shall be held nowhere. [PhysicsCloth::AttachToShapes 0x008304F0]
     #[test]
     fn a_cloth_is_held_where_its_attachments_say() {
-        let vertex = |v| Attachment {
-            kind: ATTACH_VERTEX,
-            vertex: Some(v),
+        let entry = |kind, vertex: Option<u32>| Attachment {
+            kind,
+            vertex,
+            shape: "pole".into(),
         };
-        // A flag held along its pole's edge: the vertices listed, not its top row.
-        let flag = held(&[vertex(0), vertex(4), vertex(8)], 16);
-        assert!(!flag.by_shapes);
-        assert_eq!(flag.vertices, vec![0, 4, 8]);
-        // The banners' one entry: the object's shapes, no vertex of its own.
-        let banner = held(
-            &[Attachment {
-                kind: ATTACH_TO_OBJECT,
-                vertex: None,
-            }],
-            16,
+        let found = |name: &str| (name == "pole").then_some(0);
+        let top = |_: Option<usize>, v: usize| v < 4;
+        let flag = [0, 4, 8].map(|v| entry(ATTACH_VERTEX, Some(v)));
+        assert_eq!(held(&flag, 16, &found, &top), vec![0, 4, 8]);
+        assert_eq!(
+            held(&[entry(ATTACH_TO_OBJECT, None)], 16, &found, &top),
+            vec![0, 1, 2, 3]
         );
-        assert!(banner.by_shapes);
-        assert!(banner.vertices.is_empty());
-        assert_eq!(held(&[], 16), Held::default());
+        assert!(held(&[], 16, &found, &top).is_empty());
     }
 }

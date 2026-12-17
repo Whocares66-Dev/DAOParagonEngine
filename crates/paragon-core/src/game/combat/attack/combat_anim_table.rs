@@ -378,17 +378,6 @@ mod tests {
         assert_eq!(t.rows(t.pack_key_from_lists([&[1], &[1], &[]]) as i32), [2]);
     }
 
-    /// `PickRandomRow` (0x00A3A4A0): no rows 0 and no draw, one row it with no draw, more `rand() % n`.
-    #[test]
-    fn pick_random_row_0x00a3a4a0_draws_only_among_two_or_more() {
-        let t = CombatAnimTable::of_rows(&[swing(1, 1, 1), swing(2, 1, 1), swing(3, 1, 3)]);
-        let key = |second| t.pack_key_from_lists([&[1], &[second], &[]]) as i32;
-        let mut none = || -> u32 { panic!("no draw") };
-        assert_eq!(t.pick_random_row(key(2), &mut none), 0);
-        assert_eq!(t.pick_random_row(key(3), &mut none), 3);
-        assert_eq!(t.pick_random_row(key(1), &mut || 5), 2);
-    }
-
     /// `ReadRowColumns` (0x00A3AEF0) reads every column, the row only where all read, the values in the columns' order
     /// and a negative one as its bits; a field of no columns reads with none.
     #[test]

@@ -263,13 +263,6 @@ fn cached<T: Clone>(
     value
 }
 
-fn contains_ignore_ascii_case(haystack: &str, needle: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
-}
-
 /// An actor of the install by its file name.
 fn actor(install: &Index, name: &str) -> Option<Arc<FaceActor>> {
     let cache = install.kept(|| FaceActorsCache(new_lru(64)));
@@ -294,8 +287,10 @@ fn blueprint(install: &Index, model: &str) -> Option<String> {
     })
 }
 
-/// The face rig of a creature drawn with these models and bones (by name in lower case), where one of its head's models
-/// names an actor.
+/// The face rig of a creature drawn with these models and bones (by name in lower case), where one of its models names
+/// an actor: the first model whose blueprint has one (`ModelHierarchyReader::ReadObjectBlueprint` 0x00595E90 reads
+/// `MMHFacialAnimationBlueprintName` of every model; `ObjectBlueprint::Instantiate` 0x00568590 makes the face player
+/// for the first that has an actor, whatever the model's name).
 pub fn rig(
     install: &Index,
     models: &[String],
@@ -303,10 +298,7 @@ pub fn rig(
     parent_of: &HashMap<String, String>,
     written: &HashMap<String, String>,
 ) -> Option<FaceRig> {
-    let name = models
-        .iter()
-        .filter(|m| contains_ignore_ascii_case(m, b"_hed_") || contains_ignore_ascii_case(m, b"_uhm_"))
-        .find_map(|m| blueprint(install, m))?;
+    let name = models.iter().find_map(|m| blueprint(install, m))?;
     let actor = actor(install, &name)?;
     // The skeleton's nodes (lower case) and their parents, for the three bind passes, which take the names as written.
     let names: Vec<&String> = bones.keys().collect();
@@ -706,6 +698,30 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
 
+    /// ReadObjectBlueprint 0x00595E90 and Instantiate 0x00568590 take the actor from
+    /// field 6248 regardless of the resource name. Both models carry the same MMH.
+    #[test]
+    fn clip_sites_actor_does_not_require_a_head_filename() {
+        let Some(game) = crate::test_support::install() else {
+            return;
+        };
+        let index = Index::build(&std::env::temp_dir().join("paragon-clip-sites-face"), None, None).unwrap();
+        let mmh = game.read("hm_uhm_basa_0.mmh").unwrap();
+        index.add_virtual_file("test", "a_uhm_actor.mmh", mmh.clone());
+        index.add_virtual_file("test", "actor.mmh", mmh);
+        index.add_virtual_file("test", "humanmale.fxa", game.read("humanmale.fxa").unwrap());
+        let mut bones = HashMap::default();
+        bones.insert("neck".to_owned(), Entity::PLACEHOLDER);
+        bones.insert("jawbone".to_owned(), Entity::PLACEHOLDER);
+        let mut parents = HashMap::default();
+        parents.insert("jawbone".to_owned(), "neck".to_owned());
+        let mut written = HashMap::default();
+        written.insert("neck".to_owned(), "Neck".to_owned());
+        let make = |model: &str| rig(&index, &[model.to_owned()], &bones, &parents, &written);
+        assert!(make("a_uhm_actor").is_some());
+        assert!(make("actor").is_some());
+    }
+
     /// The install's own files, where this machine has them: Jowan's line moves the face of the head's actor, and its
     /// jaw goes down (a turn about the jaw bone's own axis, not a swing).
     #[test]
@@ -728,14 +744,6 @@ mod tests {
             .filter_map(|i| actor.evaluate(&set, anim, i as f32 * 0.1))
             .any(|f| f.bones[jaw].node_rotation[..3].iter().any(|v| v.abs() > 0.01));
         assert!(moved, "the jaw never turned");
-    }
-
-    #[test]
-    fn contains_ignore_ascii_case_matches_mixed_case_substrings() {
-        assert!(contains_ignore_ascii_case("HM_HED_basa_0", b"_hed_"));
-        assert!(contains_ignore_ascii_case("hm_UhM_basa_0", b"_uhm_"));
-        assert!(!contains_ignore_ascii_case("hm_arm_basa_0", b"_hed_"));
-        assert!(!contains_ignore_ascii_case("hed", b"_hed_"));
     }
 
     /// Idle face rigs must not be spuriously marked changed by `clock`, `restore`, or `apply`.

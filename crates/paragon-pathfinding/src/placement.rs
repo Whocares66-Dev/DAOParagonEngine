@@ -66,9 +66,9 @@ pub trait Scene {
     fn sphere_clear(&self, centre: Vec3, radius: f32, mask: u32) -> bool;
 }
 
-/// The scene of a search over the walk grid alone, with no host's physics: a point's height is the one it is asked at,
-/// no line, segment or sphere meets anything, and IsLocationSafe's ray meets only the probe's creatures
-/// ([`SafeProbe::creatures_clear`]), as the engine's casts answer with no physics scene.
+/// The scene of a search over the walk grid alone, with no host's physics, as the engine's casts answer with no physics
+/// scene: a point's height is the one it is asked at, no line, segment or sphere meets anything, and IsLocationSafe's
+/// ray never passes (`CCArea::IsSegmentClearExceptMover` 0x0067CFA0 answers false with no scene or physics scene).
 pub struct GridAlone;
 
 impl Scene for GridAlone {
@@ -84,8 +84,8 @@ impl Scene for GridAlone {
         true
     }
 
-    fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
-        probe.creatures_clear(at.xy())
+    fn location_ray_clear(&self, _: &SafeProbe, _: Vec3) -> bool {
+        false
     }
 
     fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
@@ -169,8 +169,7 @@ pub fn walk_segment(
 impl WalkGrid {
     /// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) at a point, over the scene given: the grid's IsFree there
     /// with the probe's half radius halved (0x0073DE94 to 0x00A62A90; no stamps), then the one ray across the footprint
-    /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene nothing is cast, and only the probe's
-    /// creatures can stand in the way.
+    /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene the ray fails ([`GridAlone`]).
     pub fn is_location_safe_in(&self, scene: Option<&dyn Scene>, at: Vec3, probe: &SafeProbe) -> bool {
         // IsFree at the half radius, then the one ray.
         let free = self.is_free_with(at.xy(), probe.half * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
@@ -183,15 +182,11 @@ impl WalkGrid {
     /// level's shapes ([`Scene::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
     /// ([`Mover::stamp_radius`], 0x00A62730), and the grid's clearance (AreaGridClearance, 0 where the layout has no
     /// field 3089, as core reads it; 1.0 only with no grid, never here). With no `scene` the line is clear (0x006851D0
-    /// answers 1 with no physics world). On a clear line the engine clears the path (`MovementPath::Clear` 0x00A62F30,
-    /// the call at 0x0073EF10: its start, goal and found mark emptied) before SetStart and SetGoal; the caller here
-    /// builds the two-point path afresh. The exe's ends carry the creature's z and the command's; this rule is given
-    /// the ends on the grid (x and y), so each end's z is GroundHeight under it asked from the grid's height (the
-    /// grid's height itself with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
-    pub fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&dyn Scene>) -> bool {
+    /// answers 1 with no physics world). The ends are the search's own, each with its height. On a clear line the engine
+    /// clears the path (`MovementPath::Clear` 0x00A62F30, the call at 0x0073EF10: its start, goal and found mark emptied)
+    /// before SetStart and SetGoal; the caller here builds the two-point path afresh.
+    pub fn walk_line(&self, a: Vec3, b: Vec3, m: Mover, scene: Option<&dyn Scene>) -> bool {
         const HEIGHTS: f32 = 0.5;
-        let z = |p: Vec2| scene.map_or(self.cell_height(p), |g| g.ground_height(p.extend(self.cell_height(p))));
-        let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
         (a.z - b.z).abs() <= HEIGHTS
             && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), WALK_SEGMENT_LIFT, self.clearance))
     }
@@ -296,8 +291,9 @@ impl WalkGrid {
             // between the two bounds (0x0073E086 to 0x0073E0A9).
             let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
                 .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
-            // Vanilla FanSearch (0x0073DF70) mixes degree jitter with a radian sweep at 0x0073E147 and 0x0073E21D.
-            // Paragon combines both in degrees and converts the result to radians for RotateAboutAxis (#505).
+            // Improvement over the exe (#505, a69597c6d): vanilla FanSearch (0x0073DF70) adds its degree jitter to a
+            // radian sweep (0x0073E147, 0x0073E21D), turning the fan by -45 to 14 radians; Paragon sums both in
+            // degrees and converts once for RotateAboutAxis.
             let jitter = rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET;
             let mut a = 0;
             while a < 180 {

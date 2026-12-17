@@ -201,6 +201,13 @@ impl Hook {
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe
             // sets no answer and the movie keeps its preset; here 0).
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().count(args.trim()) as f64).into()),
+            // `GuiFSCommand::ListMemberNames` 0x00520340: the names of the attribute's members into `fsc_retval`;
+            // nothing for a path whose members the tree does not model (the exe's empty list sets nothing either).
+            "ListMemberNames" => {
+                let names = self.tree.lock().member_names(args.trim())?;
+                let names = names.iter().map(|n| ExternalValue::String((*n).into())).collect();
+                Some(ExternalValue::List(names).into())
+            }
             // `GuiFSCommand::SetValue` 0x0051BD40 and `SetValueUnicode` 0x0051F6E0: the path up to the first space, the
             // rest the value (with no space both the whole argument), set on the attribute (nothing for a path the tree
             // lacks); SetValueUnicode's value is decoded to 16-bit units (`Tree::set_value_unicode`).

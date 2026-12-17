@@ -20,14 +20,16 @@ impl Functions<'_> {
     pub(crate) fn is_location_safe(&self, m: &mut Machine) -> Result<(), String> {
         // ISLOCATIONSAFE (0x0065AF40): takes no object. No area at the location's id: 0. Else CCArea::IsLocationSafe
         // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
-        // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
+        // controller (none excepted), the radius the literal 0.5. No test of creatures' positions. An area missing from
+        // the pathfinding world's grids fails IsFree (`World::CircleClear` 0x00A46FC0 finds no entry); a host with no
+        // test of its own is asked over the grid alone.
         let l = pop_location(m)?;
         let safe = self.location_probe(l.area).is_some_and(|probe| {
             let grid = self.game.world.area_grids().get(l.area);
             self.game
                 .tables
                 .location_safe(grid, l.position, &probe)
-                .unwrap_or_else(|| probe.controllers_clear_of_ray(l.position))
+                .unwrap_or_else(|| grid.is_some_and(|g| g.is_location_safe_in(None, l.position, &probe)))
         });
         m.push(Value::Int(safe.into()));
         Ok(())
@@ -41,7 +43,8 @@ impl Functions<'_> {
         // confirmed in the running game): a safe point, and a blocked one with a safe spot found (answer 1), come
         // back as they went in; a point the search stopped at (answer 0, out the point on the ground) comes back
         // with its z snapped; nothing found (answer 0, out the handler's zeroed vector) comes back (0, 0, 0). No area
-        // leaves the location as it came. Where the host has no walk grid to search, nothing is searched either.
+        // leaves the location as it came. An area with no walk grid finds nothing (`CircleClear` 0x00A46FC0 fails
+        // every ring's point), and so does a host with no search.
         update_location(m, |_, mut location| {
             let tables = self.game.tables;
             let Some(probe) = self.location_probe(location.area) else {
@@ -50,8 +53,8 @@ impl Functions<'_> {
             let grid = self.game.world.area_grids().get(location.area);
             location.position = match tables.safe_search(grid, location.position, GET_SAFE_LOCATION_RADIUS, &probe) {
                 Some(SafeSearch::Stopped(out)) => out,
-                Some(SafeSearch::Nothing) => Vec3::ZERO,
-                Some(SafeSearch::Found(_)) | None => return Ok(None),
+                Some(SafeSearch::Nothing) | None => Vec3::ZERO,
+                Some(SafeSearch::Found(_)) => return Ok(None),
             };
             Ok(Some(location))
         })

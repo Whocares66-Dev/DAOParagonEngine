@@ -222,9 +222,9 @@ mod tests {
         );
         let mut stream = Randoms::default();
         let mut expected = stream;
-        let want = expected.crt_rand() % 4;
+        expected.crt_rand();
         let row = pick_non_repeating(&t, &mut BTreeMap::new(), hits, 9, || stream.crt_rand());
-        assert_eq!(row, [1, 3, 5, 7][want as usize]);
+        assert_eq!(row, 3, "seed 1 draws 41, selecting the second hit");
         assert_eq!(stream, expected, "one draw");
     }
 

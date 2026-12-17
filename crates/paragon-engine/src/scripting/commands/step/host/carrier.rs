@@ -246,7 +246,6 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
 impl UseHost for Carrier<'_, '_, ()> {
     delegate! {
         fn plays_clips([&] self) -> bool;
-        fn play_at_speed([&mut] self, row: i32, speed: f32);
         fn own_cast_timing([&] self, world: &RulesWorld, object: u32, row: i32) -> Option<OwnCast>;
         fn cast_command_seconds([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
         fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;

@@ -47,6 +47,13 @@ impl Tree {
             "Party.QuickbarExpandValue" => self.quickbar_expand = paragon_math::parse::wcstod_f32(value),
             "Party.HoldPositions" => self.hold = matches!(value, "true" | "1"),
             _ => {
+                // `GuiFSCommand::SetValue` 0x0051BD40 sets nothing for a path `TokenManager::Find` does not resolve: a
+                // member an object the tree models fully does not have (`Scaleform.IsMac`).
+                if let Some((object, member)) = path.rsplit_once('.')
+                    && self.member_names(object).is_some_and(|names| !names.contains(&member))
+                {
+                    return None;
+                }
                 if let Some(name) = path.strip_prefix("GUIJournal.") {
                     // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
                     self.journal_scene.set(name, value);

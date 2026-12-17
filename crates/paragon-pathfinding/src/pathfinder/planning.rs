@@ -63,7 +63,6 @@ impl WalkGrid {
             |a, b| self.map_super_abstraction_cost(place(a), place(b), b == to),
             |n| Self::octile(place(n), goal),
             m.budget,
-            &self.clock,
         )
     }
 
@@ -126,7 +125,6 @@ impl WalkGrid {
             |a, b| self.map_abstraction_cost(place(a), place(b), b.0, b == to, m),
             |n| Self::octile(place(n), to_cell),
             m.budget,
-            &self.clock,
         )
     }
 

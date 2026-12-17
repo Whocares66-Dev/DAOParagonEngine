@@ -74,10 +74,10 @@ fn a_gated_update_keeps_the_place_before() {
     assert!(sim.particles.is_empty());
     assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(0.0));
     run(&mut sim, &emitter, input(1.0, 0.5, at(10.0)));
-    // The first draw of a state of 1 is 41: born 41 / 32767 of the way from 0 to 10.
+    // The first draw of a state of 0 is 38: born 38 / 32767 of the way from 0 to 10.
     assert_eq!(sim.particles.len(), 5);
     let first = sim.particles[0].position.x;
-    assert!((first - 10.0 * 41.0 / 32767.0).abs() < 1e-5, "{first}");
+    assert!((first - 10.0 * 38.0 / 32767.0).abs() < 1e-5, "{first}");
     assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(10.0));
 }
 
@@ -158,7 +158,7 @@ fn update_motion_frames_without_a_reset_spans_the_move_since_the_last_update() {
     run(&mut sim, &emitter, input(1.0, 0.5, at(10.0)));
     assert_eq!(sim.particles.len(), 10);
     let first = sim.particles[5].position.x;
-    assert!((first - 10.0 * 41.0 / 32767.0).abs() < 1e-5, "{first}");
+    assert!((first - 10.0 * 38.0 / 32767.0).abs() < 1e-5, "{first}");
     for p in &sim.particles[5..] {
         assert!((0.0..=10.0).contains(&p.position.x), "{:?}", p.position);
     }

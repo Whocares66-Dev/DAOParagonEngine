@@ -1339,13 +1339,6 @@ pub(super) fn first_conjure(
     first_conjure_answered(RESULT_SUCCESS, conjure_anim, seconds, speed, prepare)
 }
 
-/// Whether the host was told the use ended with `status` (the use's `end`).
-pub(super) fn ended_with(host: &Recorded, status: i32) -> bool {
-    host.lines
-        .iter()
-        .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
-}
-
 /// The use's steps run for one of its owner's steps, from where `state`'s phase and flags say it is, in the order the
 /// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`), past its approach
 /// (the walks' own): the turn, the pending step, the conjure, the use; each done hands on to
@@ -1392,6 +1385,7 @@ pub(super) fn run_use(
         launched = projectile;
         answer
     })();
+    host.hear_plays(f.game.world, caster);
     match answer {
         Answer::Failed(status) => {
             f.game.world.complete(&crate::game::NoTables, caster, status);

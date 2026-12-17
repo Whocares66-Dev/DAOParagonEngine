@@ -63,8 +63,10 @@ pub struct PathCall {
     /// the camera's focus gives the far-goal byte of each call ([`crate::game::approach::goal_far_from_camera_focus`],
     /// `MovementPath::Step` 0x00A62640).
     pub level: Option<i32>,
-    pub from: Vec2,
-    pub to: Vec2,
+    /// The walk's ends as the creature's place and its command give them, each with its height (`RequestPath`
+    /// 0x0073EA80 keeps them whole).
+    pub from: Vec3,
+    pub to: Vec3,
 }
 
 /// The radius `PlainApproachGoal` searches about its point at least: the double 0.5 at 0x00AE70F8 (loaded at

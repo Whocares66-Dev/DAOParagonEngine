@@ -136,19 +136,6 @@ fn get_safe_location_0x0065b0d0_gives_back_the_searchs_out_on_an_answer_of_zero_
     }
 }
 
-/// `MovementPath::IsFree` 0x00A62A90 answers clear when the path has no grid (`test edx, edx; mov al, 1; jz` at
-/// 0x00A62A9C-0x00A62AA0), before `CircleClear` is reached; ISLOCATIONSAFE (0x0065AF40 over `IsLocationSafe`
-/// 0x0073DE70) then goes on to its ray, so with no grid and nothing on the ray a location, however far off, is
-/// safe.
-#[test]
-fn is_location_safe_0x0065af40_takes_no_grid_as_clear_through_is_free() {
-    let (mut w, area) = world();
-    for at in [Vec3::new(1000.0, 1000.0, 0.0), Vec3::new(-500.0, 143.0, -14.0)] {
-        let got = location_then(&mut w, &[], (area, at, 0.0), &[(IS_LOCATION_SAFE, 1)], None);
-        assert_eq!(got, [I(BENEATH), I(1)], "{at:?}");
-    }
-}
-
 /// What a host's `location_safe` was asked: the point, the probe's half, whether a mover was excepted, how many
 /// discs (creatureCheck) and how many controllers.
 type Asked = (Vec3, f32, bool, usize, usize);
@@ -243,13 +230,15 @@ fn is_location_safe_0x0065af40_ignores_the_facing() {
     assert!(host.asked().iter().all(|a| a.0 == at));
 }
 
-/// creatureCheck 0 (`PUSH 0x0` at 0x0065B01C): no creature discs, only the controllers for the ray. With no grid, a
+/// creatureCheck 0 (`PUSH 0x0` at 0x0065B01C): no creature discs, only the controllers for the ray. On open ground, a
 /// creature standing near but off the ray leaves the point safe, and one whose controller the ray crosses makes it
 /// unsafe.
 #[test]
 fn is_location_safe_0x0065af40_tests_controllers_on_the_ray_not_creatures_near() {
     let (mut w, area) = world();
-    creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
+    let c = creature(&mut w, area, 0, Vec3::new(5.0, 5.0, 0.0));
+    let open = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0; 400], 20);
+    crate::test_support::give_walk_grid(&mut w, c, open);
     let host = Safe::new(true);
     is_location_safe(&mut w, area, Vec3::new(5.4, 4.6, 0.0), 0.0, Some(&host));
     let (_, _, _, discs, others) = host.asked()[0];

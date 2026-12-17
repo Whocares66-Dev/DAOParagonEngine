@@ -1,15 +1,19 @@
 //! Collision queries and the creature data needed by safe-location searches.
 
 use super::{MOVER_MARGIN, Placed, controller_of, has_controller};
-use crate::ai::movement::path_search::{MIN_RADIUS, RADIUS_FACTOR};
+use crate::ai::movement::path_search::Mover;
 use crate::math::{TOLERANCE, Vec2, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::area_index::find_index_by_x;
 use crate::world::creature::room_visibility;
 use crate::world::game::Data;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::Objects;
+
+/// How far past the segment's x IsSegmentClearOfCreatures looks for creatures (the double 6.0, `margin` in daodecomp `CCAreaPathing.cpp:180`).
+const X_WINDOW: f32 = 6.0;
 
 /// How far 0x0067CFA0 lifts both ends of IsLocationSafe's ray (0xB0DAA0, 0.500001).
 pub const RAY_LIFT: f32 = 0.500_001;
@@ -26,9 +30,13 @@ pub struct Disc {
 /// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
 /// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length, each end within
 /// [`TOLERANCE`] of the other in x and in y (the double at 0x00AE09B0, the bound included, 0x0073D7A7-0x0073D7E5), is
-/// clear. A creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The
-/// list is the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
-/// [`safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
+/// clear. Only the creatures between two indexes of the x-ordered list are tested: from the first whose x is not below
+/// the segment's least x less [`X_WINDOW`] (0 where none is) to the first whose x is not below its greatest x plus it
+/// (the last where none is), both found by `FindObjectIndexByX` (0x0067CD00, [`find_index_by_x`]). A creature is met
+/// where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The list is the caller's
+/// candidates after the exe's filters (the mover, the dead, those not shown or not active: [`safe_probe`]), in the
+/// area's x order; the exe searches its whole x list (+0x690), whose other objects can move the two indexes: not
+/// ported, the window's ends are found over the candidates alone.
 ///
 /// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
 /// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB):
@@ -42,7 +50,12 @@ pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs
         return true;
     }
     let mover = (f64::from(mover_radius) + MOVER_MARGIN) as f32;
+    let x_of = |d: Disc| Some(d.centre.x);
+    let high = find_index_by_x(discs, from.x.max(to.x) + X_WINDOW, x_of).map_or(discs.len(), |i| i + 1);
+    let low = find_index_by_x(discs, from.x.min(to.x) - X_WINDOW, x_of).unwrap_or(0);
     !discs
+        .get(low..high)
+        .unwrap_or_default()
         .iter()
         .any(|d| segment_meets_disc(from, to, d.centre, d.radius + mover))
 }
@@ -136,15 +149,30 @@ impl SafeProbe {
         )
     }
 
-    /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover`
-    /// 0x0067CFA0 over 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends
-    /// lifted by [`RAY_LIFT`]. Standalone reference for hosts without physics, which test the level's shapes in the
-    /// same ray.
-    pub fn controllers_clear_of_ray(&self, at: Vec3) -> bool {
+    /// IsLocationSafe's ray and creature check at a candidate (`CCArea::IsLocationSafe` 0x0073DE70 from 0x0073DEA1):
+    /// `IsSegmentClearExceptMover` (0x0067CFA0) between the footprint's low corner (x - s, y - s, z) and its high one
+    /// (x + s, y + s, z + 2 s), both lifted by [`RAY_LIFT`] and cast from the second to the first (the ray's origin
+    /// `to`, its end `from`), so the ray runs down. The closest hit alone decides: it passes when nothing is hit, or the
+    /// closest is the mover's own controller (flag 0x10 and the mover's id, 0x0067D0C9 and 0x0067D0D7). `level` is the
+    /// host's closest hit of the level's and the placeables' shapes along that ray, as a distance from its origin; the
+    /// creatures' controllers are cast here as capsules ([`Placed::ray_entry`]; INFERRED: a creature shape's flags byte
+    /// is 0x10 and its id is the creature's). Then creatureCheck's discs ([`Self::creatures_clear`], 0x0073DF0F).
+    pub fn ray_clear(&self, at: Vec3, level: impl FnOnce(Vec3, Vec3) -> Option<f32>) -> bool {
         let s = self.half;
-        let from = Vec3::new(at.x - s, at.y - s, at.z + RAY_LIFT);
-        let to = Vec3::new(at.x + s, at.y + s, at.z + 2.0 * s + RAY_LIFT);
-        !self.others.iter().any(|c| c.meets_segment(from, to))
+        let from = Vec3::new(at.x + s, at.y + s, at.z + 2.0 * s + RAY_LIFT);
+        let to = Vec3::new(at.x - s, at.y - s, at.z + RAY_LIFT);
+        let (direction, reach) = (to - from, from.distance(to));
+        let mover = self.mover.and_then(|m| m.ray_entry(from, direction, reach));
+        // A segment no longer than `Math::EPSILON` (0x00B26DD8) is not cast and meets nothing (0x0082DEB0).
+        let cast = reach > crate::physics::physics_scene::SEGMENT_MIN_SQUARED;
+        let blocks = |hit: f32| cast && !matches!(mover, Some(own) if own <= hit);
+        !level(from, to).is_some_and(blocks)
+            && !self
+                .others
+                .iter()
+                .filter_map(|c| c.ray_entry(from, direction, reach))
+                .any(blocks)
+            && self.creatures_clear(at.xy())
     }
 }
 
@@ -217,7 +245,11 @@ fn controllers_from(world: &World, tables: &dyn Data, creatures: &[u32], except:
 ///
 /// [`Mover::stamp_radius`]: crate::ai::movement::path_search::Mover::stamp_radius
 pub(crate) fn movement_radius(world: &World, tables: &dyn Data, object: u32) -> f32 {
-    (RADIUS_FACTOR * crate::game::combat::attack::reach::per_space(world, tables, object)).max(MIN_RADIUS)
+    Mover {
+        size: crate::game::combat::attack::reach::per_space(world, tables, object),
+        ..Mover::default()
+    }
+    .stamp_radius()
 }
 
 /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6
@@ -239,9 +271,15 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
     // ([`crate::world::creature::room_visibility::shown_in_room`]).
     let discs = if creature_check {
         let target = world.path_target(object);
-        area_creatures
-            .iter()
-            .copied()
+        // In the area's x order (+0x690); an unplaced creature's, which has no such list, sorted by x.
+        let mut by_x = world.objects_by_x(area);
+        if area == OBJECT_INVALID {
+            by_x.clone_from(&area_creatures);
+            let x = |id: u32| world.place(id).map_or(0.0, |p| p.position.x);
+            by_x.sort_by(|&a, &b| x(a).total_cmp(&x(b)));
+        }
+        by_x.into_iter()
+            .filter(|id| area_creatures.binary_search(id).is_ok())
             .filter_map(|id| {
                 let place = world.place(id)?;
                 // The mover's path's walk target is no disc (`id != target`, 0x0073DA4B).

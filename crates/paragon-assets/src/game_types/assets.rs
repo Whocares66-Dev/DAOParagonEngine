@@ -377,19 +377,13 @@ pub fn curve_value_at(base: f32, vertices: impl IntoIterator<Item = CurveVertex>
 /// `gad::PositionAt` (the sampler a clip's .gad uses, `Gad::position_at`; the engine's 0x00A38DE0): the first key
 /// before the first and the last after the last. None for no keys.
 pub fn gad_keys_position_at(keys: &[[f32; 4]], time: f32) -> Option<[f32; 3]> {
-    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
-    // The interpolator 0x00A38C60: each value weighted by the time to the other key.
-    Some(std::array::from_fn(|i| {
-        from[i + 1] + ((to[i + 1] - from[i + 1]) * fraction)
-    }))
+    crate::gad::sample_vector_keys(keys, time, |&[t, x, y, z]| (t, [x, y, z]))
 }
 
 /// A clip's turn keys of (time, x, y, z, w), sampled at a time into the clip by core's `gad::OrientationAt` (the
 /// engine's 0x00A38D20), as [`gad_keys_position_at`]. None for no keys.
 pub fn gad_keys_orientation_at(keys: &[[f32; 5]], time: f32) -> Option<[f32; 4]> {
-    let (from, to, fraction) = crate::gad::keys_around(keys, time, |k| k[0])?;
-    let rotation = |k: &[f32; 5]| [k[1], k[2], k[3], k[4]];
-    Some(crate::gad::slerp(rotation(from), rotation(to), fraction))
+    crate::gad::sample_rotation_keys(keys, time, |&[t, x, y, z, w]| (t, [x, y, z, w]))
 }
 
 /// A curve's vertex as DAOLib's sampler takes it: its (time, value) and the transition from it to the next: 0 a 2-D

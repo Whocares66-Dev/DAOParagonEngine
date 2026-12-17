@@ -15,6 +15,7 @@ use bevy::platform::collections::{Equivalent, HashMap};
 use bevy::prelude::*;
 use paragon_assets::{Index, LevelLayout, Materials, Model, Node, Room};
 use paragon_core::rendering::scene_object::ObjectBounds;
+use paragon_formats::ascii_lowercase;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
@@ -154,14 +155,6 @@ impl DrawModel {
                 .read(&format!("{stem}.phy"))
                 .map_or_default(|bytes| paragon_assets::physics_shapes(&bytes))
         })
-    }
-}
-
-pub(super) fn ascii_lowercase(name: &str) -> Cow<'_, str> {
-    if name.bytes().any(|b| b.is_ascii_uppercase()) {
-        Cow::Owned(name.to_ascii_lowercase())
-    } else {
-        Cow::Borrowed(name)
     }
 }
 

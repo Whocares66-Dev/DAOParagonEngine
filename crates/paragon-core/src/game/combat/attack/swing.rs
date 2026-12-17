@@ -358,12 +358,6 @@ pub fn turn_attack_wanted(world: &World, tables: &dyn Data, attacker: u32, targe
     (angle - 90.0).abs() <= 45.0
 }
 
-/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed
-/// ([`crate::math::angle::elevation`](crate::game::combat::attack::swing::elevation)).
-fn elevation(from: Vec3, to: Vec3) -> f32 {
-    (to - from).elevation()
-}
-
 /// The swing's first-run tests after the target is found: striking reach, then the elevation, then
 /// `Combat::LineOfSight` (0x0067C750,
 /// [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray) through
@@ -378,7 +372,7 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(t)) = (game.world.place(attacker), game.world.place(target)) else {
         return false;
     };
-    if elevation(a.position, t.position).abs() > MOST_ELEVATION {
+    if (t.position - a.position).normalized().elevation().abs() > MOST_ELEVATION {
         return false;
     }
     // 0x007A8913 `JZ`: the swing's sight, `LineOfSight(attacker, target, targetId, 0)`.

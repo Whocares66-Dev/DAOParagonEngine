@@ -72,15 +72,15 @@ pub struct StageEntry {
 const STATURE_SHORT: i64 = 0;
 const STATURE_TALL: i64 = 2;
 
-/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key
-/// ([`crate::game::party::picker_stage::order_stage_entries`], the sort at 0x0076AEF2), then each in that order given
-/// its place and orientation vector (`CCObject::SetPosition` 0x00695540 and `SetOrientation` 0x00694CE0), answered in
-/// the entries' new order. A mark of the named list whose tag less its first five characters (`Right(len - 5)`
-/// 0x004C31A0, the `char_`) is the creature's tag in any case (0x0076B05C) is the entry's, and stays free for another;
-/// else the next unused mark of its stature's list (each list its own count, 0x0076B293, 0x0076B1F5, 0x0076B157); else
-/// the origin and the zero vector (0x0076AF26 to 0x0076AF46).
+/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key (the sort at 0x0076AEF2, an
+/// insertion sort 0x00769F60 by `operator<(PartyPickerEntry, PartyPickerEntry)` 0x007657C0, `a.key < b.key`, so entries
+/// of one key keep their order), then each in that order given its place and orientation vector
+/// (`CCObject::SetPosition` 0x00695540 and `SetOrientation` 0x00694CE0), answered in the entries' new order. A mark of
+/// the named list whose tag less its first five characters (`Right(len - 5)` 0x004C31A0, the `char_`) is the creature's
+/// tag in any case (0x0076B05C) is the entry's, and stays free for another; else the next unused mark of its stature's
+/// list (each list its own count, 0x0076B293, 0x0076B1F5, 0x0076B157); else the origin and the zero vector (0x0076AF26
+/// to 0x0076AF46).
 pub fn sort_and_place_entries(entries: &mut [StageEntry], marks: &StageMarks) -> Vec<(Vec3, Vec3)> {
-    // As in `order_stage_entries`, keep ties in their original order.
     entries.sort_by_key(|entry| entry.key);
     let (mut short, mut med, mut tall) = (0, 0, 0);
     entries

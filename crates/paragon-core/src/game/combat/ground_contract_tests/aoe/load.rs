@@ -169,6 +169,28 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
     }
 }
 
+/// ApplyAreaOfEffect (0x007A0230) checks aoeObjectId alone. A script object in
+/// slot 0 does not identify a saved instance and is overwritten on creation.
+#[test]
+fn a_script_object_alone_does_not_reuse_a_loaded_area_effect() {
+    let (mut w, aoe) = loaded(AoeData {
+        row: SPHERE_ROW,
+        shape: b'S',
+        radius: 1.0,
+        ..AoeData::default()
+    });
+    let area = w.place(aoe).unwrap().area;
+    let c = creature_at(&mut w, area, 0.0);
+    let mut e = aoe_effect(SPHERE_ROW);
+    e.script.set_object(0, aoe);
+    assert_eq!(apply(&mut w, c, &mut e), AreaOfEffectApplied::Made);
+    let made = e.aoe_object_id.unwrap();
+    assert_ne!(made, aoe);
+    assert_eq!(e.script.objects(), [made]);
+    assert_eq!(owned_areas_of_effect(&w, c), [made]);
+    assert_eq!(record(&w, aoe).owner, OBJECT_INVALID);
+}
+
 /// In the loading mode, when an area effect is attached to a creature, the area effect shall immediately list the
 /// creature in it, so its placement queues that creature no ENTER. [AttachToObject 0x007E64D0: GetGameMode 9 at
 /// 0x007E65D7, FindOrAppend at 0x007E65F3]
@@ -262,8 +284,6 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
     let rect = rectangle_at(&mut w, other, 0.0);
     let a = record_mut(&mut w, rect);
     (a.owner, a.linked, a.heartbeat_pending) = (owner, true, false);
-    let mut laid = record(&w, rect).clone();
-    laid.place_corners(xyz(4.0, 0.0, 0.0), w.place(rect).unwrap().facing());
     let ran = with_scripts(&mut w, |f| {
         update_area_of_effect(&mut f.game, aoe, 16.0);
     });
@@ -285,7 +305,8 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
     });
     assert_eq!(
         record(&w, rect).corners,
-        laid.corners,
+        // A 2 m square centred at (4, 0), facing +Y (SetLocation, 0x007E60D0).
+        [xy(5.0, 1.0), xy(5.0, -1.0), xy(3.0, -1.0), xy(3.0, 1.0)],
         "a rectangle's corners laid again"
     );
     assert_eq!(record(&w, aoe).corners, [Vec2::ZERO; 4], "a sphere's none");

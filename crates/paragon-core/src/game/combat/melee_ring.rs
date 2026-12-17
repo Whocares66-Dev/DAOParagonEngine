@@ -37,7 +37,7 @@ pub use approach::{Stall, in_melee_reach, on_place, within_band};
 mod claim;
 pub use claim::{RingFit, claimants, melee_place, melee_ring_place, release_melee_ring_claim, with_own_stamp_lifted};
 mod geometry;
-pub use geometry::{point_in_triangle, ring_facing};
+pub use geometry::ring_facing;
 mod model;
 pub use model::{create_melee_rings, update_melee_ring_centre, update_melee_ring_centres_shown, update_ring_centres};
 mod refresh;

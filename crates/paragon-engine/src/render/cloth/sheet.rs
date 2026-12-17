@@ -4,10 +4,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_assets::{Cloth, Node, PhysicsShape, ShapeKind};
-use paragon_core::physics::cloth::{ATTACH_TO_OBJECT, ATTACH_TO_SHAPE, Attachment, external_acceleration, held};
+use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
 
-/// How near the top of the sheet a vertex must be to stand for one inside the object's shapes, in metres,
-/// and the surface margin for `.phy` shape containment (`AttachToShapes`, 0x008304F0).
+/// The surface margin for `.phy` shape containment (`AttachToShapes`, 0x008304F0), in metres.
 const HELD_BAND: f32 = 0.02;
 
 /// One `.phy` shape transformed into a cloth node's local rest frame, for `PhysicsCloth::AttachToShapes` (0x008304F0).
@@ -108,78 +107,29 @@ pub fn cloth_shapes_for_node(nodes: &[Node], cloth_node_index: usize, phy: &[Phy
         .collect()
 }
 
-/// Vertices of `cloth` held by `ATTACH_TO_OBJECT` (1) or `ATTACH_TO_SHAPE` (2) attachments against `shapes`
-/// (`PhysicsCloth::AttachToShapes`, 0x008304F0).
+/// Part of `PhysicsCloth::AttachToShapes` (0x008304F0): the vertices `cloth` is held at (core's
+/// [`held`](paragon_core::physics::cloth::held), the file's list walked in order) against the object's `.phy` shapes,
+/// `shapes`: a shape found by its name without case, a vertex inside it at rest.
 pub fn shape_held_vertices(cloth: &Cloth, shapes: &[ClothShape]) -> Vec<usize> {
-    if shapes.is_empty() || cloth.positions.is_empty() {
-        return Vec::new();
-    }
-    let mut vertices = Vec::new();
-    for attachment in &cloth.attachments {
-        let match_all = match attachment.kind {
-            ATTACH_TO_OBJECT => true,
-            ATTACH_TO_SHAPE => false,
-            _ => continue,
-        };
-        for (i, pos) in cloth.positions.iter().enumerate() {
-            if vertices.contains(&i) {
-                continue;
-            }
-            let p = Vec3::from_array(*pos);
-            let inside = shapes
-                .iter()
-                .any(|shape| (match_all || shape.name.eq_ignore_ascii_case(&attachment.shape)) && shape.contains(p));
-            if inside {
-                vertices.push(i);
-            }
-        }
-    }
-    vertices
-}
-
-/// What stands for the vertices inside the object's shapes when no `.phy` shapes match: those within [`HELD_BAND`] of
-/// the highest in the game's z (left, see the module).
-pub fn top_row(rest: &[Vec3]) -> Vec<usize> {
-    top_row_indices(rest).collect()
-}
-
-fn top_row_indices(rest: &[Vec3]) -> impl Iterator<Item = usize> + '_ {
-    let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
-    rest.iter()
-        .enumerate()
-        .filter_map(move |(i, p)| (p.z >= top - HELD_BAND).then_some(i))
-}
-
-/// The vertices a cloth at `rest` is held at (`PhysicsCloth::AttachToShapes` 0x008304F0, core's
-/// `physics::cloth::held`): the ones its attachments name, and for an attachment to the object's shapes the ones
-/// [`top_row`] stands in with when no `.phy` shapes are available. A cloth with no attachment is held nowhere.
-pub fn held_vertices(rest: &[Vec3], attachments: &[Attachment]) -> Vec<usize> {
-    held_vertices_with_shapes(rest, attachments, &[])
-}
-
-/// Like [`held_vertices`], preferring exact `.phy` shape containment (`shape_held`) when non-empty and falling back to
-/// [`top_row`] only when the model has no matching `.phy` shapes.
-pub(super) fn held_vertices_with_shapes(rest: &[Vec3], attachments: &[Attachment], shape_held: &[usize]) -> Vec<usize> {
-    let held = held(attachments, rest.len());
-    let mut vertices = held.vertices;
-    if held.by_shapes {
-        if !shape_held.is_empty() {
-            for &vertex in shape_held {
-                if vertex < rest.len() && !vertices.contains(&vertex) {
-                    vertices.push(vertex);
-                }
-            }
-        } else if vertices.is_empty() {
-            return super::top_row(rest);
-        } else {
-            for vertex in top_row_indices(rest) {
-                if !vertices.contains(&vertex) {
-                    vertices.push(vertex);
-                }
-            }
-        }
-    }
-    vertices
+    let attachments: Vec<Attachment> = cloth
+        .attachments
+        .iter()
+        .map(|a| Attachment {
+            kind: a.kind,
+            vertex: a.vertex,
+            shape: a.shape.clone(),
+        })
+        .collect();
+    let at = |v: usize| Vec3::from_array(cloth.positions[v]);
+    held(
+        &attachments,
+        cloth.positions.len(),
+        &|name| shapes.iter().position(|s| s.name.eq_ignore_ascii_case(name)),
+        &|shape, v| match shape {
+            Some(s) => shapes[s].contains(at(v)),
+            None => shapes.iter().any(|s| s.contains(at(v))),
+        },
+    )
 }
 
 /// Opposite vertices seen across a triangle mesh edge while building bend constraints.

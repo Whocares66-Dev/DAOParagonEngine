@@ -4,9 +4,7 @@
 
 use crate::{Error, Result};
 use paragon_formats::gad as fmt;
-
-/// The slerp's own cut-off (0x004CBAA0): two keys this close are blended straight.
-const NEARLY_ONE: f32 = 1e-6;
+use paragon_math::math::Quat;
 
 /// A clip's `.gad`, sampled as the engine samples it.
 pub struct Gad {
@@ -28,7 +26,8 @@ impl Gad {
             [0.0; 3]
         };
         let yaw_degrees = if let (Some(first), Some(last)) = (gad.rotation.first(), gad.rotation.last()) {
-            yaw_degrees(turn_from(first.orientation, last.orientation))
+            // The turn from the first key to the last, its `Quaternion::Yaw` (0x004EE310).
+            (Quat::from_array(first.orientation).conjugate() * Quat::from_array(last.orientation)).yaw()
         } else {
             0.0
         };
@@ -61,79 +60,58 @@ impl Gad {
 
     /// The gob's translation at a time (seconds), none where it has no keys.
     pub fn position_at(&self, time: f32) -> Option<[f32; 3]> {
-        let (from, to, fraction) = keys_around(&self.gad.translation, time, |k| k.time)?;
-        Some(std::array::from_fn(|i| {
-            let a = from.position[i];
-            a + ((to.position[i] - a) * fraction)
-        }))
+        sample_vector_keys(&self.gad.translation, time, |k| (k.time, k.position))
     }
 
     /// The gob's rotation at a time (seconds), x, y, z, w; none where it has no keys.
     pub fn orientation_at(&self, time: f32) -> Option<[f32; 4]> {
-        let (from, to, fraction) = keys_around(&self.gad.rotation, time, |k| k.time)?;
-        Some(slerp(from.orientation, to.orientation, fraction))
+        sample_rotation_keys(&self.gad.rotation, time, |k| (k.time, k.orientation))
     }
 }
 
-/// The two keys about a time and how far between them it is, as the readers find them (0x00A38DE0, 0x00A38D20): the
-/// first key until its time, the last from its, and otherwise the last key at or before the time and the next. None
-/// for no keys.
-pub(crate) fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option<(&K, &K, f32)> {
+/// The two keys about a time, as `AnimClip::SampleVectorKeys` (0x00A38DE0) and `SampleRotationKeys` (0x00A38D20) find
+/// them: the first alone for a time before it or a single key, else the last key before the first one strictly later
+/// than the time and that one, else the last alone. None for no keys.
+fn keys_around<K>(keys: &[K], time: f32, key_time: impl Fn(&K) -> f32) -> Option<(&K, Option<&K>)> {
     let first = keys.first()?;
-    if time <= key_time(first) {
-        return Some((first, first, 0.0));
+    if time < key_time(first) || keys.len() == 1 {
+        return Some((first, None));
     }
-    for next in 1..keys.len() {
-        let to_time = key_time(&keys[next]);
-        if to_time > time {
-            let from = &keys[next - 1];
-            let from_time = key_time(from);
-            return Some((from, &keys[next], (time - from_time) / (to_time - from_time)));
-        }
+    match keys.iter().position(|k| key_time(k) > time) {
+        Some(next) => Some((&keys[next - 1], Some(&keys[next]))),
+        None => Some((keys.last()?, None)),
     }
-    let last = keys.last()?;
-    Some((last, last, 0.0))
 }
 
-/// Two rotations' blend (0x00A38BF0, core's gad::Slerp): the second turned round where they are more than half a turn
-/// apart, then slerped (0x004CBC10 -> 0x004CBAA0), straight where they are all but one.
-pub(crate) fn slerp(a: [f32; 4], mut b: [f32; 4], fraction: f32) -> [f32; 4] {
-    let mut dot = (a[0] * b[0]) + (a[1] * b[1]) + (a[2] * b[2]) + (a[3] * b[3]);
-    if dot < 0.0 {
-        for part in &mut b {
-            *part = -*part;
-        }
-        dot = -dot;
-    }
-    let mut first = 1.0 - fraction;
-    let mut second = fraction;
-    if 1.0 - dot > NEARLY_ONE {
-        let sine = (1.0 - (dot * dot)).sqrt();
-        let angle = sine.atan2(dot);
-        first = (first * angle).sin() / sine;
-        second = (second * angle).sin() / sine;
-    }
-    [
-        (first * a[0]) + (second * b[0]),
-        (first * a[1]) + (second * b[1]),
-        (first * a[2]) + (second * b[2]),
-        (first * a[3]) + (second * b[3]),
-    ]
+/// `AnimClip::SampleVectorKeys` (0x00A38DE0) over keys read as (time, value) by `key`; between two keys
+/// `InterpolateVectorKeys` (0x00A38C60): each value weighted by the time to the other key, summed, then scaled by the
+/// float reciprocal of the span.
+pub(crate) fn sample_vector_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 3])) -> Option<[f32; 3]> {
+    let (from, to) = keys_around(keys, time, |k| key(k).0)?;
+    let (t0, v0) = key(from);
+    let Some((t1, v1)) = to.map(&key) else {
+        return Some(v0);
+    };
+    let inverse = 1.0 / (t1 - t0);
+    Some(std::array::from_fn(|i| {
+        (v1[i] * (time - t0) + v0[i] * (t1 - time)) * inverse
+    }))
 }
 
-fn turn_from(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    let [ax, ay, az, aw] = a;
-    let [bx, by, bz, bw] = b;
-    [
-        (aw * bx) - (ax * bw) - (ay * bz) + (az * by),
-        (aw * by) + (ax * bz) - (ay * bw) - (az * bx),
-        (aw * bz) - (ax * by) + (ay * bx) - (az * bw),
-        (aw * bw) + (ax * bx) + (ay * by) + (az * bz),
-    ]
-}
-
-fn yaw_degrees([x, y, z, w]: [f32; 4]) -> f32 {
-    (-2.0 * ((x * y) - (w * z))).atan2(1.0 - (2.0 * ((x * x) + (z * z)))) * (180.0 / std::f32::consts::PI)
+/// `AnimClip::SampleRotationKeys` (0x00A38D20) over keys read as (time, x, y, z, w) by `key`; between two keys
+/// `InterpolateRotationKeys` (0x00A38BF0): the second negated where their four-component dot is below 0, then
+/// `Quaternion::Slerp` (0x004CBC10, [`Quat::slerp`]) at the fraction of the span.
+pub(crate) fn sample_rotation_keys<K>(keys: &[K], time: f32, key: impl Fn(&K) -> (f32, [f32; 4])) -> Option<[f32; 4]> {
+    let (from, to) = keys_around(keys, time, |k| key(k).0)?;
+    let (t0, q0) = key(from);
+    let Some((t1, q1)) = to.map(&key) else {
+        return Some(q0);
+    };
+    let (q0, mut q1) = (Quat::from_array(q0), Quat::from_array(q1));
+    if q0.dot(q1) < 0.0 {
+        q1 = Quat::from_array(q1.to_array().map(|c| -c));
+    }
+    Some(q0.slerp(q1, (time - t0) / (t1 - t0)).to_array())
 }
 
 #[cfg(test)]
@@ -285,7 +263,7 @@ mod tests {
     /// Quaternion::Yaw 0x004EE310 converts the stored angle with the exe's degrees-per-radian constant.
     #[test]
     fn geometry_proof_gad_yaw_uses_the_exes_degree_scale() {
-        let yaw = super::yaw_degrees([0.0, 0.0, 1.0, 0.0]);
+        let yaw = paragon_math::math::Quat::from_xyzw(0.0, 0.0, 1.0, 0.0).yaw();
         let expected = (f64::from(std::f32::consts::PI) * 57.295_825_958_251_95) as f32;
         assert_eq!(yaw.abs(), expected);
     }

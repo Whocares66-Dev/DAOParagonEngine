@@ -277,6 +277,8 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(5.0, 5.0, 0.0));
+    let open = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0; 400], 20);
+    crate::test_support::give_walk_grid(&mut world, c, open);
     let mut ops = Vec::new();
     for (a, x, y) in [
         (area, 5.4, 5.4),           // the creature lies on the diagonal, 0.57 m from the centre: blocked

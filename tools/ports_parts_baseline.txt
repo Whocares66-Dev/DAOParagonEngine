@@ -1,6 +1,5 @@
 # "Part of" pieces with no port, or one piece written twice (tools/check_ports.py). Only goes down.
 0x0064CB50:pregame_unload 2
 0x006A01B0:noport 2
-0x0074D1B0:removed_when_dead 2
 0x007A3370:noport 1
 0x007E1910:noport 1

@@ -167,13 +167,20 @@ mod tests {
         flee_goal(Vec2::new(3.0, 0.0), Vec2::ZERO, 13.0, 0.6, random, free, direct)
     }
 
+    /// ChooseAwayGoal (0x007A5450) clamps the truncated angle to 10..90 degrees.
+    /// An overflow in _ftol2_sse (0x008E34F0) gives INT_MIN before clamping.
     #[test]
-    fn the_step_is_the_space_as_an_angle_at_the_distance_clamped() {
-        // 0.6 m at 13 m: 0.6 * 360 / 16.38 = 13.2 degrees.
-        assert_eq!(fan_step(0.6, 13.0), 13);
-        // Small bodies far away: the least, 10. A big body near: the most, 90.
-        assert_eq!(fan_step(0.1, 13.0), 10);
-        assert_eq!(fan_step(2.0, 5.0), 90);
+    fn the_fan_step_clamps_after_truncation() {
+        for (space, away, degrees) in [
+            (0.6, 13.0, 13),
+            (0.1, 13.0, 10),
+            (2.0, 5.0, 90),
+            (0.6, 1e-12, 10),
+            (0.6, 0.0, 10),
+            (0.6, 1e-6, 90),
+        ] {
+            assert_eq!(fan_step(space, away), degrees, "space {space}, away {away}");
+        }
     }
 
     #[test]
@@ -343,16 +350,6 @@ mod tests {
         let loose_only = |p: Vec2, strict: bool| !strict && p.y.abs() < 0.01;
         let goal = east(&mut rng, &loose_only, &|_| true).unwrap();
         assert!((goal.x - 13.0).abs() < 1e-3, "{goal:?}");
-    }
-
-    /// `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers 0x80000000 for a quotient past 32 bits, which is
-    /// under 10 at 0x007A55CB: the step of an away near 0 is the least, not the most.
-    #[test]
-    fn choose_away_goal_0x007a5450_an_untruncatable_step_is_the_least() {
-        assert_eq!(fan_step(0.6, 1e-12), STEP_MIN);
-        assert_eq!(fan_step(0.6, 0.0), STEP_MIN);
-        // The greatest quotients that do truncate are the most.
-        assert_eq!(fan_step(0.6, 1e-6), STEP_MAX);
     }
 
     /// 0x007A54CE..0x007A550E, 0x007A5674: the spin drawn on the spot is added to every angle: a draw of 450 turns the

@@ -642,35 +642,6 @@ fn the_hero_names_the_party_and_its_background_sets_the_surname() {
     assert_eq!(w.party_state().names.last, "Kept");
 }
 
-/// When the hold or the run/walk key's message comes, the party shall immediately flip that toggle alone and answer
-/// that it took the message. [HandleMessage_ToggleHoldPartyMessage 0x0062F1F0, HandleMessage_ToggleRunWalkMessage
-/// 0x0062EC60]
-#[test]
-fn the_hold_and_run_keys_flip_their_toggle() {
-    use crate::game::party::options::{
-        handle_message_toggle_hold_party_message, handle_message_toggle_run_walk_message,
-    };
-    // (case, hold and run before, which key: true the hold's, hold and run after)
-    const CASES: [(&str, (bool, bool), bool, (bool, bool)); 4] = [
-        ("hold a free party", (false, true), true, (true, true)),
-        ("release a held party", (true, false), true, (false, false)),
-        ("a running party walks", (false, true), false, (false, false)),
-        ("a walking party runs", (true, false), false, (true, true)),
-    ];
-    for (case, (hold, run), hold_key, after) in CASES {
-        let mut w = World::default();
-        w.party_state_mut().hold = hold;
-        w.party_state_mut().run = run;
-        let took = if hold_key {
-            handle_message_toggle_hold_party_message(&mut w)
-        } else {
-            handle_message_toggle_run_walk_message(&mut w)
-        };
-        assert!(took, "{case}");
-        assert_eq!((w.party_state().hold, w.party_state().run), after, "{case}");
-    }
-}
-
 /// When the party forgets a stored item, the party shall immediately erase its entry, so a save holds it no more.
 /// [ForgetStoredItem 0x00636250, WriteToSave 0x006343A0]
 #[test]
@@ -1040,4 +1011,35 @@ fn control_passing_to_another_area_wakes_it_and_lets_the_old_one_sleep() {
     set_selection(&mut w, OBJECT_INVALID, false);
     assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     assert_eq!(ai_level(&w, hero), before);
+}
+
+/// When the hold or the run/walk key's message comes, the party shall immediately flip that toggle alone and answer
+/// that it took the message. [HandleMessage_ToggleHoldPartyMessage 0x0062F1F0, HandleMessage_ToggleRunWalkMessage
+/// 0x0062EC60]
+#[test]
+fn the_hold_and_run_keys_flip_their_toggle() {
+    use crate::game::party::options::{
+        handle_message_toggle_hold_party_message, handle_message_toggle_run_walk_message,
+    };
+    // (case, hold and run before, which key: true the hold's, hold and run after)
+    const CASES: [(&str, (bool, bool), bool, (bool, bool)); 4] = [
+        ("hold a free party", (false, true), true, (true, true)),
+        ("release a held party", (true, false), true, (false, false)),
+        ("a running party walks", (false, true), false, (false, false)),
+        ("a walking party runs", (true, false), false, (true, true)),
+    ];
+    for (case, (hold, run), hold_key, after) in CASES {
+        let mut party = crate::game::party::PartyData {
+            hold,
+            run,
+            ..Default::default()
+        };
+        let took = if hold_key {
+            handle_message_toggle_hold_party_message(&mut party)
+        } else {
+            handle_message_toggle_run_walk_message(&mut party)
+        };
+        assert!(took, "{case}");
+        assert_eq!((party.hold, party.run), after, "{case}");
+    }
 }

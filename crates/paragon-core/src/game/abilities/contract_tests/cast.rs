@@ -19,11 +19,6 @@ impl UseHost for Recorded {
     fn plays_clips(&self) -> bool {
         false
     }
-    fn play_at_speed(&mut self, row: i32, speed: f32) {
-        self.asked.push("play");
-        self.played.push(row);
-        self.speeds.push((row, speed));
-    }
     fn then_once(&mut self, _row: i32) {
         self.asked.push("then_once");
     }
@@ -197,10 +192,10 @@ fn a_refused_pending_step_fails_the_use_and_queues_nothing() {
             with_progress(w, c, LEFT_PARTWAY);
         });
         assert!(left.is_none(), "answer {answer}: the use ends");
-        assert!(
-            ended_with(&host, crate::game::combat::attack::FAILED),
-            "answer {answer}: {:?}",
-            host.lines
+        assert_eq!(
+            world.command_ends(caster).last().map(|e| (e.kind, e.status)),
+            Some((USE_ABILITY, -1)),
+            "answer {answer}"
         );
         assert!(host.played.is_empty(), "answer {answer}: no conjure");
         assert_eq!(progress(&world, caster), LEFT_PARTWAY, "answer {answer}");
@@ -212,7 +207,7 @@ fn a_refused_pending_step_fails_the_use_and_queues_nothing() {
 /// 0x007A873E..0x007A8749, 0x007A8781]
 #[test]
 fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
-    let (left, host, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+    let (left, _, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
         with_progress(w, c, LEFT_PARTWAY);
     });
     let bar = progress(&world, caster);
@@ -222,7 +217,7 @@ fn an_allowed_pending_step_clears_the_bar_then_begins_the_conjure() {
         panic!("the conjure is not the step under way");
     };
     assert_eq!((from, until), (3.0, 3.5), "the conjure first, the use after it");
-    assert!(!ended_with(&host, crate::game::combat::attack::FAILED));
+    assert!(world.command_ends(caster).is_empty());
 }
 
 /// When COMMAND_PENDING allows a use, the use-ability command shall immediately ask the aim exactly when the row's
@@ -275,7 +270,6 @@ fn the_use_step_raises_the_impact_itself_only_with_no_cast_row() {
         };
         let (left, impacts, ..) = use_step(row.cast_anim, row.flags, false, &mut host, |_| {});
         let left = left.unwrap_or_else(|| panic!("{}: the use answers 1 and goes on", row.case));
-        assert!(!ended_with(&host, crate::game::combat::attack::FAILED), "{}", row.case);
         assert_eq!(impacts.len(), row.impacts, "{}", row.case);
         assert_eq!(host.played, row.played, "{}", row.case);
         assert_eq!(
@@ -318,14 +312,14 @@ fn a_cast_lasts_its_step_lengths_time_not_its_clips() {
         step_ms: i32,
         until: Option<f32>,
     }
-    let wanted = crate::game::cast::cast_command_seconds(STEP_MS);
+    // 0x007A44AE takes a truncated fifth (253 ms) off the 1267 ms step.
+    let wanted = 1.014;
     #[rustfmt::skip]
     let rows = [
         Row { case: "a clip of 5 s: the step's time", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: STEP_MS, until: Some(wanted) },
         Row { case: "no clip loaded: the step's time, no time of its own", cast_anim: UNLOADED_ROW, clip: None, step_ms: STEP_MS, until: Some(wanted) },
         Row { case: "a step of 0: done in the run that played it", cast_anim: CAST_ROW, clip: Some(CLIP_SECONDS), step_ms: 0, until: None },
     ];
-    assert!(wanted < CLIP_SECONDS, "not the clip's length");
     for row in rows {
         let mut host = Recorded {
             clips: row.clip.map(|seconds| (row.cast_anim, seconds)).into_iter().collect(),
@@ -399,11 +393,12 @@ fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
         let (left, _) = step_use(&mut world, None, state, &mut host, caster);
         let shot = left.expect("the cast goes on").shot;
         let want = if active {
-            let hook = crate::game::combat::projectile_manager::pick_target_hook(0, || expected.crt_rand());
+            // The first rand() from seed 1 is 41. Entry 1 of the default table is hook 8 (0x00679840).
+            expected.crt_rand();
             LoadedShot {
                 target,
                 point: Vec3::ZERO,
-                hook,
+                hook: 8,
             }
         } else {
             LoadedShot {
@@ -495,7 +490,7 @@ fn the_stance_runs_before_the_cast_clip_and_holds_it() {
         "held"
     );
     assert!(
-        launched.is_none() && host.played.is_empty() && host.lines.is_empty(),
+        launched.is_none() && host.played.is_empty() && world.command_ends(caster).is_empty(),
         "nothing after it"
     );
     host.now = 2.0;

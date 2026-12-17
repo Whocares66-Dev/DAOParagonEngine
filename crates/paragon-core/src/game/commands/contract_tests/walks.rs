@@ -146,6 +146,7 @@ fn open_ground() -> WalkGrid {
         padding: 0.25,
         cells: vec![0; 400],
         heights: vec![0; 400],
+        levels: vec![crate::ai::pathfinding::contract_support::whole(20)],
         ..Default::default()
     })
 }

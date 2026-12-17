@@ -352,7 +352,10 @@ impl Casting {
         // Fire's launch launches only a projectile loaded (`RaiseProjectileLaunched` 0x006AFA40); with no load event, or
         // no launch event, the shot raises nothing.
         let impact_at = plan.impact_at.filter(|_| self.load.is_some());
-        host.play_at_speed(AIM, aim_speed);
+        // The Aim's PlayAnimation (`QueueAimFireIfSeen` 0x007A4DD0, float 3 its speed): `Play(AIM, speed, 2.5, 1)`
+        // (0x007A4390, the default blend).
+        let blend = crate::game::commands::animation::Blend::DEFAULT.code();
+        crate::animation::play::played(game.world, game.tables, object, AIM, aim_speed, blend, true);
         host.say(format!(
             "{now:.2} s: object {object} aims ability {}: aim {aim_seconds:.2} s, wait {wait:.2} s, fire {:.2} s",
             self.ability,

@@ -139,9 +139,10 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
 /// 0x006327DA; IsStillPerceived 0x006A8D60]
 #[test]
 fn a_conversations_end_places_the_members_out_of_sight() {
-    // (case, the world and the member asked about, whether a ray reaches it, whether it is placed)
+    // Walking slots 0 and 1 face +Y here (SlotLocation 0x007605B0).
+    // Each case supplies the member, visibility and expected destination, if moved.
     #[rustfmt::skip]
-    let cases: [(&str, fn() -> (World, u32), bool, bool); 8] = [
+    let cases: [(&str, fn() -> (World, u32), bool, Option<Vec3>); 8] = [
         (
             "holding: nobody is placed",
             || {
@@ -150,9 +151,9 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             false,
-            false,
+            None,
         ),
-        ("within its 30 m range, a ray clear", || { let (w, f) = party(1, BEHIND); (w, f[0]) }, true, false),
+        ("within its 30 m range, a ray clear", || { let (w, f) = party(1, BEHIND); (w, f[0]) }, true, None),
         (
             "past its 30 m range, a ray clear",
             || {
@@ -160,9 +161,9 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             true,
-            true,
+            Some(Vec3::new(-1.5, -1.0, 0.0)),
         ),
-        ("every ray blocked", || { let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0)); (w, f[0]) }, false, true),
+        ("every ray blocked", || { let (w, f) = party(1, Vec3::new(0.0, -5.0, 0.0)); (w, f[0]) }, false, Some(Vec3::new(-1.5, -1.0, 0.0))),
         (
             "the second of two, every ray blocked",
             || {
@@ -170,7 +171,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[1])
             },
             false,
-            true,
+            Some(Vec3::new(1.5, -1.0, 0.0)),
         ),
         (
             "past the formation: the controlled creature's place",
@@ -179,7 +180,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[SLOTS])
             },
             false,
-            true,
+            Some(Vec3::ZERO),
         ),
         (
             "the controlled creature stays",
@@ -189,7 +190,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, f[0])
             },
             false,
-            false,
+            None,
         ),
         (
             "the hero, about the member controlled",
@@ -200,22 +201,20 @@ fn a_conversations_end_places_the_members_out_of_sight() {
                 (w, h)
             },
             false,
-            true,
+            Some(Vec3::new(-1.5, -6.0, 0.0)),
         ),
     ];
-    for (case, make, ray, placed) in cases {
+    for (case, make, ray, destination) in cases {
         let (mut w, o) = make();
-        let leader = controlled(w.party_state());
         let (before, area) = {
             let c = w.place(o).unwrap();
             (c.position, c.area)
         };
-        let want = would_be_of(&mut w, o, leader, None);
         let reaches: fn(&World, u32, u32) -> bool = if ray { clear } else { blocked };
         party_after_conversation(&mut crate::game::Game::bare(&mut w), None, &clear, &reaches);
         let after = w.place(o).unwrap();
-        if placed {
-            assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
+        if let Some(want) = destination {
+            assert!(near(after.position, want), "{case}: {:?}", after.position);
             assert_eq!(after.area, area, "{case}");
             assert!(w.is_placed(o), "{case}");
         } else {

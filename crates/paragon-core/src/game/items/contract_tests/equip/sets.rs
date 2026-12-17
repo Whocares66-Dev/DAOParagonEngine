@@ -368,38 +368,25 @@ fn a_load_sets_the_active_set_before_the_items() {
     assert_eq!((b.slot(c, MAIN), b.stowed(c, SET_0, MAIN)), (Some(worn), Some(stowed)));
 }
 
-/// When a load restores an item, the item location shall give the item its saved stacking group in a backpack and none
-/// in the equipment, where the position's y is the weapon set. [`ItemLocation::LoadItemList` 0x007626C0,
-/// `CCItem::StackingGroupID` +0x600]
+/// LoadItemList (0x007626C0) uses y as the weapon set in equipment. In a pack
+/// PositionToLocation (0x007CA6C0) truncates it toward zero for the stacking group.
 #[test]
-fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() {
-    for (case, holding, kept) in [("a backpack", IN_PACK, SAVED_GROUP), ("the equipment", STOWED, 0.0)] {
+fn a_restored_stacking_group_depends_on_the_location_and_saved_y() {
+    for (holding, y, group) in [
+        (STOWED, SAVED_GROUP, 0.0),
+        (IN_PACK, SAVED_GROUP, 3.0),
+        (IN_PACK, 3.75, 3.0),
+        (IN_PACK, 0.5, 0.0),
+        (IN_PACK, 17.999, 17.0),
+    ] {
         let mut b = Bench::new();
         let c = b.stranger();
         let mut item = saved("sword");
-        item.props.stacking_group = SAVED_GROUP;
+        item.props.stacking_group = y;
         let restored = b
             .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, holding))
             .unwrap();
-        assert_eq!(b.data(restored).props.stacking_group, kept, "{case}");
-    }
-}
-
-/// When a load restores an item into a backpack, the item location shall take the saved position's y cut toward zero as
-/// the item's stacking group, so two saved ys within one whole number are one group.
-/// [`ListItemLocation::PositionToLocation` 0x007CA6C0: `FISTP` truncating at 0x007CA704, the unsigned group stored at
-/// 0x007CA70A]
-#[test]
-fn a_restored_items_stacking_group_is_the_saved_y_cut_toward_zero() {
-    for (saved_y, group) in [(3.0, 3.0), (3.75, 3.0), (0.5, 0.0), (17.999, 17.0)] {
-        let mut b = Bench::new();
-        let c = b.stranger();
-        let mut item = saved("sword");
-        item.props.stacking_group = saved_y;
-        let restored = b
-            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, IN_PACK))
-            .unwrap();
-        assert_eq!(b.data(restored).props.stacking_group, group, "saved y {saved_y}");
+        assert_eq!(b.data(restored).props.stacking_group, group, "saved y {y}");
     }
 }
 

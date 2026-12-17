@@ -24,7 +24,6 @@ pub mod root_motion;
 pub mod speed;
 pub mod transition;
 pub mod undrawn_step;
-pub mod walksmooth;
 
 #[cfg(test)]
 mod contract_tests;

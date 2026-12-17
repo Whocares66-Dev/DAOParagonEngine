@@ -25,7 +25,7 @@ const ROW: i32 = 1;
 fn a_loaded_arrow_has_no_target_and_no_hook_where_its_target_is_not_active() {
     use crate::game::combat::projectile_manager::start_hook;
     assert_eq!(start_hook(OBJECT_INVALID, 1, || panic!("no roll with no target")), 0);
-    assert_eq!(start_hook(7, 0, || 13), pick_target_hook(0, || 13));
+    assert_eq!(start_hook(7, 0, || 13), 4); // default table slot 3 (0x00679840)
     let (mut w, shooter, target) = stage(5.0, 1);
     w.activity_mut(target).unwrap().deactivating = true;
     let before = *w.random();
@@ -39,14 +39,15 @@ fn a_loaded_arrow_has_no_target_and_no_hook_where_its_target_is_not_active() {
     assert_eq!(*w.random(), before, "no hook drawn");
     let (mut w, shooter, _) = stage(5.0, 1);
     let mut expected = *w.random();
-    let hook = pick_target_hook(1, || expected.crt_rand());
+    expected.crt_rand(); // seed 1 gives 41, default table slot 1 (0x00679840)
     let id = load(&mut w, shooter, GONE);
     let p = w.projectile(id).unwrap();
     assert_eq!(
         (p.target, p.hook),
-        (GONE, hook),
+        (GONE, 8),
         "an id naming no object is kept and draws its hook"
     );
+    assert_eq!(*w.random(), expected);
 }
 
 /// A shooter at the origin and its target `far` metres along x, in the hero's area, the shooter's main hand's record

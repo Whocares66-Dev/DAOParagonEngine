@@ -148,8 +148,8 @@ fn text(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
     s.string(label).map(|b| String::from_utf8_lossy(b).into_owned())
 }
 
-/// A ResRef field's text (`ReadFieldCResRef`).
-fn resref(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
+/// A ResRef field's text (`CResGFF::ReadFieldCResRef` 0x00A37130, its 32-byte `ResRef`), the area's readers' too.
+pub(crate) fn resref(s: &gff3::Struct<'_>, label: &str) -> Option<String> {
     s.resref(label).map(|b| String::from_utf8_lossy(b).into_owned())
 }
 

@@ -818,17 +818,44 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
     );
 }
 
-/// When a script calls SetCommandFloat on a wait at any index, the script command shall immediately push a wait whose
-/// time, its int 0 in milliseconds, is the wait's own: the float goes to the wait's own floats. [SETCOMMANDFLOAT 0x0066EE60; COMMANDWAIT 0x0066FDB0: the time
-/// set as int 0 at 0x0066FE83]
+/// COMMANDWAIT (0x0066FDB0) stores milliseconds in int 0. SETCOMMANDFLOAT (0x0066EE60)
+/// writes a separate array, even when the index is zero.
 #[test]
 fn set_command_float_never_changes_a_waits_time() {
     let mut f = fixture();
     let c = f.c;
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    for (case, index) in [("index 0", 0), ("past the end", 2), ("index -1", -1)] {
+    for index in [0, 2, -1] {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
-        assert_eq!(record(&copy).data.ints(), [1000], "{case}");
+        let saved = record(&copy);
+        assert_eq!(
+            made(&mut f.w, c, GET_COMMAND_INT, &[copy, I(0)]),
+            I(1000),
+            "index {index}"
+        );
+        assert_eq!(saved.data.ints(), [1000], "index {index}");
+        if index == -1 {
+            assert_eq!(saved, rec(WAIT).ints(&[1000]).0);
+        }
+    }
+}
+
+/// SETCOMMANDFLOAT (0x0066EE60) calls CDataArrays::SetFloat (0x00A5B7D0) on every
+/// non-null command. GETCOMMANDFLOAT (0x0066EDB0) and the save must see the copy's floats.
+#[test]
+fn a_wait_keeps_script_floats_separate_from_its_duration() {
+    let mut f = fixture();
+    let c = f.c;
+    let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
+    for (index, floats) in [(0, &[5.0][..]), (2, &[0.0, 0.0, 5.0][..])] {
+        let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
+        let saved = record(&copy);
+        let value = made(&mut f.w, c, GET_COMMAND_FLOAT, &[copy, I(index)]);
+        assert_eq!(
+            (value, saved),
+            (F(5.0), rec(WAIT).ints(&[1000]).floats(floats).0),
+            "index {index}"
+        );
     }
 }
 

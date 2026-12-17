@@ -143,8 +143,9 @@ mod tests {
     use crate::scripting::delivery;
     use crate::world::state::object::ObjectType;
 
+    /// The manager (0x00679D20) must finish the current pass when an update removes a projectile.
     #[test]
-    fn update_reuses_the_sorted_snapshot_after_a_projectile_is_removed() {
+    fn removal_during_update_keeps_the_remaining_projectiles_in_order() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         for id in [100, 99] {
@@ -153,15 +154,18 @@ mod tests {
         }
         world.projectile_mut(99).unwrap().phase = projectiles::Phase::Removed;
 
-        update_projectiles(&mut delivery::functions(&mut world).game, &mut projectiles::NoLevel);
+        let snapshot = projectile_ids(&mut world);
+        assert_eq!(&*snapshot, &[99, 100]);
+        update_projectile_ids(
+            &mut delivery::functions(&mut world).game,
+            &mut projectiles::NoLevel,
+            &snapshot,
+        );
         assert!(world.projectile(99).is_none());
-        let ids = &world.ecs().resource::<ProjectilePass>().ids;
-        assert_eq!(ids.as_slice(), [99, 100]);
-        let buffer = ids.as_ptr();
-
+        assert_eq!(&*projectile_ids(&mut world), &[100]);
+        assert_eq!(&*snapshot, &[99, 100], "a caller can finish the earlier pass");
+        world.projectile_mut(100).unwrap().phase = projectiles::Phase::Removed;
         update_projectiles(&mut delivery::functions(&mut world).game, &mut projectiles::NoLevel);
-        let ids = &world.ecs().resource::<ProjectilePass>().ids;
-        assert_eq!(ids.as_slice(), [100]);
-        assert_eq!(ids.as_ptr(), buffer);
+        assert!(world.projectile(100).is_none());
     }
 }

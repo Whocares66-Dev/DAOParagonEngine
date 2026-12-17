@@ -169,17 +169,17 @@ pub fn travelling(world: &World) -> Vec<u32> {
 
 /// `CameraControllerExplore::CollectActivePartyMembers` (0x00770E80): the active party (+0x234) in its order, each with
 /// whether the selection (+0x184) holds it (`VectorContains` 0x008663A0, 0x00770F62); none with no party (`GetParty`
-/// 0x005D57C0, 0x00770EC6). The exe passes over an id that names no creature (0x00770F1C), which the list never holds
-/// here. The camera's watched members and hostile targets are made of it.
-pub fn collect_active_party_members(world: &World) -> Vec<(u32, bool)> {
-    if get_party(world).is_none() {
+/// 0x005D57C0, 0x00770EC6: `party` is `None` where the party object is not there). The exe passes over an id that
+/// names no creature (0x00770F1C), which the list never holds here. The camera's watched members and hostile targets
+/// are made of it.
+pub fn collect_active_party_members(party: Option<&super::PartyData>) -> Vec<(u32, bool)> {
+    let Some(party) = party else {
         return Vec::new();
-    }
-    let selection = world.party_state().selection.ids();
-    world
-        .party_state()
+    };
+    let selection = party.selection.ids();
+    party
         .membership
-        .active
+        .active()
         .iter()
         .map(|&m| (m, selection.contains(&m)))
         .collect()

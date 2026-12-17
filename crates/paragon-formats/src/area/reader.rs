@@ -1,8 +1,9 @@
 use super::Area;
-use super::fields::{flag, loc_text, resref, strref, text, variables};
+use super::fields::{flag, loc_text, strref, text, variables};
 use super::objects::{creature, event_scripts, placeable, placed, sound, trigger, waypoint};
 use crate::bytes::ReadError;
 use crate::gff3;
+use crate::template::resref;
 
 /// The file's type.
 const AREA_TYPE: &str = "ARE";

@@ -22,7 +22,6 @@ use self::backend::{External, Fs, Log, Navigator, Shared, Ui};
 use crate::bridge::{self, Init};
 use crate::ime::Imm;
 use crate::layers::{Layers, MovieTarget};
-use crate::sticky::Sticky;
 use ruffle_core::backend::navigator::NullExecutor;
 use ruffle_core::backend::ui::{FontDefinition, MouseCursor};
 use ruffle_core::external::Value;
@@ -32,7 +31,6 @@ use ruffle_core::{Player, PlayerBuilder, StageAlign, StageScaleMode, ViewportDim
 use ruffle_render::backend::RenderBackend;
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::descriptors::Descriptors;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -116,9 +114,6 @@ pub struct Gui {
     shared: Rc<Shared>,
     scale_mode: MovieScaleMode,
     preloaded: bool,
-    /// The variables kept for clips not yet made (`sticky.rs`), and the paths seen made since they were last absent.
-    sticky: Sticky<Value>,
-    appeared: HashSet<String>,
     /// The movie root's IMM32 block (`ime.rs`).
     imm: Imm,
     /// Host-side dirty flag set whenever bridge/input calls mutate the movie outside Ruffle's 30 Hz `run_frame()`,
@@ -276,8 +271,6 @@ impl Gui {
             shared,
             scale_mode,
             preloaded: false,
-            sticky: Sticky::default(),
-            appeared: HashSet::new(),
             imm: Imm::present(),
             dirty: true,
             last_mouse: None,
@@ -397,7 +390,6 @@ impl Gui {
         player.tick(ruffle_core::FloatDuration::from_millis(ms));
         drop(player);
         self.executor.run();
-        self.apply_sticky();
         self.sync_mouse_cursor();
     }
 

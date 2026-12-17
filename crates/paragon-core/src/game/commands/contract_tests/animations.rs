@@ -1347,8 +1347,8 @@ fn an_interactions_readied_clips_are_its_sides_cells() {
 }
 
 /// When an actor's interaction with a creature waits or is under way, the interact command shall ready the partner the
-/// other side's clips, and none for the partner's own step. [0x007A6EA0: the partner's play from the actor's step, CALL
-/// 0x007A7206]
+/// other side's clips, and none for another command, a partner that is no creature, or the actor itself. [0x007A6EA0:
+/// the partner's play from the actor's step, CALL 0x007A7206]
 #[test]
 fn an_actors_partner_is_readied_the_other_sides_clips() {
     const ROWS: Tables = Tables {
@@ -1373,19 +1373,31 @@ fn an_actors_partner_is_readied_the_other_sides_clips() {
         flags,
         ..CommandData::default()
     };
-    w.orders_mut(actor).unwrap().commands.push_back(command);
+    let is_creature = |id| w.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
     assert_eq!(
-        partner_rows(&w, actor, &ROWS),
+        partner_rows(&ROWS, actor, &command, is_creature),
         Some((partner, vec![701, 703])),
         "the initiator's partner: Sync"
     );
     assert_eq!(
-        partner_rows(&w, partner, &ROWS),
+        partner_rows(&ROWS, actor, &command, |_| false),
         None,
-        "the partner's own step readies nothing"
+        "a partner that is no creature"
     );
-    w.orders_mut(actor).unwrap().commands[0].objects = vec![actor];
-    assert_eq!(partner_rows(&w, actor, &ROWS), None, "the actor itself");
+    let walk = CommandData {
+        kind: crate::game::commands::MOVE_TO_LOCATION,
+        ..command.clone()
+    };
+    assert_eq!(partner_rows(&ROWS, actor, &walk, is_creature), None, "another command");
+    let alone = CommandData {
+        objects: vec![actor],
+        ..command
+    };
+    assert_eq!(
+        partner_rows(&ROWS, actor, &alone, is_creature),
+        None,
+        "the actor itself"
+    );
 }
 
 /// When a phase is begun, the sync animation shall play its side's cell on the actor and the other's on a creature

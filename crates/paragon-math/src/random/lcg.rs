@@ -18,9 +18,10 @@ pub(super) const WAIT_MIN_MS: u32 = 200;
 /// 0x00A62AE0), data of 400.
 pub(super) const WAIT_MAX_MS: u32 = 400;
 
-/// Steps an MSVC `rand` state once and returns bits 16..=30 (`0..=32767`).
+/// Steps an MSVC `rand` state once and returns bits 16..=30 (`0..=32767`): every stream of the exe's own (each its own
+/// global, its state kept by its owner) and the C runtime's.
 #[inline]
-fn lcg_draw(state: &mut u32) -> u32 {
+pub fn lcg_draw(state: &mut u32) -> u32 {
     *state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
     (*state >> LCG_SHIFT) & LCG_MASK
 }

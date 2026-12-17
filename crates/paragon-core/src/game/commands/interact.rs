@@ -307,14 +307,10 @@ pub(crate) fn phase_seconds(looping: bool, length: f32, step_length: f32, loops:
 }
 
 /// The clips an interact command may play on its creature, for a host that loads them before the command runs: the rows
-/// [`clips_of`] gives for the command's interaction, its table by whether the partner is a creature and its side by the
-/// initiator flag ([`first_side`]).
-pub fn clip_rows(world: &World, data: &dyn Data, command: &CommandData) -> Vec<i32> {
-    let partner_creature = command
-        .objects
-        .first()
-        .and_then(|p| world.get(*p))
-        .is_some_and(|p| p.kind == ObjectType::Creature);
+/// [`clips_of`] gives for the command's interaction, its table by whether the partner (object 0) is a creature
+/// (`is_creature`) and its side by the initiator flag ([`first_side`]).
+pub fn clip_rows(data: &dyn Data, command: &CommandData, is_creature: impl Fn(u32) -> bool) -> Vec<i32> {
+    let partner_creature = command.objects.first().is_some_and(|&p| is_creature(p));
     let (id, ..) = asks(command);
     let first = first_side(command.flag(FLAG_INITIATOR), partner_creature);
     clips_of(data, table_of(partner_creature), first, id)
@@ -328,16 +324,19 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
 /// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the
 /// partner's clip of the other side in the actor's own step (CALL 0x007A7206), so the actor's step readies the rows of
 /// the family it does not take (`first_side` of the actor, inverted) in the creature table, whether or not the partner
-/// has a command of its own. Asked of the one actor whose step it is, for its interact command under way or waiting;
-/// none for another command, a partner that is no creature, or the actor itself.
-pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
-    let o = world.orders(actor)?;
-    let command = o.current.as_ref().or(o.commands.front())?;
+/// has a command of its own. Asked of the one actor whose step it is, for `command`, its interact command under way or
+/// waiting; none for another command, a partner that is no creature (`is_creature`), or the actor itself.
+pub fn partner_rows(
+    data: &dyn Data,
+    actor: u32,
+    command: &CommandData,
+    is_creature: impl Fn(u32) -> bool,
+) -> Option<(u32, Vec<i32>)> {
     if command.kind != INTERACT {
         return None;
     }
     let partner = *command.objects.first()?;
-    if partner == actor || !world.get(partner).is_some_and(|p| p.kind == ObjectType::Creature) {
+    if partner == actor || !is_creature(partner) {
         return None;
     }
     let (row, ..) = asks(command);
