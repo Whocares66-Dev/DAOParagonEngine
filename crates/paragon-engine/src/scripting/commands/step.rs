@@ -11,7 +11,8 @@ use crate::scripting::objects::drawing_in;
 use crate::scripting::performer::Performer;
 use crate::scripting::{ScriptTrace, creature_clock, rules, with_world_functions};
 use crate::vector::ToGlam;
-use crate::world::level::{ClipRest, ClipTree, Install, Walker};
+use crate::world::level::creature_spawn::DrawnAs;
+use crate::world::level::{ClipRest, ClipTree, Install, Player, Walker};
 use bevy::ecs::query::QueryData;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::ecs::world::CommandQueue;
@@ -20,6 +21,7 @@ use host::{CommandBody, TargetFigure};
 use paragon_core::ai::ai_slice::SliceState;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::carry_out::{StepCx, step_commands};
+use paragon_core::game::commands::{MOVE_TO_LOCATION, MOVE_TO_OBJECT};
 use paragon_core::world::state::object_table::ObjectId;
 
 /// The current command of the creature whose turn it is in the world pass ([`crate::scripting::world_pass::PassCreature`]) carried
@@ -101,8 +103,27 @@ pub(crate) fn carry_out(
             && rules.orders(object).is_some_and(|orders| {
                 if orders.current.is_some() {
                     !orders.sub_actions.is_empty()
+                } else if let Some(next) = orders.commands.front() {
+                    // BuildModel (0x006BDC70) changes the controller's appearance before the next move.
+                    // Our redraw_changed replaces the drawing after this pass. Starting the walk here
+                    // would leave its sub-action begun but despawn the Walker holding its path.
+                    if matches!(next.kind, MOVE_TO_LOCATION | MOVE_TO_OBJECT)
+                        && world.get::<Player>(entity).is_none()
+                        && let Some(drawn) = world.get::<DrawnAs>(entity)
+                        && rules
+                            .model_state(object)
+                            .is_some_and(|m| drawn.needs_redraw(m.appearance))
+                    {
+                        queue.push(move |world: &mut World| {
+                            world
+                                .entity_mut(entity)
+                                .insert(crate::world::level::redraw::MoveAfterRedraw);
+                        });
+                        return false;
+                    }
+                    true
                 } else {
-                    !orders.commands.is_empty() || !rules.command_ends(object).is_empty()
+                    !rules.command_ends(object).is_empty()
                 }
             });
         let carrying_and_clips = stepping.then(|| {

@@ -15,13 +15,25 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
 
+impl DrawnAs {
+    /// Whether this non-player drawing will be replaced at the end of the world pass.
+    pub(crate) fn needs_redraw(&self, appearance: i32) -> bool {
+        appearance > 0 && appearance != self.0
+    }
+}
+
+/// A move found a stale drawing. Schedule the redraw check even if this drawing was
+/// bound after the last change to the object's model. The drawing takes this tag with it.
+#[derive(Component)]
+pub(crate) struct MoveAfterRedraw;
+
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
-/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). A frame in which no object
-/// and no object's model state changed is skipped.
+/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero). Skip the scan
+/// when no object or model changed and no move requested a redraw.
 pub fn redraw_changed(
     mut commands: Commands,
     objects: Query<(&Object, &ModelState)>,
-    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>)>>,
+    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>, Changed<MoveAfterRedraw>)>>,
     creatures: Query<(Entity, &Draws, &DrawnAs), Without<Player>>,
 ) {
     if changed.is_empty() {
@@ -29,8 +41,7 @@ pub fn redraw_changed(
     }
     for (entity, object, drawn) in &creatures {
         if let Ok((o, m)) = objects.get(object.0)
-            && m.appearance > 0
-            && m.appearance != drawn.0
+            && drawn.needs_redraw(m.appearance)
         {
             info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, m.appearance);
             commands.entity(entity).despawn();
