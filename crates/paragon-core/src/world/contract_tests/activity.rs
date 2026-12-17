@@ -97,7 +97,7 @@ fn an_animated_activation_plays_the_clip_and_waits_it_out_less_its_blend() {
         let wait = front_command(&w, c);
         assert_eq!((wait.kind, wait.is_static), (WAIT, true), "{}", row.name);
         assert!(
-            (wait.floats[0] - row.wait_seconds).abs() < 1e-4,
+            (wait.ints[0] as f32 / 1000.0 - row.wait_seconds).abs() < 1e-3,
             "{}: {}",
             row.name,
             wait.floats[0]
@@ -295,7 +295,7 @@ fn set_object_active_pops_four_and_leaves_what_is_no_object() {
     active_byte(&mut w, c, false);
     assert_eq!(set_object_active(&mut w, c, true, DEMON, 77), [Value::Int(9)]);
     assert!(
-        (front_command(&w, c).floats[0] - 3.333).abs() < 1e-6,
+        front_command(&w, c).ints[0] == 3333,
         "the animation popped third"
     );
     assert_eq!(effects_of(&w, c)[0].3, [77], "the vfx popped fourth");

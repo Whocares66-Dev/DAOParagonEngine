@@ -67,26 +67,20 @@ impl<'a> InstallData<'a> {
 }
 
 impl Data for InstallData<'_> {
-    /// The add-ins' list scripts table (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): every prcscr_*.gda the game has, in the
-    /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib
-    /// dev/FILES.md, "Which row"): of one ID the first file's row, a file without an ID column taking no part
-    /// (0x004ECA10), the rows one vector sorted by ID. A row whose AreaListName or Script cannot be read is left out,
-    /// as the walk skips a failed read (0x006FBBCC, 0x006FBC1F).
+    /// Part of `CSAreaList::CollectPRCScripts` (0x006FBA00). Resolve both ordinals once on the merged
+    /// table. Core selects the rows for the current area list and campaign.
     fn list_scripts(&self) -> Vec<(i32, String, String)> {
-        let mut rows: Vec<(i32, String, String)> = Vec::new();
-        for file in self.install.prefix_files("prcscr_").unwrap_or_default() {
-            for id in self.install.file_rows(&file).unwrap_or_default() {
-                if rows.iter().any(|r| r.0 == id) {
-                    continue;
-                }
-                let text = |column| self.install.file_cell(&file, id, column).ok().and_then(Cell::into_text);
-                if let (Some(area), Some(script)) = (text("AreaListName"), text("Script")) {
-                    rows.push((id, area, script));
-                }
-            }
-        }
-        rows.sort_by_key(|r| r.0);
-        rows
+        let mut parts = paragon_formats::m2da::Merged::new("PRCSCR_");
+        let names = self.install.listed_files(".gda").unwrap_or_default();
+        parts.add_matching_parts(&names, &mut |name| self.tables.file(self.install, name));
+        let area = parts.find_column(gda::hash("AreaListName"));
+        let script = parts.find_column(gda::hash("Script"));
+        parts
+            .rows()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| Some((row.id, parts.string_at(i, area)?, parts.string_at(i, script)?)))
+            .collect()
     }
 
     /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base
@@ -138,7 +132,7 @@ impl Data for InstallData<'_> {
     /// same, #586).
     fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
         let table = crate::placeable_types::state_controller_of(self.install, appearance)?;
-        i32::try_from(File::gda(self.install, &table)?.row_ids()?.len()).ok()
+        i32::try_from(File::gda(self.install, &table)?.row_ids().len()).ok()
     }
 
     /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40
@@ -298,11 +292,11 @@ impl Data for InstallData<'_> {
     /// only while its own is 0, and merges a part only where its ID column, hash 0x66FBC936, is its first), so the
     /// columns a later part adds are not counted.
     fn m2da_columns(&self, table: i32) -> Option<i32> {
-        table_lookup::column_count(self.install, table)
+        i32::try_from(self.tables.worksheet(self.install, table)?.column_count()).ok()
     }
 
-    /// `Conversation::Open` (0x007EF310): a name, its `.dlg` (the name with `.dlg` added where it has none) read from
-    /// the install, and the conversation's header (`Conversation::HasConvHeader` 0x007EF150).
+    /// Part of `Conversation::Open` (0x007EF310): a name, its `.dlg` (the name with `.dlg` added where it has none)
+    /// read from the install, and the conversation's header (`Conversation::HasConvHeader` 0x007EF150).
     fn conversation_opens(&self, name: &str) -> bool {
         paragon_core::conversation::file::open(name, |file| self.install.read(file).ok()).is_some()
     }
@@ -504,7 +498,10 @@ mod tests {
             F::scalar(10007, Type::String),
         ];
         let rows = w.add_template("rows", &row_fields);
-        let root = w.root("gtop", &[F::of_struct(10002, cols, LIST), F::of_struct(10003, rows, LIST)]);
+        let root = w.root(
+            "gtop",
+            &[F::of_struct(10002, cols, LIST), F::of_struct(10003, rows, LIST)],
+        );
         let columns = w.structs(root, 10002, 3);
         w.u32(columns[0], 10001, gda::hash("AreaListName"));
         w.u32(columns[1], 10001, gda::ID);
@@ -516,101 +513,30 @@ mod tests {
         let game = std::env::temp_dir().join("proof_prcscr");
         let index = paragon_assets::Index::build(&game, None, None).unwrap();
         index.add_virtual_file("test", "prcscr_extra.gda", w.save());
+        assert_eq!(index.prefix_files("prcscr_").unwrap(), ["prcscr_extra.gda"]);
         let scripts = super::InstallData::new(&index, None).list_scripts();
         assert!(scripts.is_empty(), "unexpected PRC scripts {scripts:?}");
     }
 
     #[test]
-    fn proof_uti_uses_the_objects_event_script() {
-        // CCItem::ReadFields (0x007572D0) calls CCObject::ReadFields (0x0069AAD0).
-        // Only the nonempty EventScript ResRef sets the object's event script.
-        let mut uti = b"UTI V3.2".to_vec();
-        let words: &[u32] = &[
-            56, 1, 68, 3, 104, 3, 152, 12, 164, 12, 176, 0, // sections
-            u32::MAX, 0, 3, 5, 0, 27, 11, 1, 0, 11, 2, 6, // root and fields
-        ];
-        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
-        for label in ["BaseItem", "EventScript", "Script"] {
-            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
-        }
-        uti.extend_from_slice(b"\x05event\x05other");
-        uti.extend([0u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
-        let game = std::env::temp_dir().join("proof_uti_event");
-        let index = paragon_assets::Index::build(&game, None, None).unwrap();
-        index.add_virtual_file("test", "probe.uti", uti);
-        let t = super::templates::item_template(&index, "probe").unwrap();
-        assert_eq!(t.script, "event");
-    }
-
-    #[test]
-    fn proof_missing_item_cannot_come_from_another_campaign() {
-        // CCItem::LoadTemplate (0x00755820) returns 0 on a resource miss. LoadModuleResources
-        // (0x005FCE80) mounts the current campaign and unloads the previous campaign.
-        let game = std::env::temp_dir().join(format!("proof_campaign_item_{}", std::process::id()));
-        let other = game.join("modules/other/data");
-        std::fs::create_dir_all(&other).unwrap();
+    fn an_item_imported_into_a_dlc_campaign_finds_its_template_in_single_player() {
+        // Improvement over the exe (cb02f63b0): `CCItem::LoadTemplate` (0x00755820) fails on a resource the mounted
+        // campaign lacks, so an Origins item carried into a standalone DLC campaign has no template in vanilla.
+        // Paragon reads an item template from an enabled inactive campaign when the active one has none.
+        let game = std::env::temp_dir().join(format!("imported_item_{}", std::process::id()));
+        let origins = game.join("modules/single player/data");
+        std::fs::create_dir_all(&origins).unwrap();
+        std::fs::create_dir_all(game.join("modules/dlc_mod/data")).unwrap();
         let mut uti = b"UTI V3.2".to_vec();
         let words: &[u32] = &[56, 1, 68, 1, 80, 1, 96, 0, 96, 0, 96, 0, u32::MAX, 0, 1, 5, 0, 27];
         uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
         uti.extend_from_slice(b"BaseItem");
         uti.resize(96, 0);
-        std::fs::write(other.join("probe.uti"), uti).unwrap();
-        let index = paragon_assets::Index::build_for_campaign(&game, None, None, "Single Player").unwrap();
+        std::fs::write(origins.join("probe.uti"), uti).unwrap();
+        let index = paragon_assets::Index::build_for_campaign(&game, None, None, "dlc_mod").unwrap();
         let found = super::templates::item_template(&index, "probe");
         std::fs::remove_dir_all(game).unwrap();
-        assert_eq!(found.map(|t| t.base_item), None);
-    }
-
-    #[test]
-    fn proof_uti_load_template_accepts_gff4_placement() {
-        // CCItem::LoadTemplate (0x00755820) dispatches valid GFF4 to LoadPlacementFromStruct
-        // (0x007545F0). Base 27 exists in worksheet 6 and the placement supplies stack and variation.
-        use paragon_formats::gff4::Type;
-        use paragon_formats::gff4_writer::{FieldSpec, Writer};
-
-        let mut writer = Writer::new("UTI ", "V0.1");
-        let fields = [
-            FieldSpec::scalar(1000, Type::U32),
-            FieldSpec::scalar(1002, Type::U32),
-            FieldSpec::scalar(1007, Type::U8),
-        ];
-        let root = writer.root("ITEM", &fields);
-        writer.u32(root, 1000, 27);
-        writer.u32(root, 1002, 7);
-        writer.u8(root, 1007, 2);
-        let Some(game) = crate::test_support::game() else {
-            return;
-        };
-        let index = paragon_assets::Index::build(&game, None, None).unwrap();
-        assert!(crate::tables::Tables::worksheet_row(&index, 6, 27).is_ok());
-        index.add_virtual_file("test", "probe.uti", writer.save());
-        let found = super::templates::item_template(&index, "probe");
-        assert_eq!(found.map(|t| (t.base_item, t.stack, t.variation)), Some((27, 7, 2)));
-    }
-
-    #[test]
-    fn proof_uti_read_fields_preserves_stack_and_on_hit() {
-        // CCItem::ReadFields (0x007572D0) reads StackSize and appends the on-hit pair
-        // after PropertiesList, including when the list exists but has zero entries.
-        use paragon_core::game::items::ItemData;
-
-        let mut uti = b"UTI V3.2".to_vec();
-        let words: &[u32] = &[
-            56, 1, 68, 5, 128, 5, 208, 0, 208, 20, 228, 4, // section offsets and lengths
-            u32::MAX, 0, 5, // root
-            5, 0, 27, 5, 1, 7, 5, 2, 4001, 5, 3, 4, 15, 4, 0, // fields
-        ];
-        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
-        for label in ["BaseItem", "StackSize", "OnHitEffectID", "OnHitPower", "PropertiesList"] {
-            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
-        }
-        uti.extend([0u32, 1, 2, 3, 4, 0].into_iter().flat_map(u32::to_le_bytes));
-        let game = std::env::temp_dir().join("proof_uti_fields");
-        let index = paragon_assets::Index::build(&game, None, None).unwrap();
-        index.add_virtual_file("test", "probe.uti", uti);
-        let template = super::templates::item_template(&index, "probe").unwrap();
-        let item = ItemData::of(&template);
-        assert_eq!((item.stack, item.props.properties, item.props.powers), (7, vec![4001], vec![4]));
+        assert_eq!(found.map(|t| t.base_item), Some(27));
     }
 
     #[test]

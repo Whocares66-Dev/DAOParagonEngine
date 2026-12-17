@@ -121,12 +121,13 @@ fn a_loaded_area_effect_is_tagged_with_its_rows_label() {
     assert_eq!(w.by_tag("AOE_PRESSURE_PLATE_SQR_DWF", 0), Some(id));
 }
 
-/// Open item 7: after a load, the area effect with no owner shall at its next update be attached to the holder whose
-/// area-of-effect effect names it, and stay ownerless, unmoved and listing no one where none does. [ApplyAreaOfEffect
-/// 0x007A0230 at 0x007A0360, AttachToObject 0x007E64D0 at 0x007A0370; RestoreState 0x007E6410 at 0x007E641D]
+/// Open item 7: after a load, the area effect with no owner shall be attached to the holder whose area-of-effect effect
+/// names it when that holder's effects are applied again, not by its own update, and stay ownerless, unmoved and
+/// listing no one where none does. [ApplyAreaOfEffect 0x007A0230 at 0x007A0360, AttachToObject 0x007E64D0 at
+/// 0x007A0370; Update 0x007E4AF0 has no holder search, CCAreaOfEffectObject.cpp:215-251]
 #[test]
 fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
-    for mode in ["none", "aoe_field", "script_object"] {
+    for mode in ["none", "aoe_field"] {
         let (mut w, area) = scan_world();
         let c = creature_at(&mut w, area, 0.0);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
@@ -148,18 +149,11 @@ fn a_loaded_ownerless_area_effect_is_attached_by_the_effect_naming_it() {
                 aoe_object_id: Some(aoe),
                 ..Default::default()
             });
-        } else if mode == "script_object" {
-            w.effects_mut(c).unwrap().push(EffectData {
-                kind: crate::game::effects::TYPE_AOE,
-                script: crate::game::data_arrays::DataArrays::from(crate::game::data_arrays::Lists {
-                    objects: vec![aoe],
-                    ..crate::game::data_arrays::Lists::default()
-                }),
-                ..Default::default()
-            });
         }
-        assert_eq!(record(&w, aoe).owner, OBJECT_INVALID);
         update_area_of_effect(&mut crate::scripting::delivery::functions(&mut w).game, aoe, 0.0);
+        assert_eq!(record(&w, aoe).owner, OBJECT_INVALID, "mode {mode}: the update attaches nothing");
+        let game = &mut crate::scripting::delivery::functions(&mut w).game;
+        crate::game::effects::suspend::apply_all_effects(game, c, crate::game::effects::life::Notify::Quiet);
         let a = record(&w, aoe);
         let owner = if named { c } else { OBJECT_INVALID };
         assert_eq!((a.owner, a.linked), (owner, false), "mode {mode}");
@@ -295,4 +289,18 @@ fn a_placing_into_another_area_leaves_the_old_and_joins_the_new() {
         "a rectangle's corners laid again"
     );
     assert_eq!(record(&w, aoe).corners, [Vec2::ZERO; 4], "a sphere's none");
+}
+
+/// ApplyAreaOfEffect (0x007A0230) calls AttachToObject (0x007E64D0) before returning 3. In loading
+/// mode the owner is already inside when this call returns.
+#[test]
+fn proof_ability_reapply_attaches_before_update() {
+    let (mut w, area) = scan_world();
+    let c = creature_at(&mut w, area, 0.0);
+    let aoe = sphere_at(&mut w, area, 0.0, 3.0);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+    let mut effect = aoe_effect(SPHERE_ROW);
+    effect.aoe_object_id = Some(aoe);
+    assert_eq!(apply(&mut w, c, &mut effect), AreaOfEffectApplied::MadeAlready);
+    assert_eq!((record(&w, aoe).owner, listed(&w, c, aoe)), (c, true));
 }

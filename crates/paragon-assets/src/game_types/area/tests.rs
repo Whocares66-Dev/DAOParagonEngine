@@ -8,10 +8,9 @@ fn var(name: &'static str, kind: u8, value: F) -> Vec<(&'static str, F)> {
     vec![("Name", F::Str(name)), ("Type", F::Byte(kind)), ("Value", value)]
 }
 
-/// The area's own VarTable splits by each Value's own type (core's area::Variables), the Type kept beside a text;
-/// AREA_ID is the first such variable holding an int; no Name is none.
+/// Type selects the setter even for a mismatched Value. The last AREA_ID assignment wins.
 #[test]
-fn variables_split_by_their_values_type() {
+fn variables_split_by_declared_type() {
     let bytes = gff3(
         *b"ARE ",
         vec![
@@ -20,7 +19,7 @@ fn variables_split_by_their_values_type() {
                 "VarTable",
                 F::List(vec![
                     var("AREA_ID", 1, F::Int(54)),
-                    var("CAMP", 1, F::Float(0.5)),
+                    var("CAMP", 2, F::Float(0.5)),
                     var("SPEAKER", 12, F::Str("bhm_irving")),
                     var("AREA_ID", 1, F::Int(7)),
                     vec![("Name", F::Str("EMPTY")), ("Type", F::Byte(1))],
@@ -30,8 +29,11 @@ fn variables_split_by_their_values_type() {
     );
     let area = Area::parse(&bytes).expect("an area");
     assert_eq!(area.tag, "circle");
-    assert_eq!(area.area_id, Some(54));
-    assert_eq!(area.variables.ints, [("AREA_ID".into(), 54), ("AREA_ID".into(), 7)]);
+    assert_eq!(area.area_id, Some(7));
+    assert_eq!(
+        area.variables.ints,
+        [("AREA_ID".into(), 54), ("AREA_ID".into(), 7), ("EMPTY".into(), 0)]
+    );
     assert_eq!(area.variables.floats, [("CAMP".into(), 0.5)]);
     assert_eq!(area.variables.texts, [("SPEAKER".into(), 12, "bhm_irving".into())]);
     assert_eq!(area.name, None);
@@ -78,8 +80,7 @@ fn objects_read_their_kinds_parts() {
     let p = &area.placeables[0];
     assert!(p.active);
     assert_eq!((p.rooms, p.state), ((1325, -1), 2));
-    let note = area.waypoints[0].map_note.expect("a note");
-    assert_eq!((note.enabled, note.kind, note.text), (false, 3, u32::MAX));
+    assert!(area.waypoints[0].map_note.is_none());
     assert_eq!(area.triggers[0].kind, -1);
     assert_eq!((area.triggers[1].kind, area.triggers[1].music.enter_state), (5, 4));
 }
@@ -164,11 +165,15 @@ fn an_areas_event_scripts_are_its_listeners_and_switched_off_events() {
 fn proof_area_protection_flags_require_bytes() {
     // CCObject::ReadFields (0x0069AAD0) asks ReadFieldBYTE (0x00A36E90) for both
     // flags. A field of another type must leave the template's protection unchanged.
-    let placed = vec![("Plot", F::Int(0)), ("IsDestroyable", F::Int(1))];
+    let placed = vec![
+        ("Plot", F::Int(0)),
+        ("IsDestroyable", F::Int(1)),
+        ("Immortal", F::Int(1)),
+    ];
     let bytes = gff3(*b"ARE ", vec![("PlaceableList", F::List(vec![placed]))]);
     let area = Area::parse(&bytes).unwrap();
     let flags = &area.placeables[0].reactions;
-    assert_eq!((flags.plot, flags.is_destroyable), (None, None));
+    assert_eq!((flags.plot, flags.is_destroyable, flags.immortal), (None, None, None));
 }
 
 #[test]
@@ -178,7 +183,11 @@ fn proof_map_note_requires_successful_locstring_read() {
     let point = vec![("HasMapNote", F::Byte(1)), ("MapNoteEnabled", F::Byte(1))];
     let bytes = gff3(*b"ARE ", vec![("WaypointList", F::List(vec![point]))]);
     let area = Area::parse(&bytes).unwrap();
-    assert!(area.waypoints[0].map_note.is_none(), "unexpected note {:?}", area.waypoints[0].map_note);
+    assert!(
+        area.waypoints[0].map_note.is_none(),
+        "unexpected note {:?}",
+        area.waypoints[0].map_note
+    );
 }
 
 #[test]
@@ -190,7 +199,17 @@ fn proof_area_variables_dispatch_by_declared_type() {
         vec![("Name", F::Str("EMPTY")), ("Type", F::Byte(1))],
         var("IGNORED", 7, F::Int(42)),
     ];
-    let bytes = gff3(*b"ARE ", vec![("VarTable", F::List(vars))]);
+    let bytes = gff3(
+        *b"ARE ",
+        vec![
+            ("VarTable", F::List(vars)),
+            (
+                "CreatureList",
+                F::List(vec![vec![("VarTable", F::List(vec![var("COUNT", 1, F::Float(3.5))]))]]),
+            ),
+        ],
+    );
     let area = Area::parse(&bytes).unwrap();
+    assert_eq!(area.creatures[0].vars, [("COUNT".into(), 0)]);
     assert_eq!(area.variables.ints, [("COUNT".into(), 0), ("EMPTY".into(), 0)]);
 }

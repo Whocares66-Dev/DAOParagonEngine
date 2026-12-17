@@ -1,10 +1,5 @@
 use super::AimShape;
-use crate::{
-    gui::GameMode,
-    math::Vec3,
-    scripting::events::EventData,
-    world::World,
-};
+use crate::{gui::GameMode, math::Vec3, scripting::events::EventData, world::World};
 
 /// A script's request for a target (`BeginScriptTargeting`), kept while the player aims.
 #[derive(Clone, Debug, PartialEq)]

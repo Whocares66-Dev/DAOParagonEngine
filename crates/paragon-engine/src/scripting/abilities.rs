@@ -26,7 +26,6 @@ pub(super) use approach_timer::tick_approach;
 pub(super) use carrier::Host;
 pub(super) use caster::Caster;
 pub(super) use projectiles::{
-    ProjectileShapes, abilities_frame, clear_failed_uses, failed_uses_waiting, projectile_launched_sound,
-    read_projectile_shapes,
+    ProjectileShapes, abilities_frame, projectile_launched_sound, read_projectile_shapes,
 };
 pub use timing::cast_events;

@@ -38,10 +38,12 @@ impl Blend {
 /// What a PlayAnimation's step asks of the host: to go on, showing an animation from now (none:
 /// what shows goes on) at a blend and stepping it again in so many seconds (0: the next frame); or to
 /// end the command with a status, having asked for an animation first where its first step was untimed
-/// (a loop with nLoops -1 is played and ended in one step).
+/// (a loop with nLoops -1 is played and ended in one step). `first` is the set-up's own play where the same run went
+/// on to the next clip (its time already within the lead): both are played, the set-up's first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnimationStep {
     Run {
+        first: Option<(i32, Blend)>,
         play: Option<i32>,
         seconds: f32,
         blend: Blend,
@@ -386,6 +388,7 @@ impl PlayingAnimation {
             let wake = self.wake(seconds);
             if wake > 0.0 {
                 return AnimationStep::Run {
+                    first: None,
                     play,
                     seconds: wake,
                     blend: first,
@@ -441,6 +444,9 @@ impl PlayingAnimation {
         };
         self.phase = Some(phase);
         AnimationStep::Run {
+            // The set-up's play made in this same run, before the time left is tested against the lead (0x007A462F,
+            // then 0x007A4690): the next clip follows it at once.
+            first: play.map(|row| (row, first)),
             play: (self.animation != 0).then_some(self.animation),
             seconds: self.wake(seconds),
             blend,

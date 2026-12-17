@@ -217,7 +217,7 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         w.interface_mut().training_mode = 3;
         w.interface_mut().completed_training = 0b10;
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         step_after(&mut w, 4, 7, 9);
         assert_eq!(
             (w.interface().training_mode, w.interface().completed_training),

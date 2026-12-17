@@ -89,9 +89,10 @@ impl Scene {
         }
     }
 
-    /// Brings [`Scene::listed`] to what the scene asks (shown, or hidden and not yet faded out); whether it changed.
+    /// Brings [`Scene::listed`] to what the scene asks (shown, or hidden and its fade not yet ended: `UpdateFade`
+    /// 0x00695A90 unregisters only in its end branch, the update after the alpha reached 0); whether it changed.
     pub(crate) fn relist(&mut self) -> Option<bool> {
-        let on = self.shown || (self.alpha > 0.0 && !self.settled);
+        let on = self.shown || !self.settled;
         (std::mem::replace(&mut self.listed, on) != on).then_some(on)
     }
 

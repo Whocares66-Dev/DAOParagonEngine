@@ -171,3 +171,38 @@ pub fn placeable_set_glow(level: GlowLevel) -> [f32; 3] {
         GlowLevel::Trapped => PLACEABLE_GLOW_TRAPPED,
     }
 }
+
+/// `CCObject::UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives (black for none), from the
+/// explore mode's marks: `key` the `HighlightObjects` key's byte (0x00C3525C), `hover` the hovered object (its
+/// mouse-over byte +0x42F, and a hovered creature's body bag's, 0x0069FFF0), `drag` the box's members (+0x430,
+/// 0x0070C900) and `aimed` the aimed area's (+0x42E). A placeable: slot 0x19C (`CCObject::CanGlow` 0x00695640) and slot
+/// 0x1A4, its rooms in view (0x0074CA70), its colour by `placeable_set_glow` (0x0074BD00). A creature: slot 0x19C
+/// (`CCCreature::CanGlow` 0x006AD200, `data` its state controllers), slot 0x1A4 true, its colour by `set_glow`
+/// (0x006A1B80) over its cached hostility (+0x4E8). Any other kind: black.
+pub fn object_glow_colour(
+    world: &World,
+    data: &dyn Data,
+    (key, hover, drag, aimed): (bool, Option<u32>, &[u32], &[u32]),
+    id: u32,
+) -> [f32; 3] {
+    let Some(o) = world.get(id) else { return [0.0; 3] };
+    let marks = GlowMarks {
+        key,
+        mouse_over: hover.is_some_and(|h| set_mouse_over(world, h, id)),
+        drag_select: set_drag_select_highlight(world, drag, id),
+        aimed_area: aimed.contains(&id),
+    };
+    match o.kind {
+        ObjectType::Placeable => {
+            let placeable = world.placeable(id);
+            let in_view = crate::world::rooms::placeable_room_in_view(placeable);
+            let shown = world.model_state(id).is_some_and(|m| m.shown_in_room);
+            placeable_set_glow(update_glow(placeable, can_glow(world, id, shown), in_view, marks))
+        }
+        ObjectType::Creature => {
+            let level = update_glow(world.placeable(id), creature_can_glow(world, data, id), true, marks);
+            set_glow(level, crate::gui::explore_actions::is_hostile(world, id)).unwrap_or([0.0; 3])
+        }
+        _ => [0.0; 3],
+    }
+}

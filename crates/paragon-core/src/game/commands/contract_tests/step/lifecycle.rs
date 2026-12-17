@@ -89,9 +89,9 @@ fn the_step_starts_the_queues_head_alone() {
     w.start_next(c, &NoTables);
     w.complete(&NoTables, c, SUCCESSFUL);
     w.advance_step(&NoTables);
-    assert_eq!(w.start_next(c, &NoTables).map(|q| q.floats.clone()), Some(vec![2.0]));
-    let left: Vec<f32> = w.orders(c).unwrap().commands.iter().map(|q| q.floats[0]).collect();
-    assert_eq!(left, [3.0], "the rest still waiting in order");
+    assert_eq!(w.start_next(c, &NoTables).map(|q| q.ints.clone()), Some(vec![2000]));
+    let left: Vec<i32> = w.orders(c).unwrap().commands.iter().map(|q| q.ints[0]).collect();
+    assert_eq!(left, [3000], "the rest still waiting in order");
 }
 
 /// Whenever the owner is inactive, the owner's step shall never start, run or end a command.

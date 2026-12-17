@@ -127,9 +127,20 @@ impl Template {
         letters(&self.label)
     }
 
-    /// The first field of a label.
+    /// `Gff4::TemplateView::FindFieldById` (0x004D5230): the field of a label by a binary search over the fields as
+    /// the file orders them (the middle of `lo..=hi` probed first), so a label out of order may not be found.
     pub fn find(&self, label: u32) -> Option<&Field> {
-        self.fields.iter().find(|f| f.label == label)
+        let (mut lo, mut hi) = (0, self.fields.len() as isize - 1);
+        while lo <= hi {
+            let mid = (lo + hi) / 2;
+            let field = &self.fields[mid as usize];
+            match label.cmp(&field.label) {
+                std::cmp::Ordering::Equal => return Some(field),
+                std::cmp::Ordering::Less => hi = mid - 1,
+                std::cmp::Ordering::Greater => lo = mid + 1,
+            }
+        }
+        None
     }
 }
 

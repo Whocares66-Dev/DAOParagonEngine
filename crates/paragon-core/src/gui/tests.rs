@@ -264,7 +264,8 @@ struct AddIns;
 
 impl crate::world::game::Data for AddIns {
     fn prc(&self) -> Option<Arc<crate::app::add_ins::Prc>> {
-        use crate::app::add_ins::{AddInRecord, Prc};
+        use crate::app::add_ins::Prc;
+        use paragon_formats::addins::AddInRecord;
         let record = AddInRecord {
             uid: "DAO_PRC_CP_1".into(),
             module: "Single Player".into(),
@@ -463,7 +464,7 @@ fn flycam_hidden_and_the_start_menu() {
     world.ask_and_take(GameMode::FlyCam, true);
     let (_, stack) = run(&mut world, mode);
     assert_eq!(stack, [Value::Int(6)]);
-    world.set_paused(true);
+    world.set_paused(true, false);
     let (log, _) = run(&mut world, vec![int(1), action(SHOW_START_MENU, 1), Op::Retn]);
     assert_eq!(log, ["gui: start menu, credits first"]);
     assert!(!world.paused(), "ReturnToStartMenu's SetPaused(0, 0), 0x005DD34A");
@@ -531,7 +532,7 @@ fn showstartmenu_0x0066a5a0_files_pregame_for_the_controllers_update() {
 #[test]
 fn showstartmenu_0x0066a5a0_unpauses_the_game() {
     let mut world = World::default();
-    assert!(world.set_paused(true));
+    assert!(world.set_paused(true, false));
     assert!(world.paused());
     show_start_menu(&mut world, vec![int(1)], 1).unwrap();
     assert!(!world.paused());
@@ -544,7 +545,7 @@ fn showstartmenu_0x0066a5a0_unpauses_the_game() {
 fn showstartmenu_0x0066a5a0_a_training_mode_keeps_the_pause() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
-    assert!(world.set_paused(true));
+    assert!(world.set_paused(true, false));
     world.interface_mut().training_mode = 1;
     show_start_menu(&mut world, vec![int(0)], 1).unwrap();
     assert!(world.paused());
@@ -557,7 +558,7 @@ fn showstartmenu_0x0066a5a0_a_training_mode_keeps_the_pause() {
 fn showstartmenu_0x0066a5a0_a_non_int_fails_with_nothing_changed() {
     let mut world = World::default();
     world.ask_and_take(GameMode::Explore, true);
-    assert!(world.set_paused(true));
+    assert!(world.set_paused(true, false));
     assert!(show_start_menu(&mut world, vec![s("1")], 1).is_err());
     assert!(!world.interface().end_credits_music);
     assert_eq!(world.pregame_asked(), None, "nothing filed");

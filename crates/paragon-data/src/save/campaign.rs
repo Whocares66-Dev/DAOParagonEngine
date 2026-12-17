@@ -167,7 +167,7 @@ pub fn world_of_module(
             // `DoAreaTransition` and `CSAreaList::LoadAreas` can load every installed DLC area.
             world.set_packages(campaign.packages.clone());
             let mut all_areas = campaign.areas;
-            for uid in paragon_core::app::add_ins::collect_enabled_add_in_names(&records, module_name) {
+            for uid in paragon_assets::collect_enabled_add_in_names(&records, module_name) {
                 let Ok(bytes) = install.read(&format!("{uid}.cif")) else {
                     continue;
                 };

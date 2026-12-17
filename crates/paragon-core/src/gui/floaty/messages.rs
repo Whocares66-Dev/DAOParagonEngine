@@ -159,8 +159,9 @@ impl FloatyLayer {
         }
     }
 
-    /// A bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0): its speaker's white ambient message, the entry's
-    /// line before it removed; a voiced line's only with the subtitles above 1. A line the entry already shows is left.
+    /// Part of a bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0): its speaker's white ambient message, the
+    /// entry's line before it removed; a voiced line's only with the subtitles above 1. A line the entry already shows
+    /// is left.
     pub fn play_line(
         &mut self,
         f: &impl Frame,

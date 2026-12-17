@@ -146,6 +146,7 @@ const SPELL_ROW: Tables = Tables {
         (abi_base::ID, "AbilityType", 1, 2),
         (abi_base::ID, "TargetType", 1, 4),
         (abi_base::ID, "Range", 1, 1),
+        (abi_base::ID, "CastAnim", 1, 0),
     ],
     ..Tables::NONE
 };
@@ -385,7 +386,9 @@ fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
     };
     for active in [true, false] {
         let mut world = World::default();
-        let (caster, target, mut state) = casting(&mut world, phase);
+        let (caster, target, mut state) = casting(&mut world, phase.clone());
+        // A use with a projectile row: the load makes a projectile only for one (0x006B6F60).
+        state.row.projectile = 5;
         state.load = Some(0.0);
         world.activity_mut(target).unwrap().deactivating = !active;
         let mut expected = *world.random();
@@ -632,4 +635,176 @@ fn an_aimed_use_aims_then_waits_then_fires() {
     assert_eq!(loop_at, Some(wait.0));
     assert_eq!(fire_at, Some(wait.1));
     assert_eq!(withdraw_at, Some(wait.1 + FIRE_SECONDS));
+}
+
+/// TurnToObject (0x007A69E0) fails -1 for a missing object. The approach's -7 does not apply.
+#[test]
+fn proof_ability_turn_missing_target() {
+    let mut w = World::default();
+    let (c, t, mut state) = casting(&mut w, CastPhase::Approach);
+    w.set_dead_for_test(c, false);
+    w.destroy(t).unwrap();
+    let result = rule(&mut w, |f| state.turn_run(&mut f.game, &mut Recorded::default(), c));
+    assert_eq!(result, Answer::Failed(-1));
+}
+
+/// UseAbilityPending (0x007A83F0) sends COMMAND_PENDING with the stored target even if it has died.
+#[test]
+fn proof_ability_pending_after_target_death() {
+    let (left, _, _, _) = first_conjure(CONJURE_ANIM, 1.0, 1.0, |w, c, state| {
+        w.set_dead_for_test(c, false);
+        w.set_dead_for_test(state.target, true);
+        state.row.range = 1;
+        state.row.target_type = crate::game::combat::ability::TARGET_HOSTILE;
+    });
+    assert_eq!(left.and_then(|s| s.conjuring()), Some(1));
+}
+
+/// UseAbilityStart (0x00743F50) and QueueAimFireIfSeen (0x007A4DD0) save the target's position for AimWait
+/// (0x007A2410) to use if the object disappears.
+#[test]
+fn proof_ability_aim_wait_saved_vector() {
+    let mut w = World::default();
+    let mut phase = aimed((None, None, None));
+    if let CastPhase::Aimed { wait, .. } = &mut phase {
+        *wait = (0.0, 2.0);
+    }
+    let (c, t, mut state) = casting(&mut w, phase);
+    state.row.flags = 1;
+    state.aim_fire = true;
+    state.vector = w.place(t).unwrap().position;
+    state.point = -Vec3::X;
+    w.destroy(t).unwrap();
+    let mut host = Recorded {
+        now: 1.0,
+        orientation: Some(Vec3::X),
+        ..Recorded::default()
+    };
+    let (answer, _) = rule(&mut w, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(answer, Answer::GoingOn);
+}
+
+/// UseAbilityPending (0x007A83F0) clears flag 1 for aimed uses. UseAbility (0x007A7440) then skips the
+/// instant impact even if the queued Aim and Fire animations have no nodes or events.
+#[test]
+fn proof_ability_missing_aim_does_not_hit() {
+    let (_, impacts, ..) = use_step(0, 1, true, &mut Recorded::default(), |_| {});
+    assert_eq!(impacts.len(), 0);
+}
+
+/// OnAnimEventProjectileLoad (0x006B6F60) creates and queues the projectile with the transferred cast
+/// record before RaiseProjectileLaunched (0x006AFA40) looks up the front id.
+#[test]
+fn proof_ability_load_queues_held_projectile() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([2.0]),
+        until: 3.0,
+        then: None,
+    };
+    let (c, t, mut state) = casting(&mut w, phase);
+    let rows =
+        TableRows::default()
+            .int(abi_base::ID, "Projectile", 1, 5)
+            .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0);
+    state.row.projectile = 5;
+    state.flight = Some(Flight::read(&rows, 5).unwrap());
+    state.load = Some(0.5);
+    let record = CastRecord {
+        ability: 1,
+        target: t,
+        ..CastRecord::RESET
+    };
+    with_cast_record(&mut w, c, record);
+    let mut host = Recorded {
+        now: 1.0,
+        ..Recorded::default()
+    };
+    let (_, launched) = rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert!(launched.is_none());
+    assert_eq!(w.creature(c).unwrap().cast, CastRecord::RESET);
+    let shots = w.loaded_shots(c).unwrap();
+    assert_eq!(shots.queue.len(), 1);
+    assert_eq!(w.projectile(shots.queue[0]).unwrap().ability, Some(record));
+}
+
+/// OnAnimEventProjectileLoad (0x006B6F60) stores the command point for an active target. GetDestination
+/// (0x007E7120) uses that point when the object disappears between load and launch.
+#[test]
+fn proof_ability_lost_target_uses_projectile_point() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let phase = CastPhase::Cast {
+        impacts: Impacts::at([2.0]),
+        until: 3.0,
+        then: None,
+    };
+    let (c, t, mut state) = casting(&mut w, phase);
+    let rows = TableRows::default()
+        .int(abi_base::ID, "Projectile", 1, 5)
+        .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0)
+        .float(TABLE_PROJECTILES, "TopSpeed", 5, 10.0);
+    state.row.projectile = 5;
+    state.flight = Some(Flight::read(&rows, 5).unwrap());
+    state.load = Some(0.5);
+    let mut host = Recorded {
+        now: 1.0,
+        ..Recorded::default()
+    };
+    rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(state.shot.unwrap().point, Vec3::ZERO);
+    w.destroy(t).unwrap();
+    host.now = 2.0;
+    let (_, launched) = rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    assert_eq!(launched.unwrap().to, Vec3::ZERO);
+}
+
+/// UseAbility (0x007A7440) with CastAnim 0 and flag 1 set queues the record's impact immediately.
+/// Projectile selection belongs to OnAnimEventProjectileLoad (0x006B6F60), which has no clip to run here.
+#[test]
+fn proof_ability_instant_cast_ignores_projectile_row() {
+    use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
+
+    let mut w = World::default();
+    let (c, t, mut state) = casting(&mut w, CastPhase::Approach);
+    let rows = TableRows::default()
+        .with(&SPELL_ROW)
+        .int(abi_base::ID, "CastAnim", 1, 0)
+        .int(abi_base::ID, "Projectile", 1, 5)
+        .float(TABLE_PROJECTILES, "InitialSpeed", 5, 10.0)
+        .float(TABLE_PROJECTILES, "TopSpeed", 5, 10.0);
+    state.row = AbilityRow::read(&rows, 1).unwrap();
+    state.flight = Some(Flight::read(&rows, state.row.projectile).unwrap());
+    let record = CastRecord {
+        ability: 1,
+        target: t,
+        ..CastRecord::RESET
+    };
+    with_cast_record(&mut w, c, record);
+    let (_, shot) = rule_with(&mut w, &rows, |f| state.cast(&mut f.game, &mut Recorded::default(), c));
+    assert_eq!((shot.is_some(), impacts_queued(&mut w).len()), (false, 1));
+}
+
+/// SetNextAnimationIfNotLooping (0x00A5F480) takes the non-looping cast's successor from TransitionTo.
+/// OnAnimEventAnimationDone (0x00696C50) plays that row when the current animation ends.
+#[test]
+fn proof_ability_cast_follows_transition_to() {
+    let mut w = World::default();
+    let (c, _, mut state) = casting(&mut w, CastPhase::Stance { until: 0.0 });
+    state.row.cast_anim = CAST_ROW;
+    let rows = TableRows::default().int(crate::tables::anim_base::ID, "TransitionTo", CAST_ROW, 291);
+    assert_eq!(crate::game::performing::row_transition(&rows, CAST_ROW), 291);
+    let mut host = Recorded {
+        clips: [(CAST_ROW, 1.0), (290, 0.5), (291, 0.5)].into_iter().collect(),
+        step_ms: 1500,
+        ..Recorded::default()
+    };
+    rule_with(&mut w, &rows, |f| state.cast_run(&mut f.game, &mut host, c));
+    let CastPhase::Cast { then, .. } = state.phase else {
+        panic!("the cast clip should be running");
+    };
+    assert_eq!(then.map(|(_, row, ..)| row), Some(291));
 }

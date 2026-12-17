@@ -514,7 +514,7 @@ fn update_between_categories_0x007d8610_turns_by_the_offset_after_the_re_aim() {
     assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
 }
 
-/// `Actor::Advance` (0x007DA1E0) of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
+/// Core's [`advance`] of actor 0 of `actors` at `t` over `host`, on an unturned stage with no look-ats,
 /// `play_all` the step's flag.
 fn advance_at(actors: &[Actor], host: &dyn Host, t: f32, play_all: bool, state: &mut ActorState) {
     advance(

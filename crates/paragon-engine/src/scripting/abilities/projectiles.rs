@@ -12,19 +12,6 @@ use paragon_core::world::World;
 #[derive(Resource, Default)]
 pub(in crate::scripting) struct ProjectileShapes(Option<crate::input::controls::HeldShapes>);
 
-pub(in crate::scripting) fn failed_uses_waiting(
-    failed: Option<Res<Messages<paragon_core::game::cast::use_ability::FailedUse>>>,
-) -> bool {
-    failed.is_some_and(|failed| !failed.is_empty())
-}
-
-/// Failed casts remove conjure effects before the projectile pass reads the scene.
-pub(in crate::scripting) fn clear_failed_uses(world: &mut bevy::ecs::world::World) {
-    rules::with_game(world, |f| {
-        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game);
-    });
-}
-
 pub(in crate::scripting) fn read_projectile_shapes(
     time: Option<Res<Time>>,
     clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
@@ -181,8 +168,8 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
     }
 }
 
-/// The launch of a projectile a use launched heard: from where it was made (its caster's hold node, core's
-/// `launch_ability_projectile`) to where it was aimed. Its flight and its drawing are the world object's
+/// The launch of a projectile a use launched heard: from where it left (its caster's hold node, core's
+/// `launch_projectile`) to where it was aimed. Its flight and its drawing are the world object's
 /// (`abilities_frame`, render/arrows.rs).
 pub(in crate::scripting) fn projectile_launched_sound(
     world: &World,

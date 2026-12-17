@@ -34,8 +34,7 @@ const SLOT_ID: u32 = 19002;
 const SLOT_TEXT: u32 = 19003;
 /// The id of a free slot.
 pub const EMPTY: u32 = 0xFFFF_FFFF;
-/// The type version read, and the Huffman-coded one refused.
-const VERSION: &str = "V0.2";
+/// The Huffman-coded type version, refused.
 const VERSION_HUFFMAN: &str = "V0.5";
 
 /// The exe's hash of a string id (`TlkFile::FindString` 0x004E47F0): a 32-bit integer mix, `(id << 15) + !id`, then
@@ -73,33 +72,20 @@ pub struct Table {
 }
 
 impl Table {
-    /// The table in `bytes`. An error for bytes that are no GFF4, for a file of another type than `TLK`, for a
-    /// Huffman-coded table (V0.5) or another version than V0.2, and for a file with no top struct. (The exe asks none
-    /// of this: it searches whatever file it was given, and a file without the list finds nothing.)
+    /// The table in `bytes`, whatever its file type and version: `CTlkTable::LoadFile` (0x004E5810) keeps the image and
+    /// `TlkFile::FindString` (0x004E47F0) searches its top struct's list of slots, a file without the list finding
+    /// nothing. An error for bytes that are no GFF4 and for a file with no top struct, and, a deliberate defensive
+    /// difference (malformed talk tables fail safely), for the Huffman-coded version 0.5, whose texts this does not
+    /// decode.
     pub fn parse(bytes: impl Into<Arc<[u8]>>) -> Result<Self, ReadError> {
         let bytes: Arc<[u8]> = bytes.into();
         let slots = {
             let file = gff4::File::parse(&bytes[..])?;
-            if file.file_type() != "TLK" {
+            if file.type_version() == VERSION_HUFFMAN {
                 return Err(ReadError {
-                    at: 12,
-                    what: "not a talk table",
+                    at: 16,
+                    what: "a Huffman-coded talk table (TLK V0.5), which is refused",
                 });
-            }
-            match file.type_version() {
-                VERSION => {}
-                VERSION_HUFFMAN => {
-                    return Err(ReadError {
-                        at: 16,
-                        what: "a Huffman-coded talk table (TLK V0.5), which is refused",
-                    });
-                }
-                _ => {
-                    return Err(ReadError {
-                        at: 16,
-                        what: "a talk table of a version other than 0.2",
-                    });
-                }
             }
             let root = file.root().ok_or(ReadError {
                 at: file.data_offset(),
@@ -267,6 +253,16 @@ fn encode_raw(slots: &[(u32, Option<&str>)]) -> Vec<u8> {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn proof_tlk_lookup_uses_the_slot_list_without_a_version_gate() {
+        // CTlkTable::LoadFile (0x004E5810) stores the image. TlkFile::FindString
+        // (0x004E47F0) probes field 0x4a39 without checking the TLK-specific version.
+        let mut bytes = tlk_bytes(3, &[(73, Some("Found"))]);
+        bytes[16..20].copy_from_slice(b"V0.3");
+        let text = Table::parse(bytes).ok().and_then(|table| table.find_string(73));
+        assert_eq!(text.as_deref(), Some("Found"));
+    }
+
     /// A talk table as the game lays one out: the header, the templates `TLK ` (its list held in place) and `STRN`
     /// (an id and a text by offset), the data at 96: the top struct, the list of `slots.len()` slots each put where
     /// the game's search would put it, then the texts. A text of none is a null offset.
@@ -359,14 +355,14 @@ pub(crate) mod tests {
         assert_eq!(t.find_string(0), None);
     }
 
-    /// The reader shall refuse a file of another type, the Huffman-coded version 0.5, bytes cut short, and shall find
-    /// nothing, with no panic, for a text whose offset runs past the bytes.
+    /// The reader shall search a file of another type as the exe does (0x004E47F0), refuse the Huffman-coded version
+    /// 0.5 and bytes cut short, and find nothing, with no panic, for a text whose offset runs past the bytes.
     #[test]
     fn another_type_version_05_or_a_cut_file_is_refused_and_a_text_past_the_end_is_nothing() {
         let good = tlk_bytes(2, &[(9, Some("nine"))]);
         let mut other = good.clone();
         other[12..16].copy_from_slice(b"G2DA");
-        assert_eq!(Table::parse(other).err().map(|e| e.at), Some(12));
+        assert_eq!(Table::parse(other).unwrap().find_string(9).as_deref(), Some("nine"));
         let mut huffman = good.clone();
         huffman[16..20].copy_from_slice(b"V0.5");
         assert_eq!(Table::parse(huffman).err().map(|e| e.at), Some(16));

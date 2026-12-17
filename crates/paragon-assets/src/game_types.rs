@@ -83,13 +83,14 @@ impl GdaTables {
         self.store.get_or_init(|| {
             let listing = index.listed_files(".gda").unwrap_or_default();
             let mut failures = HashMap::new();
-            let merged = m2da::Store::load_with(&listing, |worksheet, name| match self.read_file(index, name) {
+            let mut merged = m2da::Store::load_with(&listing, |worksheet, name| match self.read_file(index, name) {
                 Ok(table) => table,
                 Err(e) => {
                     failures.entry(worksheet).or_insert(e);
                     None
                 }
             });
+            merged.load_files(&index.standalone_gdas(), |name| self.file(index, name));
             GdaStore { merged, failures }
         })
     }

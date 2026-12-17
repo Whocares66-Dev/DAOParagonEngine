@@ -71,7 +71,7 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
         event: 0,
     };
     world.interface_mut().tutorials.waiting = Some(waiting);
-    assert!(world.set_paused(true));
+    assert!(world.set_paused(true, false));
     set_training(&mut world, 3, None);
     assert_eq!(world.interface().completed_training, 0);
     assert_eq!(world.interface().gui_highlights[3], Some(7));
@@ -229,7 +229,10 @@ fn set_training_mode_0x00692e90_the_ending_unpauses_in_explore_or_combat() {
         let mut world = training_world();
         world.ask_and_take(mode, true);
         set_training(&mut world, 3, None);
-        assert!(!world.set_paused(false), "the training refuses another's unpause");
+        assert!(
+            !world.set_paused(false, false),
+            "the training refuses another's unpause"
+        );
         assert!(world.paused());
         set_training(&mut world, 0, None);
         assert!(!world.paused(), "{mode:?}");
@@ -496,7 +499,12 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
     };
     world.enter_mode(GameMode::Explore);
     run(&mut world, ops());
-    let asked = world.input().aim.aim().and_then(|a| a.script.clone()).expect("a request");
+    let asked = world
+        .input()
+        .aim
+        .aim()
+        .and_then(|a| a.script.clone())
+        .expect("a request");
     assert_eq!(
         (
             asked.target_type,

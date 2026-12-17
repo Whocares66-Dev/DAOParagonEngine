@@ -2,7 +2,7 @@ use super::super::Files;
 use super::super::ambient::AmbientDialogs;
 use super::super::line_rules::NO_REPLY;
 use super::super::walk::Talk;
-use super::DialogueMode;
+use super::{DialogueMode, LineCut};
 use crate::game_modes::staging::{self, VoiceEnd};
 
 /// The object of the call a reply chosen makes into the conversation movie: `Conversation.HandleResponseSelection` (the
@@ -269,13 +269,25 @@ impl DialogueMode {
         }
     }
 
-    /// `GameModeDialog::TakeReply` (0x0068D8F0): the offered reply `index` taken. An index past the replies takes
-    /// nothing (0x0068D9DC). A reply with text is journalled as the player's (`AddPlayerConversationLine` 0x006F26B0);
-    /// then `Conversation::Advance` with it, the continue being none (0x0068D9FE), and the NPC line it leads to played;
-    /// an Advance that answers false finishes the mode (`MarkFinished` 0x0068DBD5). The last line's voice is stopped
-    /// and its revert played by the host as the next line is voiced, or as the conversation ends; the next line is
-    /// voiced afresh even where it is the same line.
+    /// `GameModeDialog::TakeReply` (0x0068D8F0): first, where the line shown has no cut and its speaker exists and the
+    /// line reverts, the speaker put back in its pause (`Play(1, 1.0, -2.0, 1)` at 0x0068D98C,
+    /// [`crate::animation::play::played`], the host showing it); the voice it stops there is stopped by the host as the
+    /// next line is voiced, or as the conversation ends. Then the offered reply `index` taken; an index past the replies takes nothing (0x0068D9DC).
+    /// A reply with text is journalled as the player's (`AddPlayerConversationLine` 0x006F26B0); then
+    /// `Conversation::Advance` with it, the continue being none (0x0068D9FE), and the NPC line it leads to played; an
+    /// Advance that answers false finishes the mode (`MarkFinished` 0x0068DBD5). The next line is voiced afresh even
+    /// where it is the same line.
     pub fn take_reply(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, index: usize) {
+        let speaker = self.screen.speaker;
+        if self.screen.cut == LineCut::Ordinary && self.screen.revert && talk.world.get(speaker).is_some() {
+            talk.scripts.with_game(talk.world, &mut |game| {
+                let (pause, fifth) = (
+                    crate::game::performing::PAUSE_ROW,
+                    crate::game::performing::BLEND_CODE_FIFTH,
+                );
+                crate::animation::play::played(game.world, game.tables, speaker, pause, fifth, true);
+            });
+        }
         let Some(&reply) = self.screen.replies.get(index) else {
             return;
         };

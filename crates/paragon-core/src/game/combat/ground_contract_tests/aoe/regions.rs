@@ -782,3 +782,24 @@ fn the_creatures_in_an_area_effect_come_in_the_order_they_joined_its_area() {
     let inside = call(&mut w, first, GET_CREATURES_IN_AOE, &[O(aoe)]);
     assert_eq!(inside, [Value::array(OBJECTS, vec![O(second), O(first)])]);
 }
+
+/// AttachToObject (0x007E64D0) appends through AddAttachedObject (0x00698C70). MoveLinkedObjects
+/// (0x006969F0) moves them in that order, which determines the order of ScanCreatures (0x007E5950).
+#[test]
+fn proof_ability_attached_aura_event_order() {
+    let (mut w, area) = scan_world();
+    let c = creature_at(&mut w, area, 0.0);
+    let other = creature_at(&mut w, area, 10.0);
+    let older = sphere_at(&mut w, area, 0.0, 1.0);
+    let newer = sphere_at(&mut w, area, 0.0, 1.0);
+    attach_to_object(&mut w, newer, c);
+    attach_to_object(&mut w, older, c);
+    w.place_mut(c).unwrap().position = Vec3::X * 10.0;
+    move_linked_objects(&mut w, c);
+    let entered: Vec<_> = crossings(&mut w)
+        .into_iter()
+        .filter(|&(_, kind, who)| kind == ENTER && who == other)
+        .map(|(id, _, _)| id)
+        .collect();
+    assert_eq!(entered, [newer, older]);
+}

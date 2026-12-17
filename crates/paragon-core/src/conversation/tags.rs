@@ -49,8 +49,9 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
 /// The tag that names the party's leader, compared exactly (`operator==` against the string at 0xB24698, 0x007F2DDF).
 pub const PLAYER_TAG: &str = "PLAYER";
 
-/// `Conversation::ResolveObjectTag` (0x007F2D80), the one resolver of a line's speaker (0x007F0210, includeInactive 0),
-/// its listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
+/// Part of `Conversation::ResolveObjectTag` (0x007F2D80), the one resolver of a line's speaker (0x007F0210,
+/// includeInactive 0), its listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison
+/// exact:
 /// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers
 ///   for the hero it stands in for, #297);
 /// - ten units or more beginning `HENCH`: through the active party in its order (+0x234,

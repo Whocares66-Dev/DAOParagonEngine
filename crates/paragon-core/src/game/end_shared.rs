@@ -101,15 +101,15 @@ impl Default for LoadedShots {
 }
 
 impl LoadedShots {
-    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's
+    /// Part of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60,
+    /// [`crate::game::effects::projectiles::load_projectile`]) once a projectile was made: queued, and the look-at's
     /// loaded set on.
     pub fn on_anim_event_projectile_load(&mut self, projectile: u32) {
         self.queue.push(projectile);
         self.load_look_at();
     }
 
-    /// The look-at's half of the load alone, for a projectile the host keeps apart from this queue (an ability's: the
-    /// stores at 0x006B72DD come after either kind of projectile is made).
+    /// The look-at's half of the load alone (the stores at 0x006B72DD, after the projectile is made).
     pub fn load_look_at(&mut self) {
         // The look-at's loaded set from 0x006B72DD: +0x0B..+0x0D := 0, 0, 1 ([`LOADED_LOOK_PARTS`]), then +0x0E := 1
         // ([`LoadedShots::look_loaded`]).

@@ -47,13 +47,13 @@ impl KeepOut {
         }
     }
 
-    /// The dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0, after the conversation is deleted): the box is
-    /// zeroed (+0x2D0..+0x2EC, so nothing is inside it) and the walkers it held are answered, to have their wait's
-    /// timer set to 0 ([`crate::ai::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each one that
-    /// still exists). The vector is the mode's own, and only its constructors, `AddKeptCreature` (0x0068F820) and the
-    /// destructor's tidy touch it (every `GameModeDialog` function read for +0x2F0): every leave answers every walker
-    /// ever kept, and a wait begun since for another reason has its timer set to 0 too (see [`KeepOut`] for why the set
-    /// is kept whole).
+    /// Part of the dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0, after the conversation is deleted): the
+    /// box is zeroed (+0x2D0..+0x2EC, so nothing is inside it) and the walkers it held are answered, to have their
+    /// wait's timer set to 0 ([`crate::ai::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each
+    /// one that still exists). The vector is the mode's own, and only its constructors, `AddKeptCreature` (0x0068F820)
+    /// and the destructor's tidy touch it (every `GameModeDialog` function read for +0x2F0): every leave answers every
+    /// walker ever kept, and a wait begun since for another reason has its timer set to 0 too (see [`KeepOut`] for why
+    /// the set is kept whole).
     pub fn leave(&mut self) -> Vec<u32> {
         self.min = Vec2::ZERO;
         self.max = Vec2::ZERO;

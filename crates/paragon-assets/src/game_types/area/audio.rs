@@ -1,6 +1,6 @@
 use super::{AreaTrigger, objects::object};
 use crate::{AreaSound, MusicRegion};
-use paragon_formats::{area as file, gff3};
+use paragon_formats::area as file;
 
 /// A sound object as core reads it into the engine's fields (`CCSoundObject::ReadFields` 0x007C21C0): each of the four
 /// optional fields 0 where the struct lacks it, its bit in `present` clear; its id 0 (a trigger's sounds have none).
@@ -41,9 +41,9 @@ pub(super) fn area_sounds(sounds: Vec<file::Sound>) -> Vec<AreaSound> {
 }
 
 /// A placed trigger and its audio. A trigger's sounds carry neither a tag nor an object id.
-pub(super) fn trigger(t: file::Trigger, vars: Option<gff3::Struct<'_>>) -> AreaTrigger {
+pub(super) fn trigger(t: file::Trigger) -> AreaTrigger {
     AreaTrigger {
-        object: object(t.placed, vars),
+        object: object(t.placed),
         kind: t.kind.unwrap_or(-1),
         script: t.script,
         outline: t.geometry,

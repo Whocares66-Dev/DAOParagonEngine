@@ -93,7 +93,7 @@ fn commands_tactics_events_and_clocks_round_trip() {
             o,
             CommandData {
                 kind: WAIT,
-                floats: vec![seconds],
+                ints: vec![(seconds * 1000.0) as i32],
                 ..CommandData::default()
             },
         );

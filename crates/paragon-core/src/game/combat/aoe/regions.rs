@@ -246,9 +246,10 @@ pub(super) fn set_position(world: &mut World, aoe: u32, at: Vec3) {
     }
 }
 
-/// The areas of effect a creature holds (its list +0xB9C, which `ReattachAreasOfEffect` 0x006B3070 carries with it):
-/// those whose owner it is, in id order (the attach order is not kept, and shows only in which of two scans of one
-/// centre runs first).
+/// The areas of effect a creature holds (its lists +0xB98 and +0x10C, which `ReattachAreasOfEffect` 0x006B3070 and
+/// `MoveLinkedObjects` 0x006969F0 walk): those whose owner it is, in the order they were attached
+/// ([`AoeData::attached`]: `AddAttachedObject` 0x00698C70 appends, a re-attach goes to the end), id order among any
+/// never attached by `AttachToObject`.
 pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
     let mut owned = Vec::new();
     fill_owned_areas_of_effect(world, creature, &mut owned);
@@ -259,22 +260,23 @@ fn fill_owned_areas_of_effect(world: &World, creature: u32, owned: &mut Vec<u32>
     owned.clear();
     let ecs = world.ecs();
     if let Some(mut query) = ecs.try_query::<(&ObjectId, &AoeData)>() {
-        owned.extend(
+        let mut order = Vec::new();
+        order.extend(
             query
                 .iter(ecs)
                 .filter(|(_, aoe)| aoe.owner == creature)
-                .map(|(id, _)| id.0),
+                .map(|(id, aoe)| (aoe.attached, id.0)),
         );
-        owned.sort_unstable();
+        order.sort_unstable();
+        owned.extend(order.drain(..).map(|(_, id)| id));
     }
 }
 
 /// `CCObject::MoveLinkedObjects` (0x006969F0), which `CCObject::OnPositionChanged` (0x00697AE0) calls first of all
 /// (CALL at 0x00697AE3) for every position change of an object (a creature's walking included, 0x006B5EF0 calls it
 /// through the base): each area of effect attached to `owner` (the exe's id vector at +0x10C, in attach order) is set
-/// to the owner's position (`SetPosition(linked, owner + 0x120, false)`, CALL 0x00696A4C). The attachment is the area
-/// of effect's `owner` link (the exe's list is derived from it, `RemoveAttachedObject` 0x006983D0), taken in id order:
-/// the attach order is not kept, and the order shows only in which of two scans of one centre runs first. The host
+/// to the owner's position (`SetPosition(linked, owner + 0x120, false)`, CALL 0x00696A4C), in attach order
+/// (CCObject.cpp:1295-1309, [`owned_areas_of_effect`]), which orders their scans' crossings. The host
 /// reports a position by its frame's diff, as [`creatures_moved`] does for the regions: an owner that has not moved
 /// moves none of its area of effect, since `SetPosition` does nothing for a place it holds already. Only a creature's
 /// list holds any: its one filler, `AddAttachedObject` (0x00698C70), is reached from `AttachToObject` (0x007E64D0)

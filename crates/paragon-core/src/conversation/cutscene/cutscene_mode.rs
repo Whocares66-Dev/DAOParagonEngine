@@ -125,7 +125,7 @@ impl CutsceneMode {
         self.subtitle = Subtitle::default();
     }
 
-    /// `MarkFinished` (0x00691F40): the finished byte the controller's take reads.
+    /// Part of `MarkFinished` (0x00691F40): the finished byte the controller's take reads.
     pub fn mark_finished(&mut self) {
         self.finished = true;
     }

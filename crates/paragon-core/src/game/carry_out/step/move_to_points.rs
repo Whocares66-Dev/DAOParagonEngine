@@ -30,9 +30,9 @@ use crate::game::commands::SUCCESSFUL;
 use crate::game::commands::Subaction;
 use crate::world::World;
 
-/// The indices of the saved walk's place (int 5) and weapon-state mode (int 2): a load walks on from the place it was
-/// walking to (DAOLib dev/SAVES.md: 52 resumes at its saved int 5).
-const PLACE_INT: usize = 5;
+/// The index of the saved walk's weapon-state mode (int 2); its place is int 5
+/// ([`crate::ai::multi_move::FIRST_PLACE_INT`]): a load walks on from the place it was walking to (DAOLib dev/SAVES.md:
+/// 52 resumes at its saved int 5).
 const MODE_INT: usize = 2;
 
 /// Sub-action 52's data: the walk through the places and the controller's path slots ([`Points`]), and its standing
@@ -69,13 +69,14 @@ impl PointsWalk {
     /// command's start handler is not called"). None for a command with no place.
     pub(in crate::game::carry_out) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         let mut from = command.clone();
-        let place = record.data.ints().get(PLACE_INT).copied().unwrap_or(0).max(0);
-        if let Some(first) = from.ints.get_mut(1) {
-            *first = place;
-        } else {
-            from.ints.resize(2, 0);
-            from.ints[1] = place;
-        }
+        let place = record
+            .data
+            .ints()
+            .get(crate::ai::multi_move::FIRST_PLACE_INT)
+            .copied()
+            .unwrap_or(0)
+            .max(0);
+        crate::game::commands::put(&mut from.ints, crate::ai::multi_move::FIRST_PLACE_INT, 0, place);
         let mode = record.data.ints().get(MODE_INT).copied().unwrap_or(0);
         Points::of(&from, mode).map(Self::new)
     }

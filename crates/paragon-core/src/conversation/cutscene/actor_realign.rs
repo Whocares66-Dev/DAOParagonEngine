@@ -94,16 +94,16 @@ pub struct Realign {
 }
 
 impl Realign {
-    /// `Actor::Advance` (0x007DA1E0) clears +0x15E, +0x15F and +0x161 first (the stores at 0x007DA24E, 0x007DA255,
-    /// 0x007DA25C).
+    /// Part of `Actor::Advance` (0x007DA1E0) clears +0x15E, +0x15F and +0x161 first (the stores at 0x007DA24E,
+    /// 0x007DA255, 0x007DA25C).
     pub fn advance(&mut self) {
         self.offset = false;
         self.skip_test = false;
         self.start = false;
     }
 
-    /// `CutscenePlayer::Step` (0x007DD4C0) clears +0x162 of every actor before its times (the store at the head of its
-    /// loop).
+    /// Part of `CutscenePlayer::Step` (0x007DD4C0) clears +0x162 of every actor before its times (the store at the head
+    /// of its loop).
     pub fn step(&mut self) {
         self.applied = false;
     }

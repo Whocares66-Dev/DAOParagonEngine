@@ -137,14 +137,13 @@ pub(in super::super) fn bind(
         // `Actor::Bind` (0x007E36B0, daodecomp CutscenePlayer.cpp:1220-1306) makes the model of any actor that names
         // one (including effect models `fx*`, `vfx_height_fog_p`, and `base_light`), or the figure of its template,
         // and adds it to the scene, tracks or not: one placed by a JumpToPlace alone, or standing at its origin, is
-        // drawn. The null model draws nothing.
-        let null = actor.model.eq_ignore_ascii_case("tools_null");
+        // drawn. A camera's and the master's model, `tools_null`, is made like any other, so a crust can ride it.
         // A pair that made the model the null one (`BindObjectToActor` 0x007E32F8) leaves nothing to draw:
         // `Actor::Bind` makes the model its name gives before it looks at the template (0x007E3862 on, core's rule).
         let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
             continue;
         };
-        if actor.master || pair.null_model || null {
+        if pair.null_model {
             continue;
         }
         let template = match own {
@@ -197,18 +196,14 @@ pub(in super::super) fn bind(
         acted.entity = Some(entity);
         acted.figure = true;
     }
-    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7): attached over their parent actor's model handle,
-    // and omitted where the cutscene has no bound actor of that id (`JZ` at 0x007E38CE).
+    // Crust actors (`Actor::Bind` 0x007E38C0..0x007E38F7): made over their parent actor's model handle, which is
+    // none where the parent has no model; omitted only where the cutscene has no actor of that id (`FindActorById`,
+    // `JZ` at 0x007E38CE).
     for (i, template, scale, target_id) in pending_crusts {
-        let Some(target) = playing
-            .cut
-            .actors
-            .iter()
-            .position(|a| a.id == target_id)
-            .and_then(|ti| playing.actors[ti].entity)
-        else {
+        let Some(parent) = playing.cut.actors.iter().position(|a| a.id == target_id) else {
             continue;
         };
+        let target = playing.actors[parent].entity;
         let entity = ids.alloc();
         let name = format!("cutscene crust {}", playing.cut.actors[i].name);
         queue.push(move |world: &mut World| {
@@ -220,7 +215,7 @@ pub(in super::super) fn bind(
                 crate::render::vfx::CutsceneEffect {
                     model: template,
                     scale,
-                    crust_target: Some(target),
+                    crust_target: target,
                 },
                 crate::render::vfx::CutsceneVfxDrive::default(),
             );

@@ -10,7 +10,7 @@ use crate::world::state::tests_support::ask_conversation;
 /// A world in `start` entered over a game paused as `paused` says.
 fn entered_over(start: GameMode, paused: bool) -> World {
     let mut w = world();
-    assert!(w.set_paused(paused));
+    assert!(w.set_paused(paused, false));
     enter(&mut w, start);
     w
 }
@@ -42,7 +42,7 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     {
         let mut w = entered_over(GameMode::Gui, paused_before);
         // The pause over a panel is the host's (scene_host.rs), the GUI mode keeping only what it found.
-        assert!(w.set_paused(during));
+        assert!(w.set_paused(during, false));
         assert!(w.finish_gui_mode());
         w.update_game_mode(&mut NoHost);
         assert_eq!(mode(&w), GameMode::Explore, "{case}");
@@ -57,7 +57,7 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
 fn a_second_panel_is_no_second_enter() {
     let mut w = entered_over(GameMode::Gui, false);
     due_events(&mut w);
-    assert!(w.set_paused(true));
+    assert!(w.set_paused(true, false));
     w.ask_gui_mode();
     update(&mut w, 1.0);
     assert!(mode_changes(&due_events(&mut w)).is_empty());
@@ -171,6 +171,18 @@ fn entering_explore_auto_levels_the_party_and_entering_combat_does_not() {
     assert_eq!(w.interface().auto_level_requests, [hero], "explore");
 }
 
+/// When Explore or Combat is entered, the camera's retarget shall set the steering's reset, which nothing clears.
+/// [GameModeExplore::RetargetCamera 0x0070BDF0 at 0x0070E863: FlagSteeringReset 0x0070AB00]
+#[test]
+fn entering_explore_or_combat_flags_the_steering_reset() {
+    let mut w = world();
+    w.game_mode_controller_mut().steering_reset = false;
+    enter(&mut w, GameMode::Combat);
+    assert!(w.game_mode_controller().steering_reset, "combat");
+    enter(&mut w, GameMode::Gui);
+    assert!(w.game_mode_controller().steering_reset, "kept");
+}
+
 /// While the party's auto level-up walks its members, each member shall be tested when its turn comes, after the member
 /// before it was sent its level-up: one that gained the level-up meanwhile is sent, one that lost it is passed over.
 /// [GameModeExplore::AutoLevelUpParty 0x0070D760: the test inside its loop; GUICharGenBase::HandleMessage 0x007FCF60
@@ -250,7 +262,7 @@ fn a_trainings_pause_refuses_the_hosts_unpause() {
     let mut w = world_in(GameMode::Combat);
     w.interface_mut().training_mode = SESSION;
     enter(&mut w, GameMode::Explore);
-    assert!(!w.set_paused(false));
+    assert!(!w.set_paused(false, false));
     assert!(w.paused());
 }
 
@@ -391,7 +403,7 @@ fn a_start_up_movie_returns_to_the_start_menu_once() {
     {
         let mut w = world_in(GameMode::Movie);
         w.interface_mut().movie.return_to_start_menu = start_up;
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         w.finish_movie();
         w.finish_movie();
         assert_eq!(w.paused(), paused_after, "{case}");
@@ -587,7 +599,7 @@ fn the_front_end_enters_interruptible_without_saving_and_return_to_start_menu_un
     use crate::input::{modes::Slot, tables::Group};
 
     let mut w = world();
-    assert!(w.set_paused(true));
+    assert!(w.set_paused(true, false));
     w.module_lists_mut().module_name = "My Campaign".into();
     w.return_to_start_menu(false);
     assert!(!w.paused(), "ReturnToStartMenu unpauses immediately");

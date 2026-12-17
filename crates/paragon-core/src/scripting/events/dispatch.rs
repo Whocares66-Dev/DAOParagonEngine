@@ -16,8 +16,9 @@ const EVENTS_PER_BUDGET_STEP: usize = 10;
 const BUDGET_US_PER_STEP: i64 = 100;
 /// The base, the immediate 0x3E8 added at 0x0064AE76 in `AIMaster::UpdateState` (0x0064AE30): 1000 us.
 const BUDGET_BASE_US: i64 = 1000;
-/// The most events one dispatch delivers: this port's own bound, the exe's loop having none, so that a script which
-/// signals itself on every delivery cannot hold the frame.
+/// The most events one dispatch delivers. Improvement over the exe: `AIMaster::UpdateState` (0x0064AE30) loops while
+/// an event is due with no count, so above 500 queued (unbudgeted) a script that signals itself on every delivery holds
+/// the frame for ever; here a dispatch stops after this many.
 pub(super) const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
@@ -43,8 +44,9 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -
 /// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n`
 /// the events queued as it begins. The first event always runs; before each next one the slice's clock
 /// (`Clock::Microseconds`, [`crate::ai::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since
-/// it began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area
-/// load's own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
+/// it began is strictly past the budget: the rest wait for the next frame, the first frame's drain included. No budget
+/// in the loading mode (9, the area load's own world update, `limitTime` 0 at 0x0064B03C) or character creation's
+/// (`AIMaster::Update(0)`), or with more than 500 queued.
 ///
 /// The drain is made only where the exe's frame makes it ([`frame_drains`]): every queued event waits while the world
 /// clocks are stopped or the mode does not run the world, and such a frame delivers nothing from the queue. A delivery
@@ -62,9 +64,7 @@ pub(crate) fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, da
     // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 +
     // 1000`.
     let n = world.queue_len();
-    let budgeted = world.slice().has_pass()
-        && !matches!(mode, GameMode::Loading | GameMode::CharGen)
-        && n <= UNBOUNDED_QUEUE_LENGTH;
+    let budgeted = !matches!(mode, GameMode::Loading | GameMode::CharGen) && n <= UNBOUNDED_QUEUE_LENGTH;
     let budget = budgeted.then(|| {
         (
             world.slice().now_us(),

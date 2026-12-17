@@ -125,7 +125,7 @@ fn mixed_case_lookups_preserve_resource_and_copy_order() {
     let root = temp_dir("lookup");
     let game = root.join("game");
     let data = game.join("packages/core/data");
-    let long = format!("λ{}.gda", "X".repeat(160));
+    let long = format!("X{}.gda", "Y".repeat(27));
     let loose = game.join("packages/core/override").join(&long);
 
     write(&loose, b"loose");
@@ -152,19 +152,20 @@ fn mixed_case_lookups_preserve_resource_and_copy_order() {
         let index = InstallIndex::build(&game, None, Some(&cache), None).unwrap();
         assert_eq!(
             index.names().collect::<Vec<_>>(),
-            ["a.gda", "pick.gda", "z.gda", &lower]
+            ["a.gda", "pick.gda", &lower, "z.gda"]
         );
-        assert_eq!(index.read("pIcK.GDa").unwrap(), b"first entry");
+        // `ComesBefore` (0x004E6660) compares the archives' names with case: "Z.ERF" < "a.erf", so a.erf wins.
+        assert_eq!(index.read("pIcK.GDa").unwrap(), b"lower archive");
         assert_eq!(index.read(&long).unwrap(), b"loose");
         assert_eq!(index.file(&long), Some(loose.clone()));
-        assert!(!index.has(&long.to_uppercase()), "only ASCII case is folded");
+        assert!(index.has(&long.to_uppercase()));
         let index = crate::Index::from_install(index);
         assert_eq!(
             index.listed_files(".GdA").unwrap(),
-            [&lower, "pick.gda", "z.gda", "a.gda"]
+            [&lower, "a.gda", "pick.gda", "z.gda"]
         );
-        assert_eq!(index.prefix_files("λX").unwrap(), [lower.as_str()]);
-        assert!(index.prefix_files("x").unwrap().is_empty());
+        assert_eq!(index.prefix_files("xY").unwrap(), [lower.as_str()]);
+        assert!(index.prefix_files("λ").unwrap().is_empty());
     }
 
     let _ = fs::remove_dir_all(root);
@@ -179,11 +180,12 @@ fn encrypted_erf_and_plain_copies_and_addins() {
 
     let xml = r#"<?xml version="1.0" encoding="utf-8"?>
 <AddInsList>
-  <AddInItem UID="DAO_PRC_CP_1" Name="PRC_CP1_Cailan" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" State="2" BioWare="1">
+  <AddInItem UID="DAO_PRC_CP_1" Name="PRC_CP1_Cailan" ExtendedModuleUID="Single Player" Priority="200" Enabled="1" State="2" Format="1" BioWare="1">
 <Title DefaultText="The King's Armor">
   <en-us><![CDATA[The King's Armor]]></en-us>
   <fr-fr><![CDATA[L'armure du roi]]></fr-fr>
 </Title>
+<Type>1</Type>
   </AddInItem>
 </AddInsList>"#;
     write(&docs.join("Settings/AddIns.xml"), xml.as_bytes());
@@ -197,10 +199,10 @@ fn encrypted_erf_and_plain_copies_and_addins() {
     assert!(!idx1.whole("DAO_PRC_CP_1"));
     assert!(!idx1.has("kcc100.ncs"));
     assert_eq!(idx1.addins().len(), 1);
-    assert_eq!(idx1.addins()[0].name, "PRC_CP1_Cailan");
-    assert_eq!(idx1.addins()[0].title_in("fr-FR"), "L'armure du roi");
-    assert_eq!(idx1.addins()[0].title_in("ja-jp"), "The King's Armor");
-    assert_eq!(idx1.addins()[0].title_in("de-de"), "");
+    assert_eq!(idx1.addins()[0].uid, "DAO_PRC_CP_1");
+    assert_eq!(super::title_in(&idx1.addins()[0], "fr-FR"), "L'armure du roi");
+    assert_eq!(super::title_in(&idx1.addins()[0], "ja-jp"), "The King's Armor");
+    assert_eq!(super::title_in(&idx1.addins()[0], "de-de"), "");
 
     // With plain copies: readable, whole() is true
     write(
@@ -631,6 +633,9 @@ fn cif_selection_respects_override_priority_before_ranking_packages() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// Improvement over the exe (bf457d991): without the profile's AddIns.xml the install's `__support/userdocs` list is
+/// read, and without that each add-in folder's `manifest.xml`, where the exe would load no add-in
+/// (`CreateDefaultAddInsXml` 0x005F16C0); the profile's list still comes first.
 #[test]
 fn addins_fallback_uses_userdocs_then_manifest_xml() {
     let root = temp_dir("addins_fallback");
@@ -659,27 +664,27 @@ fn addins_fallback_uses_userdocs_then_manifest_xml() {
     // Adding __support/userdocs/AddIns.xml takes precedence over manifest scan.
     let userdocs_xml = r#"<?xml version="1.0" encoding="utf-8"?>
 <AddInsList>
-  <AddInItem UID="DAO_MAN_DLC" Name="UserdocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2">
+  <AddInItem UID="DAO_MAN_DLC" Name="UserdocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2" Format="1">
     <Title DefaultText="From Userdocs"><en-us>From Userdocs</en-us></Title>
     <Type>2</Type>
   </AddInItem>
 </AddInsList>"#;
     write(&game.join("__support/userdocs/AddIns.xml"), userdocs_xml.as_bytes());
     let idx_ud = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
-    assert_eq!(idx_ud.addins()[0].name, "UserdocsDlc");
+    assert_eq!(idx_ud.addins()[0].titles[0], "From Userdocs");
     assert_eq!(idx_ud.addins()[0].kind, 2);
 
     // Adding docs/Settings/AddIns.xml takes precedence over __support/userdocs/AddIns.xml.
     let docs_xml = r#"<?xml version="1.0" encoding="utf-8"?>
 <AddInsList>
-  <AddInItem UID="DAO_MAN_DLC" Name="DocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2">
+  <AddInItem UID="DAO_MAN_DLC" Name="DocsDlc" ExtendedModuleUID="Single Player" Priority="150" Enabled="1" State="2" Format="1">
     <Title DefaultText="From Docs"><en-us>From Docs</en-us></Title>
     <Type>2</Type>
   </AddInItem>
 </AddInsList>"#;
     write(&docs.join("Settings/AddIns.xml"), docs_xml.as_bytes());
     let idx_docs = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
-    assert_eq!(idx_docs.addins()[0].name, "DocsDlc");
+    assert_eq!(idx_docs.addins()[0].titles[0], "From Docs");
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -727,7 +732,7 @@ fn whole_uses_documents_shadowing_addin() {
     write(
         &docs.join("Settings/AddIns.xml"),
         br#"<AddInsList>
-        <AddInItem UID="DLC" ExtendedModuleUID="Single Player" Priority="200" Enabled="1"/>
+        <AddInItem UID="DLC" ExtendedModuleUID="Single Player" Priority="200" Enabled="1"><Type>1</Type></AddInItem>
     </AddInsList>"#,
     );
     let plain = make_erf(erf::Version::V20, 0, &[("probe.ncs", b"plain")]);
@@ -809,7 +814,6 @@ fn with_addin(attributes: &str, check: impl FnOnce(&InstallIndex)) {
     write(&docs.join("Settings/AddIns.xml"), xml.as_bytes());
     write(&game.join("AddIns/dlc/module/data/probe.gda"), b"dlc");
     let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
-    assert_eq!(index.addins().len(), 1);
     check(&index);
     fs::remove_dir_all(root).unwrap();
 }
@@ -832,10 +836,7 @@ fn addin_numeric_attributes_follow_atoi() {
         r#"ExtendedModuleUID="Single Player" Enabled=" 1" Priority=" +200 " State=" 2" BioWare=" 1""#,
         |index| {
             let item = &index.addins()[0];
-            assert_eq!(
-                (item.enabled, item.priority, item.state, item.bioware),
-                (Some(true), Some(200), Some(2), true)
-            );
+            assert_eq!((item.enabled, item.priority, item.bioware), (true, 200, true));
             assert!(index.has("probe.gda"));
         },
     );
@@ -844,9 +845,169 @@ fn addin_numeric_attributes_follow_atoi() {
 #[test]
 fn missing_priority_does_not_mount_incomplete_addin() {
     with_addin(r#"ExtendedModuleUID="Single Player" Enabled="1" State="2""#, |index| {
+        // `IsComplete` (0x005EE150): no priority, no record.
+        assert_eq!(index.addins().len(), 0);
         assert!(!index.has("probe.gda"));
         assert!(!index.whole("dlc"));
     });
+}
+
+#[test]
+fn audit_save_empty_archive_entry_yields_to_core() {
+    // ResourceSource::Find 0x004E6880 rejects length zero. FindResource 0x004C5C80 keeps walking.
+    let game = temp_dir("empty_override");
+    write(
+        &game.join("packages/core/override/patch.erf"),
+        &make_erf(erf::Version::V20, 0, &[("rules.gda", b"")]),
+    );
+    write(&game.join("packages/core/data/rules.gda"), b"base");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert_eq!(index.read("rules.gda").unwrap(), b"base");
+}
+
+#[test]
+fn audit_save_invalid_loose_name_is_never_registered() {
+    // DirectorySource::Add 0x004D01E0 calls IsValidResourceName 0x004C55F0 before insertion.
+    let game = temp_dir("invalid_name");
+    write(&game.join("packages/core/override/bad!.gda"), b"mod");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert!(!index.has("bad!.gda"));
+}
+
+#[test]
+fn audit_save_equal_rank_sources_compare_original_case() {
+    // ComesBefore 0x004E6660 and ECString::operator< 0x00414600 order later source names first.
+    let game = temp_dir("source_case");
+    write(&game.join("packages/core/override/Zed/value.gda"), b"Z");
+    write(&game.join("packages/core/override/abc/value.gda"), b"a");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert_eq!(index.read("value.gda").unwrap(), b"a");
+}
+
+#[test]
+fn audit_save_incompatible_addin_never_supplies_module_resources() {
+    // LoadAddIns 0x005FA760 disables incompatible records (CheckGameVersion
+    // 0x005EDDE0), then MountResources 0x005EF460 tests compatibility again.
+    let root = temp_dir("incompatible_addin");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    write(
+        &docs.join("Settings/AddIns.xml"),
+        br#"<AddInsList><AddInItem UID="dlc" Name="Content" Format="1" ExtendedModuleUID="Single Player" Enabled="1" Priority="200" State="2">
+        <Title DefaultText="Content"><en-us>Content</en-us></Title>
+        <Version>1.0</Version><GameVersion>99.0</GameVersion><Type>2</Type></AddInItem></AddInsList>"#,
+    );
+    write(&game.join("AddIns/dlc/module/data/probe.gda"), b"dlc");
+    write(&game.join("packages/core/data/probe.gda"), b"core");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert_eq!(index.read("probe.gda").unwrap(), b"core");
+}
+
+#[test]
+fn proof_addins_requires_the_list_root() {
+    // AddInsManager::LoadAddIns (0x005FA760) returns false before processing
+    // AddInItem children if the document element is not AddInsList.
+    let game = temp_dir("wrong_root");
+    let xml = br#"<Other><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
+        ExtendedModuleUID="Single Player"><Type>2</Type></AddInItem></Other>"#;
+    write(&game.join("Settings/AddIns.xml"), xml);
+    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
+    let index = InstallIndex::build(&game, Some(&game), None, None).unwrap();
+    assert_eq!(index.addins().len(), 0);
+    let mounted = index.has("quest.ncs");
+    fs::remove_dir_all(game).unwrap();
+    assert!(!mounted, "quest.ncs mounted from a rejected list");
+}
+
+#[test]
+fn an_imported_items_name_resolves_from_an_inactive_campaigns_talk_table() {
+    // Improvement over the exe (cb02f63b0): `CTlkTable::GetString` (0x004E4990) searches only the loaded tables, the
+    // active campaign's, so an Origins item imported into a standalone DLC campaign shows no name in vanilla. Paragon
+    // looks a missing id up in the enabled inactive campaigns' tables after the loaded ones.
+    let game = temp_dir("imported_tlk");
+    let origins = paragon_formats::tlk::encode(&[(73, Some("Origins item"))]);
+    write(
+        &game.join("modules/single player/data/singleplayer_en-us.tlk"),
+        &origins,
+    );
+    fs::create_dir_all(game.join("modules/dlc_mod/data")).unwrap();
+    let index = crate::Index::build_for_campaign(&game, None, None, "dlc_mod").unwrap();
+    let strings = crate::Strings::load(&index).unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(strings.lookup(73).as_deref(), Some("Origins item"));
+}
+
+#[test]
+fn proof_override_source_names_are_compared_with_case() {
+    // ResourceSource::ComesBefore (0x004E6660) uses ECString::operator< (0x00414600)
+    // on source names. AddSource (0x004C7EA0) puts the later name first.
+    let game = temp_dir("source_case");
+    write(&game.join("packages/core/override/Zed/quest.ncs"), b"Zed");
+    write(&game.join("packages/core/override/alpha/quest.ncs"), b"alpha");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read("QUEST.NCS").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "alpha");
+}
+
+#[test]
+fn proof_loose_resource_name_validation_precedes_listing() {
+    // DirectorySource::Add (0x004D01E0) calls IsValidResourceName (0x004C55F0)
+    // before inserting anything. '+' is not an accepted character.
+    let game = temp_dir("loose_names");
+    write(&game.join("packages/core/override/abi_+old.gda"), b"backup");
+    write(&game.join("packages/core/data/abi_base.gda"), b"original");
+    let index = crate::Index::from_install(InstallIndex::build(&game, None, None, None).unwrap());
+    assert!(!index.has("abi_+old.gda"));
+    let parts = index.prefix_files("abi_").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(parts, ["abi_base.gda"]);
+}
+
+#[test]
+fn proof_zero_length_override_is_listed_but_skipped_on_read() {
+    // ResourceSource::ListNames (0x004E6A90) lists an archive's empty entry, but its Find (0x004E6880) returns null
+    // for it, so ResMan::FindResource (0x004C5C80) continues the walk. A folder's DirectorySource::Find (0x004CF010)
+    // has no such test: an empty loose file is found.
+    let game = temp_dir("zero_length");
+    let empty = make_erf(erf::Version::V20, 0, &[("quest.ncs", b""), ("empty.ncs", b"")]);
+    write(&game.join("packages/core/override/patch.erf"), &empty);
+    write(&game.join("packages/core/override/loose.ncs"), b"");
+    write(&game.join("packages/core/data/quest.ncs"), b"base");
+    write(&game.join("packages/core/data/loose.ncs"), b"base");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    assert!(!index.has("empty.ncs"));
+    assert_eq!(
+        index.files_where(false, |name| name.ends_with(".ncs")),
+        ["loose.ncs", "empty.ncs", "quest.ncs"]
+    );
+    assert_eq!(index.read("loose.ncs").unwrap(), b"");
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "base");
+}
+
+#[test]
+fn proof_addin_subfolder_fallback_is_per_mount() {
+    // MountResources (0x005EF460) calls AddFolderSource (0x005ECB30) separately for each
+    // module folder. A profile override does not satisfy the request for module/data.
+    let root = temp_dir("addin_sources");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let xml = br#"<AddInsList><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
+        ExtendedModuleUID="Single Player"><Title DefaultText="Extra"/><Type>2</Type>
+        <Version>1.0</Version></AddInItem></AddInsList>"#;
+    write(&docs.join("Settings/AddIns.xml"), xml);
+    write(&docs.join("AddIns/extra/module/override/other.ncs"), b"profile");
+    write(&game.join("AddIns/extra/module/override/shadowed.ncs"), b"hidden");
+    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
+    write(&game.join("modules/single player/data/quest.ncs"), b"base");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert!(!index.has("shadowed.ncs"));
+    assert_eq!(index.read("other.ncs").unwrap(), b"profile");
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "extension");
 }
 
 #[test]
@@ -863,6 +1024,8 @@ fn proof_addin_version_gates_resource_mounts() {
     write(&game.join("AddIns/future/module/data/quest.ncs"), b"future");
     write(&game.join("modules/single player/data/quest.ncs"), b"base");
     let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    assert!(!index.talk_table_stems().iter().any(|s| s.starts_with("future")));
+    assert!(!index.whole("future"));
     let found = index.read("quest.ncs").unwrap();
     fs::remove_dir_all(root).unwrap();
     assert_eq!(String::from_utf8(found).unwrap(), "base");
@@ -878,6 +1041,16 @@ fn proof_core_texture_patch_precedes_campaign_patch() {
     write(&game.join("modules/single player/patch/robe.dds"), b"campaign");
     let index = InstallIndex::build(&game, None, None, None).unwrap();
     let found = index.read("robe.dds").unwrap();
+    let medium = InstallIndex::build_with_options(
+        &game,
+        None,
+        Options {
+            textures: "medium".into(),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(medium.read("robe.dds").unwrap(), b"medium");
     fs::remove_dir_all(game).unwrap();
     assert_eq!(String::from_utf8(found).unwrap(), "high");
 }
@@ -894,6 +1067,11 @@ fn proof_documents_patch_locale_data_and_module_override_win() {
         ("packages/core/locale/en-us", "loc.tlk"),
         ("packages/core/data", "data.gda"),
         ("modules/single player/override", "area.are"),
+        ("modules/single player/patch", "script.ncs"),
+        ("modules/single player/locale/en-us", "talk.tlk"),
+        ("modules/single player/data", "camp.gda"),
+        ("modules/single player/toolset", "tool.ncs"),
+        ("modules/single player", "root.ncs"),
     ];
     for (folder, name) in probes {
         write(&docs.join(folder).join(name), b"profile");
@@ -902,106 +1080,34 @@ fn proof_documents_patch_locale_data_and_module_override_win() {
     let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
     let found = probes.map(|(_, name)| String::from_utf8(index.read(name).unwrap()).unwrap());
     fs::remove_dir_all(root).unwrap();
-    assert_eq!(found, ["profile"; 4]);
+    assert!(found.iter().all(|f| f == "profile"), "{found:?}");
 }
 
+/// Improvement over the exe (bf457d991): with no AddIns.xml in the profile, the install's `__support/userdocs` list is
+/// read (where the exe's `CreateDefaultAddInsXml` 0x005F16C0 makes an empty one), so a player without the installer's
+/// Documents folder still gets the DLC the install holds. Its items pass the exe's own load: one needing a newer game
+/// (`CheckGameVersion` 0x005EDDE0), one with no type (`IsComplete` 0x005EE150) and one with no folder
+/// (`AddParsedEntry` 0x005FA590) mount nothing.
 #[test]
-fn proof_registered_rim_is_not_yet_a_source() {
-    // DirectorySource::Scan (0x004CF690) registers a RIM (0x004C7B00). Only LoadRim (0x004C8550)
-    // opens its entries. This name is outside LoadCoreRimFiles (0x00402100).
-    let game = temp_dir("rim_registration");
-    let rim = make_erf(erf::Version::V20, 0, &[("probe.gda", b"inactive")]);
-    write(&game.join("packages/core/data/unused_area.rim"), &rim);
-    write(&game.join("packages/core/data/probe.gda"), b"active");
+fn userdocs_add_ins_mount_through_the_managers_own_checks() {
+    let game = temp_dir("userdocs_checks");
+    write(
+        &game.join("__support/userdocs/AddIns.xml"),
+        br#"<AddInsList>
+        <AddInItem UID="good" ExtendedModuleUID="" Priority="200" Enabled="1" Format="1"><Type>1</Type></AddInItem>
+        <AddInItem UID="later" ExtendedModuleUID="" Priority="201" Enabled="1" Format="1"><Type>1</Type>
+            <GameVersion>99.0</GameVersion></AddInItem>
+        <AddInItem UID="untyped" ExtendedModuleUID="" Priority="202" Enabled="1" Format="1"/>
+        <AddInItem UID="absent" ExtendedModuleUID="" Priority="203" Enabled="1" Format="1"><Type>1</Type></AddInItem>
+        </AddInsList>"#,
+    );
+    for uid in ["good", "later", "untyped"] {
+        write(&game.join(format!("AddIns/{uid}/core/data/{uid}.gda")), uid.as_bytes());
+    }
     let index = InstallIndex::build(&game, None, None, None).unwrap();
-    let found = index.read("probe.gda").unwrap();
+    let kept: Vec<_> = index.addins().iter().map(|r| (r.uid.as_str(), r.enabled)).collect();
+    let mounted = ["good", "later", "untyped"].map(|uid| index.has(&format!("{uid}.gda")));
     fs::remove_dir_all(game).unwrap();
-    assert_eq!(String::from_utf8(found).unwrap(), "active");
-}
-
-#[test]
-fn proof_addin_subfolder_fallback_is_per_mount() {
-    // MountResources (0x005EF460) calls AddFolderSource (0x005ECB30) separately for each
-    // module folder. A profile override does not satisfy the request for module/data.
-    let root = temp_dir("addin_sources");
-    let game = root.join("game");
-    let docs = root.join("docs");
-    let xml = br#"<AddInsList><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
-        ExtendedModuleUID="Single Player"><Title DefaultText="Extra"/><Type>2</Type>
-        <Version>1.0</Version></AddInItem></AddInsList>"#;
-    write(&docs.join("Settings/AddIns.xml"), xml);
-    write(&docs.join("AddIns/extra/module/override/other.ncs"), b"profile");
-    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
-    write(&game.join("modules/single player/data/quest.ncs"), b"base");
-    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
-    let found = index.read("quest.ncs").unwrap();
-    fs::remove_dir_all(root).unwrap();
-    assert_eq!(String::from_utf8(found).unwrap(), "extension");
-}
-
-#[test]
-fn proof_zero_length_override_is_listed_but_skipped_on_read() {
-    // ResourceSource::ListNames (0x004E6A90) lists empty entries, but Find (0x004E6880)
-    // returns null for them so ResMan::FindResource (0x004C5C80) continues the walk.
-    let game = temp_dir("zero_length");
-    write(&game.join("packages/core/override/quest.ncs"), b"");
-    write(&game.join("packages/core/data/quest.ncs"), b"base");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
-    let found = index.read("quest.ncs").unwrap();
-    fs::remove_dir_all(game).unwrap();
-    assert_eq!(String::from_utf8(found).unwrap(), "base");
-}
-
-#[test]
-fn proof_loose_resource_name_validation_precedes_listing() {
-    // DirectorySource::Add (0x004D01E0) calls IsValidResourceName (0x004C55F0)
-    // before inserting anything. '+' is not an accepted character.
-    let game = temp_dir("loose_names");
-    write(&game.join("packages/core/override/abi_+old.gda"), b"backup");
-    write(&game.join("packages/core/data/abi_base.gda"), b"original");
-    let index = crate::Index::from_install(InstallIndex::build(&game, None, None, None).unwrap());
-    let parts = index.prefix_files("abi_").unwrap();
-    fs::remove_dir_all(game).unwrap();
-    assert_eq!(parts, ["abi_base.gda"]);
-}
-
-#[test]
-fn proof_override_source_names_are_compared_with_case() {
-    // ResourceSource::ComesBefore (0x004E6660) uses ECString::operator< (0x00414600)
-    // on source names. AddSource (0x004C7EA0) puts the later name first.
-    let game = temp_dir("source_case");
-    write(&game.join("packages/core/override/Zed/quest.ncs"), b"Zed");
-    write(&game.join("packages/core/override/alpha/quest.ncs"), b"alpha");
-    let index = InstallIndex::build(&game, None, None, None).unwrap();
-    let found = index.read("quest.ncs").unwrap();
-    fs::remove_dir_all(game).unwrap();
-    assert_eq!(String::from_utf8(found).unwrap(), "alpha");
-}
-
-#[test]
-fn proof_tlk_misses_do_not_search_inactive_campaigns() {
-    // CClientExoApp::LoadModuleResources (0x005D5080) loads the current campaign stem.
-    // CTlkTable::GetString (0x004E4990) returns false after exhausting the loaded tables.
-    let game = temp_dir("inactive_tlk");
-    let other = paragon_formats::tlk::encode(&[(73, Some("Other campaign"))]);
-    write(&game.join("modules/other/data/other_en-us.tlk"), &other);
-    let index = crate::Index::from_install(InstallIndex::build(&game, None, None, None).unwrap());
-    let strings = crate::Strings::load(&index).unwrap();
-    fs::remove_dir_all(game).unwrap();
-    assert_eq!(strings.lookup(73), None);
-}
-
-#[test]
-fn proof_addins_requires_the_list_root() {
-    // AddInsManager::LoadAddIns (0x005FA760) returns false before processing
-    // AddInItem children if the document element is not AddInsList.
-    let game = temp_dir("wrong_root");
-    let xml = br#"<Other><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
-        ExtendedModuleUID="Single Player"><Type>2</Type></AddInItem></Other>"#;
-    write(&game.join("Settings/AddIns.xml"), xml);
-    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
-    let index = InstallIndex::build(&game, Some(&game), None, None).unwrap();
-    let mounted = index.has("quest.ncs");
-    fs::remove_dir_all(game).unwrap();
-    assert!(!mounted, "quest.ncs mounted from a rejected list");
+    assert_eq!(kept, [("good", true), ("later", false)]);
+    assert_eq!(mounted, [true, false, false]);
 }

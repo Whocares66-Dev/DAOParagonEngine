@@ -1,7 +1,7 @@
 //! The module's script variables as its load declares them from the campaign's info files (`.cif`): the add-ins' that
 //! extend the campaign, then the campaign's own (`CCModule::LoadCampaignCif` 0x00604E30). The files are read by
 //! paragon-formats' `campaign`; the add-ins whose files are read are
-//! [`crate::app::add_ins::collect_enabled_add_in_names`]'s.
+//! paragon-assets' `collect_enabled_add_in_names`'s.
 
 use crate::scripting::value::{Engine, Value};
 use crate::world::World;

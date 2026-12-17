@@ -225,7 +225,7 @@ fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
             ..default()
         },
     );
-    world.set_paused(true);
+    world.set_paused(true, false);
 
     let index =
         paragon_assets::Index::build(&std::env::temp_dir().join("paragon-empty-pose-paused"), None, None).unwrap();
@@ -275,7 +275,7 @@ fn effect_poses_gates_on_world_runs_while_still_handling_releases() {
         "paused world must not pop queued ExecuteEffect command"
     );
 
-    rules::rules_mut(app.world_mut()).set_paused(false);
+    rules::rules_mut(app.world_mut()).set_paused(false, false);
     app.update();
     let orders = rules::rules(app.world()).orders(placeable).unwrap();
     assert!(

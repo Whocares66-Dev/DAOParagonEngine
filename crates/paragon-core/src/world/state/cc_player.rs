@@ -191,12 +191,12 @@ mod clock_tests {
         w.set_frame_clock(10.7);
         w.tick(10.7);
         w.reset_play_time();
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         // Paused: the host's world clock stands, its frame clock runs on.
         w.set_frame_clock(13.1);
         w.tick(10.7);
         assert_eq!(w.play_time() as i32, 3);
-        assert!(w.set_paused(false));
+        assert!(w.set_paused(false, false));
         // A stall of four seconds in one frame: the world's step is capped at a tenth, the frame clock's is not.
         w.set_frame_clock(17.1);
         w.tick(10.8);

@@ -142,7 +142,7 @@ fn a_save_pauses_the_game_from_its_taking_to_its_finish() {
     w.finish_save();
     assert!(!w.paused(), "finished");
     let mut w = world();
-    w.set_paused(true);
+    w.set_paused(true, false);
     let asked = ask(&mut w, SaveKind::Manual, 1, 1).expect("begun");
     w.ask_save(asked);
     update(&mut w, 1.0);

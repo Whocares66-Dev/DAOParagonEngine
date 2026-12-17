@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game::carrier::recorded::Recorded;
-use crate::game::cast::use_ability::{CastPhase, Casting, FailedUse, take_failed_uses};
+use crate::game::cast::use_ability::{CastPhase, Casting, remove_conjure_visual};
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::{DISABLED, NOT_A_CREATURE, cast_impact, cast_start, conjure_first_run};
 use crate::game::combat::attack::FAILED;
@@ -465,17 +465,12 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
                 id
             })
             .collect();
-        w.tell(FailedUse {
-            creature: c,
-            ability: row.ended,
-        });
-        rule_with(&mut w, &tables, |f| take_failed_uses(&mut f.game));
+        rule_with(&mut w, &tables, |f| remove_conjure_visual(&mut f.game, c, row.ended));
         let listed: Vec<bool> = ids
             .iter()
             .map(|&id| w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid))
             .collect();
         assert_eq!(listed, row.listed, "{}", row.case);
-        assert!(w.told::<FailedUse>().is_empty(), "{}: taken", row.case);
     }
 }
 
@@ -484,8 +479,65 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
 fn proof_ability_missing_cast_anim() {
     let (mut w, area) = world();
     let c = living(&mut w, area);
-    let result = rule_with(&mut w, &use_rows(), |f| {
-        cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID)
-    });
+    // The spell's row without its CastAnim cell; then with an explicit 0, a use with no cast clip.
+    let rows = TableRows::default()
+        .int(abi_base::ID, "AbilityType", USE_SPELL, 2)
+        .int(abi_base::ID, "TargetType", USE_SPELL, 0x24)
+        .int(abi_base::ID, "Range", USE_SPELL, 1);
+    let result = rule_with(&mut w, &rows, |f| cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID));
     assert_eq!(result, Err(FAILED));
+    let rows = rows.int(abi_base::ID, "CastAnim", USE_SPELL, 0);
+    let result = rule_with(&mut w, &rows, |f| cast_start(&mut f.game, c, USE_SPELL, c, OBJECT_INVALID));
+    assert_eq!(result, Ok(()));
+}
+
+/// CSCommandHandler::UseAbilityEnd (0x00746BA0) removes matching effects before EndShared (0x00746900).
+#[test]
+fn proof_ability_failed_cast_cleans_up_synchronously() {
+    let (mut w, area) = world();
+    let c = living(&mut w, area);
+    let rows = use_rows();
+    let id = rule_with(&mut w, &rows, |f| {
+        add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500)
+    });
+    with_effect_ints(&mut w, c, id, 12, 12);
+    let cmd = CommandData {
+        kind: USE_ABILITY,
+        ints: vec![USE_SPELL],
+        ..CommandData::default()
+    };
+    w.command_ended(&rows, c, &cmd, FAILED, true);
+    let still_valid = w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid);
+    assert!(!still_valid, "failed use still has its conjure visual");
+}
+
+/// When a creature's UseAbility ends with any result but 1, its end shall take the ability's conjure visual off at once;
+/// a success and another command's end keep it. [UseAbilityEnd 0x00746BA0: the result against 1 at 0x00746BE6,
+/// 0x00746C29]
+#[test]
+fn a_use_that_did_not_succeed_takes_its_conjure_off_at_its_end() {
+    use crate::game::commands::{CLEARED, SUCCESSFUL, WAIT};
+    // (case, the command's type, the result, whether the conjure goes)
+    #[rustfmt::skip]
+    let cases = [
+        ("a use failing", USE_ABILITY, FAILED, true),
+        ("a use cleared", USE_ABILITY, CLEARED, true),
+        ("a use succeeding", USE_ABILITY, SUCCESSFUL, false),
+        ("another type failing", WAIT, FAILED, false),
+    ];
+    for (case, kind, status, goes) in cases {
+        let (mut w, area) = world();
+        let c = living(&mut w, area);
+        let rows = use_rows();
+        let id = rule_with(&mut w, &rows, |f| add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500));
+        with_effect_ints(&mut w, c, id, 12, 12);
+        let cmd = CommandData {
+            kind,
+            ints: vec![USE_SPELL],
+            ..CommandData::default()
+        };
+        w.command_ended(&rows, c, &cmd, status, status != CLEARED);
+        let kept = w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid);
+        assert_eq!(kept, !goes, "{case}");
+    }
 }

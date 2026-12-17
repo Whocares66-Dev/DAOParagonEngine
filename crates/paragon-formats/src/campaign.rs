@@ -30,7 +30,6 @@
 
 use crate::bytes::ReadError;
 use crate::gff4;
-use crate::plot::slot_byte;
 
 const TREE: u32 = 3290;
 const CHILDREN: u32 = 3292;
@@ -136,7 +135,7 @@ impl Campaign {
             entry_area: text(&root, ENTRY_AREA),
             entry_position: root.vector3(ENTRY_POSITION),
             entry_orientation: root.vector3(ENTRY_ORIENTATION),
-            variables: variables(&file, &root),
+            variables: variables(&root),
             areas,
             packages: root.strings(PACKAGES),
         })
@@ -167,12 +166,11 @@ fn walk(node: &gff4::Struct<'_>, list: &str, depth: usize, out: &mut Vec<Area>) 
 /// The variables of the top struct's list as `ReadFromListField17000` reads them: each element's name (17001, "" where
 /// it has none), its kind (17002, its slot's first byte whatever the field's type, `ReadByte`; 0 where it has none) and
 /// its value (17003) as the kind asks. An element of a kind the exe sets nothing for is left out.
-fn variables(file: &gff4::File<'_>, root: &gff4::Struct<'_>) -> Vec<(String, Variable)> {
-    let bytes = file.bytes();
+fn variables(root: &gff4::Struct<'_>) -> Vec<(String, Variable)> {
     root.structs(VARIABLES)
         .iter()
         .filter_map(|v| {
-            let kind = slot_byte(bytes, v, VARIABLE_KIND).unwrap_or(0);
+            let kind = v.read_byte(VARIABLE_KIND).unwrap_or(0);
             let dword = || {
                 v.i32(VARIABLE_VALUE)
                     .map(|i| i as u32)

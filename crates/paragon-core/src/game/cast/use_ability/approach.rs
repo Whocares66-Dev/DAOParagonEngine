@@ -8,8 +8,8 @@ use crate::game::combat::ability;
 use crate::game::combat::attack::{reach, turn_toward};
 use crate::game::commands::{CommandData, SUCCESSFUL, USE_ABILITY};
 use crate::game::effects::{animation, engine_adds};
+use crate::game::swing::carry_out::turn_run;
 use crate::math::Vec3;
-use crate::world::World;
 use crate::world::objects::scene;
 
 impl Casting {
@@ -103,14 +103,15 @@ impl Casting {
             .filter(|_| looping)
             .map(|r| host.animation_length(game.world, object, r));
         let command_time = command.floats.first().copied().unwrap_or(-1.0);
-        let (conjure, effect, conjure_speed) = if row.conjure_anim > 0 {
+        let (conjure, effect, conjure_speed) = if row.conjure_anim > 0 && !row.conjure_unread {
             let seconds = ability::conjure_seconds(start, looped, loops, command_time);
             let speed = ability::conjure_speed(start, looped, seconds);
             let ms = ability::conjure_effect_ms(seconds, speed);
             let effect = engine_adds::add_conjure_effect(game, object, row.conjure_vfx, ability, ms);
             (seconds, effect, speed)
         } else {
-            // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time.
+            // No ConjureAnim: the builder's conjure block is skipped whole, whatever the command's time; an unreadable
+            // `ConjureAnim`, `Speed` or `ConjureVFX` returns before the visual is made (CSCommandHandler.cpp:1091-1136).
             (0.0, 0, 1.0)
         };
         // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
@@ -124,7 +125,6 @@ impl Casting {
             ability,
             target,
             point,
-            seen: vector,
             vector,
             item,
             row,
@@ -142,75 +142,43 @@ impl Casting {
             timeout: approach_timeout(command),
             phase: CastPhase::Approach,
             load: None,
-            loaded: None,
             shot: None,
             away: scene::away(game.world, object),
         })
     }
 
-    /// Where the use is aimed: the target's place, else the ground point; none for a target gone or dead, unless the
-    /// builder let its approach go to a dead one ([`crate::game::combat::ability::AbilityRow::approach_allows_dead`],
-    /// the approach's flag 13: a use on a body, as a revival's).
-    pub(super) fn aim(&self, world: &World) -> Option<Vec3> {
-        if self.target == crate::scripting::value::OBJECT_INVALID {
-            return Some(self.point);
-        }
-        world
-            .place(self.target)
-            .filter(|_| self.row.approach_allows_dead() || !world.creature_dead(self.target))
-            .map(|o| o.position)
-    }
-
-    /// One run of the use's turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward`
-    /// 0x007A51F0, [`turn_to_face`], as the attack's turn): within a degree nothing to do; else `SetDesiredFacing`
-    /// gives the movement controller its state 4 (out of the first 30 degrees its turn clip, 59 or 61, at 120 degrees a
-    /// second, 240 with the combat flag, else the fast turn), and the step goes on while the angle before the step is
-    /// over a degree; -8 with the effects' bit 2 (0x007A5301). Vanilla's Heal on Wynne facing away takes 85 ms + 4.2 ms
-    /// a degree longer than facing the target (Eluvian: 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180). The
-    /// goal: a point's own (TurnToPoint, 0x007A6AF0); an object's (TurnToObject, 0x007A69E0, `turn_goal`) its position
-    /// for an owner with a ranged weapon, else its strike point as seen from the owner, none failing -1.
+    /// One run of the use's turn: to an object, sub-action 39 (`TurnToObject` 0x007A69E0, the attack's
+    /// [`crate::game::swing::carry_out::turn_run`]: -1 for a target gone, no death test); to a point, 40 (`TurnToPoint`
+    /// 0x007A6AF0, toward vector 0, the ground point). Both through `CSSubActionHandler::TurnToward` 0x007A51F0
+    /// ([`turn_to_face`]): within a degree nothing to do; else `SetDesiredFacing` gives the movement controller its state
+    /// 4 (out of the first 30 degrees its turn clip, 59 or 61, at 120 degrees a second, 240 with the combat flag, else
+    /// the fast turn), and the step goes on while the angle before the step is over a degree; -8 with the effects' bit 2
+    /// (0x007A5301). Vanilla's Heal on Wynne facing away takes 85 ms + 4.2 ms a degree longer than facing the target
+    /// (Eluvian: 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180).
     pub fn turn_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
-        let Some(there) = self.aim(game.world) else {
-            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
-        };
-        let ground = self.target == crate::scripting::value::OBJECT_INVALID;
-        self.seen = there;
-        let goal = if ground {
-            there
-        } else {
-            match turn_toward::turn_goal(game, object, self.target) {
-                Some(goal) => goal,
-                None => return self.end(host, object, crate::game::combat::attack::FAILED),
-            }
-        };
-        // TurnToObject makes its way unit (0x007A6AB5,
-        // [`crate::game::combat::attack::turn_toward::turn_to_object_way`]), TurnToPoint its own (0x007A6B64,
-        // [`crate::game::combat::attack::turn_toward::turn_to_point_way`]).
-        let way = if ground {
-            turn_toward::turn_to_point_way(goal, host.here())
-        } else {
-            turn_toward::turn_to_object_way(goal, host.here())
-        };
+        if self.target != crate::scripting::value::OBJECT_INVALID {
+            return match turn_run(game, host, object, self.target, &mut self.turning) {
+                Answer::Failed(status) => self.end(host, object, status),
+                answer => answer,
+            };
+        }
+        let way = turn_toward::turn_to_point_way(self.point, host.here());
         match turn_to_face(game, host, object, way, &mut self.turning) {
-            crate::game::combat::attack::turn_toward::TurnRun::Disabled => {
-                self.end(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED)
-            }
-            crate::game::combat::attack::turn_toward::TurnRun::Turning => Answer::GoingOn,
-            crate::game::combat::attack::turn_toward::TurnRun::Done => Answer::Done,
+            turn_toward::TurnRun::Disabled => self.end(host, object, turn_toward::TURN_DISABLED),
+            turn_toward::TurnRun::Turning => Answer::GoingOn,
+            turn_toward::TurnRun::Done => Answer::Done,
         }
     }
 
     /// The use's pending step (sub-action 50, `CSSubActionHandler::UseAbilityPending` 0x007A83F0), its one run:
-    /// COMMAND_PENDING on the caster's script, a refusal failing with its answer; allowed, the progress record cleared
+    /// COMMAND_PENDING on the caster's script with the stored target, dead or gone (no test of it: that is the
+    /// approach's, CSSubActionHandler.cpp:2860-2895), a refusal failing with its answer; allowed, the progress record cleared
     /// and the aim steps asked where the row's rules column 0xD97C90C5 has bit 0 and the target is seen
     /// (`QueueAimFireIfSeen` 0x007A4DD0, called at 0x007A876F). Done: the start's caller puts the conjure and the use
     /// behind it ([`super::UseAbility::queued_by_pending`]).
     pub(crate) fn pending_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
-        if self.aim(game.world).is_none() {
-            return self.end(host, object, crate::game::combat::attack::TARGET_DESTROYED);
-        }
         let mana = current_of(game.world, object, PROPERTY_MANA_STAMINA);
         let pending =
             crate::game::combat::ability::ability_pending(game, object, ability, target, self.item, self.vector);

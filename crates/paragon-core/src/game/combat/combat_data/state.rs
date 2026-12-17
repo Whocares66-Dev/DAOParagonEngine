@@ -73,9 +73,14 @@ impl CombatData {
     }
 
     /// An ability's start writes its target once its checks pass (`Commands::UseAbilityStart` 0x00743F50, the store at
-    /// 0x00744204): `target`, except that a self-cast (`Some(user)`) or a ground-targeted cast (`None`, e.g. a
-    /// directional/AoE spell like Flame Blast) preserves the previous attack target so follow-up auto-targeted
-    /// abilities do not lose the current combat target.
+    /// 0x00744204): `target`, except that a self-cast (`Some(user)`, the compare at 0x007441F8) keeps the previous
+    /// attack target.
+    ///
+    /// Improvement over the exe (57cb3fd45): the exe writes -1 for a ground-targeted cast
+    /// (CSCommandHandler.cpp:1007-1011); Paragon keeps the previous attack target for one (`None`, a directional or
+    /// area spell like Flame Blast), so follow-up auto-targeted abilities do not lose the current combat target.
+    /// Pinned by `the_start_writes_the_attack_target_unless_on_itself_or_ground` and
+    /// `a_ground_cast_keeps_the_previous_attack_target`.
     pub fn ability_target_chosen(&mut self, user: u32, target: Option<u32>) {
         if let Some(target) = target
             && target != user

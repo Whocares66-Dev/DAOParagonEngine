@@ -16,8 +16,10 @@ impl World {
     /// switch's (`Self::switch_taken`, `Tutorials::mode_changed_by`); the input groups (0x0070E8C8, 0x0070E9B4,
     /// 0x0070EA6D) and the pre-move byte (0x0070E943) are the input's (`crate::input::explore`); the host's are the
     /// pending target (+0xBC, 0x0070E92F), the default character (0x0070E959, `Tree::select_default_character`), the
-    /// glow of a key held (0x0070EA03) and the camera's retarget (0x0070E863). Its parts: the colour fade's count
-    /// (`FrameEffects::explore_enter_colour_fade`, called here), the input's (`InputState::explore_enter`, from the
+    /// glow of a key held (0x0070EA03) and the camera's retarget (0x0070E863, `RetargetCamera` 0x0070BDF0) but for its
+    /// `FlagSteeringReset` (0x0070AB00), which is the world's
+    /// ([`crate::game_modes::game_mode_controller::GameModeController::steering_reset`]). Its parts: the colour fade's
+    /// count (`FrameEffects::explore_enter_colour_fade`, called here), the input's (`InputState::explore_enter`, from the
     /// switch's input layers), the GUI's default character and the key's glow (the host's, on the switch's message).
     ///
     /// Left: the stores to +0x90 and +0x94 (0x0070E857), which only the mode's copy constructor (0x0070C5A0) reads;
@@ -26,6 +28,7 @@ impl World {
     /// combat having cleared it (0x00711560) and no other mode setting it; the tests for no module and no tutorial
     /// control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.
     pub(super) fn game_mode_explore_enter(&mut self, mode: GameMode) {
+        self.game_mode_controller_mut().steering_reset = true; // RetargetCamera 0x0070BDF0 -> 0x0070AB00
         if mode == GameMode::Explore {
             let members = crate::gui::explore_targeting::auto_level_up_party(self);
             self.interface_mut().auto_level_requests.extend(members);
@@ -33,7 +36,7 @@ impl World {
         self.frame_effects_mut().explore_enter_colour_fade();
         // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the input's (`crate::input::explore`).
         if self.interface().training_mode != 0 {
-            self.set_paused(true);
+            self.set_paused(true, false);
         }
     }
 }

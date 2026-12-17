@@ -889,3 +889,44 @@ fn approach_of(row: AbilityRow, reach: f32, ground: bool) -> SubAction {
     state.moves.approach = true;
     crate::game::carry_out::use_approach(&state).expect("the use approaches")
 }
+
+/// Improvement over the exe (57cb3fd45): `UseAbilityStart` (0x00743F50, CSCommandHandler.cpp:1007-1011) writes -1 for
+/// a ground target; Paragon's start keeps the previous attack target through the whole begin, so a Flame Blast does not
+/// lose the foe a follow-up auto-targeted ability needs.
+#[test]
+fn a_ground_cast_keeps_the_previous_attack_target() {
+    let (mut w, area) = world();
+    let c = living(&mut w, area);
+    let prior = living(&mut w, area);
+    w.creature_data_mut(c).combat.ability_target_chosen(c, Some(prior));
+    using(&mut w, c, USE_SPELL, OBJECT_INVALID);
+    let mut cmd = w.orders(c).unwrap().current.as_ref().unwrap().clone();
+    cmd.location = Some(crate::game::commands::Location {
+        position: Vec3::X,
+        ..Default::default()
+    });
+    let rows = use_rows().int(abi_base::ID, "Speed", USE_SPELL, 0);
+    rule_with(&mut w, &rows, |f| {
+        Casting::begin(&mut f.game, &mut Recorded::default(), c, &cmd).unwrap();
+    });
+    assert_eq!(attack_target(&w, c), Some(prior));
+}
+
+/// CSCommandHandler::UseAbilityStart (0x00743F50) exits before AddEffect if the Speed lookup fails.
+#[test]
+fn proof_ability_unread_speed_skips_visual() {
+    let (mut w, area) = world();
+    let c = living(&mut w, area);
+    using(&mut w, c, USE_SPELL, OBJECT_INVALID);
+    let cmd = w.orders(c).unwrap().current.as_ref().unwrap().clone();
+    let mut host = Recorded {
+        clips: [(40, 1.0)].into_iter().collect(),
+        ..Recorded::default()
+    };
+    let state = rule_with(&mut w, &use_rows(), |f| {
+        Casting::begin(&mut f.game, &mut host, c, &cmd).unwrap()
+    });
+    assert!(state.row.conjure_unread);
+    let effects = w.effects(c).unwrap().iter().filter(|e| e.ability == USE_SPELL).count();
+    assert_eq!(effects, 0);
+}

@@ -9,8 +9,8 @@ mod orders;
 pub use geometry::{contains_point, point_in_polygon_2d};
 pub use highlight::{
     CREATURE_GLOW_FRIENDLY, CREATURE_GLOW_HOSTILE, GlowLevel, GlowMarks, PLACEABLE_GLOW_LIT, PLACEABLE_GLOW_TRAPPED,
-    can_glow, creature_can_glow, interactive, placeable_set_glow, set_drag_select_highlight, set_glow, set_mouse_over,
-    update_glow,
+    can_glow, creature_can_glow, interactive, object_glow_colour, placeable_set_glow, set_drag_select_highlight,
+    set_glow, set_mouse_over, update_glow,
 };
 pub use hover::update_hover_object;
 pub use orders::use_order;

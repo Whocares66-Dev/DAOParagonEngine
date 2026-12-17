@@ -13,7 +13,7 @@
 //! Local offers come from the profile's offers.xml (`OfferManager::LoadOffers` 0x004A3D40).
 //! The prerequisite and product arrays use SmartData's NoMemberLookup.
 
-use crate::app::add_ins::AddInRecord;
+use paragon_formats::addins::AddInRecord;
 
 /// `WalletBalance` as the constructor sets it (+0x18C, `Set(-2)`): no balance asked yet (the movies'
 /// `WalletBalanceDisplay.WALLET_BALANCE_DEFAULT`).

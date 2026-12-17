@@ -140,8 +140,10 @@ fn a_shown_object_is_appended_to_the_shown_list_once() {
         [ids[0], ids[1], p],
         "shown again while listed"
     );
-    // Faded out and shown again: at the end, once, and later passes leave it there.
+    // Faded out (its alpha at 0, then the fade's end) and shown again: at the end, once, and later passes leave it
+    // there.
     show(&mut w, ids[0], false);
+    fade_frame(&mut w, 600);
     fade_frame(&mut w, 600);
     show(&mut w, ids[0], true);
     for _ in 0..3 {
@@ -176,9 +178,10 @@ fn a_made_object_is_listed_at_its_first_show() {
     assert_eq!(alpha(&w, made), 1.0);
 }
 
-/// Named for open item 8 (Paragon's side): when a hidden object's fade brings its alpha to 0, the client master shall
-/// take it off its shown list after that client update's walk, the others kept in order. [`ClientAIMaster::Update`
-/// 0x0064A2D0: +0x5C set at 0x0064A41F, `FlushDeferredRemovals` 0x00649C80 at 0x0064A47D; `UpdateFade` 0x00695A90]
+/// Named for open item 8 (Paragon's side): when a hidden object's fade has brought its alpha to 0, the client master
+/// shall take it off its shown list at the next update, the fade's end, after that client update's walk, the others
+/// kept in order. [`ClientAIMaster::Update` 0x0064A2D0: +0x5C set at 0x0064A41F, `FlushDeferredRemovals` 0x00649C80
+/// at 0x0064A47D; `UpdateFade` 0x00695A90: `UnregisterObject` only in its end branch, the alpha at its target]
 #[test]
 fn open_8_a_faded_out_object_leaves_the_shown_list_after_the_walk() {
     let (mut w, ids) = shown_placeables(4);
@@ -188,6 +191,8 @@ fn open_8_a_faded_out_object_leaves_the_shown_list_after_the_walk() {
     fade_frame(&mut w, 200);
     assert_eq!(shown_list(&w, &ids), ids, "still fading out: still listed");
     fade_frame(&mut w, 400);
+    assert_eq!(shown_list(&w, &ids), ids, "at alpha 0: still listed");
+    fade_frame(&mut w, 16);
     assert_eq!(
         shown_list(&w, &ids),
         [ids[1], ids[3]],

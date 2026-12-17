@@ -1,4 +1,4 @@
-use super::fields::{flag, resref, strref, text, variables};
+use super::fields::{flag, resref, text, variables};
 use super::{Creature, EventListener, NO_OBJECT_ID, NO_ROOM, Placeable, Placed, Sound, Trigger, Waypoint};
 use crate::gff3;
 
@@ -98,7 +98,7 @@ pub(super) fn sound(s: &gff3::Struct<'_>) -> Sound {
         cone_outside: s.f32("ConeOutside"),
         cone_volume: s.f32("ConeVolume"),
         priority: s.i32("Priority").unwrap_or(0),
-        occludable: flag(s, "Occludable").unwrap_or(false),
+        occludable: s.i32("Occludable").unwrap_or(0) != 0,
         object_id: s.i32("ObjectId").unwrap_or(NO_OBJECT_ID),
     }
 }
@@ -130,9 +130,14 @@ pub(super) fn waypoint(s: &gff3::Struct<'_>) -> Waypoint {
     Waypoint {
         placed: placed(s),
         group: s.i32("Group").unwrap_or(0),
-        has_map_note: flag(s, "HasMapNote").unwrap_or(false),
-        map_note: strref(s, "MapNote"),
-        map_note_type: s.i32("MapNoteType").unwrap_or(0),
-        map_note_enabled: flag(s, "MapNoteEnabled").unwrap_or(false),
+        // CCWayPoint::Load (0x007C4520) keeps the note only after its LocString reads.
+        map_note: flag(s, "HasMapNote")
+            .filter(|&has| has)
+            .and_then(|_| s.loc_strref("MapNote"))
+            .map(|text| super::MapNote {
+                enabled: flag(s, "MapNoteEnabled").unwrap_or(false),
+                kind: s.i32("MapNoteType").unwrap_or(0),
+                text,
+            }),
     }
 }

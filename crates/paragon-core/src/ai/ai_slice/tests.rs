@@ -434,10 +434,10 @@ fn a_held_world_updates_no_creature_and_keeps_the_time() {
     let ids = creatures(&mut w, 1, 2);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
-    w.set_paused(true);
+    w.set_paused(true, false);
     assert!(!begin_frame(&mut w, false, false) && next_creature(&mut w).is_none());
     assert!(ids.iter().all(|i| w.update_skipped(*i)));
-    w.set_paused(false);
+    w.set_paused(false, false);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     // The held frame took no time: the next update is given the one frame since the last.
     assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));

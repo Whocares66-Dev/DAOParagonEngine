@@ -16,7 +16,6 @@ use crate::game::carry_out::step::{CommandHost, StepCx};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::CommandData;
-use crate::game::effects::projectiles;
 
 /// `Commands::UseAbilityStart` (0x00743F50) for the creature's command: the use's checks, then its steps on the list
 /// ([`UseAbility::started`]); a use refused adds none and ends with success at the next step ([`Casting::begin`]).
@@ -30,7 +29,7 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let steps = use_approach(&casting)
         .map(Entry::giving_way)
         .into_iter()
-        .chain(UseAbility::started(casting));
+        .chain(UseAbility::started(casting.clone()));
     if let Some(o) = cx.game.world.orders_mut(object)
         && let Some(current) = o.current.as_mut().filter(|c| c.id == command.id)
     {
@@ -102,13 +101,12 @@ pub(super) fn run<N>(
         };
     });
     if let Some(launched) = launched {
-        let projectile = projectiles::launch_ability_projectile(cx.game.world, cx.game.tables, &launched);
-        host.launched(projectile, &launched);
+        host.launched(launched.projectile, &launched);
     }
     if let Some(o) = cx.game.world.orders_mut(object) {
-        o.sub_actions.hand_on_use(step.casting);
+        o.sub_actions.hand_on_use(&step.casting);
         if step.step == UseStep::Pending && answer == Answer::Done {
-            for queued in UseAbility::queued_by_pending(step.casting) {
+            for queued in UseAbility::queued_by_pending(step.casting.clone()) {
                 o.sub_actions.push(queued);
             }
         }
@@ -145,10 +143,10 @@ pub(super) fn resume<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, 
             loop_from: None,
         };
     }
-    entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
     if let Some(o) = cx.game.world.orders_mut(object) {
-        o.sub_actions.hand_on_use(casting);
+        o.sub_actions.hand_on_use(&casting);
     }
+    entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
     true
 }
 

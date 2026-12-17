@@ -538,7 +538,7 @@ fn get_command_priority_answers_0_for_any_command() {
     f.w.start_next(c, &crate::game::NoTables);
     let order = CommandData {
         kind: WAIT,
-        floats: vec![2.0],
+        ints: vec![2000],
         ..CommandData::default()
     };
     queue_player_command(
@@ -819,7 +819,7 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
 }
 
 /// When a script calls SetCommandFloat on a wait at any index, the script command shall immediately push a wait whose
-/// time, its int 0 in milliseconds, is the wait's own. [SETCOMMANDFLOAT 0x0066EE60; COMMANDWAIT 0x0066FDB0: the time
+/// time, its int 0 in milliseconds, is the wait's own: the float goes to the wait's own floats. [SETCOMMANDFLOAT 0x0066EE60; COMMANDWAIT 0x0066FDB0: the time
 /// set as int 0 at 0x0066FE83]
 #[test]
 fn set_command_float_never_changes_a_waits_time() {
@@ -828,7 +828,7 @@ fn set_command_float_never_changes_a_waits_time() {
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
     for (case, index) in [("index 0", 0), ("past the end", 2), ("index -1", -1)] {
         let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(index)]);
-        assert_eq!(record(&copy), rec(WAIT).ints(&[1000]).0, "{case}");
+        assert_eq!(record(&copy).data.ints(), [1000], "{case}");
     }
 }
 
@@ -1393,4 +1393,18 @@ fn ability_command_float5_round_trips_through_vm() {
     );
     let timed = made(&mut f.w, f.c, SET_COMMAND_FLOAT, &[ability, F(0.25), I(5)]);
     assert_eq!(made(&mut f.w, f.c, GET_COMMAND_FLOAT, &[timed, I(5)]), F(0.25));
+}
+
+#[test]
+fn audit_ai_multi_move_leaves_integer_one_zero() {
+    // CommandMoveToMultiLocations 0x00673280 writes the start index into slots 5 and 6 only.
+    let mut f = fixture();
+    let places = [Vec3::X, Vec3::Y].map(|p| location(PLACE_AREA, p, TOWARD));
+    let command = made(
+        &mut f.w,
+        f.c,
+        COMMAND_MOVE_TO_MULTI_LOCATIONS,
+        &[Value::array(0x41, places.to_vec()), I(1), I(1), I(0)],
+    );
+    assert_eq!(record(&command).data.ints(), [0, 0, 0, 0, 2, 1, 1]);
 }

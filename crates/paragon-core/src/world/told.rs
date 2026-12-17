@@ -63,16 +63,12 @@ fn each_told(v: &mut impl EachTold) {
     // The objects placed by a teleport (a script's place), whose drawings are put there with their emitters' motion
     // reset.
     v.each::<crate::world::state::movement_controller::Placed>();
-    // The uses that failed, whose conjure visuals the tables' side takes off.
-    v.each::<crate::game::cast::use_ability::FailedUse>();
     // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play;
     // the weapon trails a script switches.
     v.each::<crate::world::creature::setters::StatueChange>();
     v.each::<crate::rendering::weapon_trail::TrailsEnabled>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
-    // The pause changed, with the mode it was changed in.
-    v.each::<crate::world::state::timer::PauseChanged>();
     // The band pass asked to run at the LodManager's next update.
     v.each::<crate::game::performing::BandPassAsked>();
     // The selection set anew, whose old and new first creature's music regions are left and entered.

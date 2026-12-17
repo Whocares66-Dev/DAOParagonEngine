@@ -166,17 +166,25 @@ pub(super) fn run<N>(
         step.playing.count_in();
     }
     match next {
-        AnimationStep::Run { play, seconds, blend } => {
-            if let Some(row) = play {
-                host.play_row(
-                    cx.game.world,
-                    row,
-                    blend,
-                    object_animation_loops(cx.game.world, cx.game.tables, object, row),
-                );
+        AnimationStep::Run {
+            first,
+            play,
+            seconds,
+            blend,
+        } => {
+            // The set-up's play and its placement come first (0x007A45B3, 0x007A460D), and the next clip after it where
+            // this same run takes it up.
+            if let Some((row, first_blend)) = first {
+                let loops = object_animation_loops(cx.game.world, cx.game.tables, object, row);
+                host.play_row(cx.game.world, row, first_blend, loops);
+                place(cx, host, &step.playing, row);
             }
-            if setting_up {
-                place(cx, host, &step.playing);
+            if let Some(row) = play {
+                let loops = object_animation_loops(cx.game.world, cx.game.tables, object, row);
+                host.play_row(cx.game.world, row, blend, loops);
+            }
+            if setting_up && first.is_none() {
+                place(cx, host, &step.playing, step.playing.animation);
                 if step.added_by == PlayAddedBy::Deathblow {
                     // The cast's clip hands on by itself when it is done, along its row's TransitionTo (the animation
                     // player's Done handler, `CCObject::OnAnimEventAnimationDone` 0x00696C50).
@@ -222,14 +230,15 @@ fn set_up<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &P
     host.controller_mut().drop_walk();
 }
 
-/// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play): the clip's
-/// root motion eased to the placement's target over the step's length, the host's (`CommandHost::clip_placed`).
-fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation) {
+/// The first clip's placement (`ApplyAnimationPlacement` 0x007A3370, called at 0x007A460D after the play of `row`, the
+/// set-up's): the clip's root motion eased to the placement's target over the step's length, the host's
+/// (`CommandHost::clip_placed`).
+fn place<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, playing: &PlayingAnimation, row: i32) {
     let Some(placement) = playing.placement() else {
         return;
     };
-    let seconds = host.step_seconds(cx.game.world, cx.object, playing.animation);
-    host.clip_placed(cx.game.world, playing.animation, seconds, placement);
+    let seconds = host.step_seconds(cx.game.world, cx.object, row);
+    host.clip_placed(cx.game.world, row, seconds, placement);
 }
 
 /// The play's end: the step's answer for its status (1 done, any other the command's result), and its clip left as the

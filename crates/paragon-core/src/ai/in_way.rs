@@ -113,13 +113,13 @@ impl Blocked {
         }
     }
 
-    /// `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
+    /// Part of `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
     pub fn keep(&mut self) {
         *self = Self::Waiting(crate::conversation::keep_out::KEPT_TIMER);
     }
 
-    /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever
-    /// the state has become; a state with no timer (nothing, search again) has nothing to set.
+    /// Part of `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4),
+    /// whatever the state has become; a state with no timer (nothing, search again) has nothing to set.
     pub fn release(&mut self) {
         match self {
             Self::Settling(t) | Self::Waiting(t) => *t = 0,

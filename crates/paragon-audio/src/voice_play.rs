@@ -120,8 +120,8 @@ pub enum VoiceStart {
     Now,
 }
 
-/// `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face (its
-/// model, player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
+/// Part of `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face
+/// (its model, player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
 pub fn play_voice_start(face_played: bool, face_sync: bool) -> VoiceStart {
     if face_played {
         VoiceStart::Face { voice: face_sync }

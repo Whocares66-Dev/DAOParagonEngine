@@ -1,7 +1,7 @@
 //! An object's live sub-action queue (`CurrentActionQueue` 0x00745AE0).
 
 use super::{Entry, SubAction};
-use crate::game::cast::use_ability::{Casting, UseStep};
+use crate::game::cast::use_ability::{CastPhase, Casting, UseStep};
 use crate::game::commands::{CommandData, Subaction};
 use crate::game::swing::carry_out::StrikeKind;
 
@@ -130,11 +130,22 @@ impl SubActionList {
         &mut self.entries
     }
 
-    /// The ability a use on the list is conjuring now (its conjure the front step, set up): what `CanUseAbility`'s last
-    /// test asks (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
+    /// The ability a use on the list is conjuring or casting now: what `CanUseAbility`'s last test asks (0x0071CE90,
+    /// CCCreatureStats.cpp:1463-1483: the front sub-action, `ForScript_IsConjuring` 0x0073C7B0, is the conjure 7 or an
+    /// animation 37 of a use of the ability; 395779, "Ability is being cast"). The use's conjure step set up is the 7;
+    /// its cast step holds the 37s `UseAbility` (0x007A7440, CSSubActionHandler.cpp:2734-2740) and `QueueAimFireIfSeen`
+    /// (0x007A4DD0) add: a cast clip (CastAnim not 0) or an aimed shot. Not the cast step before its first run (8), its
+    /// stance (48, put at the front) nor a CastAnim 0 use (no 37). The aimed shot's wait (sub-action 6, between Aim's and
+    /// Fire's 37) is answered as its 37s are: the step holds the shot whole and its run's time is not asked here.
     pub fn conjuring(&self) -> Option<i32> {
-        match &self.entries.first()?.action {
-            SubAction::Use(step) if step.step == UseStep::Conjure => step.casting.conjuring(),
+        let SubAction::Use(step) = &self.entries.first()?.action else {
+            return None;
+        };
+        let casting = &step.casting;
+        match (step.step, &casting.phase) {
+            (UseStep::Conjure, _) => casting.conjuring(),
+            (UseStep::Cast, CastPhase::Cast { .. }) if casting.row.cast_anim != 0 => Some(casting.ability),
+            (UseStep::Cast, CastPhase::Aimed { .. }) => Some(casting.ability),
             _ => None,
         }
     }
@@ -152,14 +163,16 @@ impl SubActionList {
 
     /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it; a step
     /// a load put back ([`SubAction::Resume`]) becomes that use's step of its type.
-    pub(crate) fn hand_on_use(&mut self, casting: Casting) {
+    pub(crate) fn hand_on_use(&mut self, casting: &Casting) {
         for entry in &mut self.entries {
             match &mut entry.action {
-                SubAction::Use(step) => step.casting = casting,
+                SubAction::Use(step) => step.casting = casting.clone(),
                 SubAction::Resume { kind } => {
                     if let Some(step) = crate::game::cast::use_ability::UseStep::of(*kind) {
-                        entry.action =
-                            SubAction::Use(Box::new(crate::game::cast::use_ability::UseAbility { step, casting }));
+                        entry.action = SubAction::Use(Box::new(crate::game::cast::use_ability::UseAbility {
+                            step,
+                            casting: casting.clone(),
+                        }));
                     }
                 }
                 _ => {}

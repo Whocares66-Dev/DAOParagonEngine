@@ -231,10 +231,7 @@ pub trait Tables {
 }
 
 fn keyed_file(index: &Index, table: &str) -> Result<std::sync::Arc<File>> {
-    match File::of(index, table) {
-        Some(file) if file.id_column.is_some() => Ok(file),
-        _ => missing(format!("no table {table} with an ID column")),
-    }
+    File::of(index, table).ok_or_else(|| Missing(format!("no table {table}")))
 }
 
 impl Tables for Index {
@@ -300,7 +297,7 @@ impl Tables for Index {
 
     fn file_rows(&self, table: &str) -> Result<Vec<i32>> {
         let file = keyed_file(self, table)?;
-        Ok(file.ids().map(|(_, id)| id).collect())
+        Ok(file.ids().collect())
     }
 
     fn worksheet_column_types(&self, file: &str) -> Result<Vec<(u32, Option<u16>)>> {

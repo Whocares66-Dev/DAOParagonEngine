@@ -78,7 +78,7 @@ fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
     let (fire, withdraw) = (plan.fire_at.unwrap(), plan.withdraw_at.unwrap());
     assert!(plan.wait.1 <= fire && fire <= withdraw);
     assert!(
-        plan.impact_at >= fire && plan.impact_at <= fire + 0.8,
+        plan.impact_at.is_some_and(|at| at >= fire && at <= fire + 0.8),
         "the impact is inside Fire's clip"
     );
     assert!(
@@ -93,21 +93,20 @@ fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
 }
 
 /// A cast's impacts fall where the clip puts them: each event 7 of a creature's own clip, else the one event of a
-/// projectile's launch, else a fraction of the cast, so a cast never lands nothing (0x007A7440, DAOLib
-/// dev/ABILITIES.md;
-/// #304: Assault's four blows).
+/// projectile's launch; a clip with no event raises none (0x007A7440, `OnAnimationEvent` 0x006C0BF0; #304: Assault's
+/// four blows).
 #[test]
 fn a_casts_impacts_fall_at_the_clips_events() {
     let now = 20.0;
-    let mut own = cast_impacts(Some(&[0.2, 0.6, 1.0]), false, [Some(0.2), None, None], now, 2.0);
+    let mut own = cast_impacts(Some(&[0.2, 0.6, 1.0]), false, [Some(0.2), None, None], now);
     assert_eq!(own.times(), [now + 0.2, now + 0.6, now + 1.0]);
     assert_eq!(own.due(now + 0.7), 2);
     // A projectile's launch (event 10) is the one impact, whatever the clip's own events.
-    let flight = cast_impacts(Some(&[0.2, 0.6]), true, [Some(0.2), Some(0.4), Some(0.9)], now, 2.0);
+    let flight = cast_impacts(Some(&[0.2, 0.6]), true, [Some(0.2), Some(0.4), Some(0.9)], now);
     assert_eq!(flight.times(), [now + 0.9]);
-    // Nothing read: half the cast.
-    let unread = cast_impacts(None, false, [None; 3], now, 2.0);
-    assert_eq!(unread.times(), [now + 2.0 * IMPACT_AT]);
+    // Nothing read: no impact.
+    let unread = cast_impacts(None, false, [None; 3], now);
+    assert_eq!(unread.times(), [] as [f32; 0]);
 }
 
 /// An ability whose projectile row is 0 makes no projectile at its load event: `OnAnimEventProjectileLoad`
@@ -118,11 +117,13 @@ fn an_ability_with_no_projectile_raises_its_impact_at_the_load_event() {
     let events = [Some(0.2), Some(0.5), Some(0.9)];
     assert_eq!(impact_event(false, events), Some(0.5));
     assert_eq!(impact_event(true, events), Some(0.9));
-    // A projectile with no launch event is launched at its load.
-    assert_eq!(impact_event(true, [Some(0.2), Some(0.5), None]), Some(0.5));
+    // A projectile with no launch event is never launched, and one with no load has none to launch.
+    assert_eq!(impact_event(true, [Some(0.2), Some(0.5), None]), None);
+    assert_eq!(impact_event(true, [Some(0.2), None, Some(0.9)]), None);
+    // The load's impact beside the clip's event 7.
     let now = 20.0;
-    let none = cast_impacts(None, false, events, now, 2.0);
-    assert_eq!(none.times(), [now + 0.5]);
+    let none = cast_impacts(None, false, events, now);
+    assert_eq!(none.times(), [now + 0.2, now + 0.5]);
 }
 
 /// A progress record of the kind, value and held byte given.
@@ -514,4 +515,47 @@ fn a_script_projectile_keeps_the_hook_its_destination_fell_back_to() {
         "{:?}",
         arrived.at
     );
+}
+
+/// The AI review's proof of the same fault as `proof_ability_unmarked_cast_has_no_impact` (its finding 2).
+#[test]
+fn audit_ai_unmarked_cast_clip_has_no_synthetic_impact() {
+    // UseAbility 0x007A7440 queues a nonzero cast row. OnAnimationEvent 0x006C0BF0 dispatches
+    // its event 7. This two-second clip has no impact, load or fire events.
+    let impacts = cast_impacts(Some(&[]), false, [None; 3], 0.0);
+    assert!(
+        impacts.times().is_empty(),
+        "unexpected impacts at {:?}",
+        impacts.times()
+    );
+}
+
+/// UseAbility (0x007A7440) only queues the animation for a nonzero CastAnim. Without a mark, neither
+/// OnAnimationEvent (0x006C0BF0) nor OnAnimEventProjectileLoad (0x006B6F60) raises an impact.
+#[test]
+fn proof_ability_unmarked_cast_has_no_impact() {
+    let impacts = cast_impacts(Some(&[]), false, [None; 3], 0.0);
+    assert_eq!(impacts.times().len(), 0);
+}
+
+/// CCObject::OnAnimationEvent (0x00694EE0) dispatches event 9 to load and event 10 to launch (0x006985A0).
+#[test]
+fn proof_ability_load_alone_never_launches() {
+    assert_eq!(impact_event(true, [None, Some(0.25), None]), None);
+}
+
+/// Event 7 (0x006C0BF0) and a projectile-less load (0x006B6F60) each call RaiseAbilityImpact (0x006AF430).
+#[test]
+fn proof_ability_direct_hit_and_load_both_count() {
+    let marks = [Some(0.25), Some(0.5), None];
+    let impacts = cast_impacts(Some(&[0.25]), false, marks, 0.0);
+    assert_eq!(impacts.times(), &[0.25, 0.5]);
+}
+
+/// Each case 7 (0x006C0BF0) on the current clip with a live record increments the counter (0x006AF430).
+#[test]
+fn proof_ability_ninth_mark_is_delivered() {
+    let times = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+    let mut impacts = cast_impacts(Some(&times), false, [Some(0.1), None, None], 0.0);
+    assert_eq!(impacts.due(1.0), 9);
 }

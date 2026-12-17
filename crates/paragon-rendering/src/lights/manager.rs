@@ -206,7 +206,7 @@ impl LightManager {
         changed
     }
 
-    /// `CutscenePlayer::Update` (0x007E3D30) as a cut goes to playing: the subset switch takes the cut's
+    /// Part of `CutscenePlayer::Update` (0x007E3D30) as a cut goes to playing: the subset switch takes the cut's
     /// `CutsceneLightOcclusion`, and the layout stamp rises.
     pub fn begin_cut(&mut self, light_occlusion: bool) {
         self.subsets_on = light_occlusion;

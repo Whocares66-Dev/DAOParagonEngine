@@ -183,7 +183,7 @@ fn tell_tutorial(game: &mut Game<'_>, key: &str, plot: &PlotData, flag: &PlotFla
             mode,
         );
         if pauses {
-            game.world.set_paused(true); // AddTutorial 0x00693F10: `SetPaused(1, 0)` at 0x006940EC
+            game.world.set_paused(true, false); // AddTutorial 0x00693F10: `SetPaused(1, 0)` at 0x006940EC
         }
     }
     if plot.flag(flag.id + 1).is_some() {

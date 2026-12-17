@@ -5135,6 +5135,7 @@ name = "paragon-assets"
 version = "0.1.0"
 dependencies = [
  "paragon-formats",
+ "paragon-math",
  "paragon-native",
  "serde",
 ]
@@ -5174,6 +5175,7 @@ dependencies = [
  "paragon-anim",
  "paragon-audio",
  "paragon-camera",
+ "paragon-formats",
  "paragon-input",
  "paragon-math",
  "paragon-pathfinding",

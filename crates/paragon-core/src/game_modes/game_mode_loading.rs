@@ -225,7 +225,7 @@ impl World {
                 self.loading_mode_mut().save = Some(SaveWorker::new(asked));
                 // The worker's step 1 pauses the game (`SetPaused(1, 0)` at the head of `GameModeLoading::Worker`
                 // 0x006C6520, made each frame of its wait: the first makes the change), in the frame it is accepted.
-                self.set_paused(true);
+                self.set_paused(true, false);
             }
             LoadingRequest::AreaTransition(arrival) => self.loading_mode_mut().arrival = Some(arrival),
         }
@@ -276,7 +276,7 @@ impl World {
         }
         self.loading_mode_mut().last_save = Some(outcome);
         if let Some(worker) = self.loading_mode_mut().save.take() {
-            self.set_paused(false);
+            self.set_paused(false, false);
             worker.finish(self);
         }
     }
@@ -434,7 +434,7 @@ impl World {
     /// 0x006C8B3F), step 7 and 8 set and update the resource tree (0x006C8C87..0x006C8D3C): none of them a rule of the
     /// world's.
     pub fn update_area_list_swap_begin(&mut self) {
-        self.set_paused(true); // CALL 0x005D6740 at 0x006C8B15
+        self.set_paused(true, false); // CALL 0x005D6740 at 0x006C8B15
     }
 
     /// Part of `GameModeLoading::UpdateAreaListSwap` (0x006C8800), the end of [`Self::update_area_list_swap_begin`]'s
@@ -446,7 +446,7 @@ impl World {
     /// the host sets as it queues those steps ([`Self::begin_area_load_steps`]); the resource tree's name cleared
     /// (0x006C8E40) is the host's.
     pub fn update_area_list_swap_end(&mut self) -> bool {
-        self.set_paused(false); // CALL 0x005D6740 at 0x006C8E30
+        self.set_paused(false, false); // CALL 0x005D6740 at 0x006C8E30
         self.paused()
     }
 

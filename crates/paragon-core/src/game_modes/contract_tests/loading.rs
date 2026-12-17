@@ -284,7 +284,7 @@ fn the_list_swap_pauses_the_game_and_unpauses_it_at_its_end() {
     } in cases
     {
         let mut w = loading(LoadKind::AreaListSwap as i32);
-        assert!(w.set_paused(paused_before));
+        assert!(w.set_paused(paused_before, false));
         if training {
             w.interface_mut().training_mode = 1;
         }

@@ -200,4 +200,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn audit_save_script_and_game_see_the_same_non_env_tables() {
+        // GdaStore::LoadEnvironmentTables 0x004E0EA0 excludes ENV: before
+        // GdaStore::FindTableByName 0x004E0590 falls back to standalone GDAs.
+        use paragon_core::world::game::Data;
+        let root = std::env::temp_dir().join(format!("named-gda-{}", std::process::id()));
+        for path in [
+            "packages/core/data/standalone.gda",
+            "packages/core/env/testlevel/envonly.gda",
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vfx_gda_with_rows(&[42])).unwrap();
+        }
+        let index = paragon_assets::Index::build(&root, None, None).unwrap();
+        let tables = paragon_assets::GdaTables::of(&index);
+        let store = tables.store(&index);
+        let data = crate::install_data::InstallData::new(&index, None);
+        assert_eq!(
+            (
+                store.find_table_by_name("standalone").is_some(),
+                data.m2da_rows(-1, "standalone"),
+                data.m2da_rows(-1, "envonly"),
+            ),
+            (true, Some(1), None)
+        );
+    }
 }

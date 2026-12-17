@@ -172,12 +172,12 @@ fn pending_marks_are_handed_out_before_the_next_client_system() {
         .after(hand_out),
     );
 
-    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true);
+    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true, false);
     cross(&mut app, creature, HIDE_NODE, "hood");
     assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Inherited));
     assert_eq!(app.world().resource::<ClipEvents>().waiting(), 1);
 
-    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(false);
+    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(false, false);
     app.world_mut().run_schedule(ClientPass);
     assert_eq!(app.world().resource::<Observed>().0, Some(Visibility::Hidden));
     assert_eq!(app.world().resource::<ClipEvents>().waiting(), 0);

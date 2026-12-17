@@ -523,8 +523,8 @@ fn ground_height_0x00685430_ray_1_starts_3_m_up() {
 /// gives no height.
 #[test]
 fn trace_ground_height_0x007d8eb0_an_empty_scene_gives_none() {
-    assert_eq!(scene(&[]).trace_ground_height([0.0, 0.0, 0.0], 2.0), None);
-    assert_eq!(Ground::empty().trace_ground_height([0.0, 0.0, 0.0], 100.0), None);
+    assert_eq!(scene(&[]).cut_ground_height([0.0, 0.0, 0.0], 2.0), None);
+    assert_eq!(Ground::empty().cut_ground_height([0.0, 0.0, 0.0], 100.0), None);
 }
 
 /// 0x007D8F2D..0x007D8F54: the ray starts `range` above the point, at its x and y, and goes straight down under
@@ -535,17 +535,17 @@ fn trace_ground_height_0x007d8eb0_casts_down_from_range_above_the_point() {
     let g = boxes_at(&[(OWNER, [0.0, 0.0, BOX_HIGH])]);
     let top = BOX_HIGH + HALF_EXTENT;
     assert_eq!(
-        g.trace_ground_height([0.0, 0.0, 0.0], 2.0),
+        g.cut_ground_height([0.0, 0.0, 0.0], 2.0),
         None,
         "the box is above the start"
     );
     let met = g
-        .trace_ground_height([0.0, 0.0, 0.0], 10.0)
+        .cut_ground_height([0.0, 0.0, 0.0], 10.0)
         .expect("the box below the start");
     assert!((met - top).abs() < 1e-3, "{met}");
-    assert_eq!(g.trace_ground_height([3.0, 0.0, 0.0], 10.0), None, "beside the box");
+    assert_eq!(g.cut_ground_height([3.0, 0.0, 0.0], 10.0), None, "beside the box");
     let two = boxes_at(&[(OWNER, [0.0, 0.0, BOX_HIGH]), (OWNER + 1, [0.0, 0.0, BOX_LOW])]);
-    let highest = two.trace_ground_height([0.0, 0.0, 0.0], 10.0).expect("both below");
+    let highest = two.cut_ground_height([0.0, 0.0, 0.0], 10.0).expect("both below");
     assert!((highest - top).abs() < 1e-3, "{highest}");
 }
 
@@ -707,7 +707,7 @@ fn ground_height_0x00685430_a_nonwalkable_trigger_twin_is_no_ground() {
     assert!(near(ground_z(&g, 0.0), 0.0));
     assert!(near(ground_z(&g, 2.0), 0.0));
     // The cutscene actors' trace (0x007D8EB0) passes over it too.
-    assert_eq!(g.trace_ground_height([0.0, 0.0, 0.0], 5.0), Some(0.0));
+    assert_eq!(g.cut_ground_height([0.0, 0.0, 0.0], 5.0), Some(0.0));
 }
 
 /// A creature's controller and a trigger twin (`Ground::set_trigger_twins`): the controller's move passes over

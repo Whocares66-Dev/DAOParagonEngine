@@ -180,7 +180,9 @@ fn queued_modal_animation_retains_tree_kind() {
         f.game.tables = &Modal;
         if !on {
             set_modal_ability(&mut f.game, npc, MODE, true, false);
-            f.game.world.clear_all_commands(&Modal, npc);
+            // The switch-on's own queued tree change is static, which `ClearAllCommands` keeps: the fixture empties
+            // the queue so only the switch-off's is saved.
+            f.game.world.orders_mut(npc).unwrap().commands.clear();
         }
         set_modal_ability(&mut f.game, npc, MODE, on, quiet);
         let save = through_das(&captured(&world));

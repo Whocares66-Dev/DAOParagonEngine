@@ -495,7 +495,7 @@ fn an_emptied_list_without_the_controls_pause_does_not_unpause() {
 #[test]
 fn a_training_mode_refuses_the_consumes_unpause() {
     let mut world = World::default();
-    world.set_paused(true);
+    world.set_paused(true, false);
     world.interface_mut().training_mode = 2;
     world.interface_mut().tutorials.entries = vec![page(1, "a")];
     world.interface_mut().tutorials.paused = true;
@@ -505,11 +505,11 @@ fn a_training_mode_refuses_the_consumes_unpause() {
             .tutorials
             .consume_in(Consume::All, GameMode::Explore)
     );
-    assert!(!world.set_paused(false));
+    assert!(!world.set_paused(false, false));
     assert!(world.paused());
     // Outside a training mode the same unpause goes on.
     world.interface_mut().training_mode = 0;
-    assert!(world.set_paused(false));
+    assert!(world.set_paused(false, false));
     assert!(!world.paused());
 }
 

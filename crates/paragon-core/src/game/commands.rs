@@ -366,18 +366,13 @@ impl CommandData {
     /// [`Self::to_saved`]'s layout, where a wait keeps its whole milliseconds in int 0 (`CommandWait` 0x0066FDB0), an
     /// attack its forced result in int 2 (0x0066E710), an animation its eight ints (0x0066FC20) and a move to a
     /// location none (0x0066F080); 0 past the list. `GetCommandInt` (0x0066EC70) reads it.
-    ///
-    /// Left: a move through points' int 1, which holds its first place for the host here (`multi_move`) and which
-    /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
-    /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
     pub(crate) fn get_integer(&self, index: usize) -> i32 {
         self.with_saved_ints(|ints| ints.get(index).copied().unwrap_or(0))
     }
 
     /// Its float `index` as the exe's parameter block holds it (`CDataArrays::GetFloat` 0x00A5A250): the floats of
-    /// [`Self::to_saved`]'s layout, so a wait, whose time is whole milliseconds in int 0 there (`CommandWait`
-    /// 0x0066FDB0), and an animation keep none; 0.0 at or past the list's end, the index compared unsigned (`JNC` at
-    /// 0x00A5A26C, `FLDZ` at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
+    /// [`Self::to_saved`]'s layout; 0.0 at or past the list's end, the index compared unsigned (`JNC` at 0x00A5A26C,
+    /// `FLDZ` at 0x00A5A279). `GetCommandFloat` (0x0066EDB0) reads it.
     pub(crate) fn get_float(&self, index: usize) -> f32 {
         self.saved_floats().get(index).copied().unwrap_or(0.0)
     }
@@ -387,18 +382,12 @@ impl CommandData {
     /// compare unsigned). A negative index resizes to index + 1 as unsigned, 0 for -1: the floats are cleared and the
     /// value, written to the shared default (`ECDynArray<float>::s_default`), is lost.
     ///
-    /// A wait keeps no float in the exe's layout (its time is int 0's milliseconds, `CommandWait` 0x0066FDB0), so a set
-    /// never changes its time; Paragon's float 0 holds that time ([`Self::to_saved`]), so the set is not kept at all.
-    ///
-    /// Left: the float the exe keeps on a wait, and on an animation (kept here, but [`Self::to_saved`]'s layout gives
-    /// an animation no floats, so neither [`Self::get_float`] nor a save has it): the exe's `GetCommandFloat` would
-    /// read both back. The layout is [`Self::to_saved`]'s to correct, with the save's. An index below -1, which asks
-    /// the exe's vector for index + 1 as unsigned, up to four thousand million floats (`LEA EAX, [EDI + 0x1]` at
-    /// 0x00A5B84B), more than its process can hold: the floats are cleared here as for -1.
+    /// A wait's time is its int 0's milliseconds (`CommandWait` 0x0066FDB0) and a play's speed and placement its own
+    /// ints and the step's data, so a float set on either is kept beside them and read back, as the exe's independent
+    /// arrays keep it. An index below -1, which asks the exe's vector for index + 1 as unsigned, up to four thousand
+    /// million floats (`LEA EAX, [EDI + 0x1]` at 0x00A5B84B), more than its process can hold: the floats are cleared
+    /// here as for -1.
     pub(crate) fn set_float(&mut self, index: i32, value: f32) {
-        if self.kind == WAIT {
-            return;
-        }
         match usize::try_from(index) {
             Ok(i) => put(&mut self.floats, i, 0.0, value),
             Err(_) => self.floats.clear(),

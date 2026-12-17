@@ -210,9 +210,7 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
     }
     for (i, (t, o)) in theirs.waypoints.iter().zip(&ours.waypoints).enumerate() {
         same_placed(t, &o.placed).map_err(|what| format!("waypoint {i}'s {what} differs"))?;
-        let note = o
-            .has_map_note
-            .then_some((o.map_note_enabled, o.map_note_type, o.map_note));
+        let note = o.map_note.map(|n| (n.enabled, n.kind, n.text));
         if t.map_note.map(|n| (n.enabled, n.kind, n.text)) != note {
             return Err(format!("waypoint {i}'s map note differs"));
         }

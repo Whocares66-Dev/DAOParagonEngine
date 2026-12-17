@@ -60,7 +60,7 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
         ui.gui_highlights = [None; GUI_HIGHLIGHTS];
         match game_mode {
             GameMode::Explore | GameMode::Combat => {
-                game.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
+                game.world.set_paused(false, false); // `SetPaused(0, 0)`, 0x00693140
             }
             GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
             GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
@@ -69,7 +69,7 @@ pub(crate) fn set_training_mode(game: &mut Game<'_>, requested: i32) {
         }
     } else {
         if game_mode.is_explore_or_combat() {
-            game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
+            game.world.set_paused(true, false); // `SetPaused(1, 0)`, 0x00692F9B
         }
         game.world.interface_mut().training_mode = mode; // 0x00692FD0
         crate::gui::tutorials::deliver_training_event(game, crate::scripting::event_types::training::begin(mode));

@@ -24,15 +24,15 @@ mod test_helpers;
 /// the passes its schedule runs. A host with none of those parts ([`NoHost`]) accepts every conversation and does
 /// nothing else.
 pub trait FrameHost {
-    /// `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the conversation's
-    /// file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its start line is
-    /// played as a bark and the request is dropped; accepted, it is held for the mode's enter.
+    /// Part of `GameModeDialog::AcceptData` (0x0068FDA0), asked by the take before the old mode is left: the
+    /// conversation's file opened and its start probed. Refused (no start line, or an ambient one, and not forced), its
+    /// start line is played as a bark and the request is dropped; accepted, it is held for the mode's enter.
     fn accept_conversation(&mut self, _world: &mut World, _request: ConversationRequest) -> bool {
         true
     }
-    /// `GameModeDialog::Enter` (0x0068FE40), the host's part: the accepted conversation made the active one and its
-    /// start line played (`PlayStartLine` at 0x0068FE81), the mode already 4; a start line that does not play finishes
-    /// the mode (0x0068FEB2).
+    /// Part of `GameModeDialog::Enter` (0x0068FE40), the host's part: the accepted conversation made the active one and
+    /// its start line played (`PlayStartLine` at 0x0068FE81), the mode already 4; a start line that does not play
+    /// finishes the mode (0x0068FEB2).
     fn enter_dialogue(&mut self, _world: &mut World) {}
     /// The dialogue mode's leave deletes its conversation (`GameModeDialog::Leave` 0x006910D0: `~Conversation`
     /// 0x007F0F50 on the mode's conversation, then the delete): called once inside the leave, the mode still 4 and its
@@ -124,6 +124,10 @@ pub struct GameModeController {
     /// The queue of requests (+0x9C), taken in the order made (`InsertRequest` 0x00641220 inserts at index 0, the take
     /// reads the back, 0x00640CE1), each before the base request.
     requests: std::collections::VecDeque<crate::gui::ModeRequest>,
+    /// `GameModeExplore::s_steeringReset` (0x00C371B8): set by `FlagSteeringReset` (0x0070AB00), which
+    /// `RetargetCamera` (0x0070BDF0) calls at each explore or combat enter (0x0070E863), and cleared by nothing; while
+    /// set the player's steering never turns the creature to the camera (`crate::ai::drive::camera_latch`).
+    pub steering_reset: bool,
 }
 
 impl World {
@@ -148,6 +152,7 @@ impl Default for GameModeController {
             base_mode: GameMode::Explore,
             base_force: false,
             requests: Default::default(),
+            steering_reset: false,
         }
     }
 }

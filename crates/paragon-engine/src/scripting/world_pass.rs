@@ -97,7 +97,8 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
 /// call (conversation/mode_host.rs). A pause the switch's enters and leaves make is the world's, which the clock
 /// follows at the next frame's head ([`crate::frame::follow_pause`]).
 fn begin(world: &mut World) -> FrameRun {
-    let frame = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
+    let frame = world.resource::<Time<crate::frame::Frame>>();
+    let (frame, frame_seconds) = (frame.elapsed_secs_f64(), frame.delta_secs());
     let (elapsed, seconds) = {
         let time = world.resource::<Time>();
         (time.elapsed_secs_f64(), time.delta_secs())
@@ -109,7 +110,8 @@ fn begin(world: &mut World) -> FrameRun {
             debug!("{line}");
         }
     }
-    crate::conversation::mode_host::begin_frame(world, elapsed, seconds).expect("the frame head's resources")
+    crate::conversation::mode_host::begin_frame(world, elapsed, seconds, frame_seconds)
+        .expect("the frame head's resources")
 }
 
 /// Storage reused across the script dispatches within and between frames.
@@ -308,7 +310,7 @@ mod tests {
     #[test]
     fn ecs_proof_paused_explore_colour_fade_uses_frame_delta() {
         let mut made = paragon_core::world::World::default();
-        made.set_paused(true);
+        made.set_paused(true, false);
         made.frame_effects_mut().set_colour_fade(1.0);
         made.frame_effects_mut().explore_colour_fade(2.0);
         let mut frame = Time::<crate::frame::Frame>::default();

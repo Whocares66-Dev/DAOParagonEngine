@@ -236,7 +236,7 @@ pub(crate) fn carry_out(
         });
         write_trace(world, lines);
     }
-    // The projectiles the uses launched, made at their casters' hold nodes by core (`launch_ability_projectile`), heard
+    // The projectiles the uses launched, loosed from their casters' hold nodes by core (`launch_projectile`), heard
     // leaving.
     let rules = rules::rules(world);
     for (projectile, launched) in launched.drain(..) {

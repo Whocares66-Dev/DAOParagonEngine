@@ -147,7 +147,7 @@ fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, pa
     world.update_game_mode(&mut NoHost);
     world.interface_mut().chargen.level_up = level_up;
     if paused {
-        assert!(world.set_paused(true));
+        assert!(world.set_paused(true, false));
     }
     world.set_game_mode(GameMode::CharGen, false);
     world.tick(0.0);
@@ -323,7 +323,7 @@ fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
 fn game_mode_gui_enter_0x007187d0_keeps_a_pause_already_there() {
     let tree = tree_with(Screen::Inventory);
     let mut app = gui_mode_app(&tree);
-    paragon_core::world::World::from_ecs_mut(app.world_mut()).set_paused(true);
+    paragon_core::world::World::from_ecs_mut(app.world_mut()).set_paused(true, false);
     app.update();
     assert_eq!(mode(&app), GameMode::Gui);
     assert!(paused(&app));

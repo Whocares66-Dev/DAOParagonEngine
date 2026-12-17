@@ -1,5 +1,5 @@
 use super::Area;
-use super::fields::{flag, loc_text, strref, text, variables};
+use super::fields::{flag, loc_text, resref, strref, text, variables};
 use super::objects::{creature, event_scripts, placeable, placed, sound, trigger, waypoint};
 use crate::bytes::ReadError;
 use crate::gff3;
@@ -23,7 +23,8 @@ pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
         name_text: loc_text(&root, "Name"),
         tag: text(&root, "Tag"),
         template_res_ref: text(&root, "TemplateResRef"),
-        script: text(&root, "ScriptResRefID"),
+        // CCArea::ReadAreaFields (0x00682A70) reads the final script as a ResRef only.
+        script: resref(&root, "ScriptResRefID").unwrap_or_default(),
         comments: text(&root, "Comments"),
         no_teleport: flag(&root, "NoTeleport").unwrap_or(false),
         map: text(&root, "Map"),

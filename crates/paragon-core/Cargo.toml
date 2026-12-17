@@ -15,6 +15,7 @@ bevy_state = { version = "=0.20.0", default-features = false, features = ["std"]
 paragon-anim = { workspace = true }
 paragon-audio = { workspace = true }
 paragon-camera = { workspace = true }
+paragon-formats = { workspace = true }
 paragon-input = { workspace = true }
 paragon-math = { workspace = true }
 paragon-pathfinding = { workspace = true }

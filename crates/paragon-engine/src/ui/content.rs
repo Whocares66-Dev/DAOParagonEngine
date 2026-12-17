@@ -117,7 +117,7 @@ pub(crate) fn message_with_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::app::add_ins::AddInRecord;
+    use paragon_formats::addins::AddInRecord;
 
     fn campaign_record(uid: &str, title: &str, desc: &str, enabled: bool, req_auth: bool, auth: bool) -> AddInRecord {
         AddInRecord {

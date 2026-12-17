@@ -85,7 +85,7 @@ fn snap_to_walkmesh_0x007da4f0_prefers_ground_within_the_near_range() {
     let ground = [(1.0, false), (50.0, false)];
     let trace = |at: Vec3, range: f32| {
         let below: Vec<(f32, bool)> = ground.iter().copied().filter(|h| h.0 <= at.z + range).collect();
-        crate::conversation::cutscene::actor::trace_ground_height(&below)
+        crate::conversation::cutscene::actor::trace_ground_height(below)
     };
     assert_eq!(snap_to_walkmesh(Vec3::ZERO, trace), Some(Vec3::new(0.0, 0.0, 1.0)));
     // From well above both the far ray would have found the floor, as the near one does from there.

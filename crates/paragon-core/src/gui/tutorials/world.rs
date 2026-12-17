@@ -11,7 +11,7 @@ impl World {
     pub fn consume_tutorial(&mut self, what: Consume) {
         let mode = self.game_mode_controller().mode();
         if self.interface_mut().tutorials.consume_in(what, mode) {
-            self.set_paused(false);
+            self.set_paused(false, false);
         }
     }
 

@@ -207,7 +207,7 @@ fn the_frames_drain_stops_strictly_past_its_budget_and_goes_on_next_frame_in_ord
             }
             Drain::CharGen => {
                 w.enter_mode(GameMode::CharGen);
-                assert!(w.set_paused(true), "{case}");
+                assert!(w.set_paused(true, false), "{case}");
             }
         }
         let kinds = |d: &Dispatched| ran(d).iter().map(|r| r.2).collect::<Vec<_>>();
@@ -592,13 +592,14 @@ fn ecs_proof_pause_in_drain_finishes_this_object_pass() {
     assert_eq!(steps, [true]);
 }
 
-/// AIMaster::UpdateState (0x0064AE30) runs until no event is due for queues over 500,
-/// including a finite batch larger than ten thousand.
+/// An unbudgeted drain (over 500 queued, `AIMaster::UpdateState` 0x0064AE30) shall deliver at most the dispatch's
+/// limit and return, the rest left queued. [Improvement over the exe, which loops while any event is due: a
+/// self-signalling script held its frame (`MOST_EVENTS_A_DISPATCH`)]
 #[test]
-fn ecs_proof_unbounded_drain_finishes_all_due_events() {
+fn an_unbudgeted_drain_stops_at_the_dispatch_limit() {
     let (mut w, _, mut book) = budgeted(10_001, &[0]);
     let done = frame_drain(&mut w, &mut book);
-    assert_eq!((done.ran.len(), w.queue_len()), (10_001, 0));
+    assert_eq!((done.ran.len(), w.queue_len()), (10_000, 1));
 }
 
 /// AIMaster::UpdateObjects (0x0064B010) asks for a budget outside loading even on its first

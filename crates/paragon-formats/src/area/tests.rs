@@ -173,7 +173,7 @@ fn area() -> Vec<u8> {
     b.int(creature, "Active", 0);
     b.int(creature, "TeamId", 4);
     b.byte(creature, "IsSelectable", 1);
-    b.int(creature, "WeaponsDrawn", 0);
+    b.byte(creature, "WeaponsDrawn", 0);
     b.dword(creature, "GroupId", 7);
     b.resref(creature, "EventScript", "");
     b.resref(creature, "Conversation", "irving_main");
@@ -229,7 +229,7 @@ fn area() -> Vec<u8> {
     let wind = b.add();
     b.text(wind, "Sound", "amb_wind");
     b.int(wind, "ObjectId", 9);
-    b.byte(wind, "Occludable", 1);
+    b.int(wind, "Occludable", 1);
     b.list(top, "SoundList", &[wind]);
     b.bytes()
 }
@@ -315,8 +315,8 @@ fn triggers_read_by_their_type() {
 fn waypoints_and_sounds_read() {
     let a = read(&area()).expect("an area");
     let w = &a.waypoints[0];
-    assert!(w.has_map_note);
-    assert_eq!((w.map_note, w.map_note_type, w.map_note_enabled), (1234, 3, false));
+    let note = w.map_note.unwrap();
+    assert_eq!((note.text, note.kind, note.enabled), (1234, 3, false));
     let s = &a.sounds[0];
     assert_eq!((s.sound.as_str(), s.object_id, s.occludable), ("amb_wind", 9, true));
 }
@@ -351,4 +351,8 @@ fn proof_area_event_script_requires_resref() {
     let root = b.add();
     b.text(root, "ScriptResRefID", "unexpected");
     assert_eq!(read(&b.bytes()).unwrap().script, "");
+    let mut valid = Builder::new(*b"ARE ");
+    let root = valid.add();
+    valid.resref(root, "ScriptResRefID", "event");
+    assert_eq!(read(&valid.bytes()).unwrap().script, "event");
 }

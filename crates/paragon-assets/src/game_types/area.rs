@@ -3,7 +3,7 @@
 //! and music states).
 
 use crate::{AreaSound, MusicRegion, Result, profile};
-use paragon_formats::{area as file, gff3};
+use paragon_formats::area as file;
 
 mod audio;
 mod objects;
@@ -65,32 +65,36 @@ pub struct AreaTrigger {
 impl Area {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Area::parse");
-        let gff = gff3::File::parse(bytes).map_err(|e| super::error(format!("not a GFF3 file: {e}")))?;
-        if gff.file_type() != "ARE" {
-            return Err(super::error("not an area"));
-        }
         let area = file::read(bytes).map_err(|e| super::error(format!("not an area: {e}")))?;
-        let root = gff.root();
-        let creatures = placed_with_structs(area.creatures, &root, "CreatureList", |c, vars| AreaObject {
-            weapons_drawn: c.weapons_drawn.unwrap_or(false),
-            fields: InstanceFields::of_creature(&c),
-            ..object(c.placed, vars)
-        });
-        let placeables = placed_with_structs(area.placeables, &root, "PlaceableList", |p, vars| AreaObject {
-            state: p.initial_state.unwrap_or(0),
-            rooms: (p.rooms[0], p.rooms[1]),
-            fields: InstanceFields::of_placeable(&p),
-            ..object(p.placed, vars)
-        });
-        let waypoints = placed_with_structs(area.waypoints, &root, "WaypointList", |w, vars| AreaObject {
-            map_note: w.has_map_note.then_some(MapNote {
-                enabled: w.map_note_enabled,
-                kind: w.map_note_type,
-                text: w.map_note,
-            }),
-            ..object(w.placed, vars)
-        });
-        let (variables, area_id) = AreaVars::read(&root);
+        let area_id = area.area_id();
+        let creatures = area
+            .creatures
+            .into_iter()
+            .map(|c| AreaObject {
+                weapons_drawn: c.weapons_drawn.unwrap_or(false),
+                fields: InstanceFields::of_creature(&c),
+                ..object(c.placed)
+            })
+            .collect();
+        let placeables = area
+            .placeables
+            .into_iter()
+            .map(|p| AreaObject {
+                state: p.initial_state.unwrap_or(0),
+                rooms: (p.rooms[0], p.rooms[1]),
+                fields: InstanceFields::of_placeable(&p),
+                ..object(p.placed)
+            })
+            .collect();
+        let waypoints = area
+            .waypoints
+            .into_iter()
+            .map(|w| AreaObject {
+                map_note: w.map_note,
+                ..object(w.placed)
+            })
+            .collect();
+        let variables = AreaVars::read(area.variables);
         Ok(Self {
             area_id,
             variables,
@@ -101,9 +105,9 @@ impl Area {
             creatures,
             placeables,
             waypoints,
-            stores: placed_with_structs(area.stores, &root, "StoreList", object),
-            stages: placed_with_structs(area.stages, &root, "StageList", object),
-            triggers: placed_with_structs(area.triggers, &root, "TriggerList", trigger),
+            stores: area.stores.into_iter().map(object).collect(),
+            stages: area.stages.into_iter().map(object).collect(),
+            triggers: area.triggers.into_iter().map(trigger).collect(),
             sounds: area_sounds(area.sounds),
             tag: area.tag,
             layout: area.layout,
@@ -112,24 +116,6 @@ impl Area {
             reverb_preset: area.reverb_preset,
         })
     }
-}
-
-/// The valid entries, in the same order as the format reader, for each object's VarTable.
-fn list_entries<'a, 'file>(
-    root: &'a gff3::Struct<'file>,
-    label: &'a str,
-) -> impl Iterator<Item = gff3::Struct<'file>> + use<'a, 'file> {
-    (0..root.list_len(label)).filter_map(|i| root.list_item(label, i))
-}
-
-fn placed_with_structs<'file, T, U>(
-    placed: Vec<T>,
-    root: &gff3::Struct<'file>,
-    label: &str,
-    mut convert: impl FnMut(T, Option<gff3::Struct<'file>>) -> U,
-) -> Vec<U> {
-    let mut entries = list_entries(root, label);
-    placed.into_iter().map(|item| convert(item, entries.next())).collect()
 }
 
 #[cfg(test)]

@@ -730,3 +730,21 @@ fn loaded_barks_start_first_then_from_the_back() {
         assert_eq!(order, (0..n).collect::<Vec<_>>(), "{n} saved: each once");
     }
 }
+
+/// Update 0x006FF570 drains the whole saved list. Open 0x007EF310 needs no live owner, so a missing one holds back no
+/// other bark. Paragon's load accommodation keeps the missing owner's own bark waiting for it.
+#[test]
+fn a_missing_owner_does_not_block_saved_barks() {
+    let mut s = Stage::new(bark_lines());
+    s.begin();
+    let mut saved = s.barks.write_to_save();
+    saved.push(BarkSave {
+        owner: 0x123456,
+        ..saved[0].clone()
+    });
+    s.barks = AmbientDialogs::default();
+    s.barks.read_from_save(&saved);
+    s.barks(0.0, &|_| None);
+    assert_eq!(s.bark_events().0, [10]);
+    assert_eq!(s.barks.saved_waiting(), [0x123456]);
+}

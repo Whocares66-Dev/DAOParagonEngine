@@ -63,7 +63,7 @@ impl Runs for Attacker<'_, '_> {
         let (f, host, object) = (&mut *self.f, &mut *self.host, self.object);
         match action {
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
-            SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, *order, turning),
+            SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, order.target, turning),
             SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
             SubAction::DrawOrSheathe { begun, .. } if !*begun => {
                 *begun = true;

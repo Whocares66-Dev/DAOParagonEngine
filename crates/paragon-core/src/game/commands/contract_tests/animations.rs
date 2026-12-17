@@ -627,6 +627,7 @@ fn a_loaded_play_goes_on_with_its_records_lead() {
     assert_eq!(
         next,
         crate::game::commands::animation::AnimationStep::Run {
+            first: None,
             play: Some(PRAY),
             seconds: clip(PRAY),
             blend: Blend::TRANSITION
@@ -1525,4 +1526,13 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
         assert!(!crate::test_support::snapped(&w, o), "{status}: no snap");
         assert!(w.has_queued(COMMAND_COMPLETE), "{status}: the shared end still runs");
     }
+}
+
+#[test]
+fn audit_ai_full_lead_plays_both_clips() {
+    // PlayAnimation 0x007A4390 plays the first row before testing RemainingMs against the lead.
+    let (mut s, c) = player();
+    engine_play(&mut s, c, &[WAVE, 1, 0, 1, RISE, 1000]);
+    let plays = shown(&mut s, c).plays;
+    assert_eq!(plays.iter().map(|p| p.row).collect::<Vec<_>>(), [WAVE, RISE]);
 }

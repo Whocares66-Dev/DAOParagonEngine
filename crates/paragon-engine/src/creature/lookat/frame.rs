@@ -32,25 +32,6 @@ use crate::vector::ToCore;
 /// above its place.
 const NO_MODEL_EYES: f32 = 1.6;
 
-/// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the other's slot 1
-/// (ShowLine 0x0068E60A-0x0068E6EB). The speaker's partner is the camera's (`GetCameraPartner` 0x0068D270: the
-/// controlled creature, unless it owns the conversation, and then the hero,
-/// `paragon_core::game_modes::staging::partner_is`).
-fn talk_pair(dialogue: Option<&Dialogue>, hero: u32, controlled: u32) -> Option<(u32, u32)> {
-    let dialogue = dialogue?;
-    // A line's cut and a slideshow's line set no look-at (`ShowLine` 0x0068E476, core's `Playing::sets_look_ats`).
-    if !dialogue.sets_look_ats() {
-        return None;
-    }
-    let partner = paragon_core::game_modes::staging::partner_is(
-        controlled,
-        dialogue.owner().unwrap_or(OBJECT_INVALID),
-        hero,
-        OBJECT_INVALID,
-    );
-    Some((dialogue.speaker()?, partner))
-}
-
 /// Hear the creature's look-at writes, place its eyes, and update its aim before the animation draws its bones.
 pub(crate) fn update_look_at(
     frame: Option<LookFrame>,
@@ -70,7 +51,6 @@ pub(crate) fn update_look_at(
     });
     let player = leader.unwrap_or(hero);
     let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
-    let line = talk_pair(f.dialogue.as_deref(), hero, leader.unwrap_or(OBJECT_INVALID));
     let data = InstallData::of(f.install.as_deref().map(|install| install.0.as_ref()));
     let mut cut = f
         .cutscenes
@@ -148,7 +128,6 @@ pub(crate) fn update_look_at(
             .map(paragon_core::animation::playing::PlayingRows::current);
         let heard = Heard {
             object,
-            line,
             talking,
             acting,
             actor_reset: f.resets.get(entity).ok().map(|r| r.participant),

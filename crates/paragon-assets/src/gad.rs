@@ -202,10 +202,12 @@ mod tests {
 
     /// A `.gad` whose root struct (template `gad `) holds the length, 1.0 s, then field 4008 as a byte, or lacks 4008.
     fn gad_file(gob_anim: Option<u8>) -> Vec<u8> {
-        let mut fields: Vec<(u32, u32, u32)> = vec![(ANIM_LENGTH, F32, 0)];
+        // Listed by label, as the exe's writer lists a template's fields (`MakeSortedStruct` 0x00A2B720).
+        let mut fields: Vec<(u32, u32, u32)> = Vec::new();
         if gob_anim.is_some() {
             fields.push((HAS_GOB_ANIM, U8, 4));
         }
+        fields.push((ANIM_LENGTH, F32, 0));
         let mut b = b"GFF V4.0PC  GAD V4.0".to_vec();
         b.extend_from_slice(&1u32.to_le_bytes());
         b.extend_from_slice(&0u32.to_le_bytes());

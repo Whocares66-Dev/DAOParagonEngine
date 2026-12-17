@@ -174,12 +174,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<abilities::ProjectileShapes>()
             .add_systems(
                 world_pass::ClientProjectiles,
-                (
-                    abilities::clear_failed_uses.run_if(abilities::failed_uses_waiting),
-                    abilities::read_projectile_shapes,
-                    abilities_frame,
-                )
-                    .chain(),
+                (abilities::read_projectile_shapes, abilities_frame).chain(),
             )
             .add_schedule(world_pass::schedule(world_pass::CreatureTwitch))
             .add_schedule(world_pass::schedule(world_pass::CreatureStatue))

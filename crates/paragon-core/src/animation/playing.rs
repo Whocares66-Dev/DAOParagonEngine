@@ -128,7 +128,11 @@ impl PlayingRows {
         self.record(row, data, loops)
     }
 
-    /// The play recorded, `loops` whether the row loops where there is a table to read; whether its clip starts again.
+    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0) as the rows answer it, after the play is recorded (`loops`
+    /// whether the row loops where there is a table to read): whether its clip starts again, which is all but a looping
+    /// row already current in the same root tree (the return at 0x00A5FA21). The clip's start and the weights' blend are
+    /// the host's (the engine's clip set carries it out), the root motion's start
+    /// core's play ([`crate::animation::play::play`]).
     fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) -> bool {
         self.previous = self.current;
         self.current = row;

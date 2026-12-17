@@ -44,7 +44,7 @@ pub struct Cast {
 /// Part of `CSSubActionHandler::UseAbility` (0x007A7440, 0x007A76AB..0x007A7746): sub-action 8's direct impact event,
 /// creator the caster, objects 0 to 2, ints 0 and 1, vector 0. The target field is left at the constructor's -1
 /// (0x0069BAC0).
-pub fn use_ability(cast: Cast) -> EventData {
+pub fn direct(cast: Cast) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = cast.caster;
     e.data.set(CASTER, cast.caster);

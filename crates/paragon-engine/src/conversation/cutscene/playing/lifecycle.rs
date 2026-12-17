@@ -195,22 +195,22 @@ impl Playing {
         self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo_completes)
     }
 
-    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true where the
-    /// next update jumps to a skip marker, false where the cut was skipped to its end.
+    /// Part of `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true
+    /// where the next update jumps to a skip marker, false where the cut was skipped to its end.
     pub(in super::super) fn skip_cutscene(&mut self) -> bool {
         CutsceneMode::skip(&mut self.player) == CutsceneSkip::ToMarker
     }
 
-    /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C),
-    /// with no line still speaking (+0xE8).
+    /// Part of `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes
+    /// (+0x11C), with no line still speaking (+0xE8).
     pub(in super::super) fn finished(&self, speaking: bool) -> bool {
         self.player.is_finished(speaking)
     }
 
-    /// The player's update by a frame's seconds (`CutscenePlayer::Update` 0x007E3D30, core's `CutscenePlayer::update`)
-    /// and, where its clock moved, the step through the actors at the time shown: a jump to a skip marker first cuts
-    /// short what sounds (every actor's `StopActions`, 0x007E4354 and 0x007E4365), then the step with its `playAll`,
-    /// then the sounding actions its times started ([`Playing::start_actions`]).
+    /// Part of the player's update by a frame's seconds (`CutscenePlayer::Update` 0x007E3D30, core's
+    /// `CutscenePlayer::update`) and, where its clock moved, the step through the actors at the time shown: a jump to a
+    /// skip marker first cuts short what sounds (every actor's `StopActions`, 0x007E4354 and 0x007E4365), then the step
+    /// with its `playAll`, then the sounding actions its times started ([`Playing::start_actions`]).
     pub(in super::super) fn update(&mut self, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
         let update = self.player.update(dt, world);
         if let PlayerUpdate::Step { step, .. } = &update {

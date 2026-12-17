@@ -134,7 +134,7 @@ impl World {
     /// The GUI mode asked for over a game paused as `paused` says, and entered by the controller's update.
     pub(crate) fn enter_gui_mode(&mut self, paused: bool) {
         if self.game_mode_controller().current != GameMode::Gui {
-            self.set_paused(paused);
+            self.set_paused(paused, false);
         }
         self.ask_gui_mode();
         self.update_game_mode(&mut NoHost);

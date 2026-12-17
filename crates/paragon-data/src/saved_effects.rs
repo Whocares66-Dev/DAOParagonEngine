@@ -46,8 +46,11 @@ pub fn effect(e: &SavedEffect) -> EffectData {
         kind: e.kind,
         creator: e.creator,
         ability: e.ability,
+        // A Paragon JSON save older than field 16625 (#373) has no word: its area-of-effect effect's object 0, set
+        // together with the word by the apply (0x007A0230), stands for it. Read only here, never at run time.
         aoe_object_id: e
             .aoe_object_id
+            .or_else(|| (e.kind == paragon_core::game::effects::TYPE_AOE).then(|| e.data.objects.first().copied())?)
             .filter(|&id| id != paragon_core::scripting::value::OBJECT_INVALID),
         duration_type: e.duration_type,
         duration_ms: e.duration_ms,
@@ -127,6 +130,20 @@ mod tests {
             engine: args(5),
             ..EffectData::default()
         }
+    }
+
+    /// A Paragon JSON save older than field 16625 (#373) keeps its area of effect: an EFFECT_TYPE_AOE effect with no
+    /// word takes its object 0 at the load, so its aura is still found and attached; any other type takes none.
+    #[test]
+    fn a_legacy_save_without_the_aoe_word_takes_object_0_at_the_load() {
+        let mut e = saved_effect(&EffectData {
+            kind: paragon_core::game::effects::TYPE_AOE,
+            ..full()
+        });
+        e.aoe_object_id = None;
+        assert_eq!(effect(&e).aoe_object_id, Some(101));
+        e.kind = 1014;
+        assert_eq!(effect(&e).aoe_object_id, None);
     }
 
     /// The contract's property 9 (`CGameEffect::WriteToSave` 0x00A65490, `ReadFromSave` 0x00A656F0): every field a save

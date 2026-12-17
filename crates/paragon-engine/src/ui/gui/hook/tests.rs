@@ -147,7 +147,7 @@ fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is()
 
 #[test]
 fn gui_external_get_main_module_name_0x0051ef50_returns_origins_and_awakening_titles() {
-    use paragon_core::app::add_ins::AddInRecord;
+    use paragon_formats::addins::AddInRecord;
     use paragon_formats::{talk_tables, tlk};
 
     let dir = std::env::temp_dir().join(format!("paragon-hook-mainmod-{}", std::process::id()));

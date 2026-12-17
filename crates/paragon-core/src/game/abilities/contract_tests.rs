@@ -293,7 +293,7 @@ pub(super) fn queue_wait(w: &mut World, c: u32) {
         c,
         crate::game::commands::CommandData {
             kind: crate::game::commands::WAIT,
-            floats: vec![1.0],
+            ints: vec![1000],
             ..Default::default()
         },
     );
@@ -945,6 +945,8 @@ pub(super) const USE_ROWS: crate::test_support::Tables = crate::test_support::Ta
         (1, "TargetType", 38, 4),
         (1, "Range", USE_SPELL, 1),
         (1, "Range", crate::test_support::ANY, 0),
+        // Every row's cast row read, 0: no cast clip (`UseAbility` 0x007A7440 fails -1 where the cell cannot be read).
+        (1, "CastAnim", crate::test_support::ANY, 0),
         (1, "ConjureAnim", USE_SPELL, 40),
         (1, "ConjureVFX", USE_SPELL, 12),
         (1, "Conditions", MELEE_SHIELD, 0x1 | 0x2),
@@ -1168,6 +1170,7 @@ pub(super) const ITEM_ROWS: crate::test_support::Tables = crate::test_support::T
         (abi_base::ID, "AbilityType", POULTICE, ITEM_TYPE),
         (abi_base::ID, "TargetType", POULTICE, TARGET_SELF | TARGET_FRIENDLY),
         (abi_base::ID, "Range", POULTICE, 0),
+        (abi_base::ID, "CastAnim", POULTICE, 0),
     ],
     floats: &[(abi_base::ID, "Cost", POULTICE, 0.0)],
     ..crate::test_support::Tables::NONE
@@ -1296,7 +1299,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         ability,
         target,
         point: Vec3::ZERO,
-        seen: Vec3::ZERO,
         vector: Vec3::ZERO,
         item: OBJECT_INVALID,
         row: AbilityRow::default(),
@@ -1317,7 +1319,6 @@ fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casti
         timeout: None,
         phase,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
     }

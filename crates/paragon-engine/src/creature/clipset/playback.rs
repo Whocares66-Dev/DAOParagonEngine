@@ -211,9 +211,10 @@ impl ClipSet {
         active
     }
 
-    /// Part of `AnimBase::PlayAnimationById` (0x00A5E670) for a clip played beside the main one (an animation request,
+    /// `AnimBase::PlayAnimationById` (0x00A5E670) for a clip played beside the main one (an animation request,
     /// `CCObject::UpdateMovement` 0x00697C90): started at weight 0, rising to 1 over `blend` (the node's
-    /// `WeightTween::SetLinear` 0x00815130 from a tween begun at 0).
+    /// `WeightTween::SetLinear` 0x00815130 from a tween begun at 0). Its root motion's start with the byte set is
+    /// core's [`begin_root_motion`](paragon_core::animation::play::begin_root_motion), which the caller asks.
     pub fn play_beside<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,

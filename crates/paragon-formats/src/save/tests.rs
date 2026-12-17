@@ -103,6 +103,8 @@ impl Writer {
             fields.push((*label, kind, flags, offset as u32));
             offset += slot_size(v);
         }
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        fields.sort_by_key(|f| f.0);
         self.templates[template].1 = fields;
         self.templates[template].2 = size as u32;
         (template, at as u32)

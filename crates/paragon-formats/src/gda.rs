@@ -257,7 +257,7 @@ impl Table {
         self.columns.iter().position(|c| c.hash == hash)
     }
 
-    /// The first row, in the file's order, whose first cell read as an int is `id` (`G2DA::FindRow` 0x004ED250).
+    /// `G2DA::FindRow` (0x004ED250) takes the first row whose first word is `id`.
     pub fn find_row(&self, id: i32) -> Option<usize> {
         (0..self.rows.len()).find(|&row| self.int_at_label(row, FIRST_CELL) == Some(id))
     }

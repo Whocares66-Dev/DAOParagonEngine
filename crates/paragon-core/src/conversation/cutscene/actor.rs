@@ -31,11 +31,13 @@ pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32>
 }
 
 /// `Actor::TraceGroundHeight` (0x007D8EB0): a ray from `range` above the point straight down (to -100000), the highest
-/// hit that does not carry the ignore flag (bit 24 of the hit's flags) gives the height; none where nothing qualifies,
-/// and the point is left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then
-/// 100000.0: `SnapToWalkmesh` 0x007DA4F0, the calls at 0x007DA503 and 0x007DA520) are the caller's.
-pub fn trace_ground_height(hits: &[(f32, bool)]) -> Option<f32> {
-    hits.iter().filter(|h| !h.1).map(|h| h.0).reduce(f32::max)
+/// hit that does not carry the ignore flag (bit 24 of the hit's flags) gives the height, `MaxHeight` taken from the
+/// function's -100000 on; none where nothing qualifies, and the point is left. `hits` are the ray's hits as (height,
+/// ignored), cast by the host (`movement::ground`). The two ranges the exe tries (2.0, then 100000.0: `SnapToWalkmesh`
+/// 0x007DA4F0, the calls at 0x007DA503 and 0x007DA520) are the caller's.
+pub fn trace_ground_height(hits: impl IntoIterator<Item = (f32, bool)>) -> Option<f32> {
+    let highest = hits.into_iter().filter(|h| !h.1).map(|h| h.0).reduce(f32::max);
+    highest.map(|h| h.max(-100000.0))
 }
 
 /// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's
@@ -310,11 +312,11 @@ mod tests {
     #[test]
     fn trace_ground_height_0x007d8eb0_takes_the_highest_accepted_hit() {
         assert_eq!(
-            trace_ground_height(&[(1.0, false), (3.0, false), (2.0, false)]),
+            trace_ground_height([(1.0, false), (3.0, false), (2.0, false)]),
             Some(3.0)
         );
         assert_eq!(
-            trace_ground_height(&[(-4.0, false)]),
+            trace_ground_height([(-4.0, false)]),
             Some(-4.0),
             "a single hit below zero"
         );
@@ -323,9 +325,9 @@ mod tests {
     /// 0x007D8F9F..0x007D8FA7: a hit with the ignore flag (bit 24 of its flags) is skipped, even the highest.
     #[test]
     fn trace_ground_height_0x007d8eb0_skips_an_ignored_hit_even_the_highest() {
-        assert_eq!(trace_ground_height(&[(9.0, true), (2.0, false)]), Some(2.0));
+        assert_eq!(trace_ground_height([(9.0, true), (2.0, false)]), Some(2.0));
         assert_eq!(
-            trace_ground_height(&[(2.0, false), (9.0, true), (1.0, false)]),
+            trace_ground_height([(2.0, false), (9.0, true), (1.0, false)]),
             Some(2.0)
         );
     }
@@ -333,8 +335,8 @@ mod tests {
     /// 0x007D8FFA..0x007D8FFF: with no hit, or only ignored ones, the found byte stays 0: no height.
     #[test]
     fn trace_ground_height_0x007d8eb0_gives_none_without_an_accepted_hit() {
-        assert_eq!(trace_ground_height(&[]), None);
-        assert_eq!(trace_ground_height(&[(5.0, true), (6.0, true)]), None);
+        assert_eq!(trace_ground_height([]), None);
+        assert_eq!(trace_ground_height([(5.0, true), (6.0, true)]), None);
     }
 
     /// The loop over the hits (0x007D8F86..0x007D8FF8): wherever the highest accepted hit comes, it wins, and hits of
@@ -345,9 +347,15 @@ mod tests {
         for k in 0..hits.len() {
             let mut turned = hits;
             turned.rotate_left(k);
-            assert_eq!(trace_ground_height(&turned), Some(4.0), "{turned:?}");
+            assert_eq!(trace_ground_height(turned), Some(4.0), "{turned:?}");
         }
-        assert_eq!(trace_ground_height(&[(2.0, false), (2.0, false)]), Some(2.0));
+        assert_eq!(trace_ground_height([(2.0, false), (2.0, false)]), Some(2.0));
+    }
+
+    /// `MaxHeight` starts from the function's -100000 (0x007D8EB0), even under a deeper hit.
+    #[test]
+    fn trace_ground_height_0x007d8eb0_starts_from_its_floor() {
+        assert_eq!(trace_ground_height([(-100001.0, false)]), Some(-100000.0));
     }
 
     /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the

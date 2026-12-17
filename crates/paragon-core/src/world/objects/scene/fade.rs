@@ -56,11 +56,10 @@ impl FadeFrame {
 /// precision and rounded to a float once (`FSTP float` at 0x00695BAE). Whatever the branch, the alpha handed to
 /// `SetFade` is then held to 0..1, 0 for one at or below 0 (0x00695BB2-0x00695BD7).
 ///
-/// Left: in the exe the step that brings a hidden object's alpha to 0 leaves it registered and in the scene, and the
-/// next update's end branch unregisters it (0x00695B52-0x00695B85). Here an object at alpha 0 is off the list and out
-/// of the scene by that same step ([`Scene::relist`], [`in_scene`](super::in_scene), [`drawn`](super::drawn)): one frame
-/// sooner, a frame in which the exe's object is drawn at nothing. The fade's end itself ([`Scene::settled`]) comes
-/// with the next update, as in the exe.
+/// The step that brings a hidden object's alpha to 0 leaves it registered ([`Scene::relist`]), and the next update's
+/// end branch unregisters it (0x00695B52-0x00695B85, [`Scene::settled`]). Left: the exe's object stays in the scene
+/// drawn at nothing for that frame; here it is out of it at alpha 0 ([`in_scene`](super::in_scene),
+/// [`drawn`](super::drawn)), which draws the same.
 pub(super) fn step_fade(scene: &mut Scene, frame: &FadeFrame, target: f32) {
     let FadeFrame { step, dt, game_dt } = *frame;
     if scene.settled {

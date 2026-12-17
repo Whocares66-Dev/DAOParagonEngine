@@ -149,7 +149,7 @@ fn a_players_move_is_queued_otherwise() {
             |w, o| {
                 let wait = CommandData {
                     kind: crate::game::commands::WAIT,
-                    floats: vec![1.0],
+                    ints: vec![1000],
                     ..CommandData::default()
                 };
                 w.add_command(o, wait.clone());

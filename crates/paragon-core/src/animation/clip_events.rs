@@ -594,11 +594,11 @@ mod tests {
         let mut s = Stage::new();
         let c = shown_creature(&mut s);
         s.raise(c, HIDE_NODE, "hood");
-        s.w.set_paused(true);
+        s.w.set_paused(true, false);
         s.frame(FRAME_MS);
         assert!(s.heard.nodes.is_empty());
         assert_eq!(s.w.ecs().resource::<ClipEvents>().waiting(), 1, "kept");
-        s.w.set_paused(false);
+        s.w.set_paused(false, false);
         s.frame(FRAME_MS);
         assert_eq!(nodes(&s), [(c, "hood", false)]);
     }

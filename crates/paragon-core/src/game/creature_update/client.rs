@@ -19,17 +19,15 @@ pub const LEVEL: i32 = 15;
 
 /// The rest of a creature's per-frame update once its throttle lets it run and it has moved (`CCCreature::AIUpdate`
 /// 0x006BD4D0, from 0x006BD591), in the exe's order: its shown-in-room flag made again from its room's darkness
-/// (0x006BD591-0x006BD5D0; the host gives `darkness`, none for a creature in no room); its melee rings' centres made
-/// again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5F4); and, for a combatant (+0xBD4 = 0),
+/// (0x006BD591-0x006BD5D0; the host gives `darkness`, none for a creature in no room); and, for a combatant (+0xBD4 = 0),
 /// the interface's copy of its level ([`refresh_shown_level`], `RefreshCreatureAttributes` at 0x006BD6D5), its pool
 /// member's state (0x006BD6DC) and its hand items' stealth (0x006BD6E3). The combatant block's other parts are the
-/// interface's (its IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass (the
-/// cooldowns' tick). Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents`
+/// interface's (its IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass after
+/// the movement (the rings' centres, 0x006BD5F4, and the cooldowns' tick: `crate::frame::client_parts`). Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents`
 /// 0x006B11D0 at 0x006BD6F3, [`crate::world::placement::update_controller_extents`]; the fade before it, `ApplyFade`,
 /// is the host's). Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
 pub fn client_update(world: &mut World, data: &dyn crate::world::game::Data, id: u32, darkness: Option<f32>) -> bool {
     let woke = crate::world::creature::room_visibility::refresh_shown_in_room(world, id, darkness);
-    crate::game::combat::melee_ring::update_melee_ring_centre(world, id);
     let entity = world.entity_of(id);
     let combatant_block = entity
         .and_then(|e| world.ecs().get::<CreatureData>(e))

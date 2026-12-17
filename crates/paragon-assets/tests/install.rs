@@ -1412,11 +1412,11 @@ fn an_add_ins_title_is_its_text_in_the_language() {
         documents.join("Settings").join("AddIns.xml"),
         concat!(
             "<AddInsList>\n",
-            "<AddInItem UID=\"paragon_test_a\" Name=\"Test_A\" Enabled=\"0\">\n",
-            "<Title DefaultText=\"Default A\"><en-us>English A</en-us><de-de>Deutsch A</de-de></Title>\n",
+            "<AddInItem UID=\"DAO_PRC_CP_1\" Name=\"Test_A\" Enabled=\"0\" Format=\"1\" Priority=\"1\">\n",
+            "<Title DefaultText=\"Default A\"><en-us>English A</en-us><de-de>Deutsch A</de-de></Title><Type>1</Type>\n",
             "</AddInItem>\n",
-            "<AddInItem UID=\"paragon_test_b\" Name=\"Test_B\" Enabled=\"0\">\n",
-            "<Title DefaultText=\"Default B\"><de-de>Deutsch B</de-de></Title>\n",
+            "<AddInItem UID=\"DAO_PRC_CP_2\" Name=\"Test_B\" Enabled=\"0\" Format=\"1\" Priority=\"2\">\n",
+            "<Title DefaultText=\"Default B\"><de-de>Deutsch B</de-de></Title><Type>1</Type>\n",
             "</AddInItem>\n",
             "</AddInsList>\n"
         ),
@@ -1429,8 +1429,8 @@ fn an_add_ins_title_is_its_text_in_the_language() {
     assert_eq!(
         titles,
         [
-            ("Test_A".to_owned(), "English A".to_owned()),
-            ("Test_B".to_owned(), String::new())
+            ("DAO_PRC_CP_1".to_owned(), "English A".to_owned()),
+            ("DAO_PRC_CP_2".to_owned(), String::new())
         ]
     );
 }
@@ -2094,6 +2094,45 @@ fn the_honnleath_cellar_stair_reaches_the_landing() {
         assert!(
             centre[1] < 53.0 && (centre[2] + 3.609).abs() < 0.1,
             "pace {pace} ended at {centre:?}"
+        );
+    }
+}
+
+/// Warden's Keep (DAO_PRC_CP_2) and Witch Hunt (DAO_PRC_STR) both ship Soldier's Peak's exterior chunk RIMs
+/// (`core/env/shl200d/shl200d_*_*_*.rim`) under the same names and with different models. `ApplyChanges`
+/// (0x005F4610) mounts each enabled add-in's `core\env\` at its slot, whatever the campaign, and
+/// `ResMan::RegisterRim` (0x004C7B00) keeps, per RIM name, the source that sorts first (`ComesBefore` 0x004E6660):
+/// the add-in that comes first in the manager's records. Paragon reads that add-in's copy, the same one in either
+/// campaign.
+#[test]
+fn shared_level_chunks_come_from_the_first_add_in_in_every_campaign() {
+    let Some(game) = game() else { return };
+    let model = "shl200d_10_-1_0_lc.mmh";
+    let copy = |uid: &str| {
+        let path = game
+            .join("Addins")
+            .join(uid)
+            .join("core/env/shl200d/shl200d_10_-1_0.rim");
+        let bytes = std::fs::read(path).expect("the add-in's chunk RIM");
+        let directory = paragon_formats::erf::Directory::read(&bytes).expect("a RIM");
+        let entry = directory.find(model).expect("the chunk model");
+        directory.bytes_of(&bytes, entry).expect("the model's bytes").to_vec()
+    };
+    let (keep, hunt) = (copy("dao_prc_cp_2"), copy("dao_prc_str"));
+    assert_ne!(keep, hunt, "the two add-ins' copies differ");
+    for campaign in ["Single Player", "DAO_PRC_STR"] {
+        let index = Index::build_for_campaign(&game, None, None, campaign).expect("index");
+        let first = index
+            .addins()
+            .into_iter()
+            .map(|record| record.name.to_ascii_lowercase())
+            .find(|uid| uid == "dao_prc_cp_2" || uid == "dao_prc_str")
+            .expect("both add-ins are records");
+        let expected = if first == "dao_prc_cp_2" { &keep } else { &hunt };
+        assert_eq!(
+            &index.read(model).expect("the chunk model"),
+            expected,
+            "{campaign}: {first}'s copy"
         );
     }
 }

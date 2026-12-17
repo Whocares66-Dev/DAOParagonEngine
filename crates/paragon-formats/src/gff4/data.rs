@@ -124,6 +124,11 @@ impl<'f> Struct<'f> {
         self.file.value_at(place.kind, place.flags, place.at)
     }
 
+    /// `Gff4::StructReader::ReadByte` (0x004EBFC0) reads one byte at the slot, whatever its declared type.
+    pub fn read_byte(&self, label: u32) -> Option<u8> {
+        self.file.bytes.get(self.slot(self.field(label)?)?).copied()
+    }
+
     pub fn u8(&self, label: u32) -> Option<u8> {
         bytes::u8_at(self.file.bytes, self.scalar(label, Type::U8)?, "GFF4 U8").ok()
     }

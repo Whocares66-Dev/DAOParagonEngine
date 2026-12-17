@@ -238,17 +238,12 @@ pub fn frame_step(mut clock: ResMut<Time<Frame>>) {
 
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade
 /// advances by `frame`, the frame clock's step as `FrameUpdate` reads it before `FrameStep` updates the clock
-/// (0x005D759B), none while the world timer's step is 0 (`stopped`: the world clocks stopped, the timer frozen with a
-/// delta of 0, by the game's pause or a cutscene's hold); a value of 0 or more is the world timer's speed (+0x54, which
-/// its next `Advance` takes: Bevy's relative speed, applied at the next `First`). The animation manager takes the same
-/// value as its scale in this same frame ([`step_animation_clock`]).
-pub fn advance_time_scale(
-    scale: &mut paragon_core::app::time_scale::TimeScale,
-    stopped: bool,
-    time: &mut Time<Virtual>,
-    frame: f32,
-) {
-    scale.advance(if stopped { 0.0 } else { frame });
+/// (0x005D759B), none while the world timer's step, `time`'s, is 0 (`GetDeltaSeconds() == 0` at 0x005D7600: the timer
+/// frozen by the game's pause or a cutscene's hold, and the first frame after it is let go); a value of 0 or more is
+/// the world timer's speed (+0x54, which its next `Advance` takes: Bevy's relative speed, applied at the next `First`).
+/// The animation manager takes the same value as its scale in this same frame ([`step_animation_clock`]).
+pub fn advance_time_scale(scale: &mut paragon_core::app::time_scale::TimeScale, time: &mut Time<Virtual>, frame: f32) {
+    scale.advance(if time.delta().is_zero() { 0.0 } else { frame });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
         set_world_speed(time, current);

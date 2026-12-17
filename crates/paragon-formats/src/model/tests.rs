@@ -145,6 +145,36 @@ fn the_tree_reads_with_transforms_bones_and_meshes() {
     assert_eq!(h.sound_material(), 7);
 }
 
+#[test]
+fn proof_mesh_cut_away_reads_only_the_first_byte() {
+    // ModelHierarchyReader::ReadMeshBlueprint (0x00594D40) uses ReadByte on the field
+    // offset. The first byte of little-endian 256 is zero.
+    let mut g = Gff::new(*b"MMH ");
+    let t = templates(&mut g);
+    let mesh = g.template(
+        *b"mshh",
+        &[
+            (MMH_NAME, STRING, 0),
+            (MESH_GROUP_NAME, STRING, 0),
+            (MESH_CUT_AWAY, U32, 0),
+            (CHILDREN, GENERIC, GENERIC_REFS),
+        ],
+    );
+    let root = g.add(t.root);
+    g.string(root, MMH_NAME, "room");
+    g.string(root, MODEL_MESH_FILE, "room.msh");
+    let wall = g.add(mesh);
+    g.string(wall, MMH_NAME, "wall");
+    g.string(wall, MESH_GROUP_NAME, "wall_chunk");
+    g.u32(wall, MESH_CUT_AWAY, 256);
+    g.generic_refs(wall, CHILDREN, &[]);
+    g.generic_refs(root, CHILDREN, &[wall]);
+    let hierarchy = read(&g.bytes()).unwrap();
+    assert!(!hierarchy.nodes[0].mesh.as_ref().unwrap().cut_away);
+    g.u32(wall, MESH_CUT_AWAY, 257);
+    assert!(read(&g.bytes()).unwrap().nodes[0].mesh.as_ref().unwrap().cut_away);
+}
+
 /// A model whose top node holds a `bbox` of corners at -1 and 1 and a mesh node holding one at -2 and 2, and,
 /// where `last`, one at -3 and 3 after the mesh node; the model's box as read.
 fn boxed(last: bool) -> [[f32; 4]; 2] {

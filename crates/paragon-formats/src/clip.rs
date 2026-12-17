@@ -235,12 +235,14 @@ fn channel_of(s: &gff4::Struct<'_>, length: f32) -> Channel {
     }
 }
 
-/// Reads an animation clip. Refuses bytes that are no GFF4 or not of type `"ANI "`.
+/// Reads an animation clip as `Animation::ModelAnimation::Load` (0x00815FB0) does: from any valid GFF4 image, whatever
+/// its file type (`Gff4::ImageView::IsValid` checks the header's size, magic and version alone). Refuses bytes that
+/// are no GFF4, where the exe reads every field as its default.
 pub fn read(bytes: &[u8]) -> Result<Clip, ReadError> {
     let file = gff4::File::parse(bytes)?;
-    let root = file.root().filter(|_| file.file_type() == "ANI").ok_or(ReadError {
+    let root = file.root().ok_or(ReadError {
         at: 0,
-        what: "an animation clip: a GFF4 of type ANI",
+        what: "an animation clip: a GFF4 with a root struct",
     })?;
     let length = root.f32(LENGTH).unwrap_or(0.0);
     let flag = |label| root.u8(label).unwrap_or(0) != 0;
@@ -449,10 +451,11 @@ mod tests {
         assert_eq!(clip.channels[0].keys[0].value, rotation64(packed));
     }
 
-    /// A clip's events shall be read in the file's order with their time, id, target and text; a file of another
-    /// type, or cut short, shall be refused by both readers.
+    /// A clip's events shall be read in the file's order with their time, id, target and text; the clip reader takes
+    /// any GFF4 as `ModelAnimation::Load` (0x00815FB0) does, an events file giving a clip of no channels; a file cut
+    /// short shall be refused.
     #[test]
-    fn events_read_in_order_and_other_files_are_refused() {
+    fn events_read_in_order_and_a_cut_file_is_refused() {
         let mut h = Gff::new(*b"EVT ");
         // The top struct is the first template's, and its list names the second, the events'.
         let top = h.template(*b"evt ", &[(EVENT_LIST, 1, STRUCT_REFS)]);
@@ -484,7 +487,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1.5, 16, "sparks"), (0.25, 0, "")]
         );
-        assert!(read(&bytes).is_err());
+        assert!(read(&bytes).unwrap().channels.is_empty());
         assert!(events(&bytes[..30]).is_err());
     }
 }

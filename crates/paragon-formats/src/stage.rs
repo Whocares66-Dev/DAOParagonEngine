@@ -25,7 +25,6 @@
 use crate::bytes::ReadError;
 use crate::cutscene::{slot_float, slot_floats};
 use crate::gff4;
-use crate::plot::slot_byte;
 
 const TAG: u32 = 1;
 const POSITION: u32 = 4;
@@ -134,7 +133,7 @@ impl Stage {
                         looking_from: text(c, LOOKING_FROM),
                         looking_at_primary: text(c, LOOKING_AT_PRIMARY),
                         looking_at_secondary: text(c, LOOKING_AT_SECONDARY),
-                        looking_at_type: slot_byte(bytes, c, LOOKING_AT_TYPE).unwrap_or(0),
+                        looking_at_type: c.read_byte(LOOKING_AT_TYPE).unwrap_or(0),
                     }
                 })
                 .collect(),

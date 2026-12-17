@@ -2,13 +2,7 @@
 
 use crate::tables::Tables;
 
-/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its worksheet, both
-/// trimmed and in any case; none where the name is empty or no m2da_base file has such a row. The store keys its
-/// tables by their worksheet: `GdaStore::Load` (0x004E0BF0) gives `BuildTable` (0x004E0690) each row's Worksheet
-/// (`GetRowWorksheet`), whose trimmed, lowercased CRC names the table, and the lookup takes the name's the same way.
-/// The Label is only the row's description ("Party Picker Information" for the worksheet `partypicker`,
-/// "ModuleOverrides_gib" for an add-in's `ModuleOverrides`): matched against it, the module's picker table was never
-/// found and the picker had no entries (#601, #152).
+/// Part of `GdaStore::FindTableByName` (0x004E0590). Only a worksheet has a numeric ID.
 pub fn worksheet_named(install: &paragon_assets::Index, name: &str) -> Option<i32> {
     paragon_assets::GdaTables::of(install)
         .store(install)

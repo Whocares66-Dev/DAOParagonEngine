@@ -146,17 +146,24 @@ pub(crate) fn mark_controlled(
     mut commands: Commands,
     party: Res<paragon_core::game::party::PartyData>,
     mut targets: MessageWriter<CameraTarget>,
+    mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
     objects: crate::scripting::ObjectDrawings,
-    walkers: Query<(), With<Walker>>,
-    mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
+    mut walkers: Query<&mut Walker>,
+    marked: Query<(Entity, &Transform), With<Controlled>>,
 ) {
+    // Each `SetSelection` whose first creature left (0x00636A61) resets its steering (`PlayerSteering::Reset`
+    // 0x00763830), in the calls' order.
+    for set in sets.read().filter(|s| s.from != s.to) {
+        if let Some(mut walker) = objects.entity(set.from).and_then(|e| walkers.get_mut(e).ok()) {
+            walker.reset_steering();
+        }
+    }
     let controlled = paragon_core::game::party::selection::controlled(&party);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
     if controlled == paragon_core::scripting::value::OBJECT_INVALID {
-        for (e, _, mut walker) in &mut marked {
+        for (e, _) in &marked {
             commands.entity(e).remove::<Controlled>();
-            walker.reset_steering();
         }
         return;
     }
@@ -166,13 +173,11 @@ pub(crate) fn mark_controlled(
     };
     let mut was = None;
     let mut already_marked = false;
-    for (e, at, mut walker) in &mut marked {
+    for (e, at) in &marked {
         if e == entity {
             already_marked = true;
         } else {
             commands.entity(e).remove::<Controlled>();
-            // The selection's first leaves it: `CCParty::SetSelection` (0x00636A61) resets its steering (0x00763830).
-            walker.reset_steering();
             was = Some(at.translation);
         }
     }
@@ -490,45 +495,39 @@ mod tests {
     }
 
     /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61,
-    /// 0x00763830): the keys' drive stops, a walk a click gave it goes on.
+    /// 0x00763830): the keys' drive stops.
     #[test]
     fn control_leaving_a_creature_stops_its_drive() {
         use paragon_core::ai::movement::Motion;
+        use paragon_core::game::party::selection::set_selection;
+        use paragon_core::world::state::object::ObjectType;
         let mut app = App::new();
-        ScriptWorld::install(app.world_mut());
+        let w = ScriptWorld::install(app.world_mut());
+        let hero = w.hero();
+        let other = w.add(ObjectType::Creature, "other", "", w.module(), CoreVec3::ZERO);
+        set_selection(w, hero, false);
         app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
-        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
-        let walking = |driven| Walker {
-            controller: paragon_core::ai::movement::movement_controller::MovementController {
-                motion: Motion::Moving,
-                speed: 4.0,
-                path: vec![CoreVec3::ZERO, CoreVec3::X],
-                next: 1,
-                driven,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
         let driven = spawn_drawing(
             app.world_mut(),
             hero,
             (
-                walking(true),
+                Walker {
+                    controller: paragon_core::ai::movement::movement_controller::MovementController {
+                        motion: Motion::Moving,
+                        speed: 4.0,
+                        path: vec![CoreVec3::ZERO, CoreVec3::X],
+                        next: 1,
+                        driven: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
                 Controlled,
-                InheritedVisibility::HIDDEN,
-                Transform::default(),
-            ),
-        );
-        spawn_drawing(
-            app.world_mut(),
-            hero,
-            (
-                Walker::default(),
-                Player,
                 InheritedVisibility::VISIBLE,
                 Transform::default(),
             ),
         );
+        assert!(set_selection(ScriptWorld::from_ecs_mut(app.world_mut()), other, false));
         app.update();
         let left = app.world().get::<Walker>(driven).unwrap();
         assert_eq!(left.motion, Motion::Stopping);

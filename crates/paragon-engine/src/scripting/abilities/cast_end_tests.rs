@@ -53,7 +53,6 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         ability: 90129,
         target,
         point: CoreVec3::ZERO,
-        seen: CoreVec3::ZERO,
         vector: CoreVec3::ZERO,
         item: paragon_core::scripting::value::OBJECT_INVALID,
         row: paragon_core::game::combat::ability::AbilityRow::default(),
@@ -73,7 +72,6 @@ fn casting(world: &mut World) -> (u32, u32, Casting) {
         aim_fire: false,
         timeout: None,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
         // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
@@ -250,10 +248,13 @@ fn a_projectile_load_hands_the_cast_record_on() {
     let mut world = World::default();
     let (caster, _, mut state) = casting(&mut world);
     world.creature_mut(caster).unwrap().cast.resistance = RESISTANCE;
+    state.row.projectile = 1;
     state.load = Some(0.0);
     let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
+    let held = world.loaded_shots(caster).unwrap().queue.first().copied();
+    let handed = held.and_then(|id| world.projectile(id)).and_then(|p| p.ability);
     assert_eq!(
-        (state.load, state.loaded.map(|r| r.resistance)),
+        (state.load, handed.map(|r| r.resistance)),
         (None, Some(RESISTANCE))
     );
     assert!(
@@ -410,6 +411,7 @@ fn own_cast_event7_preserves_per_hit_not_left() {
         run(&[(7, ""), (7, "LeftHand"), (7, "|Left")]),
         [(1, None), (2, Some(0)), (3, Some(1))]
     );
-    // The projectile-load mark wins even for a cast without a projectile.
-    assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, None)]);
+    // A cast without a projectile raises its event 7 with its text, and one more at its load, which has none
+    // (`OnAnimationEvent` 0x006C0BF0; `OnAnimEventProjectileLoad` 0x006B6F60, CCCreature.cpp:9618-9619).
+    assert_eq!(run(&[(7, "Left"), (9, "load")]), [(1, Some(0)), (2, None)]);
 }

@@ -501,7 +501,7 @@ pub(crate) mod scene {
     /// `GUIPartyPicker::Close` (0x0072B550), as the scene goes: the pause it kept is put back (`SetPaused`).
     pub(crate) fn close(cx: &mut Cx) {
         let kept = cx.world.interface().picker_was_paused;
-        cx.world.set_paused(kept); // 0x0072B568
+        cx.world.set_paused(kept, false); // 0x0072B568
     }
 }
 

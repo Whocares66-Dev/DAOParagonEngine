@@ -504,3 +504,37 @@ fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {
         "a later conversation's leave answers it too"
     );
 }
+
+/// ShowLine 0x0068E250 calls LookAt::Enable 0x006CAB00 once per ordinary line, even with the same pair.
+#[test]
+fn show_line_enables_both_heads_once_per_presentation() {
+    let mut s = Stage::new(line_reply_line());
+    let hero = s.world.hero();
+    s.begin();
+    for line in [0, 2] {
+        if line == 2 {
+            s.answer(0);
+        }
+        for (id, target) in [(hero, s.owner), (s.owner, hero)] {
+            let writes = s.world.look_at_written(id).unwrap();
+            assert_eq!(writes.switches(), [true]);
+            assert_eq!(writes.conversation_targets().last(), Some(&Some(target)));
+        }
+        s.world.clear_look_at_writes();
+        s.world.look_at(hero).unwrap().disable();
+        s.update(0.0);
+        assert_eq!(s.world.look_at_written(hero).unwrap().switches(), [false]);
+        s.world.clear_look_at_writes();
+    }
+}
+
+/// TakeReply 0x0068D8F0 calls Play(1, 1, -2, 1) at 0x0068D98C before advancing.
+#[test]
+fn taking_a_reply_reverts_the_speaker_in_core() {
+    let mut lines = line_reply_line();
+    lines.lines[0].as_mut().unwrap().revert_animation = true;
+    let mut s = Stage::new(lines);
+    s.begin();
+    s.answer(0);
+    assert_eq!(crate::animation::play::pause_plays_told(&s.world), [s.owner]);
+}

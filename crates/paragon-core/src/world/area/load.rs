@@ -190,10 +190,10 @@ pub(crate) fn area_load_finish(game: &mut crate::game::Game<'_>, done: &mut crat
     }
     // Step 6: the LOD gate, and the game unpaused once the rooms are in (0x006C91E5).
     game.world.set_loading_lod();
-    game.world.set_paused(false);
+    game.world.set_paused(false, false);
     // Step 7: the load held, the game paused, while the map is the load's screen and its movie travels (0x006C922E).
     if game.world.world_map_holds_load() {
-        game.world.set_paused(true);
+        game.world.set_paused(true, false);
         return;
     }
     // Step 8.

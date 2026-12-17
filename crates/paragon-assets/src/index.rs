@@ -86,6 +86,7 @@ fn collect_folder_files(root: &Path, dir: &Path, out: &mut Vec<(String, String, 
             collect_folder_files(root, &path, out);
         } else if path.is_file()
             && let Some(file_name) = path.file_name().and_then(|n| n.to_str())
+            && paragon_formats::resources::is_valid_resource_name(file_name)
         {
             let rel = path
                 .strip_prefix(root)
@@ -281,7 +282,7 @@ impl Index {
 /// An add-in AddIns.xml lists (what the add-in manager's `AddInRecord` holds): its name and its title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddInRecord {
-    /// The record's name (+0x1C): "PRC_CP1_Cailan".
+    /// The record's UID (+0x1C), which names its credits file: "DAO_PRC_CP_1".
     pub name: String,
     /// Its title in the game's language (`AddInRecord::GetLocalizedText` 0x005EDEE0): the Title's
     /// text in the Locale, en-us's for a Locale it has no slot for, never the DefaultText; empty where it has none.
@@ -399,9 +400,9 @@ impl Index {
         self.0
             .addins()
             .iter()
-            .map(|entry| AddInRecord {
-                name: entry.name.clone(),
-                title: entry.title_in(locale).to_owned(),
+            .map(|record| AddInRecord {
+                name: record.uid.clone(),
+                title: install::title_in(record, locale).to_owned(),
             })
             .collect()
     }
@@ -455,6 +456,9 @@ impl Index {
 
     /// Reads `name` from active campaign/mod overlays first, falling back to enabled inactive-campaign
     /// copies (`Unused::Campaign`, e.g. imported Origins/DLC `.uti` item templates in standalone DLCs).
+    ///
+    /// Improvement over the exe (cb02f63b0), kept deliberately: `CCItem::LoadTemplate` (0x00755820) fails where the
+    /// mounted campaign lacks the template, so items imported into a DLC campaign do not resolve in vanilla.
     pub fn read_with_campaign_fallback(&self, name: &str) -> Result<Vec<u8>> {
         self.read_resource_with_campaign_fallback(name)
             .map_err(|e| Error(e.to_string()))
@@ -510,8 +514,8 @@ impl Index {
 
     /// Orders base install files with active mod overlays placed strictly behind user `override/` and ahead of
     /// plugins/add-ins/packages/core so overlay-only `.gda` parts override base rows.
-    fn merge_listed(&self, predicate: impl Fn(&str) -> bool) -> Vec<String> {
-        let base_files = self.0.files_where(&predicate);
+    fn merge_listed(&self, exclude_env: bool, predicate: impl Fn(&str) -> bool) -> Vec<String> {
+        let base_files = self.0.files_where(exclude_env, &predicate);
         let overlays = self.2.read().unwrap_or_else(std::sync::PoisonError::into_inner);
         if overlays.is_empty() {
             drop(overlays);
@@ -543,9 +547,14 @@ impl Index {
         out.into_iter().map(str::to_owned).collect()
     }
 
+    /// The standalone listing for GdaStore::LoadEnvironmentTables (0x004E0EA0).
+    pub(crate) fn standalone_gdas(&self) -> Vec<String> {
+        self.merge_listed(true, |name| name.ends_with(".gda"))
+    }
+
     /// The table files whose names start with `prefix` (any case), in the order the game lists them.
     pub fn prefix_files(&self, prefix: &str) -> Result<Vec<String>> {
-        Ok(self.merge_listed(|name| {
+        Ok(self.merge_listed(false, |name| {
             name.ends_with(".gda")
                 && name
                     .get(..prefix.len())
@@ -555,7 +564,7 @@ impl Index {
 
     /// The files of a type (`extension` with its dot, any case: ".map"), in the order the game lists them.
     pub fn listed_files(&self, extension: &str) -> Result<Vec<String>> {
-        Ok(self.merge_listed(|name| {
+        Ok(self.merge_listed(false, |name| {
             name.len()
                 .checked_sub(extension.len())
                 .and_then(|start| name.get(start..))

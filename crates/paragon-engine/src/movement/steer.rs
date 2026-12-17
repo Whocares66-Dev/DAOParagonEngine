@@ -109,12 +109,27 @@ type SteeredObject = (
     Option<&'static Orders>,
 );
 
-/// Per-frame local steering state kept across updates.
-#[derive(Default)]
+/// The controlled creature's steering (`PlayerSteering`, the creature's +0xBEC) kept across updates.
+#[derive(Resource, Default)]
 pub(crate) struct SteeringLocals {
     kept: PlayerSteering,
     turning_camera: bool,
-    steering_reset: bool,
+}
+
+/// `GameModeExplore::OnPausedChanged` (0x0070B950, combat's the same): at an unpause, the controlled creature's
+/// `PlayerSteering::StopIfNoInput` (0x00763C90), at once, inside `CClientExoApp::SetPaused` (0x005D6740).
+pub(crate) fn stop_on_unpause(
+    change: On<paragon_core::world::state::timer::PauseChanged>,
+    steering: Option<Res<SteeringLocals>>,
+    mut walkers: Query<&mut Walker, With<crate::movement::follow::Controlled>>,
+) {
+    if change.paused || !change.mode.is_explore_or_combat() {
+        return;
+    }
+    let direction = steering.map_or(CoreVec3::ZERO, |s| s.kept.direction);
+    for mut walker in &mut walkers {
+        walker.stop_if_no_input(direction);
+    }
 }
 
 /// Optional read-only rules resources consulted by [`drive_leader`].
@@ -132,14 +147,10 @@ pub(crate) struct SteeringRules<'w, 's> {
 pub(crate) fn drive_leader(
     scene: Option<Steering>,
     rules: SteeringRules,
-    mut pauses: MessageReader<paragon_core::world::state::timer::PauseChanged>,
     mut commands: Commands,
-    mut locals: Local<SteeringLocals>,
+    mut locals: ResMut<SteeringLocals>,
 ) {
     let locals = &mut *locals;
-    // `GameModeExplore::OnPausedChanged` (0x0070B950): an unpause told the explore or combat mode stops the controlled
-    // creature's steering where it has no input (`StopIfNoInput`), read every frame.
-    let unpaused = pauses.read().any(|p| !p.paused && p.mode.is_explore_or_combat());
     let (Some(mut scene), Some(clock), Some(party), Some(mode)) = (
         scene,
         rules.clock.as_deref(),
@@ -166,9 +177,6 @@ pub(crate) fn drive_leader(
     }
     if clock.paused() {
         return;
-    }
-    if unpaused && PlayerSteering::ends_drive(locals.kept.direction, walker.driven) {
-        walker.stop_if_no_input(locals.kept.direction);
     }
     let object = drawn.and_then(|d| scene.ids.get(d.0).ok()).map(|id| id.0);
     let (flags, driving) = if let Some(id) = object {
@@ -214,9 +222,6 @@ pub(crate) fn drive_leader(
         (0, false)
     };
     let explore_or_combat = mode.mode().is_explore_or_combat();
-    if explore_or_combat {
-        locals.steering_reset = true;
-    }
     let free_look = scene.inputs.is_down(NumberedInput::FreeLookMode);
     let look = explore_or_combat && scene.mouse.pressed(scene.buttons.act);
     let down = |input| scene.inputs.is_down(input);
@@ -242,7 +247,7 @@ pub(crate) fn drive_leader(
     let camera = camera_angle(scene.game.yaw());
     let moving = walker.mover() != drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing());
-    let turn = camera_latch(&mut locals.turning_camera, locals.steering_reset, turning, past, moving).then_some(camera);
+    let turn = camera_latch(&mut locals.turning_camera, mode.steering_reset, turning, past, moving).then_some(camera);
     let steer = if direction == CoreVec3::ZERO {
         if PlayerSteering::update_ends_drive(direction, walker.driven, clock.world_clocks_stopped()) {
             stop_drive(&mut walker);
@@ -481,6 +486,8 @@ mod tests {
             .init_resource::<AccumulatedMouseMotion>()
             .init_resource::<Time>()
             .init_resource::<Time<Virtual>>()
+            .init_resource::<SteeringLocals>()
+            .add_observer(stop_on_unpause)
             .add_systems(Update, drive_leader);
         app
     }
@@ -556,10 +563,10 @@ mod tests {
         let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
         let w = ScriptWorld::from_ecs_mut(app.world_mut());
         assert!(paragon_core::game::party::selection::set_selection(w, id, false));
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         app.update();
         assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Moving);
-        assert!(ScriptWorld::from_ecs_mut(app.world_mut()).set_paused(false));
+        assert!(ScriptWorld::from_ecs_mut(app.world_mut()).set_paused(false, false));
         assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Stopping);
     }
 

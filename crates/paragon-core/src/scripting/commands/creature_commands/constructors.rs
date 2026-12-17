@@ -70,7 +70,7 @@ impl Functions<'_> {
             m,
             CommandData {
                 kind: WAIT,
-                floats: vec![ms as f32 / ai_slice::MS_PER_SECOND],
+                ints: vec![ms],
                 ..CommandData::default()
             },
         );
@@ -177,8 +177,7 @@ impl Functions<'_> {
         // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
         // ints 5 and 6 the first place (lowered to the last when past it, never raised:
         // -1 for none), flag 1 run, flag 15 loop; each place's position alone (vector
-        // 5 + i in the exe; here the locations, their facing and area unread). Int 1 also
-        // holds the first place, where the host reads it (Paragon's own).
+        // 5 + i in the exe; here the locations, their facing and area unread).
         let run = m.pop_int()? != 0;
         let first = m.pop_int()?;
         let looped = m.pop_int()? != 0;
@@ -190,7 +189,7 @@ impl Functions<'_> {
             m,
             CommandData {
                 kind: MOVE_TO_POINTS,
-                ints: vec![0, first, 0, 0, count, first, first],
+                ints: vec![0, 0, 0, 0, count, first, first],
                 locations,
                 flags,
                 ..CommandData::default()

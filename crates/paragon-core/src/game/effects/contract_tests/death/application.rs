@@ -410,7 +410,7 @@ fn busy(w: &mut World) -> u32 {
     for _ in 0..2 {
         let wait = CommandData {
             kind: WAIT,
-            floats: vec![1.0],
+            ints: vec![1000],
             ..Default::default()
         };
         w.add_command(c, wait);

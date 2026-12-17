@@ -355,54 +355,6 @@ pub(crate) fn creature_can_glow(w: &paragon_core::world::World, install: &parago
     paragon_core::world::interact::creature_can_glow(w, &data, id)
 }
 
-/// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
-fn colour_of(
-    w: &paragon_core::world::World,
-    data: &crate::scripting::install_data::InstallData<'_>,
-    glow: &ObjectGlow,
-    drag: &[u32],
-    aimed: &[u32],
-    id: u32,
-) -> Vec3 {
-    use paragon_core::world::interact::{GlowMarks, can_glow, update_glow};
-    let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let marks = GlowMarks {
-        key: glow.key,
-        // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).
-        mouse_over: glow
-            .hover
-            .is_some_and(|h| paragon_core::world::interact::set_mouse_over(w, h, id)),
-        // The drag-select byte +0x430 (0x0070C900).
-        drag_select: paragon_core::world::interact::set_drag_select_highlight(w, drag, id),
-        aimed_area: aimed.contains(&id),
-    };
-    match o.kind {
-        paragon_core::world::state::object::ObjectType::Placeable => {
-            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in
-            // view (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both,
-            // `paragon_core::world::objects::placeables::placeable_ai_update`).
-            let placeable = w.placeable(id);
-            let in_view = paragon_core::world::rooms::placeable_room_in_view(placeable);
-            // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
-            Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
-                placeable,
-                can_glow(w, id, w.model_state(id).is_some_and(|m| m.shown_in_room)),
-                in_view,
-                marks,
-            )))
-        }
-        paragon_core::world::state::object::ObjectType::Creature => {
-            // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
-            let can = paragon_core::world::interact::creature_can_glow(w, data, id);
-            let level = update_glow(w.placeable(id), can, true, marks);
-            // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
-            paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
-                .map_or(Vec3::ZERO, Vec3::from_array)
-        }
-        _ => Vec3::ZERO,
-    }
-}
-
 /// Each drawn object's glow colour (`UpdateGlow` 0x006965E0) to its meshes' `mml_vTintColor` rgb (0x0055A970).
 #[allow(clippy::type_complexity)]
 fn draw(
@@ -429,7 +381,7 @@ fn draw(
 ) {
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).
     let drag = drag.inside();
-    let aimed = &aimed.inside;
+    let aimed = aimed.inside.as_slice();
     if !glow.key && glow.hover.is_none() && drag.is_empty() && aimed.is_empty() && glowing.is_empty() {
         return;
     }
@@ -438,7 +390,13 @@ fn draw(
     let world = access.p0();
     let w = rules::rules(world);
     colours.extend(objects.iter().filter_map(|(entity, object, glowing)| {
-        let colour = colour_of(w, &data, &glow, drag, aimed, object.id(world)?);
+        let marks = (glow.key, glow.hover, drag, aimed);
+        let colour = Vec3::from_array(paragon_core::world::interact::object_glow_colour(
+            w,
+            &data,
+            marks,
+            object.id(world)?,
+        ));
         let prev = glowing.map(|g| g.0);
         if !has_added_meshes && prev == Some(colour) {
             return None;
@@ -622,7 +580,7 @@ mod tests {
         (w, here, there)
     }
 
-    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`]
+    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`paragon_core::world::interact::object_glow_colour`]
     /// reads it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
     fn drawn(w: &paragon_core::world::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
         use paragon_core::world::interact::{GlowMarks, placeable_set_glow, update_glow};

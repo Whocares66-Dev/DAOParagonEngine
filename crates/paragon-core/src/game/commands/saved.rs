@@ -13,7 +13,7 @@
 use super::animation::{BLEND_CODE_INSTANT, PlayingAnimation};
 use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
-    TURN, USE_ABILITY, WAIT,
+    TURN, USE_ABILITY,
 };
 use crate::game::combat::modal::TREE_KIND_INT;
 use crate::game::data_arrays::{DataArrays, Lists};
@@ -61,7 +61,6 @@ impl CommandData {
         let mut out = Self {
             kind,
             ints: match kind {
-                WAIT => Vec::new(),
                 PLAY_ANIMATION => {
                     let mut ints = vec![
                         int(0),
@@ -81,8 +80,6 @@ impl CommandData {
                 _ => d.ints().to_vec(),
             },
             floats: match kind {
-                WAIT => vec![int(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND],
-                PLAY_ANIMATION => Vec::new(),
                 USE_ABILITY if d.floats().is_empty() => vec![-1.0],
                 _ => d.floats().to_vec(),
             },
@@ -136,10 +133,6 @@ impl CommandData {
     /// Read the integers in save order without allocating a parameter block.
     pub(super) fn with_saved_ints<R>(&self, read: impl FnOnce(&[i32]) -> R) -> R {
         match self.kind {
-            WAIT => {
-                let seconds = self.floats.first().copied().unwrap_or(0.0);
-                read(&[(seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32])
-            }
             PLAY_ANIMATION => read(&PlayingAnimation::new(self).saved_ints(self.int(TREE_KIND_INT))),
             ATTACK => read(&[0, 0, self.int(0)]),
             USE_ABILITY if self.ints.is_empty() => read(&[0]),
@@ -150,7 +143,6 @@ impl CommandData {
 
     pub(super) fn saved_floats(&self) -> &[f32] {
         match self.kind {
-            WAIT | PLAY_ANIMATION => &[],
             USE_ABILITY if self.floats.is_empty() => &[-1.0],
             _ => &self.floats,
         }

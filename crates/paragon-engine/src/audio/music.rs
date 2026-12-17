@@ -198,12 +198,12 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
     }
 }
 
-/// The controlled creature's crossing of the music regions; a selection set anew leaves the old first creature's and
-/// enters the new one's (`CCParty::SetSelection` 0x006368F0, told by core's `SelectionSet`; read every frame, the
-/// regions' absence aside, so none waits). Its place is the world's, whether the follow has
-/// marked the new creature yet or not; else its drawing's where it stands this frame, its transforms brought up to date
-/// ([`crate::transforms::world_transform`]: this runs in `Update`, before the frame's propagation, where a creature
-/// drawn this frame would stand at the origin and leave its region).
+/// The controlled creature's crossing of the music regions; each selection set anew leaves the old first creature's and
+/// enters the new one's (`CCParty::SetSelection` 0x006368F0, told by core's `SelectionSet` at each call, taken in
+/// their order; read every frame, the regions' absence aside, so none waits), at the new one's place in the world,
+/// whether the follow has marked it yet or not. Else the controlled creature's drawing's place where it stands this
+/// frame, its transforms brought up to date ([`crate::transforms::world_transform`]: this runs in `Update`, before the
+/// frame's propagation, where a creature drawn this frame would stand at the origin and leave its region).
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
@@ -215,29 +215,31 @@ fn regions(
     transforms: bevy::transform::helper::TransformHelper,
     mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
 ) {
-    let switched = sets.read().count() > 0;
     if music.regions.is_empty() || !listener.placed {
+        sets.clear();
         return;
     }
-    let world_place = || {
-        let controlled = paragon_core::game::party::selection::controlled(&party);
-        places.get(objects.entity(controlled)?).ok().map(|c| c.position)
-    };
-    let at = if switched { world_place() } else { None }.unwrap_or_else(|| {
+    let mode = *mode.get();
+    let music = &mut *music;
+    let place = |id: u32| places.get(objects.entity(id)?).ok().map(|c| c.position);
+    let drawn = || {
         player
             .single()
             .ok()
             .and_then(|p| crate::transforms::world_transform(&transforms, p))
             .map_or(listener.at, |p| crate::coords::to_game(p.translation()))
             .core()
-    });
-    let at = paragon_core::math::Vec2::new(at.x, at.y);
-    let mode = *mode.get();
-    let music = &mut *music;
-    if switched {
+    };
+    let flat = |at: paragon_core::math::Vec3| paragon_core::math::Vec2::new(at.x, at.y);
+    let mut switched = false;
+    for set in sets.read() {
+        let to = place(set.to).or_else(|| place(paragon_core::game::party::selection::controlled(&party)));
+        let at = flat(to.unwrap_or_else(drawn));
         music.regions.change_controlled(at, mode, &mut music.controller);
-    } else {
-        music.regions.cross(at, mode, &mut music.controller);
+        switched = true;
+    }
+    if !switched {
+        music.regions.cross(flat(drawn()), mode, &mut music.controller);
     }
 }
 
@@ -573,7 +575,12 @@ mod tests {
         app.world_mut().resource_mut::<Music>().regions = MusicRegions::new(vec![MusicRegion {
             index: 0,
             tag: "volume".into(),
-            outline: vec![Vec2::new(9., 9.), Vec2::new(11., 9.), Vec2::new(10., 11.)],
+            outline: vec![
+                Vec2::new(9., 9.),
+                Vec2::new(11., 9.),
+                Vec2::new(11., 11.),
+                Vec2::new(9., 11.),
+            ],
             trigger: MusicVolumeTrigger::from_file(7, 3, 0, 0),
         }]);
         app.world_mut().write_message(MusicCommand::Theme("music/test".into()));

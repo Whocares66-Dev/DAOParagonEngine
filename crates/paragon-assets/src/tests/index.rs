@@ -28,7 +28,7 @@ mod add_in_record_get_localized_text_tests {
         "fr-fr", "it-it", "de-de", "es-es", "pl-pl", "ru-ru", "pseudo", "cs-cz", "hu-hu",
     ];
 
-    /// The titles `locale` gives two add-ins of an AddIns.xml made here, over an install with nothing else in it:
+    /// The titles `locale` gives two add-ins of an AddIns.xml made here, over an install holding only their folders:
     /// `Full`, whose Title has a text in every language ("Full in <language>"), and `Sparse`, whose Title has a
     /// DefaultText and a German text only.
     fn titles(locale: &str) -> (String, String) {
@@ -39,7 +39,9 @@ mod add_in_record_get_localized_text_tests {
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let (game, documents) = (root.join("game"), root.join("documents"));
-        std::fs::create_dir_all(&game).unwrap();
+        for uid in ["paragon_full", "paragon_sparse"] {
+            std::fs::create_dir_all(game.join("Addins").join(uid)).unwrap();
+        }
         std::fs::create_dir_all(documents.join("Settings")).unwrap();
         let every: String = std::iter::once("en-us")
             .chain(NAMED)
@@ -48,11 +50,11 @@ mod add_in_record_get_localized_text_tests {
         let xml = format!(
             concat!(
                 "<AddInsList>\n",
-                "<AddInItem UID=\"paragon_full\" Name=\"Full\" Enabled=\"0\">\n",
-                "<Title DefaultText=\"Default Full\">{every}</Title>\n",
+                "<AddInItem UID=\"paragon_full\" Name=\"Full\" Enabled=\"0\" Format=\"1\" Priority=\"1\">\n",
+                "<Title DefaultText=\"Default Full\">{every}</Title><Type>1</Type>\n",
                 "</AddInItem>\n",
-                "<AddInItem UID=\"paragon_sparse\" Name=\"Sparse\" Enabled=\"0\">\n",
-                "<Title DefaultText=\"Default Sparse\"><de-de>Sparse in de-de</de-de></Title>\n",
+                "<AddInItem UID=\"paragon_sparse\" Name=\"Sparse\" Enabled=\"0\" Format=\"1\" Priority=\"2\">\n",
+                "<Title DefaultText=\"Default Sparse\"><de-de>Sparse in de-de</de-de></Title><Type>1</Type>\n",
                 "</AddInItem>\n",
                 "</AddInsList>\n"
             ),
@@ -65,7 +67,7 @@ mod add_in_record_get_localized_text_tests {
         };
         let _ = std::fs::remove_dir_all(&root);
         let names: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
-        assert_eq!(names, ["Full", "Sparse"], "the records, in the file's order");
+        assert_eq!(names, ["paragon_full", "paragon_sparse"], "the records, by priority");
         (records[0].title.clone(), records[1].title.clone())
     }
 
@@ -114,11 +116,11 @@ mod add_in_record_get_localized_text_tests {
     fn the_add_ins_of_the_game_are_those_in_its_language() {
         let root = std::env::temp_dir().join(format!("paragon-localized-text-own-{}", std::process::id()));
         std::fs::create_dir_all(root.join("Settings")).unwrap();
-        std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::create_dir_all(root.join("game/Addins/paragon_one")).unwrap();
         std::fs::write(
             root.join("Settings").join("AddIns.xml"),
-            "<AddInsList><AddInItem UID=\"paragon_one\" Name=\"One\" Enabled=\"0\"><Title DefaultText=\"Default\">\
-             <fr-fr>Une</fr-fr></Title></AddInItem></AddInsList>",
+            "<AddInsList><AddInItem UID=\"paragon_one\" Name=\"One\" Enabled=\"0\" Format=\"1\" Priority=\"1\">\
+             <Title DefaultText=\"Default\"><fr-fr>Une</fr-fr></Title><Type>1</Type></AddInItem></AddInsList>",
         )
         .unwrap();
         let index = Index::build(&root.join("game"), Some(&root), None).expect("index");
@@ -127,7 +129,7 @@ mod add_in_record_get_localized_text_tests {
         drop(index);
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(own.len(), 1);
-        assert_eq!(own[0].name, "One");
+        assert_eq!(own[0].name, "paragon_one");
         assert_eq!(
             own[0].title, "",
             "en-us (or de-de) has no text; the DefaultText is not taken"

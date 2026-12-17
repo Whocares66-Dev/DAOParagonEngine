@@ -172,7 +172,8 @@ pub(crate) fn can_use_ability(
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
-    // The creature's current command is a use of this ability in its conjure (0x0071D12F..0x0071D162).
+    // The creature's current command is a use of this ability in its conjure or its cast's animation
+    // (0x0071D12F..0x0071D162).
     if world
         .orders(caster)
         .is_some_and(|q| q.sub_actions.conjuring() == Some(ability))

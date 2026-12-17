@@ -112,8 +112,8 @@ impl Participants {
         true
     }
 
-    /// `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the end of
-    /// `Actor::Bind` (0x007E3CF4) for an actor of a line's cut: the record of its creature takes the actor's
+    /// Part of `EC::Cutscene::Actor::UpdatePoseTransition` (0x007CE490, the store at 0x007CE4D6), called once from the
+    /// end of `Actor::Bind` (0x007E3CF4) for an actor of a line's cut: the record of its creature takes the actor's
     /// CutsceneActorAmbientAnim (+0x4EC) as its +0x10, -1 included. None for a creature without a record.
     pub fn set_ambient(&mut self, id: u32, ambient: i32) {
         if let Some(p) = self.find(id) {

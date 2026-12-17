@@ -100,7 +100,7 @@ pub struct Conversation {
 }
 
 impl Conversation {
-    /// `Conversation::Open` (0x007EF310) of a file found: its owner and other party stored, nothing walked yet.
+    /// Part of `Conversation::Open` (0x007EF310) of a file found: its owner and other party stored, nothing walked yet.
     pub fn open(file: Arc<ConversationFile>, owner: u32, other: u32) -> Self {
         Self {
             file,

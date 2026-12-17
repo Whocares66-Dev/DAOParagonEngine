@@ -56,7 +56,7 @@ fn quiet(kind: i32) -> CommandData {
 fn wait_of(seconds: f32) -> CommandData {
     CommandData {
         kind: WAIT,
-        floats: vec![seconds],
+        ints: vec![(seconds * 1000.0) as i32],
         ..CommandData::default()
     }
 }

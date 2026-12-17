@@ -103,7 +103,7 @@ impl Functions<'_> {
                     let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH);
                     let wait = crate::game::commands::CommandData {
                         kind: crate::game::commands::WAIT,
-                        floats: vec![wait_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND],
+                        ints: vec![wait_ms],
                         is_static: true,
                         ..crate::game::commands::CommandData::default()
                     };

@@ -163,17 +163,22 @@ impl World {
 /// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4); and `SetPaused(1, 0)` (0x00713135) where
 /// one of the pausing inputs is down (`pausing`, [`super::target_mode_down`]: it only pauses).
 ///
-/// Its parts the host carries out at their place in the frame, for they read the scene: the pick's countdown and the
-/// pick (`paragon_input::cursor::PickCountdowns::explore_update`, `UpdateCursor` 0x0070F270 and
-/// `UpdateHighlightedObject` 0x0070D6E0), the box select (`UpdateDragSelect` 0x00712450), the steering
-/// (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80).
+/// Its parts the host carries out at their place in the frame, for they need the scene; each answers the scene's query
+/// and hands it to core, which decides: the pick's countdown (`paragon_input::cursor::PickCountdowns::explore_update`)
+/// and the pick (`UpdateCursor` 0x0070F270: the host's ray, core's [`crate::input::pick::pick`] with
+/// [`crate::input::pick::object_verdict`] and [`crate::input::pick::update_cursor`]), the highlight on it
+/// (`UpdateHighlightedObject` 0x0070D6E0, core's [`crate::input::pick::update_highlighted_object`]), the hover and the
+/// glow (`UpdateHoverObject` 0x0070D170, core's `update_hover_object`; `UpdateGlow` 0x006965E0, core's
+/// `object_glow_colour`), the box select (`UpdateDragSelect` 0x00712450, core's `DragSelect`, the host giving the
+/// members' pixels), the steering (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80, core's
+/// `update_aim` and `mark_aimed_area`).
 pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32, pausing: bool) {
     super::aim::check_targeting(game);
     game.world.input_mut().run_down_filter(dt);
     crate::gui::explore_target_marker::update_selected_target_marker(game.world, game.tables);
     game.world.store_pending_target();
     if pausing {
-        game.world.set_paused(true);
+        game.world.set_paused(true, false);
     }
 }
 

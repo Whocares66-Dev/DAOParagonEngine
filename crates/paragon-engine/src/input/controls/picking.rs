@@ -8,7 +8,7 @@ use crate::camera::projection::Segment;
 use crate::movement::ground::{CURSOR_HITS, Ground};
 use bevy::prelude::*;
 use paragon_core::input::InputState;
-use paragon_core::input::pick::{Hit, Met, Picked, Verdict, creature_verdict, pick};
+use paragon_core::input::pick::{Hit, Met, Picked, pick};
 
 /// Where a remote pick's ray comes from.
 #[cfg(feature = "remote")]
@@ -238,7 +238,11 @@ pub(super) fn cursor_pick(
         scene.flag_b(),
         last,
         hidden_room,
-        |id| object_verdict(w, install, skips, aim_target_type, id),
+        |id| {
+            paragon_core::input::pick::object_verdict(w, id, skips, aim_target_type, || {
+                crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
+            })
+        },
         |id| !w.creature_dead(id), // slot 0x1D0 (`CCCreature::IsDead` 0x006A3660) at 0, 0x0070ECDE
     )
 }
@@ -279,58 +283,6 @@ impl PickHits {
             self.entries.copy_within(index..self.len - 1, index + 1);
             self.entries[index] = hit;
         }
-    }
-}
-
-/// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
-///
-/// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
-/// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
-///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0,
-///   `paragon_core::world::objects::placeables::placeable_ai_update`) when its rooms are seen, and its slot 0x190
-///   (0x00750ED0) is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same update) 1, in view
-///   (`paragon_core::world::objects::placeables::is_pickable`). A creature's +0x23C is its own (in a room under 0.7
-///   dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies), and its slot 0x190 (0x006BA810) `(+0x42C &&
-///   !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive is passed over, and the ray goes on through it
-///   to what is behind;
-/// - a creature: core's `creature_verdict` (the one selected creature passed over outside the tactical camera and an
-///   aim, a dead one with no lootable body bag, one the aim at the ground refuses; else as its slot 0x194, its
-///   interactive byte, answers);
-/// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
-///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
-///   and clears it when true, and the animation-done handler (0x0074D200) clears it: `Placeable::transition_playing`,
-///   kept in the core and read through `paragon_core::world::objects::placeable::is_usable_now`.
-fn object_verdict(
-    w: &paragon_core::world::World,
-    install: &paragon_assets::Index,
-    skips: u32,
-    aim_target_type: i32,
-    id: u32,
-) -> Verdict {
-    let (Some(o), Some(standing)) = (w.get(id), w.standing(id)) else {
-        return Verdict::Stop;
-    };
-    match o.kind {
-        paragon_core::world::state::object::ObjectType::Creature => {
-            creature_verdict(w, id, skips, aim_target_type, || {
-                // CALL 0x006ab100 at 0x0070eca1
-                crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
-            })
-        }
-        paragon_core::world::state::object::ObjectType::Placeable => {
-            // Slot 0x190 (`IsPickable` 0x00750ED0).
-            if w.model_state(id).is_some_and(|m| m.shown_in_room)
-                && paragon_core::world::objects::placeables::is_pickable(w.placeable(id), standing)
-            {
-                // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it
-                // answers false and the walk ends with nothing picked.
-                let usable = paragon_core::world::objects::placeable::is_usable_now(w.placeable(id), standing); // 0x00750F90, called at 0x0070ED90
-                if usable { Verdict::Take } else { Verdict::Stop }
-            } else {
-                Verdict::Skip
-            }
-        }
-        _ => Verdict::Stop,
     }
 }
 

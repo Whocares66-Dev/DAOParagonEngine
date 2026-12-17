@@ -25,6 +25,7 @@ pub(crate) fn begin_frame(
     world: &mut bevy::prelude::World,
     elapsed: f64,
     seconds: f32,
+    frame_seconds: f32,
 ) -> Option<paragon_core::frame::FrameRun> {
     let mut queue = CommandQueue::default();
     let parts = world.contains_resource::<Dialogue>()
@@ -42,10 +43,10 @@ pub(crate) fn begin_frame(
                 talks: talks.unwrap_or(&no_talks),
                 data: &data,
             };
-            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds)
+            paragon_core::frame::FrameRun::begin(rules, &mut host, elapsed, seconds, frame_seconds)
         } else {
             let mut none = paragon_core::game_modes::game_mode_controller::NoHost;
-            paragon_core::frame::FrameRun::begin(rules, &mut none, elapsed, seconds)
+            paragon_core::frame::FrameRun::begin(rules, &mut none, elapsed, seconds, frame_seconds)
         }
     });
     queue.apply(world);

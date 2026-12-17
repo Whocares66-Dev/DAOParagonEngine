@@ -156,13 +156,11 @@ pub(super) struct VoiceScene<'w, 's> {
     _talks: Res<'w, Talks>,
     faces: crate::creature::face::FaceLookup<'w, 's>,
     was_playing: Local<'s, bool>,
-    revert: Local<'s, Option<u32>>,
 }
 
 /// What [`voice_line`] tells the audio and the performers, written once the line's rule has run.
 #[derive(Default)]
 struct VoiceOut {
-    revert: Option<RowPlay>,
     gesture: Option<RowPlay>,
     cancel: bool,
     hush: bool,
@@ -178,17 +176,17 @@ struct Voiced {
     dt: f32,
 }
 
-/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line: the last line's voice stopped and its speaker
-/// put back in its pause where it reverts (`TakeReply` 0x0068D98C); then, for a staged line with no cut whose speaker
-/// exists, its gesture (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a
-/// line's cut has its own voice (cutscene.rs). The conversation's end stops its voice.
+/// The rest of `ShowLine` (0x0068E250) for the line shown, once a line: the last line's voice stopped (`TakeReply`
+/// 0x0068D8F0, whose revert is core's); then, for a staged line with no cut whose speaker exists, its gesture
+/// (0x0068E973) and its voice (0x0068E8EF), and the line's length from it told to the mode; a line's cut has its own
+/// voice (cutscene.rs). The conversation's end stops its voice.
 pub(super) fn voice_line(mut commands: Commands, scene: Option<VoiceScene>, dialogue: Option<ResMut<Dialogue>>) {
     let (Some(mut scene), Some(mut dialogue)) = (scene, dialogue) else {
         return;
     };
     let mut out = VoiceOut::default();
     let voiced = voice_of_line(&mut scene, dialogue.reborrow(), &mut out);
-    if voiced.is_none() && out.revert.is_none() && !out.hush {
+    if voiced.is_none() && !out.hush {
         return;
     }
     // A line's new timer can offer replies immediately, running their conditions before the audio messages.
@@ -214,10 +212,8 @@ fn write_voice(
     speak: Option<MessageWriter<Speak>>,
     hush: Option<MessageWriter<Hush>>,
 ) {
-    if let Some(mut rows) = rows {
-        for row in out.revert.into_iter().chain(out.gesture) {
-            rows.write(row);
-        }
+    if let (Some(row), Some(mut rows)) = (out.gesture, rows) {
+        rows.write(row);
     }
     if out.cancel
         && let Some(mut cancel) = cancel
@@ -245,13 +241,6 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
             out.cancel = reset;
             out.hush = true;
         }
-        if let Some(object) = s.revert.take() {
-            out.revert = Some(RowPlay {
-                blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
-                object,
-                row: 1,
-            });
-        }
         return None;
     }
     *s.was_playing = true;
@@ -262,30 +251,18 @@ fn voice_of_line(s: &mut VoiceScene, mut dialogue: Mut<Dialogue>, out: &mut Voic
     if !mode.take_line_to_voice() {
         return None;
     }
-    if let Some(object) = s.revert.take() {
-        out.revert = Some(RowPlay {
-            blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
-            object,
-            row: 1,
-        });
-    }
     let (Some(line), Some(speaker), Some(file)) = (mode.shown_line(), mode.speaker(), mode.file()) else {
         return None;
     };
     let l = file.line(line)?;
     let by_cut = mode.plays_cut();
     let speaks = mode.stages_line() && !by_cut && s.table.entity(speaker).is_some_and(|e| s.objects.contains(e));
-    if speaks {
-        if let Some(row) = l.animation {
-            out.gesture = Some(RowPlay {
-                blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
-                object: speaker,
-                row: row as i32,
-            });
-        }
-        if l.revert_animation {
-            *s.revert = Some(speaker);
-        }
+    if speaks && let Some(row) = l.animation {
+        out.gesture = Some(RowPlay {
+            blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+            object: speaker,
+            row: row as i32,
+        });
     }
     // A matching dialogue clip alone cannot voice a cut without a speak-line action.
     let voice = (speaks || (by_cut && mode.has_voice()))

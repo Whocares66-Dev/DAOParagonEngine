@@ -190,12 +190,19 @@ pub struct Trigger {
 pub struct Waypoint {
     pub placed: Placed,
     pub group: i32,
-    pub has_map_note: bool,
-    /// MapNote's string reference; [`crate::gff3::NO_STRREF`] where none.
-    pub map_note: u32,
-    /// A row of waypointtypes.
-    pub map_note_type: i32,
-    pub map_note_enabled: bool,
+    pub map_note: Option<MapNote>,
+}
+
+/// A waypoint's map note, as `CCWayPoint::Load` (0x007C4520) keeps it: only where HasMapNote is set and the MapNote
+/// LocString reads, its enabled flag and type taken with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct MapNote {
+    pub enabled: bool,
+    /// A row of waypointtypes (table 106): its Icon is the pin's picture.
+    pub kind: i32,
+    /// The note's text, a string reference.
+    pub text: u32,
 }
 
 /// An area's file, its own fields as written.
@@ -235,12 +242,12 @@ pub struct Area {
 }
 
 impl Area {
-    /// The int variable of a name, the first of it; none if there is none or it is not an int.
+    /// The last setter of this name and type wins (ScriptVariableTable::ReadFromGff3, 0x00704240).
     pub fn int(&self, name: &str) -> Option<i32> {
-        match self.variables.iter().find(|v| v.name == name)?.value {
-            template::Variable::Int(value) => Some(value),
+        self.variables.iter().rev().find_map(|v| match v.value {
+            template::Variable::Int(value) if v.name == name => Some(value),
             _ => None,
-        }
+        })
     }
 
     /// Its row of areadata.gda: its int variable AREA_ID, which the engine reads as it loads the area.

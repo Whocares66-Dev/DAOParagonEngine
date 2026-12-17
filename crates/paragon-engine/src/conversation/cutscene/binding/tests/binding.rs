@@ -572,3 +572,36 @@ fn fx_and_light_bare_models_bind_and_crusts_resolve_targets_out_of_order() {
         "mapped target creature survives release"
     );
 }
+
+/// Actor::Bind 0x007E36B0 makes a model for every named actor, then a crust over the target's handle.
+#[test]
+fn crust_binds_over_a_null_camera_or_master() {
+    for (master, model) in [(false, "tools_null"), (true, "base_light"), (false, "")] {
+        let mut ecs = World::new();
+        crate::scripting::rules::rules_into(&mut ecs, paragon_core::world::World::default());
+        let mut playing = play(cut_of(
+            5.0,
+            vec![
+                Actor {
+                    id: 7,
+                    master,
+                    model: model.into(),
+                    ..blank_actor()
+                },
+                Actor {
+                    id: 8,
+                    model: "fx_x".into(),
+                    crust_target: Some(7),
+                    ..blank_actor()
+                },
+            ],
+        ));
+        bind_over(&mut ecs, &mut playing);
+        let crust = playing.actors[1].entity.expect("target actor exists");
+        let effect = ecs.get::<crate::render::vfx::CutsceneEffect>(crust).unwrap();
+        assert_eq!(effect.crust_target, playing.actors[0].entity);
+        if !model.is_empty() {
+            assert!(effect.crust_target.is_some());
+        }
+    }
+}

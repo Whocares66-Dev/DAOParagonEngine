@@ -536,6 +536,7 @@ fn an_area_of_effect_ages_its_effects_unless_its_duration_ran_out() {
                 linked: false,
                 corners: [Vec2::ZERO; 4],
                 owner: crate::scripting::value::OBJECT_INVALID,
+                attached: 0,
                 effect: 0,
                 heartbeat_pending: false,
             },
@@ -584,7 +585,7 @@ fn update_0x007e4af0_steps_the_commands_only_of_an_area_of_effect_that_goes_on()
             id,
             crate::game::commands::CommandData {
                 kind: crate::game::commands::WAIT,
-                floats: vec![1.0],
+                ints: vec![1000],
                 ..Default::default()
             },
         );

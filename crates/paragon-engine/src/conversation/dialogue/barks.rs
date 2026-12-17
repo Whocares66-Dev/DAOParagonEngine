@@ -131,6 +131,8 @@ fn draw_events(
     voices: Res<Voices>,
     shown: Query<(Entity, &Bark)>,
     mut tags: Local<Vec<(String, String)>>,
+    drawings: crate::scripting::ObjectDrawings,
+    reverbs: Query<&crate::audio::creature_sound::BodyReverb>,
 ) {
     let (mut barks, _) = access.p1();
     let events = barks.0.take_events();
@@ -138,6 +140,10 @@ fn draw_events(
         *tags = dialog_tags(&install.0);
     }
     let mut out = BarkOut::default();
+    let reverb = |speaker| {
+        let preset = drawings.entity(speaker).and_then(|e| reverbs.get(e).ok());
+        preset.map_or_else(String::new, |preset| preset.0.clone())
+    };
     play_events(
         &mut commands,
         seam::rules(access.p0()),
@@ -147,6 +153,7 @@ fn draw_events(
         &mut out,
         &shown,
         &tags,
+        &reverb,
     );
     let (mut barks, mut messages) = access.p1();
     for owner in out.started {
@@ -186,6 +193,7 @@ fn play_events(
     out: &mut BarkOut,
     shown: &Query<(Entity, &Bark)>,
     tags: &[(String, String)],
+    reverb: &dyn Fn(u32) -> String,
 ) {
     let mut made: Vec<(u32, Entity)> = Vec::new();
     let mut gone: Vec<Entity> = Vec::new();
@@ -240,7 +248,9 @@ fn play_events(
                         slot: VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(play.speaker),
-                        reverb: String::new(),
+                        // The speaker's body emitter's preset, PlayVoice's last argument in `PlayLine` 0x006FE4A0
+                        // (`&creature->soundEmitter.reverbPreset`), as `PlaySoundSetVoice` 0x0069FE50 passes it.
+                        reverb: reverb(play.speaker),
                         keep_previous: Some(true), // the 1 pushed at 0x006FE6F6
                     });
                     out.started.push(play.owner);
@@ -414,3 +424,6 @@ pub(super) fn bark_place(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

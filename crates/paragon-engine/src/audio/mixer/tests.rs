@@ -1770,11 +1770,12 @@ fn ecs_proof_explore_pause_before_gui_keeps_speech_running() {
     rules_into(app.world_mut(), paragon_core::world::World::default());
     app.insert_resource(test_mixer())
         .init_resource::<crate::audio::ducking::Ducking>()
+        .add_observer(super::systems::pause_audio)
         .add_systems(Update, track_mode);
     app.update();
     let world = rules_mut(app.world_mut());
     assert_eq!(world.game_mode_controller().mode(), GameMode::Explore);
-    assert!(world.set_paused(true));
+    assert!(world.set_paused(true, false));
     world.ask_gui_mode();
     world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
     assert_eq!(world.game_mode_controller().mode(), GameMode::Gui);
@@ -1794,7 +1795,7 @@ fn ecs_proof_client_pass_already_has_the_camera_listener() {
     app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
     super::systems::register(&mut app);
     let mut rules = paragon_core::world::World::default();
-    rules.set_paused(true);
+    rules.set_paused(true, false);
     crate::scripting::rules::rules_into(app.world_mut(), rules);
     let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
     app.insert_resource(crate::world::level::Install(index.into()))

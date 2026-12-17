@@ -134,7 +134,7 @@ pub struct Shot {
     pub launch_at: f32,
     pub seconds: f32,
     /// The arrow made at the load
-    /// ([`load_attack_projectile`](crate::game::effects::projectiles::load_attack_projectile)), its own object from
+    /// ([`load_projectile`](crate::game::effects::projectiles::load_projectile)), its own object from
     /// then on.
     pub projectile: Option<u32>,
 }

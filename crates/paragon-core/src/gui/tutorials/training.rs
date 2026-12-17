@@ -56,7 +56,7 @@ pub fn user_set_paused(game: &mut Game<'_>, paused: bool) -> bool {
         game.world.apply_paused(paused, true);
         return true;
     }
-    game.world.set_paused_by(paused, true)
+    game.world.set_paused(paused, true)
 }
 
 /// The script `SendEvent` runs on the controlled creature.

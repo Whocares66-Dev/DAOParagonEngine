@@ -54,9 +54,6 @@ pub struct Track {
 pub struct Heard {
     /// The creature's object, none for a figure no script object owns.
     pub object: Option<u32>,
-    /// The line shown with no cut: its speaker and the speaker's partner, each the other's slot 1 (`ShowLine`
-    /// 0x0068E250).
-    pub line: Option<(u32, u32)>,
     /// A conversation plays.
     pub talking: bool,
     /// A cut acts the creature.
@@ -88,8 +85,8 @@ pub struct LookAtWrites {
     resumes: u32,
     /// Slot 1's writes, in the order of the calls: the object to look at, none for the -1 that clears it.
     conversation: Vec<Option<u32>>,
-    /// The eye offset cleared and no longer kept.
-    eye_offset_released: bool,
+    /// The eye offset cleared, and whether it is kept so after: the last such write.
+    eye_offset_kept: Option<bool>,
 }
 
 impl LookAtWrites {
@@ -129,10 +126,16 @@ impl LookAtWrites {
         self.conversation.push(target);
     }
 
+    /// A line shown (`GameModeDialog::ShowLine` 0x0068E694 to 0x0068E6E4): the eye offset cleared
+    /// (`ClearEyeOffsetRotation` 0x006CA130) and kept so (+0x16D set).
+    pub fn hold_eye_offset(&mut self) {
+        self.eye_offset_kept = Some(true);
+    }
+
     /// A conversation's end (`~Conversation` 0x007F0F50): the eye offset cleared (`ClearEyeOffsetRotation` 0x006CA130
     /// at 0x007F1071) and no longer kept (+0x16D zeroed at 0x007F1083).
     pub fn release_eye_offset(&mut self) {
-        self.eye_offset_released = true;
+        self.eye_offset_kept = Some(false);
     }
 
     /// The disables (false) and enables (true) asked, in order.
@@ -206,9 +209,6 @@ pub struct LookAt {
     globals: Globals,
     /// Slot 1: the object a conversation has it look at.
     conversation: Option<u32>,
-    /// The line shown filled slot 1 and holds the eye offset clear (`ShowLine` 0x0068E250), until the conversation's
-    /// end.
-    line_held: bool,
     /// Slot 2: the cursor's object or the selected target, which only the controlled creature is given.
     cursor: Option<u32>,
     /// Slot 3 and the countdown to the next glance.
@@ -226,7 +226,6 @@ impl LookAt {
             parts: Parts::new(config, clip_lengths),
             globals,
             conversation: None,
-            line_held: false,
             cursor: None,
             glance: Glance::default(),
             cut: Cut::Free,
@@ -284,7 +283,6 @@ impl LookAt {
     /// (`ResetToNeutralNoRestart` 0x006CAB40) until a revival enables it.
     pub fn neutral(&mut self) {
         self.conversation = None;
-        self.line_held = false;
         self.glance.target = None;
         if let Cut::Bound { track } = &mut self.cut {
             *track = None;
@@ -314,11 +312,12 @@ impl LookAt {
     }
 
     /// The writes to the look-at of `me` that the world queued, made on the look-at itself in the exe and so whether or
-    /// not the creature is updated. A conversation deleted (`~Conversation` 0x007F0F50): the eye offset cleared and let
-    /// go (0x007F1071, 0x007F1083), so no longer held as a line shown holds it. Then the writes of slot 1 in the order
-    /// of their calls: a bark's line sets it on its speaker and listener (`PlayLine` 0x006FE7F6, 0x006FE808), its
-    /// entry's end clears it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears each participant's
-    /// (0x007F108A).
+    /// not the creature is updated. The eye offset cleared and held by a line shown (`ShowLine` 0x0068E694 to
+    /// 0x0068E6E4) or let go by a conversation deleted (`~Conversation` 0x007F0F50 at 0x007F1071, 0x007F1083). Then the
+    /// writes of slot 1 in the order of their calls: a line shown sets it on its speaker and the camera partner
+    /// (`ShowLine` 0x0068E60A to 0x0068E6EB), a bark's line on its speaker and listener (`PlayLine` 0x006FE7F6,
+    /// 0x006FE808), its entry's end clears it (`EndEntry` 0x006FF10D, 0x006FF12E), and a conversation deleted clears
+    /// each participant's (0x007F108A).
     pub fn take_writes(&mut self, world: &World, me: u32) {
         if let Some(writes) = world.look_at_written(me) {
             self.apply_writes(me, writes);
@@ -327,9 +326,10 @@ impl LookAt {
 
     /// Apply queued look-at writes for `me` directly from its [`LookAtWrites`] component.
     pub fn apply_writes(&mut self, me: u32, writes: &LookAtWrites) {
-        if writes.eye_offset_released {
-            self.aim.release_offset();
-            self.line_held = false;
+        match writes.eye_offset_kept {
+            Some(true) => self.aim.hold_clear_offset(),
+            Some(false) => self.aim.release_offset(),
+            None => {}
         }
         for &target in &writes.conversation {
             self.conversation = target.and_then(|t| set_target_slot(me, t));
@@ -464,32 +464,11 @@ pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots
     // 0x0069B3D0), the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go
     // (0x007F2800).
     let mut resume = written.is_some_and(|w| w.resumes > 0);
-    // Slot 1 at a line with no cut: the speaker and its partner each the other's (`ShowLine`
-    // 0x0068E60A-0x0068E6EB); a speaker who is its own partner is given none (`SetTargetSlot` 0x006CA950). The line
-    // clears their eye offset and keeps it so (0x0068E694 to 0x0068E6E4) until the conversation's end lets it go.
-    let was_held = look.line_held;
-    match (heard.line, heard.object) {
-        (Some((speaker, other)), Some(me)) if me == speaker => {
-            look.conversation = set_target_slot(me, other);
-            look.line_held = look.conversation.is_some();
-        }
-        (Some((speaker, other)), Some(me)) if me == other => {
-            look.conversation = set_target_slot(me, speaker);
-            look.line_held = look.conversation.is_some();
-        }
-        _ => {}
-    }
-    resume |= was_held && !look.line_held;
-    if look.line_held {
-        look.aim.hold_clear_offset();
-    }
-    if was_held && !look.line_held {
-        look.aim.release_offset();
-    }
     if let (Some(me), Some(written)) = (heard.object, written) {
         look.apply_writes(me, written);
         // `LookAt::Disable` (0x006C9E60: a twitch queued at 0x006AB8D7, a pause at 0x0069F5AC) and `LookAt::Enable`
-        // (0x006CAB00: a resume at 0x0069F5B6, a revival at 0x006B369D), each in the order it was called.
+        // (0x006CAB00: a resume at 0x0069F5B6, a revival at 0x006B369D, a line shown for the camera partner and the
+        // speaker, `ShowLine` 0x0068E60A to 0x0068E6EB), each in the order it was called.
         for &on in &written.switches {
             if on {
                 look.aim.enable(&mut look.parts);

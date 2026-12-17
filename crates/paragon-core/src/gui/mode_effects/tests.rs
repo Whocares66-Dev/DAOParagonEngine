@@ -530,7 +530,7 @@ fn game_mode_char_gen_enter_0x00719540_creation_shows_its_screen_and_unpauses_an
 fn game_mode_char_gen_enter_0x00719540_creation_unpauses_animations_over_a_pause_it_found() {
     for level_up in [false, true] {
         let (mut w, _, _) = char_gen_world(level_up);
-        assert!(w.set_paused(true));
+        assert!(w.set_paused(true, false));
         assert!(w.clock().animation_pause.paused());
         enter_char_gen(&mut w);
         assert_eq!(w.clock().animation_pause.paused(), level_up);

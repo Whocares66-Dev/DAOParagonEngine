@@ -317,13 +317,13 @@ impl AmbientDialogs {
 
     /// The barks read from a save made again (`Update` 0x006FF570, its tail): each conversation opened for the saved
     /// owner with the saved speaker as its other party (`Open(owner, speaker, name)` 0x006FF865), started at the line
-    /// of the saved text (+0x40), and its start line played, which makes it a bark. Waits while an owner is not in the
-    /// world yet.
+    /// of the saved text (+0x40), and its start line played, which makes it a bark. `Open` (0x007EF310) asks nothing of
+    /// the owner, so one bark's missing owner holds back no other bark. Paragon's load accommodation: a bark whose owner
+    /// is not in the world yet (spawned some frames after the load) waits for it alone, the others made in their order.
     fn remake_saved(&mut self, talk: &mut Talk<'_>) {
-        if self.saved.is_empty() || self.saved.iter().any(|b| talk.world.get(b.owner).is_none()) {
-            return;
-        }
-        for saved in std::mem::take(&mut self.saved) {
+        let present = |b: &mut BarkSave| talk.world.get(b.owner).is_some();
+        let due: Vec<_> = self.saved.extract_if(.., present).collect();
+        for saved in due {
             let Some(file) = talk.files.open(&saved.conversation) else {
                 continue;
             };
@@ -333,6 +333,12 @@ impl AmbientDialogs {
                 self.start_ambient(talk, conversation, line);
             }
         }
+    }
+
+    /// The saved barks still waiting for their owners.
+    #[cfg(test)]
+    pub(crate) fn saved_waiting(&self) -> Vec<u32> {
+        self.saved.iter().map(|b| b.owner).collect()
     }
 
     /// `WriteToSave` (0x006FE900): each entry, in the map's order, as its owner, speaker, conversation name and current

@@ -46,11 +46,11 @@ fn game_mode_party_picker_leave_0x0076bec0_makes_the_area_played_current_again()
 #[test]
 fn the_pickers_scene_lifts_the_pause_and_gives_it_back() {
     let mut world = World::default();
-    world.set_paused(true);
+    world.set_paused(true, false);
     let kept = kept_pause_lifted(&mut world);
     assert!(kept);
     assert!(!world.paused());
-    world.set_paused(kept);
+    world.set_paused(kept, false);
     assert!(world.paused());
 }
 

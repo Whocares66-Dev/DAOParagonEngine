@@ -175,9 +175,14 @@ fn attributes_of(tag: &str) -> Vec<(String, String)> {
     out
 }
 
-/// The first attribute of a name, matched without regard to case.
-fn find<'a>(attributes: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    attributes.iter().find(|(n, _)| is(n, name)).map(|(_, v)| v.as_str())
+/// `MaterialObjectBuilderXML2::ReadAttributes` (0x00508220): the last attribute of any of these names, matched without
+/// regard to case, as the walk sets its value at each in document order (`Name` and `ID` both set the name).
+fn find<'a>(attributes: &'a [(String, String)], names: &[&str]) -> Option<&'a str> {
+    attributes
+        .iter()
+        .rev()
+        .find(|(n, _)| names.iter().any(|name| is(n, name)))
+        .map(|(_, v)| v.as_str())
 }
 
 /// A value's floats read as the exe's stream reads them, one after another.
@@ -290,7 +295,7 @@ impl Builder {
         }
         self.seen = true;
         let a = &open.attributes;
-        self.out.name = find(a, "Name").or_else(|| find(a, "ID")).unwrap_or_default().to_owned();
+        self.out.name = find(a, &["Name", "ID"]).unwrap_or_default().to_owned();
     }
 
     /// An element closes and is filed (`EndElement` 0x005077F0, the kinds at 0x005078E0 to 0x00507B7A).
@@ -299,17 +304,17 @@ impl Builder {
             return;
         }
         let a = &open.attributes;
-        let Some(name) = find(a, "Name").or_else(|| find(a, "ID")).map(str::to_owned) else {
+        let Some(name) = find(a, &["Name", "ID"]).map(str::to_owned) else {
             return;
         };
         let element = open.element.as_str();
         if is(element, "Texture") {
             // 0x005078A2: a texture needs its ResName too.
-            if let Some(resource) = find(a, "ResName") {
+            if let Some(resource) = find(a, &["ResName"]) {
                 self.out.textures.push(Texture {
                     slot: name,
                     resource: resource.to_owned(),
-                    requires_id: find(a, "RequiresID").is_some_and(|r| is(r, "true")),
+                    requires_id: find(a, &["RequiresID"]).is_some_and(|r| is(r, "true")),
                 });
             }
         } else if is(element, "Material") {
@@ -318,7 +323,7 @@ impl Builder {
             self.out.default_semantic = name;
         } else if is(element, "Override") {
             self.out.override_name = name;
-        } else if let Some(value) = find(a, "Value") {
+        } else if let Some(value) = find(a, &["Value"]) {
             let value = if is(element, "Vector4f") {
                 Value::Vector4(floats(value))
             } else if is(element, "Vector4fArray") {

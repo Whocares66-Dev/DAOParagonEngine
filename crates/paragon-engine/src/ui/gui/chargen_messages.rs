@@ -209,8 +209,8 @@ pub(super) fn chargen_message(
 mod tests {
     use super::*;
     use crate::ui::gui::screen_messages::screen_message;
-    use paragon_core::app::add_ins::AddInRecord;
     use paragon_core::gui::full_screen::Screen;
+    use paragon_formats::addins::AddInRecord;
 
     fn make_temp_install(tag: &str, ep1_enabled_in_xml: bool) -> (std::path::PathBuf, paragon_assets::Index) {
         let root = std::env::temp_dir().join(format!("paragon-chargen-loadmod-{tag}-{}", std::process::id()));

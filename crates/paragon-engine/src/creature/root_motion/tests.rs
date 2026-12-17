@@ -369,7 +369,7 @@ fn apply_sync_stays_steady_without_stale_global_transform_oscillation_and_stops_
     }
 
     // While tactically paused, moving the victim hook must not move the attacker at all.
-    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true);
+    paragon_core::world::World::from_ecs_mut(&mut world).set_paused(true, false);
     world.get_mut::<Transform>(victim_draw).unwrap().translation.x = 10.0;
     schedule.run(&mut world);
     let pos_paused = world.get::<Place>(attacker_obj).unwrap().position;

@@ -197,11 +197,6 @@ impl Dialogue {
         self.mode.is_playing() && self.mode.stages_line()
     }
 
-    /// Whether the line shown sets its speaker's and the camera partner's look-ats.
-    pub fn sets_look_ats(&self) -> bool {
-        self.mode.sets_look_ats()
-    }
-
     /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with
     /// their icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that
     /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses

@@ -102,10 +102,13 @@ pub(in crate::conversation) fn begin_conversation(
 /// `GameModeDialog::ShowLine` (0x0068E250) as far as the rules hold it, in its order: the journal's line (the speaker's
 /// name strref and the line's text, `AddConversationLine` 0x006F25E0); the line and its speaker kept; then, for a
 /// staged line (not a slideshow's) with no cut: the speaker and the camera partner made participants, the marked
-/// participants removed and every one released (0x0068E3F1 to 0x0068E43F), and, for a speaker that is a creature, event
-/// 86 delivered at once to the module (0x0068E7E7). A line's cut writes its run time to the timer once the host has
-/// made it ([`DialogueMode::resolve_line_cut`]); until then the timer stands at 0. The voice, the gesture and the camera
-/// are the host's ([`DialogueMode::take_line_to_voice`]).
+/// participants removed and every one released (0x0068E3F1 to 0x0068E43F); the camera partner turned to the speaker
+/// and, where both are creatures, the speaker to the partner, each look-at given its slot 1 (`SetLookAtTarget(id, 1)`
+/// 0x0069EAA0), enabled (`LookAt::Enable` 0x006CAB00), its eye offset cleared and kept so (0x0068E60A to 0x0068E6EB);
+/// for a speaker that is a creature, event 86 delivered at once to the module (0x0068E7E7); and, for a speaker that
+/// exists, whether the line reverts (+0x2C8, read by [`DialogueMode::take_reply`]). A line's cut writes its run time to
+/// the timer once the host has made it ([`DialogueMode::resolve_line_cut`]); until then the timer stands at 0. The
+/// voice, the gesture and the camera are the host's ([`DialogueMode::take_line_to_voice`]).
 pub(in crate::conversation) fn show_line(
     screen: &mut Screen,
     talk: &mut Talk<'_>,
@@ -139,8 +142,21 @@ pub(in crate::conversation) fn show_line(
     let partner = staging::partner_is(controlled, owner, talk.world.hero(), OBJECT_INVALID);
     let partner = is_creature(talk.world, partner).then_some(partner);
     conversation.stage_without_cut(talk, speaker, partner);
+    if let Some(partner) = partner {
+        let speaks = is_creature(talk.world, speaker);
+        for (me, other) in std::iter::once((partner, speaker)).chain(speaks.then_some((speaker, partner))) {
+            if let Some(look) = talk.world.look_at(me) {
+                look.set_conversation_target(Some(other));
+                look.enable();
+                look.hold_eye_offset();
+            }
+        }
+    }
     if staging::sends_enters_dialogue(has_cut, is_creature(talk.world, speaker)) {
         enters_dialogue(talk.world, talk.scripts, speaker);
+    }
+    if talk.world.get(speaker).is_some() {
+        screen.revert = conversation.file().line(line).is_some_and(|l| l.revert_animation);
     }
 }
 
@@ -188,12 +204,6 @@ impl DialogueMode {
         self.shown_line().is_some() && self.screen.cut != LineCut::Ordinary
     }
 
-    /// The line shown sets its speaker's and the camera partner's look-ats on each other (0x0068E678, 0x0068E6BC): a
-    /// staged line with no cut.
-    pub fn sets_look_ats(&self) -> bool {
-        self.stages_line() && self.shown_line().is_some() && !self.plays_cut()
-    }
-
     fn shown_file_line(&self) -> Option<&FileLine> {
         let line = self.shown_line()?;
         self.file()?.line(line)
@@ -220,8 +230,8 @@ impl DialogueMode {
         self.screen.unvoiced
     }
 
-    /// A line shown that the host is to voice now (the rest of `ShowLine`: the last line's voice stopped and its revert
-    /// played, this one's voice, gesture and length), answered once a line.
+    /// A line shown that the host is to voice now (the rest of `ShowLine`: the last line's voice stopped, this one's
+    /// voice, gesture and length), answered once a line.
     pub fn take_line_to_voice(&mut self) -> bool {
         std::mem::take(&mut self.screen.unvoiced)
     }

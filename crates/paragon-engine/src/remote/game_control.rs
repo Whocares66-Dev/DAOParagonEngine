@@ -356,7 +356,7 @@ pub(super) fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     let asked = param_bool(params.as_ref(), "paused").unwrap_or(true);
     // Core handles training's refused unpause and the clock and tutorial updates on a change.
     if world.resource::<WorldClock>().paused() != asked {
-        RulesWorld::from_ecs_mut(world).set_paused(asked);
+        RulesWorld::from_ecs_mut(world).set_paused(asked, false);
     }
     Ok(json!({ "paused": world.resource::<WorldClock>().paused() }))
 }

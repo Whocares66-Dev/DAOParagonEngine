@@ -56,7 +56,7 @@ pub const FLAG_DISABLE_INPUT: i32 = 128;
 /// The `EFFECT_TYPE_*` the engine's own constructors make (effect_constants_h.nss; the exe's ScriptCommand::EFFECT*
 /// give the same numbers).
 pub const TYPE_VISUAL_EFFECT: i32 = 4;
-pub(crate) const TYPE_AOE: i32 = 5;
+pub const TYPE_AOE: i32 = 5;
 pub(crate) const TYPE_DEATH: i32 = 7;
 /// script.ldf's `EFFECT_TYPE_UPKEEP` (0x3F8, as the effects manager tests it).
 pub(crate) const TYPE_UPKEEP: i32 = 1016;
@@ -205,20 +205,6 @@ pub struct EffectData {
     /// visual is made and has not begun ([`super::visuals::start`]). An effect not started counts no time and, instant,
     /// is not dropped.
     pub started: bool,
-}
-
-impl EffectData {
-    /// The area-of-effect object id held by this effect (`CGameEffect +0x78`, `SavegameEffectResource2` 16625),
-    /// falling back to script object 0 for legacy JSON saves or tests that populated only the script array.
-    pub(crate) fn aoe_id(&self) -> Option<u32> {
-        self.aoe_object_id.or_else(|| {
-            self.script
-                .objects()
-                .first()
-                .copied()
-                .filter(|&id| id != crate::scripting::value::OBJECT_INVALID)
-        })
-    }
 }
 
 /// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state): `s_nextEffectId`

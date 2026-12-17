@@ -164,7 +164,10 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     let previous = selection(world);
     let found = is_creature(world, o);
     world.party_state_mut().selection.ids = if found { vec![o] } else { Vec::new() };
-    world.tell(SelectionSet);
+    world.tell(SelectionSet {
+        from: previous.first().copied().unwrap_or(OBJECT_INVALID),
+        to: if found { o } else { OBJECT_INVALID },
+    });
     let s = &mut world.party_state_mut().selection;
     // A change of control requests the refresh in store_controlled, including box selection.
     // Single selection also refreshes when narrowing a group to its existing controller.
@@ -185,11 +188,15 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     found
 }
 
-/// A `SetSelection` (0x006368F0) that changed the selection, told the host: the old first creature's triggers are
-/// left (`OnExit` of each, 0x00636A1B) and the new one's entered (0x00636B05), so the music regions it stands in are
-/// crossed again for the creature now controlled.
+/// A `SetSelection` (0x006368F0) that changed the selection, told the host at each call: `from`'s triggers are left
+/// (`OnExit` of each, 0x00636A1B) and, where it is not `to`, its steering reset (`PlayerSteering::Reset` 0x00763830)
+/// and its look-at offset zeroed (0x00636A61); then `to`'s triggers entered (0x00636B05). Either is OBJECT_INVALID for
+/// none (an empty selection before, no creature found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
-pub struct SelectionSet;
+pub struct SelectionSet {
+    pub from: u32,
+    pub to: u32,
+}
 
 /// The interface sound row `SetSelection` (0x006368F0) plays: `PlayGUISound(0x2B, "Click")`.
 pub(crate) const SELECTION_CLICK: i32 = 0x2B;

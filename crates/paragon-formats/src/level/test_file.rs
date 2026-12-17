@@ -73,6 +73,8 @@ impl Gff4 {
                 gff4::primitive_size(kind) as u32
             };
         }
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        laid.sort_by_key(|f| f.0);
         self.templates.push(Shape {
             label,
             fields: laid,

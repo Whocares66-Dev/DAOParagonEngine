@@ -5,10 +5,9 @@
 //!
 //! What happens to one, in order:
 //! 1. It is made. A script's flies at once ([`fire_projectile`]). A shooter's is made at its clip's "Projectile Load"
-//!    and held at its hand ([`load_attack_projectile`]), as a shooting placeable's is
-//!    ([`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load));
-//!    either is queued on its maker until the launch. An ability's is made flying at its launch
-//!    ([`launch_ability_projectile`]).
+//!    and held at its hand ([`load_projectile`], an attack's and an ability's use's alike), as a shooting placeable's
+//!    is ([`placeable_on_anim_event_projectile_load`](crate::world::objects::placeables::placeable_on_anim_event_projectile_load));
+//!    either is queued on its maker until the launch.
 //! 2. A held one is launched at the clip's "Projectile Fire" ([`launch_projectile`]): it leaves the hand, the
 //!    ammunition is spent, and a miss is turned to a point past its target.
 //! 3. The projectile manager's update flies every flying projectile each frame of game time
@@ -26,10 +25,7 @@ mod launch;
 #[cfg(test)]
 pub(crate) use flight::fly_projectiles;
 pub use flight::{Arrived, NoLevel, ProjectileHost, arrive, update_projectile};
-pub(crate) use launch::{
-    CONSTRUCTED_SOURCE, add_projectile, fire_projectile, launch_ability_projectile, launch_projectile,
-    load_attack_projectile, load_target,
-};
+pub(crate) use launch::{CONSTRUCTED_SOURCE, add_projectile, fire_projectile, launch_projectile, load_projectile};
 
 use crate::game::combat::CastRecord;
 use crate::game::combat::ability::Flight;
@@ -55,7 +51,7 @@ pub(crate) const CONSTRUCTED_CASTER_HOOK: i32 = 2;
 
 /// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at
 /// 0x007E84C4..0x007E84D0.
-const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
+pub(crate) const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
 
 /// Where a projectile is in its life (`CProjectile`'s state +0x448 and its removal mark +0x444). Its arrival ends it:
 /// the stay (+0x448 3) and the cessation (4) are its drawing's.

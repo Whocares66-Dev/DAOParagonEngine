@@ -98,7 +98,7 @@ impl StageView<'_> {
     fn get_ground_delta(&self, tag: &str) -> f32 {
         let stage = (self.stage.0.core(), self.stage.1.core());
         step::get_ground_delta(self.stage_local_place(tag).core(), stage, |p, range| {
-            self.ground.and_then(|g| g.trace_ground_height(p.to_array(), range))
+            self.ground.and_then(|g| g.cut_ground_height(p.to_array(), range))
         })
     }
 
@@ -168,10 +168,10 @@ impl StageView<'_> {
     }
 }
 
-/// The stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the
-/// speaker to the hero (0x007CD030, 0x007CD040); else the area's StageList entry of the line's
-/// ConversationStageName (exact name) nearest the hero, its heading's yaw alone (0x007D2AA0); else none.
-/// An empty ConversationStageName is none either way.
+/// Part of the stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the speaker to the
+/// hero (0x007CD030, 0x007CD040); else the area's StageList entry of the line's ConversationStageName (exact name)
+/// nearest the hero, its heading's yaw alone (0x007D2AA0); else none. An empty ConversationStageName is none either
+/// way.
 ///
 /// A stage the area does not have is none as well, and `None` is the exe's false: 0x007D2AA0 (ID 20798) returns 0
 /// before it sets the stage, which keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898
@@ -227,7 +227,7 @@ pub(super) fn set_stage_by_tag(
     stage.map(|(at, turn)| (at.glam(), Quat::from_xyzw(turn.x, turn.y, turn.z, turn.w)))
 }
 
-/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the
+/// Part of `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the
 /// henchman's actor is first bound), whole, as core's
 /// [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions
 /// after the first removed, the cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the
@@ -513,7 +513,7 @@ mod tests {
         // query.
         let under = |x: f32| {
             snap_to_walkmesh(Vec3::new(648.0 + x, 278.0, 0.0), |p, range| {
-                ground.trace_ground_height(p, range)
+                ground.cut_ground_height(p, range)
             })
             .map_or(0.0, |s| s.z)
         };

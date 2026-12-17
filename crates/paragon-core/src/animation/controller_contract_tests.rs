@@ -667,13 +667,10 @@ fn a_conversation_writes_slot_1_of_its_speaker_and_listener_alone() {
     let me = creature(&mut w, area, 0, Vec3::ZERO);
     let speaker = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     let bystander = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-    let line = crate::animation::looking::Heard {
-        line: Some((speaker, me)),
-        talking: true,
-        ..hearing(me)
-    };
     let mut look = a_look_at();
-    look.hear(&w, &line);
+    w.look_at(me).unwrap().set_conversation_target(Some(speaker));
+    look.take_writes(&w, me);
+    crate::animation::looking::writes_heard(&mut w);
     assert_eq!(look.slots()[0], Some(speaker));
     let mut other = a_look_at();
     other.take_writes(&w, bystander);

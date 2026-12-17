@@ -11,7 +11,7 @@ pub(super) fn clock(w: &World) -> (i32, i32) {
 /// The world timer as the app makes it at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30), the machine's clock
 /// reading `clock_us` microseconds at that moment.
 pub(super) fn made_timer(w: &mut World, clock_us: i64) {
-    crate::world::state::timer::world_timer(w, clock_us);
+    crate::world::state::timer::world_timer(w.clock_mut(), clock_us);
 }
 
 /// The world timer and the time played set as a save's load sets them (`EC::WorldTimer::Load` 0x00A36010,
@@ -33,7 +33,7 @@ pub(super) fn hold(w: &mut World, on: bool) {
 
 /// The game paused or not (`CClientExoApp::SetPaused` 0x005D6740); whether it is now as asked.
 pub(super) fn pause(w: &mut World, on: bool) -> bool {
-    w.set_paused(on)
+    w.set_paused(on, false)
 }
 
 /// Whether the game is paused.

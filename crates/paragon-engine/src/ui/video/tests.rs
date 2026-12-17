@@ -96,7 +96,7 @@ fn app() -> App {
 #[test]
 fn no_list_goes_to_the_start_menu_unpaused() {
     let mut app = app();
-    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true);
+    RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true, false);
     let before = rules::rules(app.world()).game_mode_controller().mode();
     start_with(app.world_mut(), Vec::new());
     {

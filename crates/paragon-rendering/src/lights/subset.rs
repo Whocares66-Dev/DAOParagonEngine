@@ -38,8 +38,8 @@ impl Default for CutActorSubset {
 }
 
 impl CutActorSubset {
-    /// `Actor::SetModelPlace` (0x007CF450), the subset's part, for the cell the new place is in (`cell` None where
-    /// `GetCellData` finds none). An actor that drives an area's creature (`mapped`, +0x1C0 not -1: the `CMP` at
+    /// Part of `Actor::SetModelPlace` (0x007CF450), the subset's part, for the cell the new place is in (`cell` None
+    /// where `GetCellData` finds none). An actor that drives an area's creature (`mapped`, +0x1C0 not -1: the `CMP` at
     /// 0x007CF4EF) gives it the cell's index whenever the cut's light occlusion is on (the test at 0x007CF524, then
     /// `CCCreature::SetLightSubsetIndex` 0x0069E550, which keeps the creature's own index when it is the same). An
     /// actor with a model of its own (the first branch) gives it the index only where the cell was found, differs from

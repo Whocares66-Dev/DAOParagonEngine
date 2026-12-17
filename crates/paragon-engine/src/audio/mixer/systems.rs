@@ -32,6 +32,7 @@ pub(crate) fn register(app: &mut App) {
         .init_resource::<Listener>()
         .insert_resource(Volumes::from_options(&options))
         .init_resource::<ReverbPresets>()
+        .add_observer(pause_audio)
         // Sample the accepted pause and published switch before the sound systems following WorldPassSet.
         .add_systems(
             Update,
@@ -39,46 +40,54 @@ pub(crate) fn register(app: &mut App) {
                 .after(crate::scripting::world_pass::world_frame)
                 .in_set(crate::frame::WorldPassSet),
         )
+        // `UpdateSoundListener` (0x005D6610) at the head of `FrameUpdate` (0x005D7560), before the controller's update
+        // (the switch, the client pass, World_Update): the camera and the controlled creature where the last frame
+        // left them.
+        .add_systems(
+            Update,
+            place_listener
+                .after(crate::frame::InputDispatchSet)
+                .before(crate::frame::WorldPassSet),
+        )
         .add_systems(
             PostUpdate,
             (
-                place_listener,
                 crate::audio::ambience::listener_reverb,
                 drive.in_set(DriveSet),
                 reverb_buses,
             )
                 .chain()
-                // The listener takes the camera's and the controlled creature's places once the frame's transforms
-                // are propagated: where this frame is drawn from, not a frame behind, nor the origin for a creature
-                // drawn this frame (crate::transforms). Nothing before the propagation reads what the mixer does.
                 .after(TransformSystems::Propagate),
         );
 }
 
-/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of
-/// `SetCategoryPaused` outside the sound events is carried out here too: `CClientExoApp::SetPaused` (0x005D6740), each
-/// change core tells (`PauseChanged`) in order with the mode it was made in (its duck too:
-/// `paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
+/// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given.
 pub(super) fn track_mode(
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
-    mut pauses: MessageReader<paragon_core::world::state::timer::PauseChanged>,
     mut mixer: ResMut<Mixer>,
-    mut ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
 ) {
-    for change in pauses.read() {
-        if let Some((categories, paused)) = ducking
-            .as_mut()
-            .and_then(|d| d.0.pause_changed(change.paused, change.mode))
-        {
-            for category in categories {
-                mixer.set_category_paused(category, paused);
-            }
-        }
-    }
     if let Some(mode) = controller.map(|c| c.mode())
         && mixer.mode != mode
     {
         mixer.mode = mode;
+    }
+}
+
+/// One of the two callers of `SetCategoryPaused` outside the sound events, `CClientExoApp::SetPaused` (0x005D6740), at
+/// each change it makes, inside the call, with the mode it is made in (its duck too:
+/// `paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
+pub(crate) fn pause_audio(
+    change: On<paragon_core::world::state::timer::PauseChanged>,
+    mixer: Option<ResMut<Mixer>>,
+    ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
+) {
+    let (Some(mut mixer), Some(mut ducking)) = (mixer, ducking) else {
+        return;
+    };
+    if let Some((categories, paused)) = ducking.0.pause_changed(change.paused, change.mode) {
+        for category in categories {
+            mixer.set_category_paused(category, paused);
+        }
     }
 }
 

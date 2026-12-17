@@ -238,7 +238,15 @@ fn a_loaded_shot_carries_the_ammunitions_on_hit_events_of_its_load() {
     g.w.take_due_events_for_test();
     let id = g
         .with(|f| {
-            crate::game::effects::projectiles::load_attack_projectile(f.game.world, f.game.tables, c, d, ARROW_ROW)
+            crate::game::effects::projectiles::load_projectile(
+                f.game.world,
+                f.game.tables,
+                c,
+                d,
+                crate::game::effects::projectiles::CONSTRUCTED_POINT,
+                ARROW_ROW,
+                None,
+            )
         })
         .expect("an arrow");
     g.w.holdings_mut(c).unwrap().equipped.remove(&SLOT_RANGEDAMMO);

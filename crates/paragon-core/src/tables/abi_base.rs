@@ -61,8 +61,8 @@ table! { abi_base = 1 {
     speed: Int "Speed" 0x07F4F006, absent by reader;
     /// UseAbilityStart (0x00743F50) distinguishes a missing conjure animation from row 0.
     conjure_anim: Int "ConjureAnim" 0x9ABEAEF1, absent by reader;
-    /// UseAbilityStart (0x00743F50) uses no cast animation where absent.
-    cast_anim: Int "CastAnim" 0xF95409F5, absent 0;
+    /// UseAbility (0x007A7440) fails -1 where it cannot be read, before its flags test.
+    cast_anim: Int "CastAnim" 0xF95409F5, absent by reader;
     /// UseAbilityStart (0x00743F50) starts with no projectile (0x0074437F).
     projectile: Int "Projectile" 0x015032BB, absent 0;
     /// UseAbilityStart (0x00743F50) distinguishes a missing conjure effect from row 0.

@@ -175,7 +175,7 @@ pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     }
 }
 
-/// `ReadFromSave` (0x006FED90) keeps each saved bark as a queued re-making (+0x34); the update takes them with
+/// Part of `ReadFromSave` (0x006FED90) keeps each saved bark as a queued re-making (+0x34); the update takes them with
 /// `SwapRemoveAt(0)`: the first, then the last moved into its place, and so on. The order the queue of `n` is taken in.
 pub fn restore_order(n: usize) -> Vec<usize> {
     let mut queue: Vec<usize> = (0..n).collect();

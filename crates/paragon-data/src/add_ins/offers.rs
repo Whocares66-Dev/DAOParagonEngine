@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paragon_core::app::add_ins::{EXECUTABLE_VERSION, check_game_version, resolve_content_image};
+use paragon_assets::{EXECUTABLE_VERSION, check_game_version, resolve_content_image};
 use paragon_core::gui::panels::content::Offer;
 use paragon_core::gui::panels::datetime::format_localized_number;
 use paragon_core::scripting::strings::wcstol;
@@ -102,8 +102,8 @@ pub fn load_offers(
 
 #[cfg(test)]
 mod tests {
-    use paragon_core::app::add_ins::{AddInRecord, DEFAULT_IMAGE};
     use paragon_core::gui::tree::Tree;
+    use paragon_formats::addins::{AddInRecord, DEFAULT_IMAGE};
 
     use super::*;
 

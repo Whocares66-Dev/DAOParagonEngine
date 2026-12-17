@@ -102,7 +102,7 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
         c,
         CommandData {
             kind: WAIT,
-            floats: vec![7.5],
+            ints: vec![7500],
             silent: true,
             ..CommandData::default()
         },
@@ -196,7 +196,7 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
     // signal set.
     let order = CommandData {
         kind: WAIT,
-        floats: vec![1.0],
+        ints: vec![1000],
         player_issued: true,
         ..CommandData::default()
     };
@@ -213,12 +213,12 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
 }
 
 /// When a save writes a Wait, it shall write its time as int 0 in whole milliseconds and no float, and a load shall
-/// read int 0 back as the wait's seconds. [Command::Write 0x007439C0; CommandWait 0x0066FDB0 keeps milliseconds]
+/// read int 0 back as it is. [Command::Write 0x007439C0; CommandWait 0x0066FDB0 keeps milliseconds]
 #[test]
 fn a_saved_wait_holds_its_whole_milliseconds() {
     let wait = CommandData {
         kind: WAIT,
-        floats: vec![1.5],
+        ints: vec![1500],
         ..CommandData::default()
     };
     let saved = wait.to_saved();
@@ -226,7 +226,7 @@ fn a_saved_wait_holds_its_whole_milliseconds() {
     assert!(saved.data.floats().is_empty());
     assert_eq!(round_trip(wait.clone()), wait);
     // A save of the original: a hero's Wait with int 0 = 1000.
-    assert_eq!(CommandData::from_saved(&saved_wait(1000), AREA, FACING).floats, [1.0]);
+    assert_eq!(CommandData::from_saved(&saved_wait(1000), AREA, FACING).ints, [1000]);
 }
 
 /// When a save writes a PlayAnimation, it shall write the exe's layout (the row at int 0, the loops at 2, the blend
@@ -490,13 +490,13 @@ fn a_saved_command_under_way_comes_back_under_way_with_its_list() {
     );
     let o = world.orders(hero).unwrap();
     assert_eq!(
-        o.current.as_ref().map(|c| (c.kind, c.floats.clone())),
-        Some((WAIT, vec![0.9])),
+        o.current.as_ref().map(|c| (c.kind, c.ints.clone())),
+        Some((WAIT, vec![900])),
         "under way"
     );
     assert_eq!(
-        o.commands.iter().map(|c| c.floats.clone()).collect::<Vec<_>>(),
-        [vec![0.1]],
+        o.commands.iter().map(|c| c.ints.clone()).collect::<Vec<_>>(),
+        [vec![100]],
         "the queue behind it"
     );
     let ids: Vec<u64> = o.current.iter().chain(&o.commands).map(|c| c.id).collect();
@@ -577,7 +577,7 @@ fn a_wait_saved_under_way_goes_on_for_what_was_left_of_it() {
     // one saved mid-way comes back with its time spent and length.
     let wait = CommandData {
         kind: WAIT,
-        floats: vec![2.0],
+        ints: vec![2000],
         ..CommandData::default()
     };
     let back = loaded(
@@ -654,9 +654,9 @@ fn a_save_with_no_command_under_way_loads_none() {
             .unwrap()
             .commands
             .iter()
-            .map(|c| c.floats[0])
+            .map(|c| c.ints[0])
             .collect::<Vec<_>>(),
-        [0.1, 0.2]
+        [100, 200]
     );
     assert!(world.restore_commands(hero, None, Vec::new(), Some(vec![Subaction::default()])));
     let o = world.orders(hero).unwrap();
@@ -1090,6 +1090,14 @@ fn audit_ai_restoring_an_attack_does_not_run_attack_start() {
 }
 
 #[test]
+fn audit_ai_wait_retains_script_float() {
+    // CDataArrays::SetFloat 0x00A5B7D0 stores the float independently of the command's type.
+    let mut wait = of(WAIT);
+    wait.set_float(0, 2.25);
+    assert_eq!(wait.get_float(0), 2.25);
+}
+
+#[test]
 fn audit_ai_use_step_saves_the_asked_action() {
     // UseObjectStart 0x00745920 copies the command data into step 21, including UseObject 0x007A78F0's
     // integer 0. SubAction::Write 0x00743C70 serializes that copy.
@@ -1102,4 +1110,12 @@ fn audit_ai_use_step_saves_the_asked_action() {
     let use_step = saved.last().unwrap();
     assert_eq!(use_step.kind, 21);
     assert_eq!(use_step.data.ints(), [2]);
+}
+
+#[test]
+fn audit_ai_play_retains_script_float() {
+    // SetCommandFloat 0x0066EE60 and GetCommandFloat 0x0066EDB0 operate on the same untyped array.
+    let mut play = of(PLAY_ANIMATION);
+    play.set_float(2, 0.75);
+    assert_eq!(play.get_float(2), 0.75);
 }

@@ -134,7 +134,7 @@ impl World {
         host.enter_dialogue(self);
         self.clear_current_area_type2_visuals(host);
         self.mode_states_mut().dialog.was_paused = self.paused();
-        self.set_paused(false);
+        self.set_paused(false, false);
     }
 
     /// `GameModeDialog::Leave` (0x006910D0): the leaving byte set (0x006910FE), the hostiles a conversation that began
@@ -160,7 +160,7 @@ impl World {
         self.released_walkers_mut().0 = self.conversation_state_mut().keep_out.leave();
         self.mode_states_mut().dialog.leaving = false;
         if self.mode_states().dialog.was_paused {
-            self.set_paused(true);
+            self.set_paused(true, false);
         }
     }
 
@@ -200,14 +200,14 @@ impl World {
     fn gui_mode_enter(&mut self) {
         self.mode_states_mut().gui.finished = false;
         self.interface_mut().gui_was_paused = self.paused();
-        self.set_paused(true);
+        self.set_paused(true, false);
     }
 
     /// `GameModeGUI::Leave` (0x007188C0): the game unpaused where it is paused and was not when the mode was entered
     /// (`SetPaused(0, 0)` at 0x007189A4).
     fn gui_mode_leave(&mut self) {
         if self.paused() && !self.interface().gui_was_paused {
-            self.set_paused(false);
+            self.set_paused(false, false);
         }
     }
 
@@ -218,7 +218,7 @@ impl World {
     fn char_gen_mode_enter(&mut self) {
         let paused = self.paused();
         let enter = self.interface_mut().chargen.enter(paused);
-        self.set_paused(true);
+        self.set_paused(true, false);
         if enter.unpause_animations {
             self.clock_mut().animation_pause.set_paused(false);
         }
@@ -228,7 +228,7 @@ impl World {
     /// entered (`SetPaused(0, 0)` at 0x00719741).
     fn char_gen_mode_leave(&mut self) {
         if self.interface().chargen.leave(self.paused()) {
-            self.set_paused(false);
+            self.set_paused(false, false);
         }
     }
 

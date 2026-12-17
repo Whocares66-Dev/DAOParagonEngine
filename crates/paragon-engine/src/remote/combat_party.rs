@@ -185,7 +185,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         },
         "wait" => CommandData {
             kind: paragon_core::game::commands::WAIT,
-            floats: vec![num("seconds").unwrap_or(1.0) as f32],
+            // `CommandWait` (0x0066FDB0) keeps whole milliseconds in int 0.
+            ints: vec![(num("seconds").unwrap_or(1.0) * 1000.0) as i32],
             ..CommandData::default()
         },
         // S5: CommandAttack(target, nForcedResult) as `ScriptCommand::COMMANDATTACK` (0x0066E710) makes it: the forced

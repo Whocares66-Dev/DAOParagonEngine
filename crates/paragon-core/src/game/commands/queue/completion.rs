@@ -279,8 +279,11 @@ impl World {
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the
         // jump at 0x00746BE0 straight to EndShared).
         if kind == USE_ABILITY {
-            // Pending can reserve the item before SetAbilityResult has populated the cast
-            // record. Use the resolved command slot, falling back to the record for older uses.
+            // Improvement over the exe (35ec58cc2): `UseAbilityEnd` (0x00746BA0, CSCommandHandler.cpp:2002-2010) lets
+            // go only of the item an item cast record names, but `UseAbilityPending` (0x007A83F0) reserves the item
+            // before its script answers, so a use refused there kept its reservation and the stack stayed held from
+            // the rest of the party. The end lets go of the command's resolved item, else the record's. Pinned by
+            // `refused_item_pending_releases_actual_reserved_item`.
             if let Some(o) = self.creature_mut(object) {
                 o.combat.ability_ended(o.timers.party_byte);
                 let item = match done.object(1) {
@@ -288,11 +291,10 @@ impl World {
                     item => item,
                 };
                 if status != SUCCESSFUL {
-                    // The ability's ConjureVFX is removed past the failure test (0x00746BEC, 0x00746C29).
-                    self.tell(crate::game::cast::use_ability::FailedUse {
-                        creature: object,
-                        ability: third_int,
-                    });
+                    // The ability's ConjureVFX is removed at once past the failure test (0x00746BEC, 0x00746C29),
+                    // before the reservation and the shared end.
+                    let game = &mut crate::game::Game::new(self, tables, None);
+                    crate::game::cast::use_ability::remove_conjure_visual(game, object, third_int);
                     can_use::release_for_use(self, object, item);
                 }
             }

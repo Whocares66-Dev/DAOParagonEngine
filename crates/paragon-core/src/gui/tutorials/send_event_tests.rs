@@ -12,7 +12,7 @@ fn training(mode: i32, kind: i32) -> World {
         kind,
         event: 0,
     });
-    w.set_paused(true);
+    w.set_paused(true, false);
     w
 }
 
@@ -21,7 +21,7 @@ fn training(mode: i32, kind: i32) -> World {
 #[test]
 fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks() {
     let mut w = training(2, 5);
-    assert!(!w.set_paused(false));
+    assert!(!w.set_paused(false, false));
     assert!(
         !user_set_paused(&mut crate::game::Game::bare(&mut w), false),
         "the step does not wait for 1069"
@@ -29,7 +29,7 @@ fn a_training_mode_refuses_each_unpause_but_the_players_for_the_step_that_asks()
     assert!(w.paused());
 
     let mut w = training(2, 1069);
-    assert!(!w.set_paused(false), "no script, load or screen unpauses");
+    assert!(!w.set_paused(false, false), "no script, load or screen unpauses");
     assert!(w.paused());
     assert!(user_set_paused(&mut crate::game::Game::bare(&mut w), false));
     assert!(!w.paused());
@@ -91,16 +91,16 @@ fn user_toggle_pause_0x006403c0_goes_on_for_the_step_that_waits_for_the_unpause(
 #[test]
 fn outside_a_training_mode_the_unpause_goes_on() {
     let mut w = training(0, 1069);
-    assert!(w.set_paused(false));
+    assert!(w.set_paused(false, false));
     assert!(!w.paused());
     let mut w = training(3, 5);
-    w.set_paused(true);
-    assert!(w.set_paused(true));
+    w.set_paused(true, false);
+    assert!(w.set_paused(true, false));
     user_set_paused(&mut crate::game::Game::bare(&mut w), false);
     assert!(w.paused());
     let mut free = World::default();
     free.interface_mut().training_mode = 3;
-    assert!(free.set_paused(false), "already unpaused: nothing to refuse");
+    assert!(free.set_paused(false, false), "already unpaused: nothing to refuse");
 }
 
 /// The call RefreshPopup (0x006931E0) makes into the popup layer (scene 0x1E): `PopupLayer.RefreshTrainingTutorial`
@@ -118,13 +118,16 @@ fn refresh_call() -> Invoke {
 #[test]
 fn a_refused_unpause_refreshes_the_training_popup_once() {
     let mut w = training(2, 5);
-    assert!(!w.set_paused(false));
+    assert!(!w.set_paused(false, false));
     assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
     assert!(!user_set_paused(&mut crate::game::Game::bare(&mut w), false));
     assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call(), refresh_call()]);
 
     let mut w = training(2, 1069);
-    assert!(!w.set_paused(false), "byPlayer 0 for the 1069 step is refused too");
+    assert!(
+        !w.set_paused(false, false),
+        "byPlayer 0 for the 1069 step is refused too"
+    );
     assert_eq!(w.told::<crate::gui::views::Invoke>(), [refresh_call()]);
 }
 
@@ -140,7 +143,7 @@ fn a_refresh_leaves_the_pause_and_the_tutorials_as_they_were() {
     });
     w.interface_mut().tutorials.paused = true;
     let before = w.interface().tutorials.clone();
-    assert!(!w.set_paused(false));
+    assert!(!w.set_paused(false, false));
     assert!(w.paused());
     let after = &w.interface().tutorials;
     assert_eq!(after.entries, before.entries);
@@ -155,7 +158,7 @@ fn a_refresh_leaves_the_pause_and_the_tutorials_as_they_were() {
 #[test]
 fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
     let mut w = training(0, 5);
-    assert!(w.set_paused(false));
+    assert!(w.set_paused(false, false));
     assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
     let mut w = training(2, 1069);
@@ -163,11 +166,11 @@ fn an_unpause_let_through_or_a_call_that_changes_nothing_refreshes_nothing() {
     assert!(w.told::<crate::gui::views::Invoke>().is_empty());
 
     let mut w = training(2, 5);
-    assert!(w.set_paused(true), "already paused");
+    assert!(w.set_paused(true, false), "already paused");
     assert!(user_set_paused(&mut crate::game::Game::bare(&mut w), true));
     let mut free = World::default();
     free.interface_mut().training_mode = 2;
-    assert!(free.set_paused(false), "already unpaused");
+    assert!(free.set_paused(false, false), "already unpaused");
     assert!(w.told::<crate::gui::views::Invoke>().is_empty());
     assert!(free.told::<crate::gui::views::Invoke>().is_empty());
 }

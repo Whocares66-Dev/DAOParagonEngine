@@ -245,7 +245,7 @@ fn a_current_commands_subactions_survive_loading_and_saving_again() {
     let hero = w.hero();
     let current = CommandData {
         kind: WAIT,
-        floats: vec![10.0],
+        ints: vec![10000],
         ..Default::default()
     }
     .to_saved();

@@ -1,7 +1,7 @@
 use super::curve::curves;
 use super::{Curve, NO_ACTOR, UNCHANGED, list_structs, slot_float, slot_floats, text};
 use crate::gff4;
-use crate::plot::{LocalisedString, slot_byte, slot_word};
+use crate::plot::{LocalisedString, slot_word};
 
 const TAG: u32 = 1;
 pub(super) const TEXT: u32 = 22;
@@ -353,12 +353,12 @@ impl Action {
     /// An action as `Action::Action` (0x007DA530) and its type's constructor read it; none for a type `CreateAction`
     /// (0x007DDAA0) makes nothing of.
     fn of(bytes: &[u8], s: &gff4::Struct<'_>) -> Option<Self> {
-        let kind = Kind::of(bytes, s, slot_byte(bytes, s, ACTION_TYPE).unwrap_or(NO_TYPE))?;
+        let kind = Kind::of(bytes, s, s.read_byte(ACTION_TYPE).unwrap_or(NO_TYPE))?;
         Some(Self {
             template: s.label().to_owned(),
             start: slot_float(bytes, s, ACTION_START).unwrap_or(0.0),
             stop: slot_float(bytes, s, ACTION_STOP).unwrap_or(0.0),
-            category: slot_byte(bytes, s, ACTION_CATEGORY).unwrap_or(NO_CATEGORY),
+            category: s.read_byte(ACTION_CATEGORY).unwrap_or(NO_CATEGORY),
             curves: curves(bytes, s, ACTION_CURVES),
             kind,
         })
@@ -403,8 +403,8 @@ impl Kind {
     /// switch has no case of.
     fn of(bytes: &[u8], s: &gff4::Struct<'_>, number: u8) -> Option<Self> {
         let float = |label, default| slot_float(bytes, s, label).unwrap_or(default);
-        let flag = |label| slot_byte(bytes, s, label).is_some_and(|b| b != 0);
-        let byte = |label| slot_byte(bytes, s, label).unwrap_or(0);
+        let flag = |label| s.read_byte(label).is_some_and(|b| b != 0);
+        let byte = |label| s.read_byte(label).unwrap_or(0);
         Some(match number {
             PLAY_ANIMATION => Self::PlayAnimation(PlayAnimation::of(bytes, s)),
             MAKE_ACTIVE_CAMERA => Self::MakeActiveCamera {
@@ -419,8 +419,8 @@ impl Kind {
                     .map(|p| EffectParameter {
                         name: text(&p, PARAMETER_NAME),
                         value: slot_float(bytes, &p, PARAMETER_VALUE).unwrap_or(0.0),
-                        curve: slot_byte(bytes, &p, PARAMETER_CURVE).unwrap_or(0) as i8,
-                        element: slot_byte(bytes, &p, PARAMETER_ELEMENT).unwrap_or(0) as i8,
+                        curve: p.read_byte(PARAMETER_CURVE).unwrap_or(0) as i8,
+                        element: p.read_byte(PARAMETER_ELEMENT).unwrap_or(0) as i8,
                     })
                     .collect(),
             }),
@@ -500,7 +500,7 @@ impl Kind {
 
 impl PlayAnimation {
     fn of(bytes: &[u8], s: &gff4::Struct<'_>) -> Self {
-        let flag = |label| slot_byte(bytes, s, label).is_some_and(|b| b != 0);
+        let flag = |label| s.read_byte(label).is_some_and(|b| b != 0);
         let float = |label| slot_float(bytes, s, label).unwrap_or(0.0);
         let play_gad = flag(ANIMATION_PLAY_GAD);
         let link_to_movement = float(ANIMATION_LINK_TO_MOVEMENT);

@@ -87,7 +87,7 @@ impl World {
         let areas: Vec<u32> = self.effects(id).map_or_else(Vec::new, |o| {
             o.valid()
                 .filter(|e| e.kind == crate::game::effects::TYPE_AOE)
-                .filter_map(crate::game::effects::EffectData::aoe_id)
+                .filter_map(|e| e.aoe_object_id)
                 .collect()
         });
         for aoe in areas {

@@ -1,5 +1,5 @@
 use super::AreaVars;
-use paragon_formats::{area as file, gff3};
+use paragon_formats::area as file;
 
 /// Something an area places (core's area::Placed): its template (empty for a waypoint), tag,
 /// place and turn (x, y, z, w) in the level, whether it is active, and the ints of its own
@@ -156,19 +156,11 @@ impl InstanceFields {
     }
 }
 
-/// A waypoint's map note, as its area places it (core's area::Waypoint).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct MapNote {
-    pub enabled: bool,
-    /// A row of waypointtypes (table 106): its Icon is the pin's picture.
-    pub kind: i32,
-    /// The note's text, a string reference (u32::MAX for none).
-    pub text: u32,
-}
+pub use paragon_formats::area::MapNote;
 
 /// An object of an area: its placed part, its VarTable (read off its struct) and its kind's own fields.
-pub(super) fn object(mut placed: file::Placed, vars: Option<gff3::Struct<'_>>) -> AreaObject {
-    let (AreaVars { ints, floats, texts }, _) = vars.as_ref().map_or_default(AreaVars::read);
+pub(super) fn object(mut placed: file::Placed) -> AreaObject {
+    let AreaVars { ints, floats, texts } = AreaVars::read(std::mem::take(&mut placed.variables));
     AreaObject {
         template: std::mem::take(&mut placed.template_res_ref),
         tag: std::mem::take(&mut placed.tag),

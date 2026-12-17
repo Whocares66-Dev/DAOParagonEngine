@@ -33,8 +33,9 @@ use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::commands::{ATTACK, SUBACTION_CAST, SUBACTION_CONJURE, SUBACTION_PENDING};
 use crate::math::Vec3;
 use crate::world::World;
+use crate::world::game::Data;
 use crate::world::objects::scene;
-pub use conjure::{FailedUse, take_failed_uses};
+pub(crate) use conjure::remove_conjure_visual;
 pub use impact::{Launched, LoadedShot};
 
 /// The depletable a use's cost is taken from, for the trace: property 8, mana or stamina.
@@ -83,7 +84,7 @@ pub trait UseHost: CarrierHost {
 }
 
 /// A creature's use-ability command under way.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Casting {
     pub command: u64,
     pub ability: i32,
@@ -91,9 +92,6 @@ pub struct Casting {
     pub target: u32,
     /// The ground target's place (the command's vector).
     pub point: Vec3,
-    /// An object target's place when last seen alive (at the start, then each run of the turn), for a projectile launched
-    /// after the target is gone.
-    pub seen: Vec3,
     /// The use's sub-actions' vector 0 (`UseAbilityStart` 0x00743F50, its `SetVector(0)` on sub-action 50's data): the
     /// target's position when the command began, else the command's point. COMMAND_PENDING's location and the aim's
     /// point when the target is gone (`UseAbilityPending` 0x007A83F0: `GetVector(0)` at 0x007A846E, pushed at
@@ -138,9 +136,6 @@ pub struct Casting {
     /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60, CALL 0x0069EBF0 at 0x006B729A) hands the caster's cast
     /// record to it and resets the caster's, at the load, not the launch.
     pub load: Option<f32>,
-    /// The cast record the load handed to the projectile: the launch's event reads its ability and vector
-    /// (`RaiseProjectileLaunched` 0x006AFA40), and the impact the launch makes carries its resistance.
-    pub loaded: Option<crate::game::combat::CastRecord>,
     /// The target, point and hook the load made the projectile with ([`LoadedShot`]): none before the load.
     pub shot: Option<LoadedShot>,
     /// The creature's seconds out of the scene ([`crate::world::objects::scene::away`]) the phase's animation times
@@ -149,7 +144,7 @@ pub struct Casting {
 }
 
 /// Where a use is in its sub-actions.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum CastPhase {
     Approach,
     /// The conjure, until when, and when its loop clip takes over from its start.
@@ -230,7 +225,7 @@ pub enum UseStep {
 
 /// A use's step on its owner's list: which one, and the use's state as the step before it left it (each step hands its
 /// state on to the ones behind it when it runs: [`crate::game::carry_out::sub_actions::SubActionList::hand_on_use`]).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct UseAbility {
     pub step: UseStep,
     pub casting: Casting,
@@ -281,7 +276,10 @@ impl UseAbility {
     pub fn started(casting: Casting) -> Vec<Entry> {
         let count = usize::from(casting.moves.turn) + usize::from(!casting.row.conjure_unread);
         let mut steps = Vec::with_capacity(count);
-        let entry = |step| Entry::giving_way(SubAction::Use(Box::new(Self { step, casting })));
+        let entry = |step| {
+            let casting = casting.clone();
+            Entry::giving_way(SubAction::Use(Box::new(Self { step, casting })))
+        };
         if casting.moves.turn {
             steps.push(entry(UseStep::Turn));
         }
@@ -295,7 +293,10 @@ impl UseAbility {
     /// conjure (7) and the use (8), copies of its data, each with byte 1 (`AddSubAction(7, .., 0, 1, 0)` and
     /// `AddSubAction(8, .., 0, 1, 0)`), so a soft clear leaves the use from there on.
     pub(crate) fn queued_by_pending(casting: Casting) -> [Entry; 2] {
-        let entry = |step| Entry::new(SubAction::Use(Box::new(Self { step, casting })), true);
+        let entry = |step| {
+            let casting = casting.clone();
+            Entry::new(SubAction::Use(Box::new(Self { step, casting })), true)
+        };
         [entry(UseStep::Conjure), entry(UseStep::Cast)]
     }
 }
@@ -385,13 +386,13 @@ impl Casting {
 
     /// What every run of the conjure and the cast does first: the clip's events (a cast's impact, its projectile's load
     /// and launch, the clips that follow it) are the animation's, which does not run while the creature is out of the
-    /// scene; and the clip's "Projectile Load" (0x006B6F60) before the launch hands the cast record to the projectile,
-    /// the caster's reset.
-    fn each_run(&mut self, world: &mut World, host: &dyn UseHost, object: u32) {
+    /// scene; and the clip's "Projectile Load" (0x006B6F60) before the launch makes the projectile, the cast record
+    /// handed to it and the caster's reset.
+    fn each_run(&mut self, world: &mut World, tables: &dyn Data, host: &dyn UseHost, object: u32) {
         let now = host.now();
         // A CastAnim 0 use's impact is not one (sub-action 8 queues it itself, 0x007A7440) and is scheduled in the step
         // that raises it.
         self.wait_for_scene(scene::away(world, object));
-        self.load_projectile(world, object, now);
+        self.load_projectile(world, tables, object, now);
     }
 }

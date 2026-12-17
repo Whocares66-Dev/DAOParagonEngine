@@ -87,7 +87,7 @@ use curve::curves;
 use crate::bytes::{self, ReadError};
 use crate::conversation;
 use crate::gff4;
-use crate::plot::{slot_byte, slot_word};
+use crate::plot::slot_word;
 
 const NAME: u32 = 2;
 const AREA: u32 = 3010;
@@ -278,7 +278,7 @@ impl Cutscene {
     pub fn of(file: &gff4::File<'_>, cut: &gff4::Struct<'_>) -> Self {
         let bytes = file.bytes();
         let float = |label| slot_float(bytes, cut, label);
-        let flag = |label| slot_byte(bytes, cut, label).map(|b| b != 0);
+        let flag = |label| cut.read_byte(label).map(|b| b != 0);
         Self {
             area: text(cut, AREA),
             run_time: float(RUN_TIME).unwrap_or(0.0),
@@ -317,7 +317,7 @@ impl Actor {
         let word = |label| slot_word(bytes, s, label);
         let signed = |label| word(label).map(|w| w as i32);
         let float = |label| slot_float(bytes, s, label);
-        let flag = |label| slot_byte(bytes, s, label).map(|b| b != 0);
+        let flag = |label| s.read_byte(label).map(|b| b != 0);
         Some(Self {
             name: text(s, NAME),
             id,
@@ -331,7 +331,7 @@ impl Actor {
             final_position: slot_floats(bytes, s, ACTOR_FINAL_POSITION).unwrap_or_default(),
             final_orientation: slot_floats(bytes, s, ACTOR_FINAL_ORIENTATION).unwrap_or(IDENTITY),
             camera_target: word(ACTOR_CAMERA_TARGET).filter(|&t| t != NO_ACTOR),
-            inventory: slot_byte(bytes, s, ACTOR_INVENTORY).unwrap_or(EVERY_SLOT),
+            inventory: s.read_byte(ACTOR_INVENTORY).unwrap_or(EVERY_SLOT),
             pose: signed(ACTOR_POSE).filter(|&p| p != NONE),
             pose_speed: float(ACTOR_POSE_SPEED).unwrap_or(UNCHANGED),
             pose_humanoid: flag(ACTOR_POSE_HUMANOID).unwrap_or(true),

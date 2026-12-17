@@ -561,3 +561,18 @@ fn failed_cut_after_choice_voices_the_ordinary_line_once() {
     s.tick(50);
     assert!(s.mode().offered());
 }
+
+/// Only TakeReply 0x0068D8F0 plays the revert, never AbortConversation 0x0068F470.
+#[test]
+fn aborting_a_line_does_not_play_its_revert() {
+    use paragon_core::animation::play::RowPlay as PlayRow;
+    let mut npc = line(Kind::Npc, 7, None);
+    npc.revert_animation = Some(1);
+    let mut stage = Stage::new(vec![npc], None);
+    stage.app.add_message::<PlayRow>();
+    stage.tick(1);
+    stage.app.world_mut().resource_mut::<Messages<PlayRow>>().clear();
+    stage.app.insert_resource(Dialogue::default());
+    stage.tick(1);
+    assert!(stage.app.world().resource::<Messages<PlayRow>>().is_empty());
+}

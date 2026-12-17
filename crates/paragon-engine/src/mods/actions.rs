@@ -209,7 +209,7 @@ fn apply_action_world_only(world: &mut RulesWorld, action: &ModAction) {
             set_animation_paused(world, *creature, *frozen);
         }
         ModAction::SetPaused { paused, .. } => {
-            world.set_paused(*paused);
+            world.set_paused(*paused, false);
         }
         ModAction::FaceTarget { creature, target } => {
             face_target_creature(world, *creature, *target);

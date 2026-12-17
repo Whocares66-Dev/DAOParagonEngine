@@ -37,9 +37,10 @@
 //! # Reading
 //!
 //! The exe reads a number by its field's slot whatever the field's type (`Gff4::StructReader::ReadDword` and
-//! `ReadByte`, 0x004EBFC0), so a number here is the slot's word or byte ([`slot_word`], [`slot_byte`]): on the game's
-//! files, where every field has the type above, that is the typed value. A string and a talk-table string are read by
-//! their type. A field the struct lacks is `None`, and each field's doc gives what the exe takes for it then.
+//! `ReadByte`, 0x004EBFC0), so a number here is the slot's word or byte ([`slot_word`],
+//! [`gff4::Struct::read_byte`]): on the game's files, where every field has the type above, that is the typed value.
+//! A string and a talk-table string are read by their type. A field the struct lacks is `None`, and each field's doc
+//! gives what the exe takes for it then.
 
 use crate::bytes::{self, ReadError};
 use crate::gff4;
@@ -90,13 +91,6 @@ pub const FIRST_DEFINED: i32 = BITS_A_WORD * STORED_WORDS as i32;
 pub(crate) fn slot_word(bytes: &[u8], s: &gff4::Struct<'_>, label: u32) -> Option<u32> {
     let at = s.offset().checked_add(s.field(label)?.offset as usize)?;
     bytes::u32_at(bytes, at, "GFF4 slot").ok()
-}
-
-/// A number field's slot's first byte whatever the field's type, as `Gff4::StructReader::ReadByte` (0x004EBFC0)
-/// reads it. None as for [`slot_word`].
-pub(crate) fn slot_byte(bytes: &[u8], s: &gff4::Struct<'_>, label: u32) -> Option<u8> {
-    let at = s.offset().checked_add(s.field(label)?.offset as usize)?;
-    bytes::u8_at(bytes, at, "GFF4 slot").ok()
 }
 
 /// A talk-table string as the exe reads one (`LocalisedString::ReadGFF4` 0x0075BD30): its string id, and a text of
@@ -213,18 +207,11 @@ impl Plot {
     }
 }
 
-/// The plots of a plot file, in the file's order: every one the PlotPlots list holds, as the exe reads them. An error
-/// for bytes that are no GFF4 and for a GFF4 of another type than `"PLTS"`; no plots for a file whose list is missing
-/// or empty.
+/// The plots of a plot file, in the file's order: every one the PlotPlots list holds, as the exe reads them
+/// (`PlotManager::LoadPlotResources` 0x0075DB80 takes a `.plo` by its name and reads the root's list whatever the
+/// file's type). An error for bytes that are no GFF4; no plots for a file whose list is missing or empty.
 pub fn plots(bytes: &[u8]) -> Result<Vec<Plot>, ReadError> {
-    let file = gff4::File::parse(bytes)?;
-    if file.file_type() != "PLTS" {
-        return Err(ReadError {
-            at: 12,
-            what: "a GFF4 of another type than PLTS",
-        });
-    }
-    Ok(plots_of(&file))
+    Ok(plots_of(&gff4::File::parse(bytes)?))
 }
 
 /// The plots of a GFF4 already parsed, whatever its type.
@@ -249,7 +236,7 @@ fn plot_of(file: &gff4::File<'_>, s: &gff4::Struct<'_>) -> Plot {
         parent: s.string(PARENT),
         parent_guid: s.string(PARENT_GUID),
         entry_type: word(ENTRY_TYPE),
-        allow_pausing: slot_byte(bytes, s, ALLOW_PAUSING),
+        allow_pausing: s.read_byte(ALLOW_PAUSING),
         flags: elements(file, s, FLAGS, |f| flag_of(file, &f)),
     }
 }
@@ -261,13 +248,13 @@ fn flag_of(file: &gff4::File<'_>, s: &gff4::Struct<'_>) -> Flag {
         name: s.string(FLAG_NAME),
         reward: slot_word(bytes, s, FLAG_REWARD).map(|w| w as i32),
         journal: LocalisedString::of(s, FLAG_JOURNAL),
-        ends_plot: slot_byte(bytes, s, FLAG_ENDS_PLOT),
-        multi_reward: slot_byte(bytes, s, FLAG_MULTI_REWARD),
+        ends_plot: s.read_byte(FLAG_ENDS_PLOT),
+        multi_reward: s.read_byte(FLAG_MULTI_REWARD),
         area_location_tag: s.string(FLAG_AREA_LOCATION_TAG),
         offer_id: s.string(FLAG_OFFER_ID),
         assists: elements(file, s, ASSISTS, |a| Assist {
             tag: a.string(ASSIST_TAG),
-            advances_plot: slot_byte(bytes, &a, ASSIST_ADVANCES),
+            advances_plot: a.read_byte(ASSIST_ADVANCES),
         }),
     }
 }

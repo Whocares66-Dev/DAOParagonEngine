@@ -273,7 +273,6 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         ability: 3,
         target: 7,
         point: Vec3::ZERO,
-        seen: Vec3::ZERO,
         vector: Vec3::ZERO,
         item: OBJECT_INVALID,
         row: crate::game::combat::ability::AbilityRow::default(),
@@ -294,7 +293,6 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
         timeout: None,
         phase: crate::game::cast::use_ability::CastPhase::Approach,
         load: None,
-        loaded: None,
         shot: None,
         away: 0.0,
     };
@@ -309,23 +307,23 @@ fn a_use_gives_way_to_a_soft_clear_until_its_conjure() {
             .collect()
     };
     assert_eq!(
-        bytes(&start(casting)),
+        bytes(&start(casting.clone())),
         [(4, false), (39, false), (50, false)],
         "the start's"
     );
     assert_eq!(
-        bytes(&UseAbility::queued_by_pending(casting)),
+        bytes(&UseAbility::queued_by_pending(casting.clone())),
         [(7, true), (8, true)],
         "the pending step's"
     );
-    let mut unread = casting;
+    let mut unread = casting.clone();
     unread.row.conjure_unread = true;
     assert_eq!(
         bytes(&start(unread)),
         [(4, false), (39, false)],
         "no pending step without a conjure column"
     );
-    assert!(SubActionList::of(start(casting)).front_gives_way());
+    assert!(SubActionList::of(start(casting.clone())).front_gives_way());
     assert!(!SubActionList::of(UseAbility::queued_by_pending(casting).to_vec()).front_gives_way());
 }
 

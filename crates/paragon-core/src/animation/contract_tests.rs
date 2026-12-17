@@ -637,14 +637,17 @@ mod gog {
         for me in [a, b] {
             let mut look = looker();
             look.set_cursor_target(me, Slot2::Set(77));
+            w.look_at(me)
+                .unwrap()
+                .set_conversation_target(Some(if me == a { b } else { a }));
             look.hear(
                 &w,
                 &Heard {
                     object: Some(me),
-                    line: Some((a, b)),
                     ..Heard::default()
                 },
             );
+            crate::animation::looking::writes_heard(&mut w);
             assert_eq!(look.slots()[0], Some(if me == a { b } else { a }));
             look.neutral();
             assert_eq!(look.slots(), [None, Some(77), None]);
@@ -1252,11 +1255,11 @@ mod gog_events {
         w.ecs_mut()
             .resource_mut::<ClipEvents>()
             .raise(event(u32::MAX, 39, "gone"));
-        w.set_paused(true);
+        w.set_paused(true, false);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 2);
         assert!(body.calls.is_empty());
-        w.set_paused(false);
+        w.set_paused(false, false);
         hand_out_clip_events(&mut crate::scripting::delivery::functions(&mut w).game, &mut body);
         assert_eq!(w.ecs().resource::<ClipEvents>().waiting(), 0);
     }

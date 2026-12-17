@@ -61,7 +61,7 @@ impl AbilityRow {
             cost,
             speed: speed.unwrap_or(0),
             conjure_anim: conjure_anim.unwrap_or(0),
-            cast_anim,
+            cast_anim: cast_anim.unwrap_or(0),
             projectile,
             conjure_vfx: conjure_vfx.unwrap_or(0),
             crust: abi_base::crust_id(data, ability),

@@ -47,7 +47,7 @@
 use crate::bytes::ReadError;
 use crate::gff4;
 use crate::plot::struct_list::StructList;
-use crate::plot::{LocalisedString, slot_byte, slot_word};
+use crate::plot::{LocalisedString, slot_word};
 
 const STARTING_LIST: u32 = 12000;
 const LINE_LIST: u32 = 12002;
@@ -289,7 +289,7 @@ fn check_of(bytes: &[u8], s: &gff4::Struct<'_>) -> PlotCheck {
     PlotCheck {
         plot: s.string(PLOT_GUID),
         flag: slot_word(bytes, s, PLOT_FLAG).map(|w| w as i32),
-        test: slot_byte(bytes, s, PLOT_TEST),
+        test: s.read_byte(PLOT_TEST),
         script: s.string(SCRIPT),
         parameter: slot_word(bytes, s, SCRIPT_PARAMETER).map(|w| w as i32),
     }
@@ -303,7 +303,7 @@ fn line_of(file: &gff4::File<'_>, s: &gff4::Struct<'_>) -> Option<Line> {
     };
     let bytes = file.bytes();
     let word = |label| slot_word(bytes, s, label);
-    let byte = |label| slot_byte(bytes, s, label);
+    let byte = |label| s.read_byte(label);
     Some(Line {
         kind,
         text: LocalisedString::of(s, LINE_TEXT),

@@ -266,7 +266,7 @@ fn a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time() {
         |w| {
             step += 1;
             let secs: f32 = if step == 1 { 0.0 } else { 0.05 };
-            w.set_paused(step == 2);
+            w.set_paused(step == 2, false);
             w.clock_mut().now += f64::from(secs);
             if w.projectile_update_secs(secs).is_some() {
                 fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());

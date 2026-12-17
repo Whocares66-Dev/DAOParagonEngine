@@ -65,6 +65,8 @@ impl Builder {
                 gff4::primitive_size(kind) as u32
             };
         }
+        // The exe's writer lists a template's fields by label, their slots laid first (`MakeSortedStruct` 0x00A2B720).
+        laid.sort_by_key(|f| f.0);
         self.templates.push((label, laid, offset));
         (self.templates.len() - 1) as u16
     }
@@ -410,16 +412,16 @@ fn a_number_is_read_by_its_slot_whatever_its_type() {
     assert_eq!((read[0].priority, read[0].allow_pausing), (Some(-1), Some(2)));
 }
 
-/// The reader shall refuse, with an error and no panic, bytes that are no GFF4 and a GFF4 of another type; a file
-/// cut short anywhere shall be refused or read without panicking; and a plot list that runs past the bytes shall
-/// give no plots.
+/// The reader shall refuse, with an error and no panic, bytes that are no GFF4, and read a GFF4 of another type as
+/// the exe does (0x0075DB80); a file cut short anywhere shall be refused or read without panicking; and a plot list
+/// that runs past the bytes shall give no plots.
 #[test]
-fn another_type_or_a_file_cut_short_is_refused_and_nothing_panics() {
+fn no_gff4_or_a_file_cut_short_is_refused_and_nothing_panics() {
     let good = one_plot();
     assert!(plots(b"GFF V3.2UTC ").is_err());
     let mut other = good.clone();
     other[12..16].copy_from_slice(b"CONV");
-    assert_eq!(plots(&other).err().map(|e| e.at), Some(12));
+    assert_eq!(plots(&other).map(|p| p.len()), Ok(1));
     for cut in 0..good.len() {
         let _ = plots(&good[..cut]);
     }

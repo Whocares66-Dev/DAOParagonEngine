@@ -5,7 +5,7 @@ use super::AttackHost;
 use crate::game::Game;
 use crate::game::cast::PROJECTILE_HEIGHT;
 use crate::game::combat::attack::attack_record::Swing;
-use crate::game::effects::projectiles::{launch_projectile, load_attack_projectile};
+use crate::game::effects::projectiles::{CONSTRUCTED_POINT, launch_projectile, load_projectile};
 use crate::math::Vec3;
 
 /// Runs the projectile events when their shot clips reach them.
@@ -23,7 +23,7 @@ pub(super) fn advance_projectile(
     // "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60): the arrow made and held at the hand,
     // the main hand's record moved into it; the one place an arrow is made.
     if shot.projectile.is_none() && shot.load_at.is_some_and(|t| now >= t) {
-        shot.projectile = load_attack_projectile(f.world, f.tables, object, target, shot.row);
+        shot.projectile = load_projectile(f.world, f.tables, object, target, CONSTRUCTED_POINT, shot.row, None);
     }
     // "Projectile Fire" (`CCCreature::RaiseProjectileLaunched` 0x006AFA40, `CCObject::RaiseProjectileLaunched`
     // 0x006985A0): the oldest loaded projectile loosed and popped, nothing where none was loaded (a shot whose clips

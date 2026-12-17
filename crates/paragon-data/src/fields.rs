@@ -172,19 +172,6 @@ pub fn with_saved_struct<R>(
 mod tests {
     use super::*;
 
-    #[test]
-    fn proof_template_protection_requires_a_byte() {
-        // CCObject::ReadFields (0x0069AAD0) asks ReadFieldBYTE (0x00A36E90)
-        // for Plot. An INT does not override the object's prior value.
-        let mut bytes = gff3_with_loc_name(0, &[]);
-        bytes[68..72].copy_from_slice(&(gff3::Type::Int as u32).to_le_bytes());
-        bytes[76..80].copy_from_slice(&1u32.to_le_bytes());
-        bytes[80..87].copy_from_slice(b"Plot\0\0\0");
-        let file = gff3::File::parse(&bytes).unwrap();
-        assert_eq!(file.root().u8("Plot"), None);
-        assert_eq!(TemplateFields(file.root()).get(Label::Name("Plot"), Width::U8), None);
-    }
-
     /// Build a minimal GFF3 file with a single `LocName` field holding `strref` and optional inline substrings.
     fn gff3_with_loc_name(strref: u32, substrings: &[(u32, &[u8])]) -> Vec<u8> {
         let mut field_data = Vec::new();

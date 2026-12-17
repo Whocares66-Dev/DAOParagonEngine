@@ -289,11 +289,15 @@ impl ObjectTimer {
 /// So the main menu's world time is the date less the machine's time since it started, plus the seconds run since. On a
 /// machine up about a hundred hours that is 50 days (of two hours) before the date: vanilla showed day 450331 at the
 /// menu (#428). A load from the menu then sets the save's time (`WorldTimer::Load` 0x00A36010), and an object timer
-/// last stamped at the menu gives the whole gap on its next update.
-pub fn world_timer(world: &mut World, clock_us: i64) {
+/// last stamped at the menu gives the whole gap on its next update. The host reads the machine's clock; the rest is
+/// this.
+pub fn world_timer(clock: &mut WorldClock, clock_us: i64) {
     let ((year, month, day), (hour, minute, second, ms)) = (NEW_GAME_DATE, NEW_GAME_TIME);
-    world.set_date_time(year, month, day, hour, minute, second, ms);
-    world.clock_mut().timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
+    clock.set_timer(
+        day_number(year, month, day),
+        milliseconds_of_day(hour, minute, second, ms),
+    );
+    clock.timer_offset_ms -= (clock_us / TIMER_US_PER_MS) as f64;
 }
 
 /// The world's clock: the world timer (`EC::WorldTimer`, the app's +0xD4) with what stops it, held once. One resource
@@ -592,8 +596,8 @@ impl World {
         self.slice().update_secs(id, frame_secs)
     }
 
-    /// Part of `CClientExoApp::SetPaused` (0x005D6740), the call with byPlayer 0 ([`Self::set_paused_by`]). The game is
-    /// paused or not (the host's clock): a paused world updates no
+    /// `CClientExoApp::SetPaused` (0x005D6740): the game paused or not (the host's clock), `by_player` its byPlayer, recorded
+    /// in `UserPaused` (+0xE8, 0x005D69FA) when the state changes: a paused world updates no
     /// creature, so a command queued in a pause (the save's own: the module's GAMEMODE_CHANGE handler gives the party a
     /// Wait) begins when the game goes on, as the original's saves hold it queued.
     ///
@@ -612,20 +616,13 @@ impl World {
     /// false (the popup is refreshed instead, 0x005D68F1: [`crate::gui::tutorials::refresh_popup`]). The one exception
     /// is the player's own unpause for a step that waits for it,
     /// [`crate::gui::tutorials::user_set_paused`]: every other caller (`ToggleGamePause`, the dialogue,
-    /// the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first (0x005D6757)
+    /// the GUI and loading) passes byPlayer 0. A call that changes nothing is dropped first (0x005D6757)
     /// and answers true. The answer is whether the game is now as asked.
     ///
     /// This flag is the game's one pause: every caller of the exe's `SetPaused` calls this, and the host's world clock
-    /// follows it at the head of each frame, never the other way.
-    pub fn set_paused(&mut self, paused: bool) -> bool {
-        self.set_paused_by(paused, false)
-    }
-
-    /// `CClientExoApp::SetPaused` (0x005D6740) with `by_player`: sets the pause state and records `byPlayer` in
-    /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes. Its parts: the call with byPlayer 0
-    /// ([`Self::set_paused`]), the player's unpause of a training step ([`crate::gui::tutorials::user_set_paused`]),
-    /// the sound's share (`Ducking::pause_changed`, from [`PauseChanged`]).
-    pub(crate) fn set_paused_by(&mut self, paused: bool, by_player: bool) -> bool {
+    /// follows it at the head of each frame, never the other way. Its parts: the player's unpause of a training step
+    /// ([`crate::gui::tutorials::user_set_paused`]) and the sound's share, from [`PauseChanged`].
+    pub fn set_paused(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused() == paused {
             return true;
         }
@@ -648,7 +645,7 @@ impl World {
             self.interface_mut().tutorials.paused = false;
         }
         let mode = self.game_mode_controller().mode();
-        self.tell(PauseChanged { paused, mode });
+        self.0.trigger(PauseChanged { paused, mode });
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -690,11 +687,11 @@ impl World {
     }
 }
 
-/// A `CClientExoApp::SetPaused` (0x005D6740) that changed the pause, with the mode current at the call: the host carries
-/// out its effects for each change in order, the mode told (`GameModeExplore::OnPausedChanged` 0x0070B950, the steering
-/// stopped on an unpause) and the sound (the `OnGamePause` duck and the speech categories, 0x005D67E8..0x005D69CF,
-/// [`crate::audio::ducking::Ducking::pause_changed`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+/// A `CClientExoApp::SetPaused` (0x005D6740) that changed the pause, with the mode current at the call, triggered at the
+/// change: the host's observers carry out its effects inside the call, as the exe does, the mode told
+/// (`GameModeExplore::OnPausedChanged` 0x0070B950, the steering stopped on an unpause) and the sound (the `OnGamePause`
+/// duck and the speech categories, 0x005D67E8..0x005D69CF, [`crate::audio::ducking::Ducking::pause_changed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::event::Event)]
 pub struct PauseChanged {
     pub paused: bool,
     pub mode: crate::gui::GameMode,

@@ -150,6 +150,10 @@ pub trait Mover {
 /// the script's loop flag.
 pub(crate) const LOOP_FLAG: usize = 15;
 
+/// The command's int that names the place walked to first (`CommandMoveToMultiLocations` 0x00673280 writes ints 5 and
+/// 6; the sub-action keeps the place walked to in its int 5).
+pub(crate) const FIRST_PLACE_INT: usize = 5;
+
 /// The first place among the sub-action's vectors: vector 5 + i is place i (0x00673280, the command's layout it
 /// copies).
 pub(crate) const PLACES_FIRST_VECTOR: usize = 5;
@@ -182,15 +186,15 @@ pub struct MultiMove {
 }
 
 impl MultiMove {
-    /// The sub-action as its command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and
-    /// 6, which a load's resume sets), flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the
+    /// The sub-action as its command makes it (0x00673280): its places, the first (int 5, which a load's resume sets),
+    /// flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the
     /// command gives them, for the first run's goals. None for a command with no place.
     pub fn of_command(command: &crate::game::commands::CommandData) -> Option<(Self, (f32, f32))> {
         if command.locations.is_empty() {
             return None;
         }
         let places = command.locations.iter().map(|l| l.position).collect();
-        let first = command.ints.get(1).copied().unwrap_or(0);
+        let first = command.ints.get(FIRST_PLACE_INT).copied().unwrap_or(0);
         let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
         let walk = Self::new(places, first, command.flag(LOOP_FLAG), float(0), float(1))?;
         Some((walk, (float(0), float(1))))

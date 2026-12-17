@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use paragon_assets::Hit;
 use paragon_core::ai::movement::controller;
 use paragon_core::ai::pathfinding::placement::walk_segment;
+use paragon_core::conversation::cutscene::actor::trace_ground_height;
 use paragon_core::input::pick::NONWALKABLE;
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
@@ -57,18 +58,15 @@ impl Ground {
         self.ground_height(at).map_or(at[2], |h| h.point[2])
     }
 
-    /// `Actor::TraceGroundHeight` (0x007D8EB0), a cutscene actor's ray: from `range` above the point straight down to
-    /// -[`REACH`] (the constant 0xC7C35000, -100000.0, 0x007D8EB0), every hit under mask 0x24 (the scene's slot 0x20
-    /// call at 0x007D8F3A, PUSH 0x24), and the highest hit without the ignore flag (bit 24, [`NONWALKABLE`]; core's
-    /// `trace_ground_height`), none where nothing qualifies.
-    pub fn trace_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
+    /// Part of `Actor::TraceGroundHeight` (0x007D8EB0), a cutscene actor's ray: from `range` above the point straight
+    /// down to -[`REACH`] (the constant 0xC7C35000, -100000.0), every hit under mask 0x24 (the scene's slot 0x20 call at
+    /// 0x007D8F3A, PUSH 0x24), each with its ignore flag (bit 24, [`NONWALKABLE`]), handed to core's
+    /// `trace_ground_height`.
+    pub fn cut_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
         let c = self.0.collision.read().ok()?;
         let [x, y, z] = at;
-        c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, usize::MAX)
-            .into_iter()
-            .filter(|h| h.bits0 & NONWALKABLE == 0)
-            .map(|h| h.point[2])
-            .reduce(f32::max)
+        let hits = c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, usize::MAX);
+        trace_ground_height(hits.into_iter().map(|h| (h.point[2], h.bits0 & NONWALKABLE != 0)))
     }
 
     /// Runs `f` with a shared read guard on the level's PhysX collision scene (for batched ray queries

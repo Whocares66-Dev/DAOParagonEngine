@@ -230,7 +230,7 @@ fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::scripting::machine
 fn update_cooldowns_0x006fc7b0_does_nothing_while_paused() {
     let (mut w, _, target) = army();
     w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-    w.set_paused(true);
+    w.set_paused(true, false);
     update_army_cooldowns(&mut Game::bare(&mut w), 2.0);
     assert_eq!(w.plots().actions.cooldowns[&1].remaining, 1.0);
     assert_eq!(w.plots().actions.cooldowns[&1].percent, 1.0);

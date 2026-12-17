@@ -58,7 +58,7 @@ fn set(w: &mut World, host: &Ground, c: u32, active: bool) {
 fn wait() -> CommandData {
     CommandData {
         kind: WAIT,
-        floats: vec![1.0],
+        ints: vec![1000],
         ..CommandData::default()
     }
 }

@@ -5,11 +5,12 @@
 //! another) or another campaign than the main one is set.
 //!
 //! The add-ins and offers are not walked (their archives are enciphered and their order needs AddIns.xml): DAOLib's
-//! index is built with no Documents folder, so it has none of them enabled and takes the core's or the campaign's copy
-//! first wherever there is one. A name neither the core nor the campaign has is counted and not compared.
+//! index is built over a profile whose AddIns.xml and offers.xml list none, so it has none of them mounted and takes
+//! the core's or the campaign's copy first wherever there is one. A name neither the core nor the campaign has is counted and not compared.
 //!
 //! Where the two differ and DAOLib's copy has no bytes, the difference is the exe's rule this reader follows and
-//! DAOLib does not (a resource of no bytes is passed over, `ResourceSource::Find` 0x004E6880): counted, not failed.
+//! DAOLib does not (an archive's entry of no bytes is passed over, `ResourceSource::Find` 0x004E6880): counted, not
+//! failed.
 
 use paragon_assets::Index;
 use paragon_formats::erf::{Directory, HEADER_SIZE_V22, read_header};
@@ -278,8 +279,15 @@ fn compare(chosen: impl Fn(usize, &str) -> bool) {
         &language,
         &|path: &[&str]| campaign_place(path, &language, &voice),
     );
+    // A profile whose AddIns.xml and offers.xml list nothing, so neither side mounts an add-in or offer (with no
+    // profile at all the index would read the install's userdocs lists, Paragon's improvement over the exe).
+    let documents = std::env::temp_dir().join(format!("paragon-resources-profile-{}", std::process::id()));
+    std::fs::create_dir_all(documents.join("Settings")).unwrap();
+    std::fs::write(documents.join("Settings/AddIns.xml"), b"<AddInsList/>").unwrap();
+    std::fs::write(documents.join("Settings/offers.xml"), b"<OfferList/>").unwrap();
     let cache = std::env::temp_dir().join("paragon-index");
-    let oracle = Index::build(&game, None, Some(&cache)).expect("index");
+    let oracle = Index::build(&game, Some(&documents), Some(&cache)).expect("index");
+    std::fs::remove_dir_all(&documents).unwrap();
 
     let (mut same, mut elsewhere, mut empty_passed_over) = (0usize, 0usize, 0usize);
     let mut differing: Vec<String> = Vec::new();

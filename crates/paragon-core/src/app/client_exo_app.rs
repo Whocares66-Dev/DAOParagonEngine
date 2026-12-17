@@ -123,7 +123,7 @@ impl World {
     /// (0x005DD524 to 0x005DD568, `DADM::RequestOfferReset` 0x004A52B0): Paragon makes no online connection and keeps
     /// no offers.
     pub fn return_to_start_menu(&mut self, credits: bool) {
-        self.set_paused(false);
+        self.set_paused(false, false);
         // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at
         // 0x005DD452).
         let module = self.get(self.module()).map(|_| self.module_lists().module_name.clone());
@@ -345,7 +345,7 @@ mod tests {
     fn return_to_start_menu_0x005dd310_unpauses_the_game() {
         for credits in [false, true] {
             let mut w = World::default();
-            assert!(w.set_paused(true));
+            assert!(w.set_paused(true, false));
             w.return_to_start_menu(credits);
             assert!(!w.paused());
         }

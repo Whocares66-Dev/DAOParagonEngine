@@ -220,8 +220,8 @@ pub fn frame_effect_live(start: f32, stop: f32, t: f32) -> bool {
     start - NEAR <= t && t < stop
 }
 
-/// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with
-/// no line still speaking (+0xE8).
+/// Part of `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes
+/// (+0x11C), with no line still speaking (+0xE8).
 pub fn is_finished(ended: bool, play_until_vo: bool, speaking: bool) -> bool {
     ended && !(play_until_vo && speaking)
 }
