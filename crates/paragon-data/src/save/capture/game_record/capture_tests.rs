@@ -2,51 +2,22 @@ use super::capture;
 use crate::save::savegame;
 use crate::save::test_support::{add_area, through_das};
 use glam::Vec3;
-use paragon_core::game::party::selection;
 use paragon_core::world::World;
-use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{Save, SavedArea};
 
 /// A save of the original loaded into the script world and captured again keeps its hero, its party,
 /// its backpack and purse, its plots and what the area held (PARAGON_TEST_SAVE names the save).
 #[test]
 fn a_loaded_save_is_captured_again() {
-    let Some(game) = crate::test_support::game() else {
-        return;
-    };
-    let Ok(name) = std::env::var("PARAGON_TEST_SAVE") else {
-        return;
-    };
-    let savegame::SaveFile { save, .. } = savegame::open(&name, |_| {}).expect("open PARAGON_TEST_SAVE");
-    let install = std::sync::Arc::new(
-        paragon_assets::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
-    );
-    let (talks, _) = crate::talk_tables::Talks::new(install.clone());
-    let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
-    // The area as the host makes it: the hero in it, and the objects of the saved area as saved.
-    let area = world.add(
-        ObjectType::Area,
-        &save.campaign.entry_area,
-        &save.campaign.entry_area,
-        2,
-        paragon_core::math::Vec3::ZERO,
-    );
-    crate::save::test_support::put_party(&mut world, area);
-    // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
-    world.place_party_after_load(area, |_| {});
-    // The selection and the leader, as the host restores them (savegame.rs).
-    let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
+    for (again, original) in crate::save::roundtrip::captures() {
+        eprintln!("{}", original.name);
+        check_loaded_save(again, original);
+    }
+}
+
+fn check_loaded_save(again: Save, original: savegame::SaveFile) {
+    let save = original.save;
     let save_party = save.party.as_ref().expect("party");
-    let (selected, leader) = (known(save_party.selected), known(save_party.leader.unwrap_or(u32::MAX)));
-    selection::restore_selected(&mut world, selected, leader);
-    let again = capture(
-        &world,
-        Some(&save),
-        &savegame::SaveTree::of(save.clone()),
-        &Default::default(),
-        &|_, _| None,
-    )
-    .expect("capture");
     let again_hero = again.hero.as_ref().expect("again hero");
     let save_hero = save.hero.as_ref().expect("save hero");
     let again_party = again.party.as_ref().expect("again party");
@@ -96,8 +67,22 @@ fn a_loaded_save_is_captured_again() {
         save_hero.position,
         again_hero.position
     );
-    // And through `.das`.
-    assert_eq!(through_das(&again).hero, again.hero);
+    // CRP1 omits area-only fields and encodes absent references as sentinels.
+    // Compare the complete hero from both on-disk paths at the same point.
+    let over_original = again.write_original(&original.raw.bytes).expect("write over original");
+    let read = crate::savegame::parse(&over_original.bytes).expect("read over original");
+    let hero = read.hero.as_ref().expect("written hero");
+    assert_eq!(read.world_timer, save.world_timer);
+    assert_eq!(read.events, again.events);
+    assert_eq!(hero.stats, again_hero.stats);
+    assert_eq!(hero.effects, again_hero.effects);
+    assert_eq!(hero.equipment, again_hero.equipment);
+    assert_eq!(hero.talents, again_hero.talents);
+    assert_eq!(hero.spells, again_hero.spells);
+    assert_eq!(hero.skills, again_hero.skills);
+    assert_eq!(hero.morph, save_hero.morph);
+    assert_eq!(hero.portrait, save_hero.portrait);
+    assert_eq!(through_das(&again).hero, read.hero);
 }
 
 /// A world whose party is in the loaded area `tst100ar`, of the list `al_tst` with `tst200ar` (not loaded),

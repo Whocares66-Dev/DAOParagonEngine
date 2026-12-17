@@ -304,36 +304,32 @@ fn put_area(
 
 /// A save of the original restored into the script world and captured again (the campaign, the hero, the party and the
 /// area the party is in), with the bytes of the original file.
-fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
+fn captured(name: &str) -> Option<(Save, savegame::SaveFile)> {
     let game = crate::test_support::game()?;
     let loaded = savegame::open(name, |_| {}).unwrap_or_else(|err| panic!("{name}: {err}"));
-    let save = loaded.save;
+    let save = &loaded.save;
     let campaign = super::campaign::normalize_index_campaign(&save.campaign.resource);
     let cache = std::env::temp_dir().join("paragon-index");
     let install =
         Arc::new(paragon_assets::Index::build_for_campaign(&game, None, Some(&cache), &campaign).expect("index"));
     let (talks, _) = crate::talk_tables::Talks::new(install.clone());
-    let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, &save);
+    let mut world = crate::save::test_support::world_from_save(&game, &install, &talks, save);
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
-    let kept = super::capture::looping::loaded_rows(&save, Some(saved_area));
+    let kept = super::capture::looping::loaded_rows(save, Some(saved_area));
     let area = put_area(&mut world, saved_area, Some(&loaded.raw), &install);
-    paragon_core::world::transition::place_party(
-        &mut world,
-        area,
-        paragon_core::world::transition::PartyPlacing::Loaded,
-    );
-    // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
-    world.place_party_after_load(area, |_| {});
-    let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
-    let party = save.party.as_ref();
-    let (selected, leader) = (
-        known(party.map_or(0, |p| p.selected)),
-        known(party.and_then(|p| p.leader).unwrap_or(0)),
-    );
-    paragon_core::game::party::selection::restore_selected(&mut world, selected, leader);
+    // UpdateGameLoad restores the queue (0x006C820E), places the party (0x006C8264),
+    // then restores selection (0x006C8276). The loading mode has not run its first
+    // AIMaster::Update yet, so this snapshot includes the pending arrival events.
+    world.place_party_after_load(area, |world| {
+        paragon_core::world::transition::place_party(
+            world,
+            area,
+            paragon_core::world::transition::PartyPlacing::Loaded,
+        );
+    });
     let mut again = capture(
         &world,
-        Some(&save),
+        Some(save),
         &savegame::SaveTree::of_file(save.clone(), loaded.raw.clone()),
         &Default::default(),
         &|_, _| None,
@@ -342,8 +338,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     super::capture::looping::LoopingNow::of(world.ecs(), &kept).apply_save(&mut again);
     // Laid over a file as a write over a base is (savewrite.rs: the engine's quirks).
     crate::save::savewrite::quirks(&mut again, &|_| false);
-    let original = std::fs::read(paragon_assets::save::find_save(name).expect("opened save")).expect("read");
-    Some((again, original))
+    Some((again, loaded))
 }
 
 fn report(before: &Save, after: &Save) -> BTreeMap<String, (usize, String)> {
@@ -365,29 +360,29 @@ fn keep(name: &str, bytes: &[u8]) {
     }
 }
 
-/// The saves PARAGON_TEST_SAVE names (comma separated).
-fn names() -> Vec<String> {
-    std::env::var("PARAGON_TEST_SAVE").map_or_default(|v| {
-        v.split(',')
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(str::to_owned)
-            .collect()
-    })
+/// Restore the requested originals one at a time so the tests share the same load path.
+pub(super) fn captures() -> impl Iterator<Item = (Save, savegame::SaveFile)> {
+    let names = std::env::var("PARAGON_TEST_SAVE").unwrap_or_default();
+    names
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter_map(|name| captured(&name))
 }
 
 /// Written over the file it was read from, with no play: nothing differs.
 #[test]
 fn a_save_restored_and_captured_is_the_save() {
     let mut wrong = Vec::new();
-    for name in names() {
-        let Some((again, original)) = captured(&name) else {
-            continue;
-        };
-        let written = again.write_original(&original).expect("written").bytes;
+    for (again, original) in captures() {
+        let name = &original.name;
+        let written = again.write_original(&original.raw.bytes).expect("written").bytes;
         keep("paragon.das", &written);
         eprintln!("{name}");
-        let original = crate::savegame::parse(&original).expect("base");
+        let original = original.save;
         let written = crate::savegame::parse(&written).expect("reads");
         if written.story != original.story {
             wrong.push(format!("{name}: the story so far"));
@@ -425,10 +420,8 @@ fn a_das_over_blank_reloads_with_every_captured_list() {
     // Left out: an area's `aoes`, the count of its AOE objects, which the file derives; and `current_subactions`, none
     // when absent where the file has an empty list, which both say as no command under way.
     let mut lost = Vec::new();
-    for name in names() {
-        let Some((again, _)) = captured(&name) else {
-            continue;
-        };
+    for (again, original) in captures() {
+        let name = &original.name;
         let written = again
             .write_original(&paragon_formats::save::blank())
             .expect("written")

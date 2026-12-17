@@ -49,7 +49,7 @@ use crate::world::level::{Install, creature_spawn::DrawnAs};
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::{SystemChangeTick, SystemParam};
 use bevy::prelude::*;
-use paragon_core::ai::ai_slice::{SliceState, get_microseconds, secs_of_ms};
+use paragon_core::ai::ai_slice::{SliceState, secs_of_ms};
 use paragon_core::game::creature_throttle::{ThrottleStore, UpdateThrottle, byte_0xcfc_set};
 use paragon_core::game::party::PartyData;
 use paragon_core::world::World as RulesWorld;
@@ -66,7 +66,6 @@ impl Plugin for UpdateGatePlugin {
         // `CCArea::Update` 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
         app.init_resource::<ClientAiMaster>()
             .init_resource::<crate::render::occlusion::CreatureOcclusion>()
-            .add_systems(Startup, start_world_timer)
             .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
     }
 }
@@ -88,35 +87,6 @@ pub struct ClientAiMaster {
     /// object and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the
     /// movement sounds, audio/creature_sound.rs) walk it in that order.
     pub(crate) turns: Vec<(Entity, u32, f32)>,
-}
-
-/// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
-/// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are
-/// vanilla's.
-fn start_world_timer(clock: Option<ResMut<WorldClock>>) {
-    let Some(mut clock) = clock else { return };
-    paragon_core::world::state::timer::world_timer(&mut clock, microseconds()); // 0x00A35F30
-}
-
-/// `Clock::Microseconds` as `EngineServices::GetMicroseconds` (0x004BFF40) reads it: `QueryPerformanceCounter`
-/// times 1,000,000 over `QueryPerformanceFrequency`, 0 where either call fails. The counter runs from Windows' start.
-fn microseconds() -> i64 {
-    #[cfg(windows)]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn QueryPerformanceCounter(count: *mut i64) -> i32;
-            fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
-        }
-        let (mut count, mut frequency) = (0i64, 0i64);
-        // SAFETY: each call writes one i64 through a pointer to a local that outlives it.
-        let ok = unsafe { QueryPerformanceCounter(&mut count) != 0 && QueryPerformanceFrequency(&mut frequency) != 0 };
-        get_microseconds(ok.then_some((count, frequency)))
-    }
-    #[cfg(not(windows))]
-    {
-        get_microseconds(None)
-    }
 }
 
 /// A creature's `+0xD00` and this frame's answer.
@@ -389,14 +359,6 @@ mod tests {
         assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_some());
         app.update();
         assert!(app.world().get::<UpdateGate>(drawing).unwrap().dt.is_none());
-    }
-
-    /// `start_world_timer` is a no-op when no `WorldClock` resource is present.
-    #[test]
-    fn start_world_timer_without_a_clock_does_nothing() {
-        let mut without_clock = App::new();
-        without_clock.add_systems(Startup, start_world_timer);
-        without_clock.update();
     }
 
     fn spawn_cpu_visible_creature(
