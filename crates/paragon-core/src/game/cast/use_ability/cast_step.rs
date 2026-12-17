@@ -3,7 +3,6 @@ use crate::game::Game;
 use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, impact_event, sub_action_begin};
-use crate::game::combat::attack::line_of_sight;
 use crate::game::commands::{SUBACTION_ANIMATION, SUCCESSFUL};
 use crate::game::performing::CASTS;
 use crate::game::swing::{self, AIM_LOOP, FIRE, WITHDRAW};
@@ -62,20 +61,8 @@ impl Casting {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ray = line_of_sight::attack_sight_ray(game, object, self.target);
-                    // One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410), its line of
-                    // sight the level's ray (the call at 0x007A24CD; a point's, the call at 0x007A252D). Its vector 0 is
-                    // the pending step's (`QueueAimFireIfSeen` 0x007A4DD0, CSSubActionHandler.cpp:1667-1680): the
-                    // target's place as the start saw it, not the command's raw point.
-                    let failure = swing::aim_wait_failure(
-                        game.world,
-                        object,
-                        self.target,
-                        Some(self.vector),
-                        host.orientation(),
-                        || host.shot_sight(ray, self.target),
-                        |r| host.point_sight(r),
-                    );
+                    // The fallback point is the pending step's vector 0, the target's place at use start.
+                    let failure = swing::check_aim(game, host, object, self.target, Some(self.vector));
                     if let Some(status) = failure {
                         return (self.end(host, object, status), None);
                     }

@@ -170,6 +170,29 @@ impl SubActionList {
         }
     }
 
+    /// A restored cast takes over the untouched Aim, AimWait, Fire sequence
+    /// queued by its pending step. The live cast handles their projectile events.
+    pub(crate) fn take_queued_aim(&mut self) -> bool {
+        let [aim, wait, fire, ..] = self.entries.as_slice() else {
+            return false;
+        };
+        let plays = |entry: &Entry, row| {
+            entry.record.kind == crate::game::commands::SUBACTION_ANIMATION
+                && entry.record.data.ints().first() == Some(&row)
+        };
+        if !plays(aim, crate::game::swing::AIM)
+            || !matches!(wait.action, SubAction::AimWait)
+            || !plays(fire, crate::game::swing::FIRE)
+            || [aim, wait, fire]
+                .iter()
+                .any(|entry| entry.record.data.is_flag_set(0) || entry.record.delay_ms != 0)
+        {
+            return false;
+        }
+        self.entries.drain(..3);
+        true
+    }
+
     /// Hand runtime state on to the next live use. Restored entries keep their own
     /// independent copies of the command data until the runner reaches them.
     pub(crate) fn hand_on_use(&mut self, casting: &Casting) {
@@ -196,7 +219,11 @@ impl SubActionList {
 
     /// The list as a save writes it for its command (`SubAction::Write` 0x00743C70 for each, in order).
     pub fn saved(&self, command: &CommandData) -> Vec<Subaction> {
-        self.entries.iter().map(|e| e.saved(command)).collect()
+        let mut out = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            entry.saved(command, &mut out);
+        }
+        out
     }
 
     /// The record a load put back for an effect's pose under way (sub-action 51's), which a save writes again while the

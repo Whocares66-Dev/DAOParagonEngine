@@ -800,6 +800,67 @@ fn a_saved_cast_keeps_only_the_animation_and_its_remaining_time() {
     assert!(matches!(old[0].action, SubAction::CountedDown { .. }));
 }
 
+/// A pending visible shot survives a save, still starts the cast once, and leaves
+/// just the remainder of the Aim, AimWait, Fire sequence on later saves.
+#[test]
+fn a_saved_aimed_ability_resumes_the_shot_at_its_current_step() {
+    use crate::game::carry_out::sub_actions::{SubAction, SubActionList, loaded};
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+    use crate::game::cast::use_ability::UseAbility;
+
+    let mut world = World::default();
+    let (caster, target, mut state) = casting(&mut world, CastPhase::Approach);
+    world.set_dead_for_test(caster, false);
+    world.set_dead_for_test(target, false);
+    world.creature_data_mut(caster).combat.set_aim_loop_duration(1.0);
+    state.aim_fire = true;
+    state.row.flags = 1;
+    state.vector = RECORD_POINT;
+    let command = world.orders(caster).unwrap().current.clone().unwrap();
+    let queued = SubActionList::of(UseAbility::queued_by_pending(state).to_vec()).saved(&command);
+    let kinds = |list: &[crate::game::commands::Subaction]| list.iter().map(|s| s.kind).collect::<Vec<_>>();
+    assert_eq!(kinds(&queued), [7, 8, 37, 6, 37]);
+    assert!(!queued[3].data.is_flag_set(0));
+    assert_eq!(queued[3].data.objects(), [target]);
+    assert_eq!(queued[3].data.vectors(), [RECORD_POINT]);
+
+    let rows = TableRows::default().with(&SPELL_ROW).int(abi_base::ID, "Flags", 1, 1);
+    let mut host = Bare::default();
+    host.carrier.orientation = Some(Vec3::X);
+    host.carrier.clips.extend([(AIM, 1.0), (FIRE, 1.0)]);
+    // The conjure just finished. Run the restored 8 and its queued shot.
+    world.orders_mut(caster).unwrap().sub_actions = SubActionList::of(loaded(&command, queued[1..].to_vec()));
+    step_with_tables(&mut world, &mut host, caster, 0.0, Some(&rows));
+    let list = &mut world.orders_mut(caster).unwrap().sub_actions;
+    assert_eq!(list.entries().len(), 1);
+    assert!(
+        matches!(&list.entries()[0].action, SubAction::Use(step) if matches!(step.casting.phase, CastPhase::Aimed { .. }))
+    );
+    list.entries_mut()[0].spent_ms = 500;
+    let aim = list.saved(&command);
+    assert_eq!(kinds(&aim), [37, 6, 37]);
+    assert_eq!(aim[0].data.ints()[0], AIM);
+    assert_eq!((aim[0].elapsed_ms, aim[0].length_ms), (500, 1000));
+    list.entries_mut()[0].spent_ms = 1250;
+    let wait = list.saved(&command);
+    assert_eq!(kinds(&wait), [6, 37]);
+    assert_eq!((wait[0].elapsed_ms, wait[0].length_ms), (250, 1000));
+    assert!(wait[0].data.is_flag_set(0));
+    list.entries_mut()[0].spent_ms = 2000;
+    let fire = list.saved(&command);
+    assert_eq!(kinds(&fire), [37]);
+    assert_eq!(fire[0].data.ints()[0], FIRE);
+    assert_eq!((fire[0].elapsed_ms, fire[0].length_ms), (0, 1000));
+
+    *list = SubActionList::of(loaded(&command, wait.clone()));
+    assert_eq!(list.saved(&command), wait);
+    world.creature_data_mut(caster).combat.set_aim_loop_duration(0.0);
+    step_with_tables(&mut world, &mut host, caster, 0.05, Some(&rows));
+    let list = &world.orders(caster).unwrap().sub_actions;
+    assert_eq!(list.entries()[0].remaining_ms(), 700);
+    assert_eq!(kinds(&list.saved(&command)), [6, 37]);
+}
+
 /// UseAbilityStart (0x00743F50) saves the ability at int 1 and the held effect at int 3.
 /// A load resumes from the step data without running eligibility checks or creating another effect.
 #[test]

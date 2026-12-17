@@ -15,12 +15,13 @@ use crate::game::carry_out::step::use_object::ApproachMelee;
 use crate::game::cast::use_ability::{CastPhase, UseStep};
 use crate::game::commands::animation::PlayingAnimation;
 use crate::game::commands::{
-    CommandData, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT,
-    SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
+    ATTACK, CommandData, SUBACTION_AIM_WAIT, SUBACTION_ANIMATION, SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT,
+    SUBACTION_APPROACH_POINT, SUBACTION_EXECUTE_EFFECT, SUBACTION_WAIT, Subaction,
 };
 use crate::game::data_arrays::{DataArrays, Object, Text};
-use crate::game::swing::AttackOrder;
 use crate::game::swing::carry_out::{Strike, StrikeKind};
+use crate::game::swing::{AIM, AttackOrder, FIRE};
+use crate::math::Vec3;
 use crate::world::properties::TreeOrder;
 
 /// Sub-action 50's int 1 for a ranged weapon's attack, the shot (`AttackPrepare` 0x007A6150 compares it with 1 at
@@ -71,10 +72,8 @@ impl SubAction {
             Self::ExecuteEffect { kept: Some(kept), .. } => data.clone_from(&kept.data),
             Self::AttackPrepare(order) => {
                 data.set_object(0, order.target);
+                data.set_int(0, ATTACK);
                 data.set_int(1, i32::from(order.ranged.is_some()) * ATTACK_SHOT_CHOICE);
-                if let Some(range) = order.ranged {
-                    data.set_float(0, range);
-                }
             }
             Self::AttackTurn { order, turning } => {
                 data.set_object(0, order.target);
@@ -89,15 +88,8 @@ impl SubAction {
                 if step.number() == SUBACTION_ANIMATION {
                     // A new animation block, independent of the use's command data
                     // (0x007A7440). Only a cast row has the shortened duration flag.
-                    let row = match cast.phase {
-                        CastPhase::Aimed { fire_at: Some(_), .. } => crate::game::swing::AIM,
-                        CastPhase::Aimed { .. } => crate::game::swing::FIRE,
-                        _ => {
-                            data.set_flag(3, 1);
-                            cast.row.cast_anim
-                        }
-                    };
-                    data.set_int(0, row);
+                    data.set_flag(3, 1);
+                    data.set_int(0, cast.row.cast_anim);
                     if !matches!(cast.phase, CastPhase::Stance { .. }) {
                         data.set_int(3, 0);
                         data.set_flag(0, 1);
@@ -137,6 +129,7 @@ impl SubAction {
                 );
             }
             Self::ApplyTree(TreeOrder::WeaponTrees { .. })
+            | Self::AimWait
             | Self::Fly
             | Self::JumpToObject
             | Self::JumpToLocation
@@ -216,6 +209,7 @@ impl SubAction {
         let flag = record.data.is_flag_set(0);
         let int = |i: usize| record.data.ints().get(i).copied().unwrap_or(0);
         Some(match record.kind {
+            SUBACTION_AIM_WAIT => Self::AimWait,
             SUBACTION_WAIT => Self::Wait { ms: int(0) },
             SUBACTION_DRAW_OR_SHEATHE => Self::DrawOrSheathe {
                 begun: flag,
@@ -283,7 +277,21 @@ impl Entry {
     /// `SubAction::Write` (0x00743C70). Keep both bytes and all four times independent.
     /// [`SubAction::encode_payload`] updates handler slots on the copy, then only the four
     /// walk types clear their setup flag for the next load.
-    pub(super) fn saved(&self, command: &CommandData) -> Subaction {
+    pub(super) fn saved(&self, command: &CommandData, out: &mut Vec<Subaction>) {
+        // A shot runs on one clock here. Native saves keep the remaining steps separately.
+        if let SubAction::Use(step) = &self.action
+            && let CastPhase::Aimed { wait, until, .. } = step.casting.phase
+        {
+            self.save_shot(out, step.casting.target, step.casting.vector, Some((wait, until)));
+            return;
+        }
+        if let SubAction::Strike(strike) = &self.action
+            && let Some(swing) = &strike.swing
+            && let Some(wait) = swing.aim_wait
+        {
+            self.save_shot(out, strike.order.target, Vec3::ZERO, Some((wait, swing.until)));
+            return;
+        }
         let mut record = self.record.clone();
         record.kind = self.action.number();
         record.flag = self.uninterruptible;
@@ -293,15 +301,73 @@ impl Entry {
             if self.record.kind == 0
                 && matches!(
                     &self.action,
-                    SubAction::MoveToMultiLocations(_) | SubAction::UseObject { .. } | SubAction::Use(_)
+                    SubAction::MoveToMultiLocations(_)
+                        | SubAction::UseObject { .. }
+                        | SubAction::Use(_)
+                        | SubAction::AttackPrepare(_)
                 )
                 && !matches!(&self.action, SubAction::Use(step) if step.step == UseStep::Turn || record.kind == SUBACTION_ANIMATION)
             {
                 record.data = command.to_saved().data;
             }
+            // AttackPrepare copies the forced result into Swing and ShotPending.
+            if self.record.kind == 0
+                && let SubAction::Strike(strike) = &self.action
+                && matches!(strike.kind, StrikeKind::Swing | StrikeKind::Shot)
+            {
+                record.data.set_int(2, command.int(0));
+            }
             self.action.encode_payload(&mut record.data);
         }
-        record.for_save()
+        out.push(record.for_save());
+        if let SubAction::Use(step) = &self.action
+            && step.step == UseStep::Cast
+            && step.casting.aim_fire
+            && matches!(step.casting.phase, CastPhase::Approach | CastPhase::Conjure { .. })
+        {
+            self.save_shot(out, step.casting.target, step.casting.vector, None);
+        }
+    }
+
+    /// QueueAimFireIfSeen (0x007A4DD0) queues Aim, AimWait and Fire. Only the current
+    /// step has a running timer. A shot still behind a pending cast has none.
+    fn save_shot(&self, out: &mut Vec<Subaction>, target: u32, point: Vec3, timing: Option<((f32, f32), f32)>) {
+        let play = |row| {
+            let mut record = Subaction {
+                kind: SUBACTION_ANIMATION,
+                flag: true,
+                ..Default::default()
+            };
+            record.data.set_int(0, row);
+            record
+        };
+        let mut wait = Subaction {
+            kind: SUBACTION_AIM_WAIT,
+            flag: true,
+            ..Default::default()
+        };
+        wait.data.set_flag(0, 0);
+        wait.data.set_object(0, target);
+        wait.data.set_vector(0, point);
+        let mut steps = [play(AIM), wait, play(FIRE)];
+        let mut first = 0;
+        if let Some(((from, to), until)) = timing {
+            let length = self.length_ms.max(0);
+            let remaining =
+                |at: f32| (((until - at) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32).clamp(0, length);
+            let aim_end = length - remaining(from);
+            let wait_end = length - remaining(to);
+            let bounds = [0, aim_end, wait_end, length];
+            first = usize::from(self.spent_ms >= aim_end) + usize::from(self.spent_ms >= wait_end);
+            let active = &mut steps[first];
+            active.elapsed_ms = self.spent_ms - bounds[first];
+            active.length_ms = bounds[first + 1] - bounds[first];
+            active.data.set_flag(0, 1);
+            if active.kind == SUBACTION_ANIMATION {
+                active.data.set_int(3, 0);
+            }
+        }
+        out.extend(steps.into_iter().skip(first));
     }
 
     /// `SubAction::Read` (0x00744FC0). Keep the full record and decode its handler with

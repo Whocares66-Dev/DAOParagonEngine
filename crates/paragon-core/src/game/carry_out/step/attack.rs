@@ -17,9 +17,31 @@ use crate::game::swing::carry_out::{prepare_run, strike_run, turn_run};
 pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry) -> Answer {
     let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
     let mut answer = Answer::GoingOn;
-    let Entry { action, length_ms, .. } = entry;
+    let Entry {
+        action,
+        length_ms,
+        spent_ms,
+        record,
+        ..
+    } = entry;
     host.attacking(cx.game, now, ms, &mut |game, attacker| {
         answer = match action {
+            // AimWait (0x007A2410) samples the duration only once. A saved wait
+            // already in progress keeps its own clock even if combat data changed.
+            SubAction::AimWait => {
+                let data = &mut record.data;
+                if !data.is_flag_set(0) {
+                    data.set_flag(0, 1);
+                    *length_ms = game.world.creature(object).map_or(0, |o| o.combat.aim_loop_ms());
+                }
+                if *length_ms <= *spent_ms {
+                    Answer::Done
+                } else {
+                    let target = data.get(crate::game::data_arrays::Object::at(0));
+                    crate::game::swing::check_aim(game, attacker, object, target, data.vectors().first().copied())
+                        .map_or(Answer::GoingOn, Answer::Failed)
+                }
+            }
             SubAction::AttackPrepare(order) => prepare_run(game, attacker, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(game, attacker, object, order.target, turning),
             SubAction::Strike(strike) => strike_run(game, attacker, object, strike, length_ms),

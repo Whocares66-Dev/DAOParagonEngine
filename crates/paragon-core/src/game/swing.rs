@@ -179,6 +179,26 @@ pub(crate) fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
     orientation.angle_between_unit_degrees(to.normalized()) > AIM_CONE
 }
 
+/// Shared sight and facing checks for attacks, abilities and a saved aim wait.
+pub(crate) fn check_aim(
+    game: &mut crate::game::Game<'_>,
+    host: &dyn crate::game::carrier::CarrierHost,
+    object: u32,
+    target: u32,
+    point: Option<Vec3>,
+) -> Option<i32> {
+    let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(game, object, target);
+    aim_wait_failure(
+        game.world,
+        object,
+        target,
+        point,
+        host.orientation(),
+        || host.shot_sight(ray, target),
+        |r| host.point_sight(r),
+    )
+}
+
 /// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The
 /// aim"): the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A
 /// target that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0 (`CDataArrays::GetVector`

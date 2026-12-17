@@ -165,6 +165,13 @@ pub(super) fn resume(cx: &mut StepCx<'_, '_>, entry: &mut Entry, kind: u32) -> b
         return false;
     };
     let now = cx.now;
+    if kind == crate::game::commands::SUBACTION_CAST {
+        casting.aim_fire = cx
+            .game
+            .world
+            .orders_mut(cx.object)
+            .is_some_and(|o| o.sub_actions.take_queued_aim());
+    }
     if kind == SUBACTION_ANIMATION {
         // An unstarted 37 behind a saved draw proceeds straight to the cast clip.
         casting.row.cast_anim = entry

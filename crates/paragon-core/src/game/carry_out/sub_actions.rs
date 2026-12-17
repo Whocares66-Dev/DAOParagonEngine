@@ -105,6 +105,8 @@ pub enum SubAction {
     CountedDown { kind: u32 },
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),
+    /// The wait between Aim and Fire in a restored ranged attack or ability.
+    AimWait,
     /// Sub-action 39 of an attack, its turn to the target (`TurnToObject` 0x007A69E0); `turning` its flag 0.
     AttackTurn { order: AttackOrder, turning: bool },
     /// Sub-action 1, 2 or 13 of an attack, its blow.
@@ -170,6 +172,7 @@ impl SubAction {
             Self::SwitchWeaponSet { .. } => SUBACTION_SWITCH_WEAPON_SET,
             Self::ExecuteEffect { .. } => SUBACTION_EXECUTE_EFFECT,
             Self::Drive => SUBACTION_DRIVE,
+            Self::AimWait => crate::game::commands::SUBACTION_AIM_WAIT,
             Self::AttackPrepare(_) => crate::game::commands::SUBACTION_PENDING,
             Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
             Self::Strike(strike) => strike.kind.number(),

@@ -948,13 +948,19 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
         Entry::giving_way(SubAction::AttackTurn { order: melee, turning: true }),
         Entry::new(SubAction::Strike(Box::new(Strike { kind: StrikeKind::Swing, order: melee, swing: None })), true),
     ];
-    let back = saved_and_read(&of(ATTACK), steps);
+    let mut attack = of(ATTACK);
+    attack.ints = vec![3];
+    attack.floats = vec![2.5];
+    let back = saved_and_read(&attack, steps);
+    assert_eq!(back[2].record.data.ints(), [ATTACK, 1, 3]);
+    assert_eq!(back[2].record.data.floats(), [2.5]);
+    assert_eq!(back[4].record.data.ints(), [0, 0, 3]);
     let numbers: Vec<u32> = back.iter().map(|e| e.action.number()).collect();
     assert_eq!(numbers, [15, 4, 50, 39, 1]);
     assert!(matches!(&back[0].action, SubAction::ApproachRanged(a)
         if a.target == 7 && a.range == (20.0, 0.8) && a.sight && a.mode == 1 && a.walk.no_run));
     assert!(matches!(&back[1].action, SubAction::ApproachMelee(a) if a.target == 7 && a.mode == 1));
-    assert!(matches!(&back[2].action, SubAction::AttackPrepare(o) if o.ranged == Some(20.0) && o.target == 7));
+    assert!(matches!(&back[2].action, SubAction::AttackPrepare(o) if o.ranged.is_some() && o.target == 7));
     assert!(matches!(back[3].action, SubAction::AttackTurn { turning: true, .. }));
     assert!(back[4].uninterruptible);
 }

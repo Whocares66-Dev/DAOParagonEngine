@@ -322,6 +322,7 @@ impl Runs for ObjectRuns<'_, '_> {
             SubAction::PlayAnimation(ref mut step) => {
                 play_animation::run_object(self.game, self.object, step, entry.spent_ms, &mut entry.length_ms)
             }
+            SubAction::AimWait => Answer::Failed(crate::game::commands::INVALID_DATA),
             SubAction::ApplyTree(_) | SubAction::Unsupported { .. } => {
                 Answer::Failed(crate::game::combat::attack::FAILED)
             }
@@ -407,7 +408,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
             sheathing::draw_or_sheathe(cx, host, begun, *on, spent_ms, &mut entry.length_ms)
         }
         SubAction::Unsupported { .. } => Answer::Failed(crate::game::combat::attack::FAILED),
-        SubAction::Strike(_) => attack::run(cx, host, entry),
+        SubAction::Strike(_) | SubAction::AimWait => attack::run(cx, host, entry),
         // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         _ if dead => Answer::GoingOn,

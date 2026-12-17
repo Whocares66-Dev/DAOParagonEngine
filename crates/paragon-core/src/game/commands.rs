@@ -192,6 +192,7 @@ pub(crate) const SUBACTION_CONJURE: u32 = 7;
 /// An attack's shot (2, `ShotPending` 0x007A6490) and side turn attack (13, `AttackPendingTurn` 0x007A3440), as
 /// `AttackPrepare` (0x007A6150) adds them.
 pub(crate) const SUBACTION_SHOT: u32 = 2;
+pub(crate) const SUBACTION_AIM_WAIT: u32 = 6;
 pub(crate) const SUBACTION_TURN_ATTACK: u32 = 13;
 /// The walks and the turns after them: to a melee ring or a use spot (4, `ApproachMelee` 0x007AA560), to within range
 /// of an object (15, `ApproachRanged` 0x007AA200) or of a point (14, `MoveToLocation` 0x007A99B0); toward an object

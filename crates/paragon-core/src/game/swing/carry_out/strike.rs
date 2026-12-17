@@ -1,6 +1,6 @@
 //! Strike dispatch, melee blows, and the progress of a strike already under way.
 
-use super::super::{ATTACK_SWING, AttackOrder, SwingState, aim_wait_failure};
+use super::super::{ATTACK_SWING, AttackOrder, SwingState, check_aim};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
 use crate::game::Game;
@@ -110,18 +110,7 @@ pub(crate) fn strike_run(
     // A shot's aim wait, each run until it is over (`CSSubActionHandler::AimWait` 0x007A2410): the cone is measured
     // from the shooter's orientation vector. An attack keeps no point to aim at beside its target.
     if s.aim_wait.is_some_and(|(from, to)| now >= from && now < to) {
-        let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(f, object, target);
-        let failure = aim_wait_failure(
-            f.world,
-            object,
-            target,
-            None,
-            host.orientation(),
-            // The call at 0x007A24CD (`Combat::LineOfSight` 0x0067C750).
-            || host.shot_sight(ray, target),
-            // The call at 0x007A252D (`Combat::LineOfSightToPoint` 0x0067C700).
-            |r| host.point_sight(r),
-        );
+        let failure = check_aim(f, host, object, target, None);
         if let Some(status) = failure {
             return fail(host, object, status);
         }

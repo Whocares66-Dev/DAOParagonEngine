@@ -690,6 +690,27 @@ fn at_shot(world: &mut World, attacker: u32, order: AttackOrder, shot: SwingStat
     at_blow(world, attacker, order, StrikeKind::Shot, Some(shot));
 }
 
+#[test]
+fn saving_a_bow_attack_during_aim_wait_keeps_the_wait_and_fire() {
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    let mut shot = shooting(target, 1);
+    shot.aim_wait = Some((1.0, 2.0));
+    at_shot(&mut world, attacker, order, shot);
+    let orders = world.orders_mut(attacker).unwrap();
+    let entry = &mut orders.sub_actions.entries_mut()[0];
+    entry.length_ms = 2500;
+    entry.spent_ms = 1400;
+    let saved = orders.sub_actions.saved(orders.current.as_ref().unwrap());
+    assert_eq!(saved.len(), 2);
+    assert_eq!((saved[0].kind, saved[0].elapsed_ms, saved[0].length_ms), (6, 400, 1000));
+    assert_eq!(saved[0].data.objects(), [target]);
+    assert_eq!(saved[0].data.vectors(), [Vec3::ZERO]);
+    assert_eq!(saved[1].kind, 37);
+    assert_eq!(saved[1].data.ints(), [crate::game::swing::FIRE]);
+    assert!(saved.iter().all(|record| record.flag));
+}
+
 /// The arrow the shot under way has made, as the world holds it.
 fn arrow(world: &World, attacker: u32) -> Option<crate::game::effects::projectiles::Projectile> {
     let id = blow(world, attacker).shot.as_ref()?.projectile?;
