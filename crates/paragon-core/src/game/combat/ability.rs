@@ -33,8 +33,8 @@ pub use item_use::{
 pub use row::{AbilityRow, MAX_RANGE};
 pub use targeting::{
     TARGET_AREA_OF_EFFECT, TARGET_BODY, TARGET_FOLLOWER_VS_FOLLOWER, TARGET_FRIENDLY, TARGET_GROUND, TARGET_HOSTILE,
-    TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, approach_kind, queue_aim_fire_if_seen, target_valid,
-    turn_kind, use_moves, use_target,
+    TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, queue_aim_fire_if_seen, target_valid, turn_kind,
+    use_moves, use_target,
 };
 
 /// script.ldf's `COMMAND_RESULT_SUCCESS`, what `ability_core` answers COMMAND_PENDING with when the ability may go on.

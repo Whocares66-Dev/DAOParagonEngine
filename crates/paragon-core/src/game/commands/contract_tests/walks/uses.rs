@@ -1101,6 +1101,39 @@ fn audit_ai_melee_cast_checks_roots_after_departure() {
     }
 }
 
+/// ApproachRanged returns -7 directly (0x007AA28F). AttackEnd and UseAbilityEnd reach EndShared's
+/// RequestStop (0x00746A1D) with the route intact. MoveToObjectEnd drops it first (0x00746DED).
+#[test]
+fn losing_a_ranged_target_leaves_the_stop_to_the_command_end() {
+    for kind in [USE_ABILITY, ATTACK, MOVE_TO_OBJECT] {
+        let (mut w, area, c) = live();
+        let foe = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_health(&mut w, foe, 10.0);
+        approaching(&mut w, c, kind, foe, shot_walk(foe, 2.0));
+        let mut host = Bare::default();
+        let mut grid = open_ground();
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), Some(&COVERING));
+        assert_eq!(host.controller.motion, Motion::Moving);
+        let path = host.controller.path.clone();
+        assert!(!path.is_empty());
+
+        set_health(&mut w, foe, 0.0);
+        step_with(&mut w, &mut host, c, 0.05, Some(&mut grid), Some(&COVERING));
+        assert_eq!(completes(&mut w, c), [(kind, TARGET_DESTROYED)]);
+        // Bare leaves the command end for the host to deliver.
+        for end in w.take_command_ends(c) {
+            crate::game::end_shared::end_controller(&mut host.controller, end.drop_walk, end.turn_end);
+        }
+        if kind == MOVE_TO_OBJECT {
+            assert_eq!(host.controller.motion, Motion::Idle);
+            assert!(host.controller.path.is_empty());
+        } else {
+            assert_eq!(host.controller.motion, Motion::Stopping);
+            assert_eq!(host.controller.path, path);
+        }
+    }
+}
+
 /// If an approach's target is a placeable already destroyed, then the approach shall fail with -7, a use's ranged
 /// approach as any other. [ApproachTargetValid 0x007A59C0: ForScript_IsDead; CCPlaceable::IsDead 0x00750F50]
 #[test]

@@ -6,9 +6,8 @@ use super::*;
 use crate::game::carry_out::SubAction;
 use crate::game::combat::ability::{
     AbilityRow, MAX_RANGE, TARGET_AREA_OF_EFFECT, TARGET_BODY, TARGET_FOLLOWER_VS_FOLLOWER, TARGET_FRIENDLY,
-    TARGET_GROUND, TARGET_HOSTILE, TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, approach_kind,
-    check_use_why, conjure_effect_ms, conjure_seconds, conjure_speed, disabled_mask, target_valid, turn_kind,
-    use_moves, use_target,
+    TARGET_GROUND, TARGET_HOSTILE, TARGET_PLACEABLE, TARGET_SELF, UseMoves, ability_stance, check_use_why,
+    conjure_effect_ms, conjure_seconds, conjure_speed, disabled_mask, target_valid, use_moves, use_target,
 };
 use crate::game::commands::{
     SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_TURN_OBJECT,
@@ -543,23 +542,29 @@ fn the_approach_and_the_turn_follow_the_target_and_the_flags() {
 /// 0x007442E1, 0x00744431, 0x0074449C]
 #[test]
 fn the_approach_and_the_turn_are_of_the_range_and_the_ground() {
-    struct Row {
-        case: &'static str,
-        range: i32,
-        ground: bool,
-        approach: u32,
-        turn: u32,
-    }
-    #[rustfmt::skip]
-    let rows = [
-        Row { case: "Range 0 at an object: the melee ring", range: 0, ground: false, approach: SUBACTION_APPROACH_MELEE, turn: SUBACTION_TURN_OBJECT },
-        Row { case: "Range 2 at an object", range: 2, ground: false, approach: SUBACTION_APPROACH_OBJECT, turn: SUBACTION_TURN_OBJECT },
-        Row { case: "Range 0 at a point", range: 0, ground: true, approach: SUBACTION_APPROACH_POINT, turn: SUBACTION_TURN_POINT },
-        Row { case: "Range 2 at a point", range: 2, ground: true, approach: SUBACTION_APPROACH_POINT, turn: SUBACTION_TURN_POINT },
-    ];
-    for row in rows {
-        assert_eq!(approach_kind(row.range, row.ground), row.approach, "{}", row.case);
-        assert_eq!(turn_kind(row.ground), row.turn, "{}", row.case);
+    use crate::game::carry_out::use_approach;
+    use crate::game::cast::use_ability::UseAbility;
+
+    for (range, aim, approach, turn) in [
+        (0, Target::Foe, SUBACTION_APPROACH_MELEE, SUBACTION_TURN_OBJECT),
+        (2, Target::Foe, SUBACTION_APPROACH_OBJECT, SUBACTION_TURN_OBJECT),
+        (0, Target::Nothing, SUBACTION_APPROACH_POINT, SUBACTION_TURN_POINT),
+        (2, Target::Nothing, SUBACTION_APPROACH_POINT, SUBACTION_TURN_POINT),
+    ] {
+        let (mut w, caster, target) = aimed_at(aim);
+        using(&mut w, caster, USE_SPELL, target);
+        let mut command = w.orders(caster).unwrap().current.as_ref().unwrap().clone();
+        command.vectors = vec![Vec3::X];
+        let rows = TableRows::default()
+            .int(abi_base::ID, "Range", USE_SPELL, range)
+            .int(abi_base::ID, "Speed", USE_SPELL, 1)
+            .with(&USE_ROWS);
+        let casting = rule_with(&mut w, &rows, |f| {
+            Casting::begin(&mut f.game, &mut Recorded::default(), caster, &command).unwrap()
+        });
+        let walk = use_approach(&casting).unwrap().number();
+        let facing = UseAbility::started(casting)[0].action.number();
+        assert_eq!((walk, facing), (approach, turn), "Range {range} at {aim:?}");
     }
 }
 

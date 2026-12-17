@@ -342,11 +342,10 @@ fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> bool 
     met_controlled
 }
 
-/// A walk's end with a failure: the walk dropped with no stop clip (the move's end, `MoveToLocationEnd` 0x00746D60:
-/// `DropWalk`, no clip played); the step answers the failure, which ends the command.
+/// ApproachRanged and ApproachMelee return failures directly (0x007AA28F, 0x007AA5DC).
+/// The command's end decides whether to drop the walk before EndShared requests a stop.
 pub(super) fn fail_walk<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, line: &str) {
     let (object, now) = (cx.object, cx.now);
-    host.controller_mut().drop_walk();
     host.say(format!("{now:.2} s: object {object} {line}"));
 }
 

@@ -89,20 +89,6 @@ pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> Us
     }
 }
 
-/// The sub-action `Commands::UseAbilityStart` (0x00743F50) queues to bring the caster to a target it is not: an ability
-/// of `Range` 0 (the test at 0x0074427B) goes to melee reach of an object (4, 0x007442E1 not taken); one of another
-/// range to within its reach of an object (15, 0x00744431 not taken); either at the ground (`ground`: the target -1) to
-/// a point (14).
-pub fn approach_kind(range: i32, ground: bool) -> u32 {
-    if ground {
-        crate::game::commands::SUBACTION_APPROACH_POINT
-    } else if range == 0 {
-        crate::game::commands::SUBACTION_APPROACH_MELEE
-    } else {
-        crate::game::commands::SUBACTION_APPROACH_OBJECT
-    }
-}
-
 /// The sub-action that turns the caster to its target: toward the ground point (40) or an object (39), by the target -1
 /// (0x0074449C).
 pub fn turn_kind(ground: bool) -> u32 {
