@@ -3,7 +3,7 @@
 mod area;
 mod creatures;
 mod journal;
-pub(super) use area::area_objects;
+pub(super) use area::{area_objects, locked};
 pub(super) use journal::journal;
 mod diagnostics;
 mod mods;

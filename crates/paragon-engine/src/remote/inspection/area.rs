@@ -103,7 +103,7 @@ fn destination(state: &ScriptState) -> Option<Value> {
 const KINDS: [&str; 5] = ["creatures", "placeables", "triggers", "waypoints", "stores"];
 
 // State numbers are controller-specific. Use the same primary action as a click.
-pub(super) fn locked(w: &Rules, data: &dyn Data, id: u32) -> bool {
+pub(in crate::remote) fn locked(w: &Rules, data: &dyn Data, id: u32) -> bool {
     const UNLOCK: i32 = 3;
     placeable::placeable_action(w, data, id, 0) == UNLOCK
 }

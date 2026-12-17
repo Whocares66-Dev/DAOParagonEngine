@@ -1,18 +1,19 @@
 //! The remote control's items: gifts, stores, equipment, the quick bars, the level-up, the loot panel.
 
 use crate::remote::game_control::{param_attributes, param_ints};
-use crate::remote::inspection::object_component;
+use crate::remote::inspection::{locked, object_component};
 use crate::remote::{
     bad, game, named_object, object_named, object_of, param, param_i64, param_str, param_u64, scripts, tagged,
 };
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use paragon_core::game::{
-    items::{ItemData, list_item_location::Holdings},
+    Game,
+    items::{ItemData, list_item_location::Holdings, loot},
     party::{PartyData, selection::controlled},
     store::{Store, trade},
 };
-use paragon_core::world::state::object::{Object, ObjectType};
+use paragon_core::world::state::object::Object;
 use serde_json::{Value, json};
 
 /// Gives the item `item` (an id from the party's backpack) to the follower `tag` (or `id`), as the gift screen does
@@ -286,12 +287,12 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     })?
 }
 
-/// The loot panel's buttons (`paragon_core::game::items::loot::acquire_all_items`, `acquire_item`,
+/// The loot panel's buttons (`loot::acquire_all_items`, `acquire_item`,
 /// `container_acquire_item`): `{container, item?, into?}`, the container and the receiver `into` ("selected", the
 /// controlled creature, by default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into
 /// the receiver. For a dead creature the take uses its body bag. With one: that item (which the container, when given, must hold) taken into the receiver, or, where
 /// `into` is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
-/// panel's `Inventory.FlashFullOverlay`).
+/// panel's `Inventory.FlashFullOverlay`). A locked container cannot be used in either direction.
 pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let container = param(params.as_ref(), "container")
         .map(|v| object_named(world, v))
@@ -309,54 +310,99 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         return Err(bad("nobody is controlled, give `into`"));
     }
     let to = into.unwrap_or(to_default);
-    let placeable = object_component::<Object>(world, to).is_some_and(|o| o.kind == ObjectType::Placeable);
-    let (taken, tags) = game(world, |f| {
-        // Use the same fill and close operations as the body bag panel for a corpse's Take All.
-        let bag = if let (Some(id), None) = (container, item)
-            && f.game.world.creature(id).is_some()
-        {
-            let bag = paragon_core::game::items::loot::lootable_body_bag(f.game.world, f.game.tables, id)
-                .ok_or_else(|| bad("creature has no lootable body bag"))?;
-            paragon_core::game::items::loot::fill_body_bag(&mut f.game, bag);
-            Some(bag)
-        } else {
-            None
-        };
-        let container = bag.or(container);
-        // A merged item is gone after the take, so read its tag first.
-        let world = &f.game.world;
-        let tags: std::collections::HashMap<u32, String> = container
-            .into_iter()
-            .filter_map(|c| world.get(c))
-            .flat_map(|c| world.backpack(c.id).iter().copied())
-            .chain(item)
-            .filter_map(|i| Some((i, world.get(i)?.tag.clone())))
-            .collect();
-        let taken = match (container, item) {
-            (Some(c), None) => Ok(paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, c)),
-            (c, Some(i)) => {
-                if let Some(c) = c
-                    && !f.game.world.backpack(c).contains(&i)
-                {
-                    return Err(bad("the container does not hold that item"));
-                }
-                Ok(if placeable {
-                    paragon_core::game::items::loot::container_acquire_item(&mut f.game, to, i)
-                } else {
-                    paragon_core::game::items::loot::acquire_item(&mut f.game, to, i)
-                })
-            }
-            (None, None) => Err(bad("loot wants a container or an item")),
-        }?;
-        if let Some(bag) = bag {
-            paragon_core::game::items::loot::close_container(&mut f.game, bag);
+    game(world, |f| loot_items(&mut f.game, container, item, to))?
+}
+
+fn loot_items(game: &mut Game<'_>, container: Option<u32>, item: Option<u32>, to: u32) -> BrpResult {
+    // The remote can skip opening the panel. Enforce the controller's unlock action
+    // before any move, even if the client supplied just the item id.
+    let owner = item.and_then(|id| game.world.item(id)).map(|data| data.owner);
+    for id in container.into_iter().chain(owner).chain([to]) {
+        if game.world.placeable(id).is_some() && locked(game.world, game.tables, id) {
+            return Err(bad("container is locked"));
         }
-        Ok((taken, tags))
-    })??;
+    }
+    let placeable = game.world.placeable(to).is_some();
+    // Use the same fill and close operations as the body bag panel for a corpse's Take All.
+    let bag = if let (Some(id), None) = (container, item)
+        && game.world.creature(id).is_some()
+    {
+        let bag = loot::lootable_body_bag(game.world, game.tables, id)
+            .ok_or_else(|| bad("creature has no lootable body bag"))?;
+        loot::fill_body_bag(game, bag);
+        Some(bag)
+    } else {
+        None
+    };
+    let container = bag.or(container);
+    // A merged item is gone after the take, so read its tag first.
+    let world = &*game.world;
+    let tags: std::collections::HashMap<u32, String> = container
+        .into_iter()
+        .filter_map(|c| world.get(c))
+        .flat_map(|c| world.backpack(c.id).iter().copied())
+        .chain(item)
+        .filter_map(|i| Some((i, world.get(i)?.tag.clone())))
+        .collect();
+    let taken = match (container, item) {
+        (Some(c), None) => loot::acquire_all_items(game, to, c),
+        (c, Some(i)) => {
+            if let Some(c) = c
+                && !game.world.backpack(c).contains(&i)
+            {
+                return Err(bad("the container does not hold that item"));
+            }
+            if placeable {
+                loot::container_acquire_item(game, to, i)
+            } else {
+                loot::acquire_item(game, to, i)
+            }
+        }
+        (None, None) => return Err(bad("loot wants a container or an item")),
+    };
+    if let Some(bag) = bag {
+        loot::close_container(game, bag);
+    }
     let moved: Vec<Value> = taken
         .moved
         .iter()
         .map(|&i| json!({ "id": i, "tag": tags.get(&i) }))
         .collect();
     Ok(json!({ "receiver": to, "moved": moved, "failed": taken.failed }))
+}
+
+#[test]
+fn remote_loot_checks_locks_before_moving_items() {
+    use paragon_core::world::state::object::ObjectType;
+
+    struct Chest;
+    impl paragon_core::world::game::Data for Chest {
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            // The first action changes from Unlock to Open Inventory.
+            Some([if state == 0 { 3 } else { 11 }, 0, 0, 0, 0, 0, 0])
+        }
+    }
+
+    let mut world = paragon_core::world::World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", hero, default());
+    let item = world.add(ObjectType::Item, "sword", "", chest, default());
+    let mut data = ItemData::of(&default());
+    data.owner = chest;
+    world.insert_part(item, data);
+    world.holdings_mut(chest).unwrap().inventory.push(item);
+    let mut game = Game::bare(&mut world);
+    game.tables = &Chest;
+    for (container, one) in [(Some(chest), None), (Some(chest), Some(item)), (None, Some(item))] {
+        assert!(loot_items(&mut game, container, one, hero).is_err());
+        assert_eq!(game.world.backpack(chest), [item]);
+        assert_eq!(game.world.item(item).unwrap().owner, chest);
+    }
+    game.world.placeable_mut(chest).unwrap().load(1);
+    let answer = loot_items(&mut game, Some(chest), None, hero).unwrap();
+    assert_eq!(answer["moved"][0]["id"], item);
+    assert!(game.world.backpack(chest).is_empty());
+    game.world.placeable_mut(chest).unwrap().load(0);
+    assert!(loot_items(&mut game, None, Some(item), chest).is_err());
+    assert!(game.world.backpack(hero).contains(&item));
 }
