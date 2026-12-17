@@ -223,7 +223,7 @@ fn only_a_door_or_base_type_8_blocks_sight() {
     for t in [SIGHT_BLOCKING_DOOR, SIGHT_BLOCKING_BASE_TYPE] {
         assert!(placeable_blocks_sight(Some(t)), "{t}");
         assert!(
-            !line_of_sight_passes(true, Some((7, placeable_blocks_sight(Some(t)))), OBJECT_INVALID),
+            !line_of_sight_passes(true, 7, Some(placeable_blocks_sight(Some(t))), OBJECT_INVALID),
             "{t}"
         );
     }

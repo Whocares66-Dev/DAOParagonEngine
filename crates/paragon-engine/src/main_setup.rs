@@ -175,8 +175,9 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
             Some(Vec2::new(h_pos[0], h_pos[1])),
             Some(save::savegame::saved_objects::hero_turn(h_ori)),
         ));
+        // The save's restore sent the module's load events (`CCModule::Load` 0x00605430, the game load's step 8).
         app.insert_resource(world::level::module_events::ModuleLoaded {
-            sent: false,
+            sent: true,
             held: false,
         });
         let tree = match l.raw.clone() {

@@ -73,78 +73,45 @@ pub(super) fn make_creatures(
         // Every creature is an object of the script world, drawn or not, active or not (a script
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
         let object = add_placed_waiting(world, area_object, ObjectType::Creature, placed);
-        // Its script and its template's variables, the instance's ints over them; then the
-        // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
+        // Its template's read (core's one port of `CCCreature::LoadTemplate` 0x006A27B0, with its `ReadFields`
+        // 0x006C06F0), its lists given quietly for a creature a save restores (`CCCreature::Load` 0x006ABDC0 holds the
+        // loading word across the template's lists and the save's); then the .are instance's struct by the same reader
+        // (#275): its TeamId, Rank, TreasureCategory and IsSelectable, its InteractRadius, and the rest of CCObject's
+        // part (EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction block, GroupId,
+        // AILevel and Conversation, each only where the instance has it); its GroupId's `SetGroupId` (0x006C0833)
+        // caches its IsHostile.
         let utc = format!("{}.utc", placed.template);
-        let mut template = {
+        let template = {
             let _phase = paragon_assets::profile::phase("template_script utc");
-            paragon_data::templates::template_script(install, &utc)
+            paragon_core::world::game::Data::object_template(&InstallData::new(install, None), &utc)
         };
-        // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
-        if let Some(t) = &template {
-            paragon_core::world::creature::set_sound_set::load_sound_set(world, object, &t.sound_set);
+        let how = if placed.saved.is_some() {
+            paragon_core::game::abilities::giving::Acquisition::FromSave
+        } else {
+            paragon_core::game::abilities::giving::Acquisition::Live
+        };
+        if let Some(t) = template {
+            with_world_functions(world, install, script_cache, None, |f| {
+                paragon_core::world::objects::create::load_creature_template(&mut f.game, object, &utc, t, how);
+            });
         }
-        if let Some(s) = world.script_state_mut(object)
-            && let Some(t) = template.as_mut()
-        {
-            s.script = std::mem::take(&mut t.script);
-            s.locals = std::mem::take(&mut t.locals);
-        }
+        // Its appearance as drawn (its looks, or what the template gives), sized with its gender; Importance (+0xCF8)
+        // and WeaponsDrawn (combat data +0xA, kept for the idle re-check `scripting::idle_twitch`).
         if let Some(m) = world.model_state_mut(object) {
             m.appearance = appearance.unwrap_or(0);
         }
-        let mut template_abilities = Vec::new();
-        let mut template_state = Vec::new();
-        let mut instance_state = Vec::new();
-        let mut start_row = None;
-        // What its figure was drawn in: what its template's read equips it with, or what a save restores it in.
-        let worn;
-        if let Some(kind) = world.get(object).map(|o| o.kind) {
-            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
-            // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520), Importance (+0xCF8), and
-            // WeaponsDrawn (combat data +0xA, kept for the idle re-check `scripting::idle_twitch`).
-            if let Some(c) = world.creature_mut(object) {
-                if let Some(t) = &template {
-                    c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
-                    if let Some(range) = t.perception_range {
-                        c.perception.set_range(range);
-                    }
-                }
-                if let Some(importance) = placed.importance {
-                    c.profile.importance = importance;
-                }
-                if placed.weapons_drawn {
-                    c.combat.set_keeps_weapons_drawn(true);
-                }
+        if let Some(c) = world.creature_mut(object) {
+            if let Some(importance) = placed.importance {
+                c.profile.importance = importance;
             }
-            if let Some(t) = template {
-                // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
-                // with it in another area (draw_made): the camp's recruits in the Wilds, where
-                // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
-                // placeable's, and in lower case (0x006C0B87).
-                if let Some(o) = world.get_mut(object) {
-                    paragon_core::world::area::load_template_dialog(o, &t.dialog);
-                }
-                template_state = t.state;
-                template_abilities = t.abilities;
+            if placed.weapons_drawn {
+                c.combat.set_keeps_weapons_drawn(true);
             }
-            // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
-            // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275): stored with the template's below.
-            instance_state = placed.instance_state(kind);
         }
-        // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of
-        // `CCCreature::ReadFields` 0x006C06F0 at 0x006C0745): GroupId, TeamId into both teams, Plot, Immortal,
-        // IsDestroyable, the name (LocName) and InteractRadius, before the instance's.
-        paragon_data::fields::with_template_fields(install, &utc, &mut |s| {
-            paragon_core::world::state::object::saved::read_fields(world, object, s);
-        });
-        // The template's state, then the instance's over it, each by its record's path (its standing's or its own):
-        // neither names the dialog, the perception range, the importance or the drawn weapons set above.
-        for (key, v) in template_state.into_iter().chain(instance_state) {
+        for (key, v) in placed.instance_state(ObjectType::Creature) {
             world.set_object_field(object, key, paragon_core::world::state::record::Value::Int(v));
         }
-        // Its appearance sized with the template's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`, then
-        // `SizeFromAprBase` 0x00748A40); a save's read below sizes it again for the saved type.
+        // A save's read below sizes it again for the saved type.
         paragon_core::world::creature::appearance::size_from_apr_base(world, &InstallData::new(install, None), object);
         // The area's rotation supplies the orientation used by StartConversation to find the
         // approach point. This is needed even for creatures made before their area is drawn.
@@ -157,29 +124,11 @@ pub(super) fn make_creatures(
                 o.interaction_radius = r;
             }
         }
-        // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`), before its items: each
-        // ability given with its passive, or, for a creature a save restores, quietly (`CCCreature::Load` 0x006ABDC0
-        // holds the loading word across the template's lists and the save's).
-        let how = if placed.saved.is_some() {
-            paragon_core::game::abilities::giving::Acquisition::FromSave
-        } else {
-            paragon_core::game::abilities::giving::Acquisition::Live
-        };
-        with_world_functions(world, install, script_cache, None, |f| {
-            paragon_core::game::abilities::lists::give_template_abilities(
-                &mut f.game,
-                object,
-                &template_abilities,
-                how,
-            );
-        });
-        // The rest of CCObject's part of the reader (0x0069AAD0, called by the creature's ReadFields at 0x006C0745)
-        // over the template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the
-        // listeners, the reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.read_instance_reactions(object, &placed.instance_reactions()); // call 0x006C0745
-        // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached
-        // then.
         paragon_core::game::combat::perception::cache_hostility(world, object);
+        let mut start_row = None;
+        // What its figure was drawn in: what its template's read equips it with, or what a save restores it in.
+        let worn;
         if let Some(saved) = &placed.saved {
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.

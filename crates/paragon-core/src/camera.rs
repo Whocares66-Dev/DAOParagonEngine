@@ -7,30 +7,12 @@ pub mod near_fade;
 
 pub use paragon_camera::*;
 
-/// `CCObject::ApplyCameraShake` (0x00695FE0): read floats 0..3 from an [`EffectData`](crate::game::effects::EffectData)'s
-/// script arrays and start a camera shake lasting `effect.duration_ms / 1000.0` seconds.
-pub fn apply_camera_shake(shake: &mut CameraShake, effect: &crate::game::effects::EffectData) -> bool {
-    shake.apply_camera_shake_params(effect.duration_ms, effect.script.floats())
-}
-
 #[cfg(test)]
 mod core_camera_tests {
     use super::*;
     use crate::math::{Quat, Vec3};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
-
-    fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
-        use crate::game::data_arrays::{DataArrays, Lists};
-        crate::game::effects::EffectData {
-            duration_ms: ms,
-            script: DataArrays::from(Lists {
-                floats: floats.to_vec(),
-                ..Lists::default()
-            }),
-            ..Default::default()
-        }
-    }
 
     fn allowed_in_explore_and_combat_alone(message: &str) -> bool {
         use crate::input::modes::{InputModes, Slot};
@@ -59,17 +41,6 @@ mod core_camera_tests {
     #[test]
     fn handle_message_camera_zoom_out_message_0x0070bd90_numbered_input_is_0x17() {
         assert_eq!(crate::input::tables::NumberedInput::ControlCameraZoomIn as u8, 0x17);
-    }
-
-    #[test]
-    fn apply_camera_shake_0x00695fe0_reads_the_effects_own_floats() {
-        let mut e = shake_effect(1000, &[1.0, 2.0, 3.0, 4.0]);
-        e.engine.set_floats(vec![9.0, 9.0, 9.0, 9.0]);
-        let mut applied = CameraShake::default();
-        let mut expected = CameraShake::default();
-        assert!(apply_camera_shake(&mut applied, &e));
-        assert!(expected.start([1.0, 2.0], [3.0, 4.0], 1.0));
-        assert_eq!(applied, expected);
     }
 
     #[test]

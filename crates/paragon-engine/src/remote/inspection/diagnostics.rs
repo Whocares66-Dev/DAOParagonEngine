@@ -284,7 +284,7 @@ pub(in crate::remote) fn watchdog(
             hostiles.push((id, pos));
         }
         if member
-            && w.creature(id).is_some_and(|c| c.combat.is_in_combat())
+            && w.creature(id).is_some_and(|c| c.combat.state().is_in_combat())
             && w.orders(id).is_none_or(|q| q.current.is_none())
         {
             idle.push((id, pos));

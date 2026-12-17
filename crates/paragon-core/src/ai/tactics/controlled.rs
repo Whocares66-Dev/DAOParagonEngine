@@ -101,7 +101,7 @@ pub(crate) fn on_selection_changed(world: &mut World, previous: &[u32], current:
         .filter(|id| {
             !current.contains(id)
                 && membership::is_active_party_member(world, *id)
-                && (combat_mode || world.creature(*id).is_some_and(|c| c.combat.is_in_combat()))
+                && (combat_mode || world.creature(*id).is_some_and(|c| c.combat.state().is_in_combat()))
         })
         .collect();
     let mut state = world.ecs_mut().resource_mut::<ControlledTactics>();
@@ -119,7 +119,7 @@ pub(crate) fn on_selection_changed(world: &mut World, previous: &[u32], current:
 pub(crate) fn on_silent_command_finished(world: &mut World, object: u32) {
     if !membership::is_active_party_member(world, object)
         || selection::selection(world).contains(&object)
-        || !world.creature(object).is_some_and(|c| c.combat.is_in_combat())
+        || !world.creature(object).is_some_and(|c| c.combat.state().is_in_combat())
         || world
             .orders(object)
             .is_some_and(|orders| orders.current.is_some() || !orders.commands.is_empty())
@@ -139,7 +139,9 @@ pub(crate) fn is_active_for(world: &World, creature: u32) -> bool {
         && selection::selection(world).contains(&creature)
         && membership::is_active_party_member(world, creature)
         && PartyTactics::of(world, creature).is_some_and(PartyTactics::party_ai)
-        && world.creature(creature).is_some_and(|c| c.combat.is_in_combat())
+        && world
+            .creature(creature)
+            .is_some_and(|c| c.combat.state().is_in_combat())
         && world.activity(creature).is_some_and(|a| a.active)
         && !world.is_dead(creature)
 }
@@ -362,8 +364,6 @@ mod tests {
     }
 
     fn run_creature_update(w: &mut World, script: Arc<Script>, _id: u32, frame_ms: u32) -> Dispatched {
-        let next = w.clock().now + f64::from(frame_ms) / 1000.0;
-        w.advance_clock(next);
         let mut scripts = FixedScripts(script);
         let mut game = Game::new(w, &NO_TABLES, Some(&mut scripts));
         update_creatures(&mut game, frame_ms as f32, false, &OpenHost, &mut |_, _| {})

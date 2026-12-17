@@ -711,8 +711,10 @@ fn a_save_writes_a_walks_flag_0_clear() {
 }
 
 /// When a load reads a swing (1) or a conjure (7) saved set up, the step shall count down what was left of its length
-/// (length less time spent, none below 0), and one saved before its set-up shall be set up again.
-/// [SubAction::RemainingMs 0x007A1AE0 (the signed `JLE` 0x007A1AED), DAOLib dev/SAVES.md]
+/// (length less time spent, none below 0), and one saved before its set-up shall be set up again: an attack's swing
+/// as a step that counts down, a use's conjure as the use's step a load put back, its flag 0 and time kept for its
+/// first run. [SubAction::RemainingMs 0x007A1AE0 (the signed `JLE` 0x007A1AED), CurrentActionQueue::Read 0x00747100,
+/// DAOLib dev/SAVES.md]
 #[test]
 fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
     let flagged = |s: Subaction| Subaction {
@@ -744,7 +746,17 @@ fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
         };
         match left {
             Some(left) => {
-                assert!(matches!(last.action, SubAction::CountedDown { .. }), "{case}");
+                let counted = if kind == ATTACK {
+                    matches!(last.action, SubAction::CountedDown { .. })
+                } else {
+                    matches!(
+                        last.action,
+                        SubAction::Resume {
+                            kind: SUBACTION_CONJURE
+                        }
+                    ) && last.record.data.is_flag_set(0)
+                };
+                assert!(counted, "{case}");
                 assert_eq!(last.remaining_ms().max(0), left, "{case}");
             }
             None => assert!(!matches!(last.action, SubAction::CountedDown { .. }), "{case}"),
@@ -1005,6 +1017,47 @@ fn queued_ability_timeout_survives_save_restore() {
 }
 
 #[test]
+fn audit_save_subaction_fields_survive_a_load_without_a_tick() {
+    // SubAction::Read 0x00744FC0 and Write 0x00743C70 preserve these fields
+    // independently. CurrentActionQueue::Read 0x00747100 does not run the step.
+    let command = of(WAIT);
+    let mut wait = sub(SUBACTION_WAIT, 100, 2000);
+    wait.interruptable = 3;
+    wait.last_ms = 90;
+    wait.delay_ms = 50;
+    wait.data.set_ints(vec![2000, 7]);
+    let list = SubActionList::of(loaded(&command, vec![wait]));
+    let out = &list.saved(&command)[0];
+    assert_eq!(
+        (out.interruptable, out.last_ms, out.delay_ms, out.data.ints().to_vec()),
+        (3, 90, 50, vec![2000, 7])
+    );
+}
+
+#[test]
+fn audit_save_ability_queue_keeps_all_saved_steps() {
+    // CurrentActionQueue::Read 0x00747100 appends each SubAction::Read 0x00744FC0
+    // success, including the remaining steps after the first conjure.
+    let command = of(USE_ABILITY);
+    let mut conjure = sub(SUBACTION_CONJURE, 50, 1200);
+    conjure.data.set_flags(vec![1]);
+    let steps = loaded(&command, vec![conjure, sub(SUBACTION_PENDING, 0, 100)]);
+    assert_eq!(steps.len(), 2);
+}
+
+#[test]
+fn audit_ai_load_keeps_the_ability_steps_after_conjure() {
+    // CurrentActionQueue::Read 0x00747100 appends every saved step in order.
+    let mut conjure = sub(SUBACTION_CONJURE, 200, 800);
+    conjure.data.set_flag(0, 1);
+    let entries = loaded(
+        &of(USE_ABILITY),
+        vec![conjure, sub(crate::game::commands::SUBACTION_CAST, 0, 0)],
+    );
+    assert_eq!(entries.len(), 2);
+}
+
+#[test]
 fn audit_ai_saved_wait_keeps_last_time_separate() {
     // SubAction::Write 0x00743C70 writes field 415F separately from elapsed time.
     let mut step = Entry::wait(1000);
@@ -1030,11 +1083,9 @@ fn audit_ai_restoring_an_attack_does_not_run_attack_start() {
     restored
         .w
         .add_as(Some(enemy), ObjectType::Creature, "enemy", "enemy", area, Vec3::X);
-    restored
-        .w
-        .place_party_after_load(area, |w| {
-            crate::world::transition::place_party(w, area, crate::world::transition::PartyPlacing::Loaded);
-        });
+    restored.w.place_party_after_load(area, |w| {
+        crate::world::transition::place_party(w, area, crate::world::transition::PartyPlacing::Loaded);
+    });
     assert_eq!(restored.w.creature(hero).unwrap().combat.attack_target(), None);
 }
 

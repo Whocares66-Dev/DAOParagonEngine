@@ -37,7 +37,7 @@ pub fn regenerate_one(game: &mut Game<'_>, id: u32, seconds: f32) {
         return;
     };
     // In combat is the combat state equal to 1, not merely set (0x006BE80A to 0x006BE81A, `CMP dword [EAX],1; SETZ`).
-    let in_combat = c.combat.is_in_combat();
+    let in_combat = c.combat.state().is_in_combat();
     let period = if in_combat { PERIOD_IN_COMBAT_MS } else { PERIOD_MS };
     c.regenerate_ms += own_ms;
     let mut steps = 0_u32;

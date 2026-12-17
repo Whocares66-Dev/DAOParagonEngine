@@ -138,10 +138,10 @@ pub(super) fn keys(
     }
 }
 
-/// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
+/// Part of `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared and the options saved
 /// (Paragon's own file: `ui::options::commit`), so the next run's movies can be skipped. Run at the start menu's enter
 /// (`OnEnter`, the switch's own point: crate::modes).
-pub(super) fn end_first_run(mut movies: ResMut<Movies>, settings: Option<Res<crate::settings::Settings>>) {
+pub(super) fn save_first_run_cleared(mut movies: ResMut<Movies>, settings: Option<Res<crate::settings::Settings>>) {
     let path = settings.as_ref().and_then(|s| s.options_file.as_deref());
     let mut options = crate::ui::options::load_from(path);
     if options.end_first_run() {

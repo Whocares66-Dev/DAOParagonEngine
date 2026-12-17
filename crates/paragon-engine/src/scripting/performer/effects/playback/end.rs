@@ -1,8 +1,8 @@
 //! Ending a pose, including one-shots that play out and the return to idle.
 
 use super::super::{
-    Pose, PoseAccess, clip_step_seconds,
-    clips::{load_chain_lengths, pose_clip},
+    Pose, PoseAccess,
+    clips::{load_chain, pose_clip},
     start_motion,
 };
 use crate::scripting::install_data::InstallData;
@@ -16,7 +16,6 @@ use paragon_core::game::performing::PAUSE_ROW;
 use paragon_core::game::sync::{PlacedPlay, Placement};
 use paragon_core::world::game::Data;
 use paragon_core::world::state::object::place::Place;
-use std::collections::HashMap;
 use std::time::Duration;
 
 fn end_clip_placement(access: &mut PoseAccess, data: &InstallData, holder: Entity) -> PlacedPlay {
@@ -46,7 +45,6 @@ pub(super) fn end_pose(
     now: f32,
     kind: i32,
     row: i32,
-    lengths: &mut HashMap<i32, i32>,
 ) -> Option<()> {
     if kind == TYPE_PARALYZE {
         // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick
@@ -96,12 +94,18 @@ pub(super) fn end_pose(
             return None;
         };
         let mut recorded = p.rows.of_mut(entity)?;
-        load_chain_lengths(lengths, data, end, |r| {
-            p.assets
-                .load_row(install, graph, rest, *tree, &mut performer, r)
-                .map(|c| c.1)
+        load_chain(data, end, |r| {
+            p.assets.load_row(install, graph, rest, *tree, &mut performer, r);
         });
-        let step_seconds = clip_step_seconds(install, data, *tree, recorded.trees(), &performer, killer, end, lengths);
+        let trees = recorded.trees();
+        let step_seconds = crate::scripting::performer::stepping::rows_step_seconds(
+            install,
+            data,
+            &performer,
+            end,
+            &|r| paragon_core::animation::body_animation_loops(data, Some(trees), r),
+            killer,
+        );
         let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
         transitions.play(&mut recorded, &mut player, end, node, blend);
         commands.queue(start_motion(

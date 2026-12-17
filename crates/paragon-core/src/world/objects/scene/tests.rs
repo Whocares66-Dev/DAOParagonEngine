@@ -223,3 +223,21 @@ fn set_visible_0x006aa890_drawn_byte_is_not_moved_by_set_visibility_immediate() 
     w.destroy(d);
     assert!(!controller_drawn(&w, d));
 }
+
+/// CCObject::UpdateFade (0x00695A90) unregisters only if the step starts at zero.
+/// ClientAIMaster::Update (0x0064A2D0) visits this object once more before flushing removals.
+#[test]
+fn ecs_proof_zero_alpha_still_owes_the_last_client_update() {
+    let mut w = World::default();
+    let area = w.place(w.hero()).unwrap().area;
+    let c = w.add(ObjectType::Creature, "fading", "", area, Vec3::ZERO);
+    let hero = w.hero();
+    w.party_state_mut().selection.put(&[hero]);
+    set_visibility_target(&mut w, c, false);
+    assert!(w.visible_order().contains(&c));
+    tick_scene(&mut w, 0.5, 0.1);
+    assert_eq!(draw_alpha(&w, c), 0.0);
+    assert_eq!(w.client_secs(c, 0.1), Some(0.1));
+    tick_scene(&mut w, 0.01, 0.01);
+    assert!(!w.visible_order().contains(&c));
+}

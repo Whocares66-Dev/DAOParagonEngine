@@ -22,7 +22,7 @@ use crate::input::KeyMessage;
 use crate::scripting::Draws;
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{hero::Player, hero::Walker};
+use crate::world::level::hero::Walker;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::game::party::PartyData;
@@ -136,9 +136,9 @@ fn party_keys(input: Option<(Res<Objects>, ResMut<PartyData>, MessageReader<KeyM
     }
 }
 
-/// The creature the player controls: what the camera follows and the player's orders move. The
-/// script world's controlled creature where it is drawn, else the creature walked from clicks
-/// (`Player`, a level shown without scripts).
+/// The creature the player controls: what the camera follows and the player's orders move. The script world's
+/// controlled creature where it is drawn as a walker; none stands in for it while it is not (`RetargetCamera` 0x0070BDF0
+/// targets the controlled object by its id).
 #[derive(Component)]
 pub struct Controlled;
 
@@ -148,7 +148,6 @@ pub(crate) fn mark_controlled(
     mut targets: MessageWriter<CameraTarget>,
     objects: crate::scripting::ObjectDrawings,
     walkers: Query<(), With<Walker>>,
-    players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
     let controlled = paragon_core::game::party::selection::controlled(&party);
@@ -161,9 +160,8 @@ pub(crate) fn mark_controlled(
         }
         return;
     }
-    // Its entity where it is drawn as a walker, else the creature walked from clicks.
-    let drawn = objects.entity(controlled).filter(|&e| walkers.contains(e));
-    let Some(entity) = drawn.or_else(|| players.iter().next()) else {
+    // Its entity where it is drawn as a walker; not yet drawn, the mark waits for it.
+    let Some(entity) = objects.entity(controlled).filter(|&e| walkers.contains(e)) else {
         return;
     };
     let mut was = None;
@@ -347,6 +345,7 @@ fn follow_party(
 mod tests {
     use super::*;
     use crate::scripting::objects::spawn_drawing;
+    use crate::world::level::hero::Player;
 
     /// The hero drawn twice after a transition: the area left's stale drawing, marked and unseen,
     /// and the one walked in the area entered (`Player`): the mark moves to the walked one.
@@ -379,6 +378,42 @@ mod tests {
         app.update();
         assert!(app.world().get::<Controlled>(fresh).is_some());
         assert!(app.world().get::<Controlled>(stale).is_none());
+    }
+
+    /// `GameModeExplore::RetargetCamera` (0x0070BDF0) targets the controlled object by its id: a follower made the
+    /// controlled one before its figure is drawn leaves the camera on no other creature, not on the hero walked from
+    /// clicks (`Player`), whose drawing stands in no longer.
+    #[test]
+    fn a_controlled_creature_not_yet_drawn_is_not_stood_in_for_by_the_hero() {
+        let mut app = App::new();
+        ScriptWorld::install(app.world_mut());
+        app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
+        let hero = app.world().resource::<paragon_core::world::ActiveHero>().0;
+        let hero_drawn = spawn_drawing(
+            app.world_mut(),
+            hero,
+            (
+                Walker::default(),
+                Player,
+                InheritedVisibility::VISIBLE,
+                Transform::default(),
+            ),
+        );
+        {
+            let w = crate::scripting::rules::rules_mut(app.world_mut());
+            let area = w.module();
+            let follower = w.add(
+                paragon_core::world::state::object::ObjectType::Creature,
+                "follower",
+                "follower",
+                area,
+                CoreVec3::ZERO,
+            );
+            paragon_core::game::party::membership::set_follower_state(w, follower, 1);
+            paragon_core::game::party::selection::set_selection_list(w, &[follower], true);
+        }
+        app.update();
+        assert!(app.world().get::<Controlled>(hero_drawn).is_none());
     }
 
     /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the
@@ -423,6 +458,35 @@ mod tests {
             walker.motion = state;
             assert!(leader_motion(&walker, at).is_none());
         }
+    }
+
+    /// CCParty::SetSelection (0x006368F0) calls PlayerSteering::Reset (0x00763830) on each
+    /// departure. Selecting the same creature again cannot cancel the stop.
+    #[test]
+    fn ecs_proof_reselecting_same_frame_still_stops_the_old_drive() {
+        use paragon_core::ai::movement::Motion;
+        use paragon_core::game::party::selection::set_selection;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = App::new();
+        app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
+        let w = ScriptWorld::install(app.world_mut());
+        let hero = w.hero();
+        let other = w.add(ObjectType::Creature, "other", "", w.module(), CoreVec3::ZERO);
+        set_selection(w, hero, false);
+        let mut walker = Walker::default();
+        walker.controller.motion = Motion::Moving;
+        walker.controller.driven = true;
+        let drawing = spawn_drawing(
+            app.world_mut(),
+            hero,
+            (walker, Controlled, InheritedVisibility::VISIBLE, Transform::default()),
+        );
+        let w = ScriptWorld::from_ecs_mut(app.world_mut());
+        assert!(set_selection(w, other, false));
+        assert!(set_selection(w, hero, false));
+        app.update();
+        assert_eq!(app.world().get::<Walker>(drawing).unwrap().motion, Motion::Stopping);
     }
 
     /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61,

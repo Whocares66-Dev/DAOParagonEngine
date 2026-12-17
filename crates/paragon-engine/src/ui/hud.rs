@@ -169,13 +169,11 @@ fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
         });
 }
 
-/// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
-/// (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`).
+/// One slot of the quickbar shown: its slot on the bar, the ability and its name.
 pub struct QuickSlot {
     pub slot: i32,
     pub ability: i32,
     pub name: String,
-    pub item: u32,
 }
 
 /// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and
@@ -188,21 +186,20 @@ fn quickbar(
 ) -> Vec<QuickSlot> {
     let strings = talks.strings();
     quickbar_entries(interface, caster)
-        .map(|(slot, ability, item)| QuickSlot {
+        .map(|(slot, ability)| QuickSlot {
             slot,
             ability,
             name: quickbar_name(install, ability, strings.as_deref()),
-            item,
         })
         .collect()
 }
 
-fn quickbar_entries(interface: &Interface, caster: u32) -> impl Iterator<Item = (i32, i32, u32)> + '_ {
+fn quickbar_entries(interface: &Interface, caster: u32) -> impl Iterator<Item = (i32, i32)> + '_ {
     interface.quickbars.get(&caster).into_iter().flat_map(|bar| {
         bar.slots
             .iter()
             .filter(move |((b, _), s)| *b == bar.current && s.ability != 0)
-            .map(|(&(_, slot), entry)| (slot, entry.ability, entry.item))
+            .map(|(&(_, slot), entry)| (slot, entry.ability))
     })
 }
 
@@ -269,7 +266,7 @@ fn quickbar_keys(
                     let Some(entry) = bar.slots.get(&(bar.current, slot)).filter(|e| e.ability != 0) else {
                         return;
                     };
-                    let (ability, item) = (entry.ability, entry.item);
+                    let (ability, item) = (entry.ability, entry.item(w, caster));
                     let selected = w.input().explore.selected_target;
                     crate::input::aim::perform_ability(
                         w,
@@ -314,7 +311,7 @@ impl HudQuickbar {
         };
         if !same_strings
             || !self.install.as_ref().is_some_and(|index| Arc::ptr_eq(index, install))
-            || !quickbar_entries(interface, caster).eq(self.slots.iter().map(|s| (s.slot, s.ability, s.item)))
+            || !quickbar_entries(interface, caster).eq(self.slots.iter().map(|s| (s.slot, s.ability)))
         {
             self.slots = quickbar(install, talks, interface, caster);
             let text = Arc::make_mut(&mut self.text);

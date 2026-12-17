@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -31,7 +30,6 @@ namespace
 {
 
 thread_local std::string lastError;
-constexpr float kRayEpsilon = 1e-4F;
 
 void Fail(const char *what) noexcept
 {
@@ -84,6 +82,8 @@ void Guard(F &&body) noexcept
 using Tri = physics::Triangle;
 using Pose = physics::Pose;
 using Point = physics::Point;
+// A groups mask written over a placeable's shapes' own; none for theirs.
+using Mask = std::optional<std::uint32_t>;
 
 Pose PoseFrom(const float rotation[9], const float translation[3])
 {
@@ -93,12 +93,13 @@ Pose PoseFrom(const float rotation[9], const float translation[3])
     return pose;
 }
 
-// Cooked PhysX meshes, one for each distinct (bits0, room, sound): the room and sound are the level's actor
-// record's that the shape's actor points at (-1 and 0 for a placeable's shapes and an actor without a record).
+// Cooked PhysX meshes, one for each distinct (bits0, room, sound, double-sided): the room and sound are the level's
+// actor record's that the shape's actor points at (-1 and 0 for a placeable's shapes and an actor without a record).
 struct MaskedMeshes
 {
-    using Key = std::tuple<std::uint32_t, std::int32_t, std::int32_t>;
-    std::map<Key, std::vector<Tri>> pending;
+    using Key = std::tuple<std::uint32_t, std::int32_t, std::int32_t, bool, std::uint32_t, bool>;
+    // Each key's triangles and the level shape each came from.
+    std::map<Key, std::pair<std::vector<Tri>, std::vector<std::uint32_t>>> pending;
     struct Entry
     {
         std::uint32_t bits0;
@@ -110,19 +111,26 @@ struct MaskedMeshes
         Pose pose{};
         // Model-space pose before the placeable's root transform (identity for level meshes).
         Pose localPose{};
+        // The shape's NX_MESH_DOUBLE_SIDED, which the rays' back-face culling reads (TriangleMeshShape::raycast,
+        // PhysXCore.dll 2.8.1.21 0x100F802F): a level shape's is its file's; a model's shape never has it
+        // (PhysicsActor::MakeTriangleMeshShapeDesc 0x0081F910 gives it the smooth-sphere flag alone).
+        bool doubleSided = false;
+        // The shape's NxShapeFlag and whether it has a user record (Asks).
+        std::uint32_t flags = 0;
+        bool recorded = true;
+        // Each triangle's level shape, for the overlap's per-shape test (Mesh::MeetsCapsuleAndBox); empty for a
+        // placeable's mesh, one shape.
+        std::vector<std::uint32_t> shapeOf;
     };
     std::vector<Entry> entries;
 
-    void Add(std::uint32_t bits0, std::int32_t room, std::int32_t sound, const std::vector<Tri> &local,
-             const Pose &pose)
+    void Add(std::uint32_t bits0, std::int32_t room, std::int32_t sound, bool doubleSided, std::uint32_t flags,
+             bool recorded, std::uint32_t shape, const std::vector<Tri> &local, const Pose &pose)
     {
-        auto &to = pending[{bits0, room, sound}];
-        to.reserve(to.size() + local.size());
+        auto &[to, shapes] = pending[{bits0, room, sound, doubleSided, flags, recorded}];
         for (const auto &t : local)
-        {
-            const Tri placed{physics::Apply(pose, t.a), physics::Apply(pose, t.b), physics::Apply(pose, t.c)};
-            to.push_back(placed);
-        }
+            to.push_back({physics::Apply(pose, t.a), physics::Apply(pose, t.b), physics::Apply(pose, t.c)});
+        shapes.resize(to.size(), shape);
     }
 
     void AddShared(std::uint32_t bits0, std::shared_ptr<const physics::Mesh> mesh, const Pose &pose,
@@ -133,10 +141,11 @@ struct MaskedMeshes
 
     void Build()
     {
-        for (auto &[key, tris] : pending)
-            if (!tris.empty())
+        for (auto &[key, made] : pending)
+            if (!made.first.empty())
                 entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
-                                   std::make_shared<const physics::Mesh>(tris), Pose{}, Pose{}});
+                                   std::make_shared<const physics::Mesh>(made.first), Pose{}, Pose{}, std::get<3>(key),
+                                   std::get<4>(key), std::get<5>(key), std::move(made.second)});
         pending.clear();
     }
 };
@@ -153,7 +162,43 @@ struct Solid
     Pose localPose;
     std::int32_t room = -1;
     std::int32_t sound = 0;
+    std::uint32_t flags = 0;
+    bool recorded = true;
 };
+
+// The queries, by which shapes they meet (Asks).
+enum class Query
+{
+    Ray,
+    Report,
+    Overlap,
+    Sweep,
+    CameraSweep,
+};
+
+// Whether a kind of query meets a shape, by its NxShapeFlag and whether it has a user record (a level shape whose
+// userProperties token is -1 has none, UserDataEncoder::NXU_notifyActor 0x0082A6F0), as PhysXCore.dll 2.8.1.21 and the
+// exe's reports pass over shapes: every ray over NX_SF_DISABLE_RAYCASTING (`testb $0x40` at 0x100D0DCB), the sweeps
+// and the controller over a trigger (`testb $0x7` at 0x100CD0FB; nxcharacter.dll 0x10008999); the all-hits report
+// (RaycastReportAll::onHit 0x00828400) and the camera's sweep (PhysicsScene::SweepCapsule 0x0082F600) keep a shape
+// with a user record alone. The overlaps read neither.
+template <class Shape> bool Asks(Query query, const Shape &shape)
+{
+    const bool ray = (shape.flags & 0x40U) == 0, sweep = (shape.flags & 0x7U) == 0;
+    switch (query)
+    {
+    case Query::Ray:
+        return ray;
+    case Query::Report:
+        return ray && shape.recorded;
+    case Query::Sweep:
+        return sweep;
+    case Query::CameraSweep:
+        return sweep && shape.recorded;
+    default:
+        return true;
+    }
+}
 
 struct LazyBounds
 {
@@ -223,8 +268,9 @@ struct dl_collision
         std::vector<Solid> solids;
         mutable LazyBounds solidIndex;
         bool enabled = true;
-        // Groups mask override (PhysicsActor::SetGroupsMask 0x0081E5F0); 0 keeps each shape's own.
-        std::uint32_t mask = 0;
+        // The groups mask written over every shape (PhysicsActor::SetGroupsMask 0x0081E5F0), 0 among them; none keeps
+        // each shape's own.
+        Mask mask;
         // Over 0: each box of the placeable has a trigger twin, the box at its own pose with every half extent grown
         // by this (CCPlaceable::AddToScene 0x0074F7A0 calls PhysicsActor::CreateTriggerShapes 0x00820120 with 0.2 for a
         // type whose EnableCollisionEvent is set; Physics::MakeTriggerBoxShapeDesc 0x0081C9B0 makes one for a box and
@@ -289,22 +335,10 @@ template <class F> void ForEachTwin(const dl_collision::Prop &p, std::uint32_t m
     for (std::size_t at = 0; at < p.solids.size(); ++at)
     {
         const auto &box = p.solids[at];
-        const std::uint32_t bits = p.mask != 0 ? p.mask : box.bits0;
+        const std::uint32_t bits = p.mask.value_or(box.bits0);
         if (box.kind == physics::Kind::Box && physics::Meets(bits, mask))
             visit(TriggerTwin(box, p.triggerMargin), bits, at);
     }
-}
-
-// Where a ray enters a trigger twin, as the SDK's box answers a ray (BoxShape::raycast 0x1003A060 in PhysXCore.dll
-// 2.8.1.21): the one point of entry, and nothing for a ray that starts inside the box (NxRayAABBIntersect2 0x1017A440
-// answers 0 for an origin within the bounds on every axis, 0x1017A602..0x1017A619, and the shape answers false,
-// 0x1003A41A). physics::Ray answers the far face for a start inside, marked `back`.
-std::optional<physics::RayHit> TwinRay(const Solid &twin, const Point &from, const Point &dir, float least, float most)
-{
-    auto hit = physics::Ray(from, dir, least, most, twin.kind, twin.dimensions, twin.radius, twin.height, twin.pose);
-    if (hit && hit->back)
-        return std::nullopt;
-    return hit;
 }
 
 const physics::Bounds *SolidIndexOf(const dl_collision &c, const dl_collision::Prop &p)
@@ -324,7 +358,7 @@ const physics::Bounds *SolidIndexOf(const dl_collision &c, const dl_collision::P
 
 void AttachPropToControllerScene(physics::ControllerScene &scene, dl_collision::Prop &prop)
 {
-    const auto bits = [&](std::uint32_t own) { return prop.mask != 0 ? prop.mask : own; };
+    const auto bits = [&](std::uint32_t own) { return prop.mask.value_or(own); };
     prop.meshActors.clear();
     prop.meshActors.reserve(prop.meshes.entries.size());
     for (const auto &entry : prop.meshes.entries)
@@ -356,24 +390,26 @@ CapsuleBox BoxOf(const physics::Capsule &capsule)
             {capsule.radius, capsule.radius, capsule.p1[2] - capsule.p0[2]}};
 }
 
-// `triggers`: whether the placeables' trigger twins count, as they do for the SDK's overlaps and do not for its
-// sweeps (dl_collision::Prop::triggerMargin).
-bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::uint32_t mask, bool triggers,
+// `query`: an overlap's, which counts trigger shapes and the placeables' twins, or the camera sweep's start, which does
+// not (Asks; dl_collision::Prop::triggerMargin).
+bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::uint32_t mask, Query query,
                   const std::optional<CapsuleBox> &box = std::nullopt)
 {
+    const bool triggers = query == Query::Overlap;
     auto meets = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids, const physics::Bounds *index,
-                     std::uint32_t over) {
-        auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                     Mask over) {
+        auto bits = [over](std::uint32_t own) { return over.value_or(own); };
         for (const auto &tree : trees.entries)
-            if (physics::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule, tree.pose) &&
-                (!box || tree.mesh->MeetsBox(box->centre, box->half, tree.pose)))
+            if (physics::Meets(bits(tree.bits0), mask) && Asks(query, tree) &&
+                (box ? tree.mesh->MeetsCapsuleAndBox(capsule, box->centre, box->half, tree.shapeOf, tree.pose)
+                     : tree.mesh->Overlaps(capsule, tree.pose)))
                 return true;
         bool hit = false;
         if (index)
         {
             index->Overlap(capsule, [&](std::uint32_t at) -> bool {
                 const auto &s = solids[at];
-                if (physics::Meets(bits(s.bits0), mask) &&
+                if (physics::Meets(bits(s.bits0), mask) && Asks(query, s) &&
                     physics::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
                 {
                     hit = true;
@@ -384,7 +420,7 @@ bool CapsuleMeets(const dl_collision &c, const physics::Capsule &capsule, std::u
         }
         return hit;
     };
-    if (meets(c.level, c.solids, c.solidIndex.get(), 0))
+    if (meets(c.level, c.solids, c.solidIndex.get(), std::nullopt))
         return true;
     for (const auto &prop : c.props)
     {
@@ -461,13 +497,19 @@ float EdgeAngleDegrees(const Solid &s, const Vec3 &start, const Vec3 &end, const
         const float u = Dot(Minus(centre, start), d) / Dot(d, d);
         const Vec3 line = Plus(start, Times(d, u));
         const Vec3 side = Unit(Minus(centre, line));
+        // The corners in the report's order, each with its three neighbours (0x00828400's local corners and its
+        // adjacency table): a tie between corners' scores keeps the first.
+        constexpr float kSign[8][3] = {{1, -1, 1},  {1, -1, -1}, {1, 1, -1},  {1, 1, 1},
+                                       {-1, 1, 1},  {-1, 1, -1}, {-1, -1, -1}, {-1, -1, 1}};
+        constexpr int kAdjacent[8][3] = {{1, 3, 7}, {0, 2, 6}, {1, 3, 5}, {0, 2, 4},
+                                         {3, 5, 7}, {2, 4, 6}, {1, 5, 7}, {0, 4, 6}};
         Vec3 corner[8];
         float key[8];
         for (int i = 0; i < 8; ++i)
         {
             Vec3 p = centre;
             for (int k = 0; k < 3; ++k)
-                p = Plus(p, Times(axes[k], ((i >> k) & 1 ? -1.0F : 1.0F) * s.dimensions[k]));
+                p = Plus(p, Times(axes[k], kSign[i][k] * s.dimensions[k]));
             corner[i] = p;
             key[i] = Dot(side, Minus(p, line)) >= 0 ? Dot(d, Minus(p, start)) : -Dot(d, Minus(p, start));
         }
@@ -485,7 +527,7 @@ float EdgeAngleDegrees(const Solid &s, const Vec3 &start, const Vec3 &end, const
         const Vec3 toHit = Unit(Minus(hit, start));
         for (int k = 0; k < 3; ++k)
         {
-            const Vec3 e = Minus(corner[pick ^ (1 << k)], corner[pick]);
+            const Vec3 e = Minus(corner[kAdjacent[pick][k]], corner[pick]);
             const float t = Dot(Minus(hit, corner[pick]), e) / Dot(e, e);
             if (t < 0.0F || t > 1.0F)
                 continue;
@@ -499,8 +541,8 @@ float EdgeAngleDegrees(const Solid &s, const Vec3 &start, const Vec3 &end, const
     }
 }
 
-bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std::uint32_t mask, float least,
-                float most, dl_collision_hit &hit)
+bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std::uint32_t mask, float most,
+                dl_collision_hit &hit)
 {
     bool found = false;
     float best = most;
@@ -525,20 +567,20 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
         found = true;
     };
     auto cast = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, const physics::Bounds *index,
-                    std::int32_t prop, std::uint32_t over, std::int32_t material) {
-        auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                    std::int32_t prop, Mask over, std::int32_t material) {
+        auto bits = [over](std::uint32_t own) { return over.value_or(own); };
         auto sound = [prop, material](std::int32_t own) { return prop >= 0 ? material : own; };
         for (const auto &entry : meshes.entries)
-            if (physics::Meets(bits(entry.bits0), mask))
-                keep(entry.mesh->Ray(from, dir, least, best, entry.pose), bits(entry.bits0), entry.room,
-                     sound(entry.sound), prop);
+            if (physics::Meets(bits(entry.bits0), mask) && Asks(Query::Ray, entry))
+                keep(entry.mesh->Ray(from, dir, best, entry.doubleSided, entry.pose), bits(entry.bits0),
+                     entry.room, sound(entry.sound), prop);
         if (index)
         {
             index->Ray(from, dir, best, [&](std::uint32_t at, float &maxDist) -> bool {
                 const auto &shape = solids[at];
-                if (physics::Meets(bits(shape.bits0), mask))
+                if (physics::Meets(bits(shape.bits0), mask) && Asks(Query::Ray, shape))
                 {
-                    keep(physics::Ray(from, dir, least, best, shape.kind, shape.dimensions, shape.radius, shape.height,
+                    keep(physics::Ray(from, dir, best, shape.kind, shape.dimensions, shape.radius, shape.height,
                                       shape.pose),
                          bits(shape.bits0), shape.room, sound(shape.sound), prop, &shape);
                     if (best < maxDist)
@@ -548,7 +590,7 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
             });
         }
     };
-    cast(c.level, c.solids, c.solidIndex.get(), -1, 0, 0);
+    cast(c.level, c.solids, c.solidIndex.get(), -1, std::nullopt, 0);
     for (std::size_t i = 0; i < c.props.size(); ++i)
     {
         const auto &p = c.props[i];
@@ -557,14 +599,15 @@ bool NearestHit(const dl_collision &c, const Point &from, const Point &dir, std:
         const auto prop = static_cast<std::int32_t>(i);
         cast(p.meshes, p.solids, SolidIndexOf(c, p), prop, p.mask, p.soundMaterial);
         ForEachTwin(p, mask, [&](const Solid &twin, std::uint32_t bits, std::size_t) {
-            keep(TwinRay(twin, from, dir, least, best), bits, twin.room, p.soundMaterial, prop, &twin);
+            keep(physics::Ray(from, dir, best, twin.kind, twin.dimensions, twin.radius, twin.height, twin.pose),
+                 bits, twin.room, p.soundMaterial, prop, &twin);
         });
     }
     return found;
 }
 
 uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
-                 dl_collision_hit *hits, uint32_t capacity, bool frontOnly)
+                 dl_collision_hit *hits, uint32_t capacity)
 {
     return Guard(
         [&]() -> uint32_t {
@@ -590,6 +633,9 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
             auto record = [&](const physics::RayHit &h, std::uint32_t bits, std::int32_t room, std::int32_t sound,
                               std::int32_t prop, const Solid *solid, std::uint8_t isSolid, std::size_t shape,
                               std::uint32_t sub) {
+                // The report keeps a hit short of the segment's end alone (RaycastReportAll::onHit 0x00828400).
+                if (!(h.distance < length))
+                    return;
                 dl_collision_hit out{};
                 out.distance = h.distance;
                 out.bits0 = bits;
@@ -603,18 +649,18 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
             };
 
             auto cast = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, const physics::Bounds *index,
-                            std::int32_t prop, std::uint32_t over, std::int32_t material) {
-                auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                            std::int32_t prop, Mask over, std::int32_t material) {
+                auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                 auto sound = [prop, material](std::int32_t own) { return prop >= 0 ? material : own; };
                 for (std::size_t i = 0; i < meshes.entries.size(); ++i)
                 {
                     const auto &entry = meshes.entries[i];
                     const std::uint32_t b = bits(entry.bits0);
-                    if (!physics::Meets(b, mask))
+                    if (!physics::Meets(b, mask) || !Asks(Query::Report, entry))
                         continue;
                     const std::int32_t snd = sound(entry.sound);
                     entry.mesh->RayAll(
-                        a, unit, kRayEpsilon, length, frontOnly,
+                        a, unit, length, entry.doubleSided,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             record(h, b, entry.room, snd, prop, nullptr, 0, i, sub);
                         },
@@ -625,19 +671,18 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                     index->Ray(a, unit, length, [&](std::uint32_t at, float &) -> bool {
                         const auto &shape = solids[at];
                         const std::uint32_t b = bits(shape.bits0);
-                        if (!physics::Meets(b, mask))
+                        if (!physics::Meets(b, mask) || !Asks(Query::Report, shape))
                             return true;
                         const std::int32_t snd = sound(shape.sound);
-                        physics::RayAll(a, unit, kRayEpsilon, length, frontOnly, shape.kind, shape.dimensions, shape.radius,
-                                        shape.height, shape.pose, [&](const physics::RayHit &h, std::uint32_t sub) {
-                                            record(h, b, shape.room, snd, prop, &shape, 1, at, sub);
-                                        });
+                        if (const auto h = physics::Ray(a, unit, length, shape.kind, shape.dimensions,
+                                                        shape.radius, shape.height, shape.pose))
+                            record(*h, b, shape.room, snd, prop, &shape, 1, at, 0);
                         return true;
                     });
                 }
             };
 
-            cast(c->level, c->solids, c->solidIndex.get(), -1, 0, 0);
+            cast(c->level, c->solids, c->solidIndex.get(), -1, std::nullopt, 0);
             // The twins the hits point at, kept until their edge angles are worked out below.
             std::deque<Solid> twins;
             for (std::size_t i = 0; i < c->props.size(); ++i)
@@ -647,11 +692,10 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                     continue;
                 const auto prop = static_cast<std::int32_t>(i);
                 cast(p.meshes, p.solids, SolidIndexOf(*c, p), prop, p.mask, p.soundMaterial);
-                // One hit a twin, where the ray enters it, on either kind of all-hits ray: the SDK's box answers a ray
-                // once (TwinRay), and the two-sided ray's far faces are the stepping ray's own.
                 ForEachTwin(p, mask, [&](const Solid &made, std::uint32_t bits, std::size_t at) {
                     const Solid &twin = twins.emplace_back(made);
-                    if (const auto h = TwinRay(twin, a, unit, kRayEpsilon, length))
+                    if (const auto h = physics::Ray(a, unit, length, twin.kind, twin.dimensions,
+                                                    twin.radius, twin.height, twin.pose))
                         record(*h, bits, twin.room, p.soundMaterial, prop, &twin, 1, p.solids.size() + at, 0);
                 });
             }
@@ -677,7 +721,8 @@ uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], 
                         *collected[i].solid, start, end,
                         {hits[i].point[0], hits[i].point[1], hits[i].point[2]});
             }
-            return static_cast<uint32_t>(count);
+            // Every hit is counted, the first `capacity` written: a caller with too little room asks again.
+            return static_cast<uint32_t>(std::min<std::size_t>(collected.size(), UINT32_MAX));
         },
         uint32_t{0});
 }
@@ -736,13 +781,15 @@ extern "C"
                         if (local.empty())
                             continue;
                         c->triangles += local.size();
-                        c->level.Add(s.bits0, s.room, s.sound, local, pose);
+                        c->level.Add(s.bits0, s.room, s.sound, s.double_sided != 0, s.flags, s.recorded != 0,
+                                     static_cast<std::uint32_t>(i), local, pose);
                         ++added;
                     }
                     else if (PrimitiveKind(kind))
                     {
                         c->solids.push_back({s.bits0, kind, {s.dimensions[0], s.dimensions[1], s.dimensions[2]},
-                                             s.radius, s.height, pose, Pose{}, s.room, s.sound});
+                                             s.radius, s.height, pose, Pose{}, s.room, s.sound, s.flags,
+                                             s.recorded != 0});
                         ++added;
                     }
                 }
@@ -812,8 +859,6 @@ extern "C"
                     if (shape.is_kinematic != 0 && shape.node != nullptr && shape.node[0] != '\0')
                     {
                         std::string node(shape.node);
-                        std::ranges::transform(node, node.begin(),
-                                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
                         if (std::ranges::find(prop.nodes, node) == prop.nodes.end())
                             prop.nodes.push_back(node);
                         const auto inner = PoseFrom(shape.inner_rotation, shape.inner_translation);
@@ -938,16 +983,17 @@ extern "C"
         });
     }
 
-    void dl_collision_prop_set_mask(dl_collision *c, uint32_t prop, uint32_t mask)
+    void dl_collision_prop_set_mask(dl_collision *c, uint32_t prop, uint32_t mask, int written)
     {
         Guard([&] {
-            if (!c || prop >= c->props.size() || c->props[prop].mask == mask)
+            const Mask over = written ? Mask(mask) : std::nullopt;
+            if (!c || prop >= c->props.size() || c->props[prop].mask == over)
                 return;
             auto &p = c->props[prop];
-            p.mask = mask;
+            p.mask = over;
             if (c->controllerScene)
             {
-                const auto bits = [&](std::uint32_t own) { return p.mask != 0 ? p.mask : own; };
+                const auto bits = [&](std::uint32_t own) { return p.mask.value_or(own); };
                 for (std::size_t i = 0; i < p.meshes.entries.size() && i < p.meshActors.size(); ++i)
                     if (p.meshActors[i])
                         c->controllerScene->SetMask(*p.meshActors[i], bits(p.meshes.entries[i].bits0));
@@ -1081,7 +1127,7 @@ extern "C"
                 if (!(length > 0.0F) || !std::isfinite(length))
                     return 0;
                 const Point unit{d[0] / length, d[1] / length, d[2] / length};
-                return NearestHit(*c, a, unit, mask, kRayEpsilon, length, *hit) ? 1 : 0;
+                return NearestHit(*c, a, unit, mask, length, *hit) ? 1 : 0;
             },
             0);
     }
@@ -1094,7 +1140,7 @@ extern "C"
                 if (!c || !feet)
                     return 0;
                 const auto capsule = physics::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
-                return CapsuleMeets(*c, capsule, mask, true, BoxOf(capsule)) ? 1 : 0;
+                return CapsuleMeets(*c, capsule, mask, Query::Overlap, BoxOf(capsule)) ? 1 : 0;
             },
             0);
     }
@@ -1106,75 +1152,61 @@ extern "C"
                 if (!c || !centre)
                     return 0;
                 const auto sphere = physics::SphereAt({centre[0], centre[1], centre[2]}, radius);
-                return CapsuleMeets(*c, sphere, mask, true) ? 1 : 0;
+                return CapsuleMeets(*c, sphere, mask, Query::Overlap) ? 1 : 0;
             },
             0);
     }
 
-    int dl_collision_sweep_capsule(const dl_collision *c, const float from[3], const float to[3], float radius,
-                                   float height, uint32_t mask, float centre[3])
+    uint32_t dl_collision_sweep_capsule(const dl_collision *c, const float from[3], const float to[3], float radius,
+                                        float height, uint32_t mask, dl_sweep_hit *hits, uint32_t capacity)
     {
         return Guard(
-            [&]() -> int {
-                if (!c || !from || !to || !centre)
+            [&]() -> uint32_t {
+                if (!c || !from || !to || (!hits && capacity > 0))
                     return 0;
                 const Point a{from[0], from[1], from[2]};
                 const physics::Capsule capsule{a, Point{a[0], a[1], a[2] + height}, radius};
-                if (CapsuleMeets(*c, capsule, mask, false))
-                {
-                    std::copy(a.begin(), a.end(), centre);
-                    return 1;
-                }
+                std::vector<physics::SweepHit> report;
+                // A capsule overlapping a shape where it starts touches it there: the start, with no normal.
+                if (CapsuleMeets(*c, capsule, mask, Query::CameraSweep))
+                    report.push_back({0.0F, a, {}, true});
                 const Point motion{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
-                // Explore camera's pick (0x006490B0): nearest hit to `a`, point + normal * radius.
-                std::optional<physics::SweepHit> chosen;
-                float chosenDistance = std::numeric_limits<float>::infinity();
                 auto keep = [&](const std::optional<physics::SweepHit> &h) {
-                    if (!h)
-                        return;
-                    const float dx = h->point[0] - a[0];
-                    const float dy = h->point[1] - a[1];
-                    const float dz = h->point[2] - a[2];
-                    const float distSq = dx * dx + dy * dy + dz * dz;
-                    if (!chosen || distSq < chosenDistance)
-                    {
-                        chosen = h;
-                        chosenDistance = distSq;
-                    }
+                    if (h)
+                        report.push_back(*h);
                 };
                 auto sweep = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids,
-                                 const physics::Bounds *index, std::uint32_t over) {
-                    auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                                 const physics::Bounds *index, Mask over) {
+                    auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                     for (const auto &tree : trees.entries)
-                        if (physics::Meets(bits(tree.bits0), mask))
+                        if (physics::Meets(bits(tree.bits0), mask) && Asks(Query::CameraSweep, tree))
                             keep(tree.mesh->Sweep(capsule, motion, tree.pose));
                     if (index)
                     {
                         index->Sweep(capsule, motion, [&](std::uint32_t at, float &) -> bool {
                             const auto &s = solids[at];
-                            if (physics::Meets(bits(s.bits0), mask))
+                            if (physics::Meets(bits(s.bits0), mask) && Asks(Query::CameraSweep, s))
                                 keep(physics::Sweep(capsule, motion, s.kind, s.dimensions, s.radius, s.height, s.pose));
                             return true;
                         });
                     }
                 };
-                sweep(c->level, c->solids, c->solidIndex.get(), 0);
-                for (const auto &prop : c->props)
-                    if (prop.enabled)
-                        sweep(prop.meshes, prop.solids, SolidIndexOf(*c, prop), prop.mask);
-                if (!chosen)
-                    return 0;
-                Point out{};
-                for (std::size_t axis = 0; axis < 3; ++axis)
+                if (report.empty())
                 {
-                    if (std::isnan(chosen->point[axis]) || std::isnan(chosen->normal[axis]))
-                        return 0;
-                    out[axis] = chosen->point[axis] + chosen->normal[axis] * radius;
+                    sweep(c->level, c->solids, c->solidIndex.get(), std::nullopt);
+                    for (const auto &prop : c->props)
+                        if (prop.enabled)
+                            sweep(prop.meshes, prop.solids, SolidIndexOf(*c, prop), prop.mask);
                 }
-                std::memcpy(centre, out.data(), sizeof(float) * 3);
-                return 1;
+                for (std::size_t i = 0; i < report.size() && i < capacity; ++i)
+                {
+                    const auto &h = report[i];
+                    hits[i] = {h.t, {h.point[0], h.point[1], h.point[2]}, {h.normal[0], h.normal[1], h.normal[2]},
+                               mask, -1, h.startsInside ? 1 : 0};
+                }
+                return static_cast<uint32_t>(std::min<std::size_t>(report.size(), UINT32_MAX));
             },
-            0);
+            uint32_t{0});
     }
 
     int dl_collision_sweep_first(const dl_collision *c, const float p0[3], float height, float radius,
@@ -1199,16 +1231,16 @@ extern "C"
                 }
             };
             auto sweep = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids, const physics::Bounds *index,
-                             std::uint32_t over) {
-                auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                             Mask over) {
+                auto bits = [over](std::uint32_t own) { return over.value_or(own); };
                 for (const auto &tree : trees.entries)
-                    if (tree.mesh && physics::Meets(bits(tree.bits0), mask))
+                    if (tree.mesh && physics::Meets(bits(tree.bits0), mask) && Asks(Query::Sweep, tree))
                         keep(tree.mesh->Sweep(capsule, move, tree.pose), bits(tree.bits0), -1);
                 if (index)
                 {
                     index->Sweep(capsule, move, [&](std::uint32_t at, float &) -> bool {
                         const auto &s = solids[at];
-                        if (physics::Meets(bits(s.bits0), mask))
+                        if (physics::Meets(bits(s.bits0), mask) && Asks(Query::Sweep, s))
                             keep(physics::Sweep(capsule, move, s.kind, s.dimensions, s.radius, s.height, s.pose),
                                  bits(s.bits0), -1);
                         return true;
@@ -1217,7 +1249,7 @@ extern "C"
             };
             if (c)
             {
-                sweep(c->level, c->solids, c->solidIndex.get(), 0);
+                sweep(c->level, c->solids, c->solidIndex.get(), std::nullopt);
                 for (const auto &prop : c->props)
                     if (prop.enabled)
                         sweep(prop.meshes, prop.solids, SolidIndexOf(*c, prop), prop.mask);
@@ -1251,7 +1283,7 @@ extern "C"
             bool inside = false;
             for (const auto &tree : c->level.entries)
             {
-                if (tree.mesh && tree.mesh->Overlaps(sphere, tree.pose))
+                if (tree.mesh && Asks(Query::Sweep, tree) && tree.mesh->Overlaps(sphere, tree.pose))
                 {
                     inside = true;
                     break;
@@ -1261,7 +1293,7 @@ extern "C"
             {
                 c->solidIndex->Overlap(sphere, [&](std::uint32_t at) -> bool {
                     const auto &s = c->solids[at];
-                    if (physics::Overlaps(sphere, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                    if (Asks(Query::Sweep, s) && physics::Overlaps(sphere, s.kind, s.dimensions, s.radius, s.height, s.pose))
                     {
                         inside = true;
                         return false;
@@ -1291,13 +1323,14 @@ extern "C"
                         earliest = h;
                 };
                 for (const auto &tree : c->level.entries)
-                    if (tree.mesh)
+                    if (tree.mesh && Asks(Query::Sweep, tree))
                         keep(tree.mesh->Sweep(sphere, move, tree.pose));
                 if (c->solidIndex)
                 {
                     c->solidIndex->Sweep(sphere, move, [&](std::uint32_t at, float &) -> bool {
                         const auto &s = c->solids[at];
-                        keep(physics::Sweep(sphere, move, s.kind, s.dimensions, s.radius, s.height, s.pose));
+                        if (Asks(Query::Sweep, s))
+                            keep(physics::Sweep(sphere, move, s.kind, s.dimensions, s.radius, s.height, s.pose));
                         return true;
                     });
                 }
@@ -1349,9 +1382,11 @@ extern "C"
             {
                 auto scene = std::make_unique<physics::ControllerScene>();
                 for (const auto &mesh : c->level.entries)
-                    scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
+                    if (Asks(Query::Sweep, mesh))
+                        scene->Add(*mesh.mesh, mesh.bits0, mesh.pose);
                 for (const auto &s : c->solids)
-                    scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0);
+                    if (Asks(Query::Sweep, s))
+                        scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, s.bits0);
                 for (auto &prop : c->props)
                     AttachPropToControllerScene(*scene, prop);
                 c->controllerScene = std::move(scene);
@@ -1375,8 +1410,9 @@ extern "C"
                 const Point down{0.0F, 0.0F, -1.0F};
                 constexpr float kMost = 1e5F;
                 // Only level shapes carry a room id; props always have room == -1 and are skipped outright.
-                auto isRoomShape = [](std::uint32_t bits0, std::int32_t room) {
-                    return room != -1 && physics::Meets(bits0, physics::kRoomMask) && (bits0 & 4U) == 0;
+                auto isRoomShape = [](const auto &shape) {
+                    return shape.room != -1 && physics::Meets(shape.bits0, physics::kRoomMask) &&
+                           (shape.bits0 & 4U) == 0 && Asks(Query::Ray, shape);
                 };
                 struct RoomHit
                 {
@@ -1404,10 +1440,10 @@ extern "C"
                 for (std::size_t i = 0; i < c->level.entries.size(); ++i)
                 {
                     const auto &entry = c->level.entries[i];
-                    if (!isRoomShape(entry.bits0, entry.room))
+                    if (!isRoomShape(entry))
                         continue;
                     entry.mesh->RayAll(
-                        from, down, kRayEpsilon, kMost, false,
+                        from, down, kMost, entry.doubleSided,
                         [&](const physics::RayHit &h, std::uint32_t sub) {
                             record({h.distance, entry.room, 0, i, sub});
                         },
@@ -1417,12 +1453,11 @@ extern "C"
                 {
                     c->solidIndex->Ray(from, down, kMost, [&](std::uint32_t idx, float &) -> bool {
                         const auto &s = c->solids[idx];
-                        if (!isRoomShape(s.bits0, s.room))
+                        if (!isRoomShape(s))
                             return true;
-                        physics::RayAll(from, down, kRayEpsilon, kMost, false, s.kind, s.dimensions, s.radius, s.height,
-                                        s.pose, [&](const physics::RayHit &h, std::uint32_t sub) {
-                                            record({h.distance, s.room, 1, idx, sub});
-                                        });
+                        if (const auto h =
+                                physics::Ray(from, down, kMost, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                            record({h->distance, s.room, 1, idx, 0});
                         return true;
                     });
                 }
@@ -1441,7 +1476,7 @@ extern "C"
                     std::sort(hits.begin(), hits.end(), order);
                 for (std::size_t i = 0; i < count; ++i)
                     rooms[i] = hits[i].room;
-                return static_cast<uint32_t>(count);
+                return static_cast<uint32_t>(std::min<std::size_t>(hits.size(), UINT32_MAX));
             },
             uint32_t{0});
     }
@@ -1455,13 +1490,7 @@ extern "C"
     uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
                                    dl_collision_hit *hits, uint32_t capacity)
     {
-        return CastAll(c, from, to, mask, hits, capacity, false);
-    }
-
-    uint32_t dl_collision_cast_all_front(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
-                                         dl_collision_hit *hits, uint32_t capacity)
-    {
-        return CastAll(c, from, to, mask, hits, capacity, true);
+        return CastAll(c, from, to, mask, hits, capacity);
     }
 
 } // extern "C"

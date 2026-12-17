@@ -150,11 +150,19 @@ impl SubActionList {
         }
     }
 
-    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it.
+    /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it; a step
+    /// a load put back ([`SubAction::Resume`]) becomes that use's step of its type.
     pub(crate) fn hand_on_use(&mut self, casting: Casting) {
         for entry in &mut self.entries {
-            if let SubAction::Use(step) = &mut entry.action {
-                step.casting = casting;
+            match &mut entry.action {
+                SubAction::Use(step) => step.casting = casting,
+                SubAction::Resume { kind } => {
+                    if let Some(step) = crate::game::cast::use_ability::UseStep::of(*kind) {
+                        entry.action =
+                            SubAction::Use(Box::new(crate::game::cast::use_ability::UseAbility { step, casting }));
+                    }
+                }
+                _ => {}
             }
         }
     }

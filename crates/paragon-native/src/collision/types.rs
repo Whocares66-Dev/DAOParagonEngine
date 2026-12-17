@@ -14,7 +14,8 @@ pub struct Hit {
     pub prop: Option<u32>,
     /// The room id of the level's actor met (its record's EnvRoomID); none for no record and for placeables.
     pub room: Option<i32>,
-    /// The unit normal of the triangle met, on its upper side (z >= 0).
+    /// The unit normal of the surface met as the SDK reports it (`worldNormal`, copied unchanged by
+    /// `RaycastClosestSegment` 0x0082DEB0 and `RaycastReportAll::onHit` 0x00828400): a triangle's by its winding.
     pub normal: [f32; 3],
     /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which
     /// the engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record. A

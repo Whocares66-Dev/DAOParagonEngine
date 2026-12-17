@@ -106,7 +106,10 @@ impl HeldShapes {
     }
 
     /// The creatures whose shapes the segment from `from` to `to` (the game's coordinates) meets under `mask`, each
-    /// with how far along the segment its nearest shape is met, nearest first;
+    /// with how far along the segment its nearest shape is met, nearest first: the same `RaycastAllSegment`
+    /// (0x0082E420) as the level's half, so nothing for a segment too short to cast
+    /// ([`paragon_core::physics::physics_scene::raycast_all_segment_casts`]) and no hit at the segment's end
+    /// (`RaycastReportAll::onHit` 0x00828400 keeps `distance < maxDistance`);
     pub fn object_ids(
         &self,
         w: &paragon_core::world::World,
@@ -122,12 +125,12 @@ impl HeldShapes {
         }
         let bevy = |p: [f32; 3]| crate::coords::to_bevy(Vec3::from_array(p));
         let (origin, end) = (bevy(from), bevy(to));
-        let reach = origin.distance(end);
-        if reach <= 0.0 {
+        if !paragon_core::physics::physics_scene::raycast_all_segment_casts(from, to) {
             return Vec::new();
         }
+        let reach = origin.distance(end);
         let direction = (end - origin) / reach;
-        let meets = |shape: PosedBodyShape| shape.ray_hit(origin, direction, reach);
+        let meets = |shape: PosedBodyShape| shape.ray_hit(origin, direction, reach).filter(|&t| t < reach);
         let mut found: Vec<(f32, u32)> = self
             .0
             .creatures
@@ -654,4 +657,29 @@ mod tests {
         assert_eq!((b.x, b.z), (feet.x, feet.z));
         assert!(((a.y - r) - (feet.y - 1.8 * ps)).abs() < 1e-5);
     }
+
+    #[test]
+    fn proof_projectile_body_ray_obeys_segment_bounds() {
+        // World::RaycastObjectIds 0x00648FC0 uses RaycastAllSegment 0x0082E420 for every group.
+        // RaycastReportAll::onHit 0x00828400 also excludes an entry exactly at the end.
+        let (mut w, _, area) = with_hero();
+        let id = w.add(ObjectType::Creature, "body", "", area, Vec3::ZERO.core());
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("empty-body"), None, None).unwrap();
+        let held = HeldShapes(Arc::new(ShapeBuffers {
+            creatures: vec![HeldCreature {
+                id,
+                feet: Vec3::ZERO,
+                shapes: 0..1,
+            }],
+            shapes: vec![PosedBodyShape::Box {
+                center: Vec3::X,
+                rotation: Quat::IDENTITY,
+                half_extents: Vec3::splat(0.5),
+            }],
+        }));
+        let hits = |x, end| held.object_ids(&w, &index, [x, 0.0, 0.0], [end, 0.0, 0.0], 0x2).len();
+        assert_eq!(hits(0.0, 1.0), 1);
+        assert_eq!((hits(0.4998, 0.5002), hits(0.0, 0.5)), (0, 0));
+    }
+
 }

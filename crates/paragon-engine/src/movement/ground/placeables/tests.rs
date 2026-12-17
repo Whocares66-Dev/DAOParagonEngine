@@ -14,7 +14,7 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
             placed: Pose::default(),
             shapes: vec![PropShape::new(
                 Pose::default(),
-                Some("doorlow".to_owned()),
+                Some("DoorLow".to_owned()),
                 Pose::default(),
                 Pose::default(),
                 PropShapeKind::Box {
@@ -29,7 +29,6 @@ fn kinematic_bindings_follow_late_props_renamed_nodes_and_replaced_scenes() {
             on: true,
             kinematic: Some(Arc::new([KinematicNode {
                 actor: "DoorLow".to_owned(),
-                key: "doorlow".to_owned(),
             }])),
         };
         prop.refresh_bounds();
@@ -97,4 +96,19 @@ fn corpse_box_correction_reaches_native_cursor_raycast() {
         assert_eq!(pick(0.35), corpse.then_some(7));
         assert_eq!(pick(0.4), None);
     }
+}
+
+#[test]
+fn proof_written_zero_mask_disables_placeable_hits() {
+    // SetCollisionBlocking 0x0074D350 and PhysicsActor::SetGroupsMask 0x0081E5F0
+    // write the saved mask even when it is zero. The trigger and scene must see the same mask.
+    use super::super::tests::{PHY_BOX, phy_with_box_dimensions};
+    let phy = phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], 6067, [0.5; 3]);
+    let ground = Ground::empty();
+    let prop = ground
+        .add_placeable(7, &phy, &[], [0.0; 3], Quat::IDENTITY.to_array(), true, true)
+        .unwrap();
+    ground.apply_shapes_mask(prop, Shapes::Door { blocks: true }, 0);
+    assert_eq!(ground.0.props.lock().unwrap()[&prop].written, Some(0));
+    assert!(ground.ray_clear([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0], 4));
 }

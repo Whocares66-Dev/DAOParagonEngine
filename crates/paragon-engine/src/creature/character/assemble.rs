@@ -93,6 +93,10 @@ fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<Stri
         .filter(|t| !t.is_empty())
 }
 
+/// `BuildAppearanceModel` (0x006C0DE0): the models a resolved creature is drawn with, built as the exe's switch on the
+/// model kind builds them: a body of parts or one model, the neck, the weapons, and a head of parts for kinds h and p
+/// alone (core's `build_appearance_model_takes_head`), its morph the saved one where the hero is in its own appearance
+/// (core's `build_appearance_model_takes_player_morph`, read where the look is made, look.rs).
 fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),

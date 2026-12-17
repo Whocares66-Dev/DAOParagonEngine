@@ -487,7 +487,7 @@ fn set_quickslot_0x0071f230_takes_a_given_template_and_needs_an_item_for_none() 
     r.set(4, POTION, "Potion", "Potion_Resref");
     let s = r.slot(4).expect("set from the template given");
     assert_eq!((s.tag.as_str(), s.template.as_str()), ("Potion", "potion_resref"));
-    assert_eq!(s.item, OBJECT_INVALID);
+    assert_eq!(s.item(&r.w, r.hero), OBJECT_INVALID);
     r.set(5, POTION, "Potion", "");
     assert!(r.slot(5).is_none(), "no template, no item in the backpack");
     // An item of the tag in the backpack gives its template.
@@ -839,7 +839,7 @@ fn handle_message_set_quickslot_message_0x006a74b0_sets_the_slot_by_set_quickslo
     r.handle(hero, 4, POTION, "Potion", "Potion_Resref");
     let s = r.slot(4).expect("set from the message's template");
     assert_eq!(
-        (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+        (s.ability, s.tag.as_str(), s.template.as_str(), s.item(&r.w, hero)),
         (POTION, "Potion", "potion_resref", OBJECT_INVALID)
     );
 }
@@ -1768,7 +1768,7 @@ fn set_quickslot_0x0066b690_passes_no_template_so_the_items_is_taken() {
     assert!(run, "the command runs");
     let s = r.slot(4).expect("set from the item");
     assert_eq!(
-        (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+        (s.ability, s.tag.as_str(), s.template.as_str(), s.item(&r.w, hero)),
         (POTION, "potion", "gen_im_potion", item)
     );
 }
@@ -1793,7 +1793,7 @@ fn set_quickslot_0x0066b690_three_arguments_give_an_empty_tag() {
     assert_eq!(stack, below, "what was under the arguments stays");
     let s = r.slot(3).expect("set with no tag");
     assert_eq!(
-        (s.ability, s.tag.as_str(), s.template.as_str(), s.item),
+        (s.ability, s.tag.as_str(), s.template.as_str(), s.item(&r.w, hero)),
         (POTION, "", "", OBJECT_INVALID)
     );
 }
@@ -2003,10 +2003,10 @@ fn put_slot(world: &mut World, o: u32, slot: i32, ability: i32, tag: &str) {
     set_quickslot(&mut f.game, o, slot, ability, tag, "");
 }
 
-/// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
-/// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another
-/// item of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and
-/// its copies.
+/// An item slot names its item by tag and template alone (`QuickslotEntry` +0x4, +0x20; DAOLib dev/GUI.md, "The
+/// quickbar: ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342;
+/// another item of the same tag is the slot's item then (`FindAbilityItem` 0x006A6400); ability 0 empties the slot
+/// and its copies.
 #[test]
 fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     let mut world = World::default();
@@ -2040,7 +2040,6 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         bar.slots[&(0, 7)],
         QuickSlot {
             ability: 500,
-            item,
             tag: "GEN_IM_POTION".into(),
             template: "gen_im_cns_pot".into(),
             reason: -1,
@@ -2057,9 +2056,9 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     world.destroy(item);
     let bar = &world.interface().quickbars[&hero];
     assert_eq!(
-        (bar.slots[&(0, 7)].ability, bar.slots[&(0, 7)].item),
-        (500, item),
-        "the id stays"
+        (bar.slots[&(0, 7)].ability, bar.slots[&(0, 7)].item(&world, hero)),
+        (500, OBJECT_INVALID),
+        "the slot stays, its item gone"
     );
     assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
     // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource`
@@ -2070,7 +2069,11 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     );
     // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's,
     // pushed by 0x0071D1B0), not its item id, so it is usable.
-    potion(&mut world);
+    let again = potion(&mut world);
+    assert_eq!(
+        world.interface().quickbars[&hero].slots[&(0, 7)].item(&world, hero),
+        again
+    );
     assert_eq!(usable(&mut world, 7), Ok(()));
     assert_eq!(usable(&mut world, 8), Err(None), "an empty slot");
     put_slot(&mut world, hero, 7, 0, "");

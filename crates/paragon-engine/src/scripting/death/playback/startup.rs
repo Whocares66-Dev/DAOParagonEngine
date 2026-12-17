@@ -436,7 +436,8 @@ fn deathblow_merge_counts_off_chain_row() {
     let tick = |app: &mut App, now| {
         let mut game = Game::bare(rules_mut(app.world_mut()));
         game.tables = &data;
-        game.world.clock_mut().now = now;
+        // The frame's 16 ms (`update_creatures` advances the clock at its head) brings the world to `now`.
+        game.world.clock_mut().now = now - 0.016;
         update_out_of_turn(game.world, victim);
         update_creatures(&mut game, 16.0, false, &OpenHost, &mut |_, _| {});
         game.world.mod_core_events_mut().take_creature_died().len()

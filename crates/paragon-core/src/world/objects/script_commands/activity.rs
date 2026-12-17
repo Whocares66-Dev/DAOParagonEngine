@@ -79,11 +79,6 @@ fn object_set_active(game: &mut Game<'_>, o: u32, active: bool) {
     // creature's or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1
     // while inactive), any other class's `Stub::NoOp` (0x005BDCF0).
     ai_level::request_ai_level_update(game.world, o);
-    if changed {
-        // `ObjectTimer::Update` on a change of the byte (0x00698E17), before the effects are resumed or stopped: the
-        // time the object spends inactive is in no step its effects are given.
-        game.world.update_object_timer(o);
-    }
     // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
     // active byte is written): what waits not static is freed, a static queued command kept, and the command under
     // way ended as cleared whatever it is ([`World::clear_all_commands_with`], 0x0073C730 with a4 and a5 1), its

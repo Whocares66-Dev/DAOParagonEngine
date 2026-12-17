@@ -18,13 +18,8 @@ pub const SIGHT_MASK: u32 = 0x24;
 /// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
-/// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets
-/// few).
-const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
 pub(crate) const CURSOR_HITS: usize = 32;
-/// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
-pub(super) const SOUND_RAY_HITS: usize = 64;
 /// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0, both queries,
 /// `push 0x20` at 0x00540ada). For the particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred,
 /// render-42's reading of 0x00551908), as `PhysicsSpriteParticle::CreatePhysicsActor` (0x00554080) makes it: +0xD0 =
@@ -32,8 +27,6 @@ pub(super) const SOUND_RAY_HITS: usize = 64;
 /// means, whether drops hit creatures, is still to be read in the exe.
 const PARTICLE_MASK: u32 = 0x20;
 
-/// How far a splat's ray goes down: unbounded as read; this is the level's depth at most.
-const SPLAT_RAY: f32 = 1000.0;
 pub(super) const REACH: f32 = 100_000.0;
 
 /// A placeable shape contact found by [`Ground::placeable_contacts_into`].
@@ -224,7 +217,7 @@ impl Ground {
     pub fn splat_ground(&self, at: [f32; 3]) -> Option<f32> {
         let [x, y, z] = at;
         self.first_cast([x, y, z + 2.0], [x, y, z - 1.75], PARTICLE_MASK)
-            .or_else(|| self.first_cast([x, y, z + 3.0], [x, y, z - SPLAT_RAY], PARTICLE_MASK))
+            .or_else(|| self.first_cast([x, y, z + 3.0], [x, y, z - REACH], PARTICLE_MASK))
             .map(|hit| hit.point[2])
     }
 
@@ -255,10 +248,18 @@ impl Ground {
         let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
             return true;
         };
+        self.sight_passes(&hit, paragon_core::scripting::value::OBJECT_INVALID)
+    }
+
+    /// Part of `CCArea::LineOfSight` (0x0067C3F0): what its hit does to the sight, the hit's object id its placeable's
+    /// owner, else `OBJECT_INVALID` (`GetActorObjectId` 0x0081C970; a level actor record's first word is always -1).
+    fn sight_passes(&self, hit: &Hit, ignore: u32) -> bool {
+        let owner = self.owner_of(hit);
         paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes(
             hit.bits0 & 0x4 != 0,
-            self.owner_of(&hit),
-            paragon_core::scripting::value::OBJECT_INVALID,
+            owner.map_or(paragon_core::scripting::value::OBJECT_INVALID, |(id, _)| id),
+            owner.map(|(_, blocks)| blocks),
+            ignore,
         )
     }
 
@@ -335,8 +336,8 @@ impl Ground {
     /// [`paragon_core::input::pick::raycast`]: one hit for each object unless either is in the selection group (the
     /// selection-volume flag is set), level shapes carrying no id and all kept, and at most 32.
     /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
-    /// as its nearest; and a face seen from its back is no hit (`cast_all_front`: an explore camera inside a blocking
-    /// volume meets none of its faces, as the game's ray does not).
+    /// as its nearest. Each shape answers as the SDK's does (`Collision::cast`): an explore camera inside a blocking box
+    /// or behind a mesh's face meets none of its faces.
     pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
@@ -349,10 +350,10 @@ impl Ground {
         // The scene's whole report (`RaycastAllRay` keeps every hit): the cast asked again, twice as large, while it
         // fills its buffer, so `World::Raycast`'s owner rule sees every hit before its 32 are kept.
         let mut capacity = CURSOR_HITS * 4;
-        let mut report = c.cast_all_front(eye, to, super::CURSOR_MASK, capacity);
+        let mut report = c.cast_all(eye, to, super::CURSOR_MASK, capacity);
         while report.len() >= capacity {
             capacity *= 2;
-            report = c.cast_all_front(eye, to, super::CURSOR_MASK, capacity);
+            report = c.cast_all(eye, to, super::CURSOR_MASK, capacity);
         }
         let met = report.into_iter().map(|hit| {
             let owner = hit
@@ -380,7 +381,7 @@ impl Ground {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for hit in c.cast_all(from, to, mask, OBJECT_IDS_HITS) {
+        for hit in c.cast_all(from, to, mask, usize::MAX) {
             let owner = hit.prop.and_then(|p| props.get(&p)).map(|prop| prop.owner);
             if let Some(owner) = owner.filter(|owner| !out.iter().any(|(_, id)| id == owner)) {
                 out.push((hit.distance, owner));
@@ -391,8 +392,7 @@ impl Ground {
 
     /// What a sound's ray meets (`SoundOcclusionCache::Query` 0x00A2C700: `World::CollectRayHits` 0x00648BD0 under mask
     /// 0x1024): every shape between the two points, nearest first, each with the script object its placeable belongs to
-    /// (none for the level's). INFERRED (#169): single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene
-    /// query).
+    /// (none for the level's), each shape answering as the SDK's does (`Collision::cast`).
     ///
     /// `CollectRayHits` forwards to the current scene's slot 0x18, `PhysicsScene::RaycastAllSegment` (0x0082E420), as
     /// `RaycastObjectIds` does, and with no scene casts nothing (0x00648BD7). A segment too short for that function to
@@ -407,7 +407,7 @@ impl Ground {
             return Vec::new();
         };
         let props = self.0.props.lock().ok();
-        c.cast_all_front(from, to, 0x1024, SOUND_RAY_HITS)
+        c.cast_all(from, to, 0x1024, usize::MAX)
             .into_iter()
             .map(|hit| {
                 let owner = hit
@@ -429,11 +429,7 @@ impl Ground {
         let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
         };
-        let passes = paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes(
-            hit.bits0 & 0x4 != 0,
-            self.owner_of(&hit),
-            ignore,
-        );
+        let passes = self.sight_passes(&hit, ignore);
         let point = CoreVec3::from_array;
         paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised(passes, point(hit.point), point(end))
     }

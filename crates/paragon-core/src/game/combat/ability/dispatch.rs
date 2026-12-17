@@ -131,8 +131,8 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     Ok(())
 }
 
-/// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
-/// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared
+/// `CCCreature::RaiseProjectileLaunched` (0x006AFA40, the creature's vtable entry 55; not 0x006AFA50: DAOLib
+/// dev/ABILITIES.md): the projectile's launch, for a launch with a cast record: the look-at's loaded byte cleared
 /// (0x006AFA6F), then, the projectile there (`record`, the cast record the load handed it, [`launch_record`];
 /// 0x006AFA8F) and that record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on
 /// the caster with `ability_core` (`DeliverEventScript` 0x006985F0 at 0x006AFB4C: not run where the caster has switched

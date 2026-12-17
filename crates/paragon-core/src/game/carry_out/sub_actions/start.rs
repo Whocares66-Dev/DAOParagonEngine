@@ -10,7 +10,7 @@ use crate::game::carry_out::step::talk::start_conversation_start;
 use crate::game::carry_out::step::turn::turn_start;
 use crate::game::carry_out::step::use_object::use_object_start;
 use crate::game::commands::animation::PlayingAnimation;
-use crate::game::commands::{CommandData, SHEATHING, SUBACTION_CONJURE, Subaction, WAIT};
+use crate::game::commands::{CommandData, SHEATHING, Subaction, WAIT};
 use crate::game::performing;
 use crate::world::World;
 use crate::world::game::Data;
@@ -115,35 +115,17 @@ fn switch_weapon_sets_start(world: &World, object: u32, command: &CommandData) -
 }
 
 /// The list of a command under way put back by a load, from the sub-actions its save holds (`CurrentActionQueue::Read`
-/// 0x00747100 appends each as saved and runs no start):
-/// - a use of an ability whose conjure was set up before the save (flag 0 set) comes back as that step counting down
-///   what is left of it ([`SubAction::CountedDown`]); any other comes back as a step that begins the use again
-///   ([`SubAction::BeginAgain`]: the use's state is not in the records);
-/// - any other command, an attack too, comes back with its steps as saved, each with its byte, time and data (the
-///   walks' flag 0 a save writes cleared, so each walk is set up again from where its creature stands:
-///   `SubAction::Write` 0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it); a list
-///   with none of its steps left begins the command's steps again where that needs no world (a wait, a sheathing), else
-///   is empty.
+/// 0x00747100 appends each as saved and runs no start): each step with its byte, time, data and the rest of its
+/// record (the walks' flag 0 a save writes cleared, so each walk is set up again from where its creature stands:
+/// `SubAction::Write` 0x00743C70 at 0x00743C9F; an attack's blow set up counting down what is left of it; a use's
+/// steps each as saved, the use's state made again at the first one's run, a conjure set up counting down what is
+/// left of it). A list with none of its steps left begins the command's steps again where that needs no world (a
+/// wait, a sheathing), else is empty.
 ///
 /// An empty saved list is an empty list: the command is done and ends at its owner's first step.
 pub fn loaded(command: &CommandData, saved: Vec<Subaction>) -> Vec<Entry> {
-    let Some(front) = saved.first() else {
+    if saved.is_empty() {
         return Vec::new();
-    };
-    if command.kind == crate::game::commands::USE_ABILITY {
-        let set_up = saved
-            .iter()
-            .find(|s| s.kind == SUBACTION_CONJURE && s.data.is_flag_set(0));
-        return vec![match set_up {
-            Some(s) => Entry {
-                action: SubAction::CountedDown { kind: s.kind },
-                uninterruptible: s.flag,
-                spent_ms: s.elapsed_ms,
-                length_ms: s.length_ms,
-                last_ms: s.last_ms,
-            },
-            None => Entry::new(SubAction::BeginAgain { first: front.kind }, front.flag),
-        }];
     }
     let steps: Vec<Entry> = saved.iter().filter_map(|record| Entry::read(command, record)).collect();
     if !steps.is_empty() {

@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
 use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::physics::physics_scene::SEGMENT_MIN_SQUARED;
 use paragon_core::world::placement::{Placed, SafeProbe, SafeSearch};
 
 /// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving
@@ -78,9 +79,10 @@ pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]
         crate::creature::body_shapes::ray_capsule(from, direction, reach, a, b, c.radius)
     };
     // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
-    // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
+    // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller;
+    // a segment no longer than `Math::EPSILON` (0x00B26DD8) is not cast and meets nothing (0x0082DEB0).
     let mover = probe.mover.and_then(along);
-    let blocks = |hit: f32| !matches!(mover, Some(own) if own <= hit);
+    let blocks = |hit: f32| reach > SEGMENT_MIN_SQUARED && !matches!(mover, Some(own) if own <= hit);
     if ground
         .and_then(|g| g.segment_hit_distance(from.to_array(), to.to_array()))
         .is_some_and(blocks)
@@ -123,8 +125,9 @@ mod physics_tests {
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
+        // A probe of no size casts a segment of no length, which meets nothing (0x0082DEB0).
         let point_probe = SafeProbe { half: 0.0, ..probe };
-        assert!(!ray_clear(None, &point_probe, [0.0; 3]));
+        assert!(ray_clear(None, &point_probe, [0.0; 3]));
     }
 
     /// Fixture: a test controller's cylinder height.
@@ -252,5 +255,22 @@ mod physics_tests {
         let off = CoreVec2::new(3.0, -3.0);
         assert!(!ray_clear(Some(&empty), &probe(on), at), "a disc on the footprint");
         assert!(ray_clear(Some(&empty), &probe(off), at), "a disc off it");
+    }
+
+    #[test]
+    fn proof_zero_length_footprint_skips_the_controller_ray() {
+        // IsSegmentClearExceptMover 0x0067CFA0 casts once under 0x2011134. RaycastClosestSegment
+        // 0x0082DEB0 returns false before any shape test for coincident endpoints.
+        let probe = SafeProbe {
+            half: 0.0,
+            others: vec![Placed {
+                controller: Controller::new(1.7, 0.5),
+                feet: Vec3::ZERO.core(),
+            }],
+            mover: None,
+            discs: vec![],
+        };
+        let empty = Ground::empty();
+        assert!(ray_clear(Some(&empty), &probe, [0.0; 3]));
     }
 }

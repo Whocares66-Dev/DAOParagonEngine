@@ -117,8 +117,9 @@ impl LoadedShots {
         self.look_loaded = true;
     }
 
-    /// `RaiseProjectileLaunched` (0x006AFA40): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops
-    /// the oldest and answers it (the host marks it flying and spends the ammunition).
+    /// Part of `RaiseProjectileLaunched` (0x006AFA40) (the creature's byte and `CCObject::RaiseProjectileLaunched`
+    /// 0x006985A0's pop): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops the oldest and answers
+    /// it (the host marks it flying and spends the ammunition).
     pub fn launched(&mut self) -> Option<u32> {
         self.look_loaded = false;
         (!self.queue.is_empty()).then(|| self.queue.remove(0))

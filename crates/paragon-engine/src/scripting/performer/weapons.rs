@@ -172,7 +172,7 @@ fn set_weapon_state_with(
         // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played
         // over the legs unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by
         // `overlay_path_trees` (0x007A5002, 0x007A502E, 0x007A5036). A declined overlay changes nothing.
-        let in_combat = creature.combat.is_in_combat();
+        let in_combat = creature.combat.state().is_in_combat();
         let has_clip = performer
             .clips
             .contains_key(&paragon_core::game::performing::overlay_row(wanted));

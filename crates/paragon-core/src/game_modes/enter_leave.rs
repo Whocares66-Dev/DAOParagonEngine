@@ -238,7 +238,9 @@ impl World {
     /// shown (+0x88 not null, `ShowPopup` 0x00606BD0 at 0x0064CCC4), a failed load's ([`Self::fail_load`]), over the
     /// start menu, its one button's label tested in the host's talk table (none without one, as `LocString::Resolve`
     /// finds nothing with no table, 0x004D1D9A). The data is the mode's, not the module's: it is read before the
-    /// unload. The start menu, the scene, the theme and the scene's push are the host's (ui/credits.rs).
+    /// unload. The start menu, the scene, the theme and the scene's push are the host's (ui/credits.rs, over the tree's
+    /// part, `Tree::game_mode_pregame_enter`); the first run's end is the options' part (`Options::end_first_run`), which
+    /// the host saves to its file at the switch.
     fn pregame_mode_enter(&mut self, host: &mut dyn FrameHost) {
         let popup = self.interface_mut().pregame.popup.take();
         host.pregame_unload(self); // CALL 0x005D6A50 at 0x0064CB9F

@@ -294,6 +294,17 @@ mod tests {
     use crate::gff4::{GENERIC, REFERENCE};
     use crate::mesh::tests::{At, F32, F64, GENERIC_REFS, Gff, STRING, STRUCT_REFS, U8, U16, U32, U64};
 
+    #[test]
+    fn proof_animation_load_uses_the_image_and_fields() {
+        // ModelAnimation::Load (0x00815FB0) checks ImageView::IsValid (GFF V4.0)
+        // and reads AnimationAnimLength without comparing the file type at offset 12.
+        let mut g = Gff::new(*b"TEST");
+        let top = g.template(*b"ani ", &[(LENGTH, F32, 0)]);
+        let root = g.add(top);
+        g.f32s(root, LENGTH, &[1.25]);
+        assert_eq!(read(&g.bytes()).ok().map(|clip| clip.length), Some(1.25));
+    }
+
     /// Whether two rotations are within a float's last places of each other.
     fn near(a: [f32; 4], b: [f32; 4]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)

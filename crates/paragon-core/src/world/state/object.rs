@@ -441,8 +441,9 @@ impl World {
 }
 
 /// An object's activity set while the game runs: the byte's write of `CCObject::SetActive` (0x00698CD0; `CMP` at
-/// 0x00698CFC, `MOV` at 0x00698D02), and a change told to the host's pictures (`VisualOrder::Activity`). Whether it
-/// changed. The whole function is [`crate::world::objects::script_commands::set_active`].
+/// 0x00698CFC, `MOV` at 0x00698D02), a change told to the host's pictures (`VisualOrder::Activity`) and the object's
+/// `ObjectTimer::Update` (0x00698E17), so the time it spends inactive is in no step of its update. Whether it changed.
+/// The whole function is [`crate::world::objects::script_commands::set_active`].
 pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     let Some(o) = world.activity_mut(id) else {
         return false;
@@ -451,6 +452,7 @@ pub fn set_object_active(world: &mut World, id: u32, active: bool) -> bool {
     o.active = active;
     if changed {
         world.tell(VisualOrder::Activity(ActivityChange { object: id, active }));
+        world.update_object_timer(id);
     }
     changed
 }

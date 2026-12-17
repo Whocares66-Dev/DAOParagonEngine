@@ -66,16 +66,19 @@ fn the_heros_equip_runs_before_the_partys_plots_are_read() {
     ops.extend(body);
     ops.push(Op::Retn);
     let cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
-    // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
-    // test's, and a party whose plot manager holds the plot with the flag set.
+    // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4) of a template the
+    // install has (an item whose template cannot be read is not made, `ItemLocation::LoadItemList` 0x007626C0), its
+    // script the test's, and a party whose plot manager holds the plot with the flag set.
     let chest = paragon_formats::save::SavedItem {
-        template: Some("chest".into()),
+        template: Some("gen_im_arm_cht_lgt_rlr".into()),
         position: Some([4.0, 0.0, 0.0]),
         stack: Some(1),
         ..Default::default()
     };
+    // Its record names its template, as every save's does (`CCPlayer::CreateHero` 0x0069D910 reads the hero from it).
     let hero = SavedCreature {
         id: Some(HERO),
+        template: Some("default_player".into()),
         event_script: Some(SCRIPT.into()),
         equipment: Some(vec![chest]),
         ..Default::default()
@@ -139,6 +142,7 @@ fn a_loaded_hero_and_its_party_have_melee_rings() {
     let game = paragon_assets::game_install();
     let hero = SavedCreature {
         id: Some(HERO),
+        template: Some("default_player".into()),
         ..Default::default()
     };
     let member = SavedCreature {

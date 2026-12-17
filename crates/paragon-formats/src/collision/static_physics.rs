@@ -41,23 +41,24 @@ fn xml_space(c: char) -> bool {
     c.is_ascii() && tags::space(c as u8)
 }
 
-/// Gives an actor and its shapes their record indices, and the actor its room, as
-/// `NXU_notifyActor` (`0x0082A6F0`) points their `userData` at the records.
-fn link_actor(actor: &mut Actor, records: &[ActorRecord], user_properties: &str) {
-    let mut indices = user_properties
+/// Gives an actor and its shapes their record indices, and the actor its room, as `NXU_notifyActor` (`0x0082A6F0`)
+/// points their `userData` at the records: a token not -1 takes the next record of its kind, `next`'s count.
+fn link_actor(actor: &mut Actor, records: &[ActorRecord], user_properties: &str, next: &mut [i32; 2]) {
+    let mut tokens = user_properties
         .split(|c| c == ',' || xml_space(c))
         .filter_map(parse_i32);
-    let Some(actor_rec) = indices.next() else {
+    let mut take = |kind: usize, token: i32| (token != -1).then(|| (next[kind] += 1, next[kind] - 1).1);
+    let Some(token) = tokens.next() else {
         return;
     };
-    actor.record = actor_rec;
-    if let Ok(idx) = usize::try_from(actor_rec)
+    actor.record = take(0, token).unwrap_or(-1);
+    if let Ok(idx) = usize::try_from(actor.record)
         && let Some(rec) = records.get(idx)
     {
         actor.room = rec.room;
     }
-    for (shape, rec_idx) in actor.shapes.iter_mut().zip(indices) {
-        shape.record = rec_idx;
+    for (shape, token) in actor.shapes.iter_mut().zip(tokens) {
+        shape.record = take(1, token).unwrap_or(-1);
     }
 }
 

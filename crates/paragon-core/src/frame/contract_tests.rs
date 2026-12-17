@@ -244,3 +244,34 @@ fn a_clicks_order_is_queued_before_this_frames_drain() {
     });
     assert_eq!(at_step, Some(0), "delivered before the creature's update");
 }
+
+/// CCObject::SetActive (0x00698CD0) stamps ObjectTimer::Update (0x006FA1D0) on activation.
+/// CCCreature::Update (0x006BE4B0) reads the same timer for its actions and effects at that instant.
+#[test]
+fn ecs_proof_reactivated_creature_has_one_timer_at_its_turn() {
+    let mut w = World::default();
+    let c = creature(&mut w, 4);
+    walk(&mut w, &mut |_, _| {});
+    w.set_active(c, false);
+    let mut observed = None;
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    walk_frame(
+        &mut f.game,
+        &mut NoHost,
+        ELAPSED + 0.05,
+        SECONDS,
+        &OpenHost,
+        &mut |game, part| match part {
+            HostPart::Projectiles => {
+                game.world.set_active(c, true);
+                crate::ai::ai_level::store_ai_level(game.world, c, 4);
+            }
+            HostPart::Step(turn) if turn.id == c => {
+                let effects = game.world.activity(c).unwrap().timer.step_ms();
+                observed = Some((effects, game.world.update_ms(c, 0.0)));
+            }
+            _ => {}
+        },
+    );
+    assert_eq!(observed, Some((0, 0.0)));
+}

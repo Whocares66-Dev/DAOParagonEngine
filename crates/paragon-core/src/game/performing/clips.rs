@@ -208,7 +208,7 @@ pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
 pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
 
-/// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
+/// `CCObject::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
 /// step `step_ms`. A code within [`TOLERANCE`] (the double at 0x00AE09B0) of -2.0 (the double at 0x00AF2660) fades over
 /// 0x14 per cent of the step; one within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at
 /// 0x0069504C); any other code over 0x14 per cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a
@@ -216,7 +216,7 @@ pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
 /// Rust's does.
 pub fn blend_length(step_ms: i32, code: f32) -> i32 {
     let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= TOLERANCE;
-    // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
+    // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `CCObject::BlendLength` (0x00694FE0).
     let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
         0x5
     } else {

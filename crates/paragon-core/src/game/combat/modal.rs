@@ -152,7 +152,8 @@ pub const MODE_NO_INSTANCE: i32 = -1;
 /// them or without the instance. The order (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1
 /// (0x00711CD3).
 pub fn is_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> i32 {
-    if !quickbar::has_party_data(world, who) || !crate::game::combat::ability::find_instance(world, data, who, ability)
+    if !quickbar::has_party_data(world, who)
+        || crate::game::combat::ability::find_instance(world, data, who, ability, "").is_none()
     {
         return MODE_NO_INSTANCE;
     }
@@ -237,7 +238,8 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
 /// its stats hold party data and an instance of `ability`.
 pub(crate) fn set_ability_gui_status(world: &mut World, data: &dyn Data, creature: u32, ability: i32, value: i32) {
     let has_party_data = quickbar::has_party_data(world, creature);
-    let found = has_party_data && crate::game::combat::ability::find_instance(world, data, creature, ability);
+    let found =
+        has_party_data && crate::game::combat::ability::find_instance(world, data, creature, ability, "").is_some();
     if let Some(c) = world.creature_mut(creature) {
         c.set_ability_gui_attribute(has_party_data, found, ability, value);
     }
@@ -286,8 +288,8 @@ fn shapechange_ability(world: &World, creature: u32) -> i32 {
 
 /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
 ///
-/// The modal abilities are walked in the order they were switched on, the list read again after each event (a switch-off
-/// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
+/// The modal abilities are walked in the order they were switched on, the list read again after each event (a
+/// switch-off during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
 pub(crate) fn check_modal_abilities(
     game: &mut Game<'_>,
     creature: u32,

@@ -54,8 +54,9 @@ pub struct OwnCast {
 pub trait UseHost: CarrierHost {
     /// Whether the creature has a body that plays clips (the hero's use is timed without them).
     fn plays_clips(&self) -> bool;
-    /// The row's clip played once now at `speed`, faded in as a step's own play ([`crate::game::carrier::Blend::Usual`]): a sub-action 37
-    /// whose float 3 is set (the Aim of `QueueAimFireIfSeen` 0x007A4DD0, applied by `PlayAnimation` 0x007A4390).
+    /// The row's clip played once now at `speed`, faded in as a step's own play
+    /// ([`crate::game::carrier::Blend::Usual`]): a sub-action 37 whose float 3 is set (the Aim of `QueueAimFireIfSeen`
+    /// 0x007A4DD0, applied by `PlayAnimation` 0x007A4390).
     fn play_at_speed(&mut self, row: i32, speed: f32);
     /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
     fn then_once(&mut self, row: i32);
@@ -75,9 +76,9 @@ pub trait UseHost: CarrierHost {
     /// `PlayAnimation` 0x007A4390): 0 for a creature with no model (the test at 0x006957A6), so the host always
     /// answers.
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32;
-    /// `CCCreature::AnimationLength` (0x00694E50) of a row on the creature, in seconds:
-    /// [`crate::animation::animation_length`] over its own nodes. The exe always has that length, 0 for a creature with
-    /// no model (the test at 0x00694E56), so the host always answers.
+    /// Part of `CCObject::AnimationLength` (0x00694E50): the host's own nodes handed to
+    /// [`crate::animation::animation_length`] for a row on the creature, in seconds. The exe always has that length, 0
+    /// for a creature with no model (the test at 0x00694E56), so the host always answers.
     fn animation_length(&self, world: &World, object: u32, row: i32) -> f32;
 }
 
@@ -242,6 +243,21 @@ impl std::fmt::Debug for UseAbility {
             .field("ability", &self.casting.ability)
             .field("target", &self.casting.target)
             .finish()
+    }
+}
+
+impl UseStep {
+    /// The use's step of a sub-action type (the inverse of [`UseAbility::number`]): a turn (39, 40), COMMAND_PENDING
+    /// (50), the conjure (7) or the use (8); none for another type (a use's approach is the walks' own step).
+    pub fn of(kind: u32) -> Option<Self> {
+        use crate::game::commands::{SUBACTION_TURN_OBJECT, SUBACTION_TURN_POINT};
+        Some(match kind {
+            SUBACTION_TURN_OBJECT | SUBACTION_TURN_POINT => Self::Turn,
+            SUBACTION_PENDING => Self::Pending,
+            SUBACTION_CONJURE => Self::Conjure,
+            SUBACTION_CAST => Self::Cast,
+            _ => return None,
+        })
     }
 }
 

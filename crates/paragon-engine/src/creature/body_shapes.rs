@@ -284,8 +284,10 @@ pub(crate) fn ray_capsule(origin: Vec3, direction: Vec3, reach: f32, a: Vec3, b:
 }
 
 /// Analytic first surface-entry distance (in metres, in `0.0..=reach`) of a ray `(origin, direction)` against an
-/// oriented box `(center, rotation, half_extents)`. `direction` need not be unit length. Returns `Some(0.0)` when
-/// `origin` starts inside or on the box, and `None` for non-finite inputs or non-positive extents.
+/// oriented box `(center, rotation, half_extents)`. `direction` need not be unit length. `None` where `origin` starts
+/// inside or on the box, as the game's SDK box answers a ray (`BoxShape::raycast`, PhysXCore.dll 2.8.1.21 0x1003A060
+/// over `NxRayAABBIntersect2` 0x1017A440, behind `RaycastAllRay` 0x0082E830 and `RaycastAllSegment` 0x0082E420), and
+/// for non-finite inputs or non-positive extents.
 pub(crate) fn ray_box(
     origin: Vec3,
     direction: Vec3,
@@ -308,7 +310,7 @@ pub(crate) fn ray_box(
     let inv_rot = rotation.inverse();
     let local_o = inv_rot * (origin - center);
     if local_o.abs().cmple(half_extents).all() {
-        return Some(0.0);
+        return None;
     }
     let dir_len_sq = direction.length_squared();
     if reach <= 0.0 || dir_len_sq <= 1e-12 {
@@ -417,9 +419,9 @@ mod tests {
         assert!((entry - 4.0).abs() < 1e-4, "axis-aligned front face: {entry}");
         assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::NEG_Z, 3.9, center, Quat::IDENTITY, half).is_none());
         assert!(ray_box(Vec3::new(2.0, 1.0, 2.0), Vec3::Z, 10.0, center, Quat::IDENTITY, half).is_none());
-        assert_eq!(
-            ray_box(center, Vec3::ZERO, 0.0, center, Quat::IDENTITY, half),
-            Some(0.0)
+        assert!(
+            ray_box(center, Vec3::X, 10.0, center, Quat::IDENTITY, half).is_none(),
+            "from inside"
         );
 
         // 90-degree Y rotation swaps X and Z half-extents (depth along Z becomes 0.5 instead of 1.0).
@@ -429,5 +431,17 @@ mod tests {
 
         assert!(ray_box(Vec3::splat(f32::NAN), Vec3::X, 10.0, center, Quat::IDENTITY, half).is_none());
         assert!(ray_box(Vec3::ZERO, Vec3::X, 10.0, center, Quat::IDENTITY, Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn proof_posed_box_ignores_ray_from_inside() {
+        // World::Raycast 0x006497A0 uses RaycastAllRay 0x0082E830 for the body group too.
+        // BoxShape::raycast 0x1003A060 in PhysX 2.8.1.21 rejects an origin inside the box.
+        let shape = PosedBodyShape::Box {
+            center: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            half_extents: Vec3::ONE,
+        };
+        assert_eq!(shape.ray_hit(Vec3::ZERO, Vec3::X, 3.0), None);
     }
 }

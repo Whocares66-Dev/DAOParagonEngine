@@ -283,7 +283,7 @@ fn box_level(record: Option<[i32; 4]>, centres: &[i32]) -> Collision {
         .iter()
         .map(|x| {
             format!(
-                r#"<NxActorDesc hasBody="false" userProperties="0">
+                r#"<NxActorDesc hasBody="false" userProperties="0,0">
             <globalPose>1 0 0 0 1 0 0 0 1 {x} 0 0</globalPose>
             <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
             </NxActorDesc>"#

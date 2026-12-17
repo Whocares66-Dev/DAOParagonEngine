@@ -97,7 +97,7 @@ pub enum SubAction {
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the keys' drive, which the steering carries out each
     /// frame and ends (`crate::ai::drive`).
     Drive,
-    /// A swing (1), a shot (2), a side turn attack (13) or a conjure (7) that a load put back with its set-up done
+    /// A swing (1), a shot (2) or a side turn attack (13) of an attack that a load put back with its set-up done
     /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`
     /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
     /// dev/SAVES.md :98). `kind` is its type.
@@ -110,10 +110,10 @@ pub enum SubAction {
     Strike(Box<Strike>),
     /// A step of a use of an ability after its approach (39 or 40; 50; 7; 8).
     Use(Box<UseAbility>),
-    /// A use of an ability a load put back with no conjure set up: its start runs again at its first run
-    /// ([`crate::game::carry_out::step`]), as the use's state (its row, its conjure's timing and effect) is not in the
-    /// save's records. `first` is the saved list's first type, which a save writes again.
-    BeginAgain { first: u32 },
+    /// A step of a use of an ability a load put back (`CurrentActionQueue::Read` 0x00747100 appends each as saved), of
+    /// the saved type `kind`: at its first run the use's state is made from the command under way and the step goes on
+    /// as that use's [`SubAction::Use`] (`crate::game::carry_out::step::use_ability::resume`).
+    Resume { kind: u32 },
 }
 
 /// The data a draw or sheathe runs on: its command's own (a Sheathing's, `Commands::SheathingStart` 0x007429F0), or
@@ -171,13 +171,14 @@ impl SubAction {
             Self::AttackTurn { .. } => crate::game::commands::SUBACTION_TURN_OBJECT,
             Self::Strike(strike) => strike.kind.number(),
             Self::Use(step) => step.number(),
-            Self::CountedDown { kind } | Self::BeginAgain { first: kind } => *kind,
+            Self::CountedDown { kind } | Self::Resume { kind } => *kind,
         }
     }
 }
 
-/// One step on the list: its kind, its byte that keeps it from a soft clear, and its time (the exe's record
-/// `SubAction`, 0x20 bytes: +4 the byte, +0xC the time spent, +0x14 the length; a length of 0 is untimed).
+/// One step on the list: its kind, its byte that keeps it from a soft clear, its time and the rest of its record (the
+/// exe's `SubAction`, 0x20 bytes: +4 the byte, +0x8 the interruptable byte, +0xC the time spent, +0x10 the last time,
+/// +0x14 the length, +0x18 the start delay, +0x1C the data; a length of 0 is untimed).
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub action: SubAction,
@@ -188,9 +189,10 @@ pub struct Entry {
     pub spent_ms: i32,
     /// Its length in milliseconds (+0x14); 0 is untimed, and the runner counts no time against it.
     pub length_ms: i32,
-    /// Its LastTimeIndex (field 0x415F): 0 as a sub-action is made, a save's as a load reads it, never set by a
-    /// handler; written back as it is (`SubAction::Write` 0x00743C70).
-    pub last_ms: i32,
+    /// The record as a load read it (`SubAction::Read` 0x00744FC0), a new step's empty: the interruptable byte, the
+    /// last time and the start delay no handler here writes, and the data under what the step writes of its own; a
+    /// save writes them back (`SubAction::Write` 0x00743C70).
+    pub record: Subaction,
 }
 
 impl Entry {
@@ -201,7 +203,7 @@ impl Entry {
             uninterruptible,
             spent_ms: 0,
             length_ms: 0,
-            last_ms: 0,
+            record: Subaction::default(),
         }
     }
 

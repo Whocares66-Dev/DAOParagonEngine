@@ -213,3 +213,22 @@ fn a_file_cut_short_or_with_a_section_outside_it_is_refused_and_a_value_outside_
     assert_eq!((s.string("Name"), s.list_len("Items")), (None, 0));
     assert!(s.list("Items").is_empty());
 }
+
+#[test]
+fn proof_field_lookup_stops_on_invalid_index() {
+    // CResGFF::FindFieldIndex (0x00A36A90) stops at the first null GetStructField.
+    // An otherwise readable field after the broken index cannot override its default.
+    let fields = [("Unused", Type::Byte, 0), ("Plot", Type::Byte, 1)];
+    let bytes = file(&[(u32::MAX, vec![99, 1])], &fields, &[], &[]);
+    assert_eq!(File::parse(&bytes).unwrap().root().u8("Plot"), None);
+}
+
+#[test]
+fn proof_locstring_requires_declared_size() {
+    // CResGFF::ReadFieldCExoLocString (0x00A37300) rejects a field whose declared
+    // size plus the size word exceeds the bytes left, before reading the StrRef.
+    let data: Vec<u8> = [32u32, 73, 0].into_iter().flat_map(u32::to_le_bytes).collect();
+    let bytes = file(&[(u32::MAX, vec![0])], &[("Name", Type::LocString, 0)], &data, &[]);
+    let root = File::parse(&bytes).unwrap().root();
+    assert_eq!(root.loc("Name").map(|l| l.strref), None);
+}

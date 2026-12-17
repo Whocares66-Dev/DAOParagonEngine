@@ -96,6 +96,13 @@ impl MovieCache {
             let mut at = self.fresh_atlases(index);
             let bytes = index.read(file).map_err(|e| e.to_string())?;
             let (mut swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+            // Improvement over the exe (A75): `chargen.gfx`, authored for 1024x768, places a 1024x768 black `Black_mc`
+            // on its `RaceGender` label (frame 23, depth 6) and fades it out over ten frames (alpha 256 to 0, frames 24
+            // to 32); no script sizes it, and the exe's view is NoScale and centred at scale 1 from 1024x768 up
+            // (`ScaleformManager::ResizeView` 0x005111B0, `SM_NoScale`; `Align_Center` at `CreateMovieView`
+            // 0x00514940), so on a wider display vanilla shows a black box over the middle of the screen at each entry
+            // to that page (Previous back to it included). It is cut from the converted movie, the screen-scaled
+            // `blackbackground_mc` kept.
             if file.eq_ignore_ascii_case("chargen.gfx")
                 && let Some(patched) = paragon_gui::patch::remove_timeline_instance(&swf, "Black_mc")
             {
@@ -1101,9 +1108,10 @@ mod tests {
         assert_eq!(tree.cursors.len(), 1);
     }
 
-    /// Vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle at depth 6 across `RaceGender` frames
-    /// that flashes across widescreen/scaled displays on `Previous`. `MovieCache::converted` strips `Black_mc` while
-    /// preserving the screen-scaled `blackbackground_mc`.
+    /// Improvement over the exe (A75), pinned: vanilla `chargen.gfx` places an unscaled 1024x768 `Black_mc` rectangle
+    /// on its `RaceGender` frames, fading out over ten frames, which the exe's NoScale view shows as a box over the
+    /// middle of any wider display at each entry to the page. Character creation shows no such overlay:
+    /// `MovieCache::converted` strips `Black_mc` while preserving the screen-scaled `blackbackground_mc`.
     #[test]
     fn chargen_gfx_strips_unscaled_black_mc() {
         let Some(install) = crate::test_support::install() else {

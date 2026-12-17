@@ -16,9 +16,9 @@ pub const ITEM: Object = Object::at(1);
 /// The use's target (`SetObject(2, ..)`).
 pub const TARGET: Object = Object::at(2);
 
-/// Sub-action 8 (`CSSubActionHandler::UseAbility` 0x007A7440, 0x007A75A9..0x007A75DF): creator the caster, objects 0 to
-/// 2, int 0, and no vector. It sets no target field (the constructor's -1, 0x0069BAC0): the delivery
-/// (`CCObject::DeliverEventScript` 0x006985F0) makes it the caster it runs on.
+/// Part of `CSSubActionHandler::UseAbility` (0x007A7440, 0x007A75A9..0x007A75DF): sub-action 8's start event, creator
+/// the caster, objects 0 to 2, int 0, and no vector. It sets no target field (the constructor's -1, 0x0069BAC0): the
+/// delivery (`CCObject::DeliverEventScript` 0x006985F0) makes it the caster it runs on.
 pub fn use_ability(caster: u32, ability: i32, item: u32, target: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = caster;

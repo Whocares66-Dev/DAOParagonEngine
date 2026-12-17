@@ -93,8 +93,8 @@ impl World {
         self.apply_walk_patch(placeable, state, write);
     }
 
-    /// `CCPlaceable::SetActive` (0x0074F200) after `CCObject::SetActive`: the current state's patch stamped as it
-    /// activates, lifted as it deactivates.
+    /// Part of `CCPlaceable::SetActive` (0x0074F200) (the walk patch) after `CCObject::SetActive`: the current state's
+    /// patch stamped as it activates, lifted as it deactivates.
     pub(crate) fn placeable_set_active(&mut self, placeable: u32, active: bool) {
         self.apply_current_walk_patch(placeable, PatchWrite::for_activity(active));
     }

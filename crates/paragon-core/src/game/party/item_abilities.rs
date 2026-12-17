@@ -47,12 +47,15 @@ fn find_in_list(list: &[ItemInstance], ability: i32, tag: &str) -> Option<usize>
         .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
 }
 
-/// `AddOrUpdateInstance` (0x0062D760): one instance for the ability and tag. The search tag is the item's tag, empty
-/// where the item id resolves to no item (0x0062D7F1). A new instance has the constructor's SourceItem -1 and empty tag
+/// `CreatureAbilities::AddOrUpdateInstance` (0x0062D760, from `AddAbility`): the interface's one instance for the
+/// ability and tag, for a creature with the party's data. The search tag is the item's tag, empty where the item id
+/// resolves to no item (0x0062D7F1). A new instance has the constructor's SourceItem -1 and empty tag
 /// (`AbilityInstance::AbilityInstance` 0x0075A230). Where the item exists, the found or new instance takes its id and
 /// its tag as the item has it (SourceItem +0xB8, SourceItemTag +0xC8, 0x0062D896 not taken); with no item, a found
-/// instance keeps both.
-fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
+/// instance keeps both. Every shipped item's AbilityID has an abi_base row, so the record test
+/// (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in dev/ledger_notes.csv.
+pub(crate) fn add_or_update_instance(world: &mut World, creature: u32, ability: i32, item: Option<(u32, &str)>) {
+    let list = world.party_state_mut().item_abilities.entry(creature).or_default();
     let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
     let at = if let Some(at) = find_in_list(list, ability, tag) {
@@ -117,18 +120,10 @@ fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
     has_item_ability(ability).then(|| (ability, o.tag.clone()))
 }
 
-/// `CCParty::AddItemAbilityToMembers` (0x0062FA70) for an item that has entered the party's pack, to the creatures of
-/// the pool, using the caller's live [`Game`] tables (including during save restore, when the world has no installed
-/// script host yet).
-pub(crate) fn on_item_added_in(game: &mut Game<'_>, item: u32) {
-    let to = pool(game.world);
-    add_item_ability_to_members_in(game, item, &to);
-}
-
-/// `CCParty::AddItemAbilityToMembers` (0x0062FA70) for callers holding only `&mut World`.
+/// [`add_item_ability_to_members`] for test callers holding only `&mut World`.
 #[cfg(test)]
 pub(crate) fn on_item_added(world: &mut World, item: u32) {
-    world.with_script_host(|f| on_item_added_in(f, item));
+    world.with_script_host(|f| add_item_ability_to_members(f, item));
 }
 
 /// `CCCreature::AddAbility(ability, item)` (0x006A8A70): the item's ability given to a creature with the item
@@ -148,18 +143,6 @@ fn add_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, item: u32) {
 fn remove_ability_in(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str, how: Removal) {
     let kind = crate::game::abilities::held::AbilityType::Item;
     crate::game::abilities::giving::remove_ability(game, creature, ability, kind, tag, how);
-}
-
-/// The interface's instance of an item ability made or given its item (`CreatureAbilities::AddOrUpdateInstance`
-/// 0x0062D760, from `AddAbility`), for a creature with the party's data. Every shipped item's AbilityID has an abi_base
-/// row, so the record test (`GuiAbilityRecords::Find`, 0x0062D7AD) passes for each; it is a `left` row in
-/// dev/ledger_notes.csv.
-pub(crate) fn add_or_update_instance(world: &mut World, creature: u32, ability: i32, item: Option<(u32, &str)>) {
-    add_or_update(
-        world.party_state_mut().item_abilities.entry(creature).or_default(),
-        ability,
-        item,
-    );
 }
 
 /// The interface's instance of an item ability and `tag` let go (`CreatureAbilities::RemoveAbility` 0x0062CF60,
@@ -193,11 +176,12 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
     }
 }
 
-/// `CCParty::AddItemAbilityToMembers` (0x0062FA70)'s gates and loop: nothing for an item without an ability
-/// (0x0062FA8C), with no hero (0x0062FAA7), or where the hero already has a source of the ability for the item's tag
-/// (`HasAbilitySource` with no item id, 0x0062FACB); else `AddAbility` on each creature of `to`
-/// (`CCCreature::AddAbility`, the call at 0x0062FB25).
-fn add_item_ability_to_members_in(game: &mut Game<'_>, item: u32, to: &[u32]) {
+/// `CCParty::AddItemAbilityToMembers` (0x0062FA70), for an item that has entered the party's pack, with the caller's
+/// live [`Game`] tables (including during save restore, when the world has no installed script host yet): nothing for
+/// an item without an ability (0x0062FA8C), with no hero (0x0062FAA7), or where the hero already has a source of the
+/// ability for the item's tag (`HasAbilitySource` with no item id, 0x0062FACB); else `AddAbility` on each creature of
+/// the pool (`CCCreature::AddAbility`, the call at 0x0062FB25).
+pub(crate) fn add_item_ability_to_members(game: &mut Game<'_>, item: u32) {
     let Some((ability, tag)) = ability_of(game.world, item) else {
         return;
     };
@@ -206,7 +190,7 @@ fn add_item_ability_to_members_in(game: &mut Game<'_>, item: u32, to: &[u32]) {
     {
         return;
     }
-    for &m in to {
+    for m in pool(game.world) {
         add_ability_in(game, m, ability, item);
     }
 }

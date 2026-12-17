@@ -772,7 +772,7 @@ fn the_quick_bars_come_back_by_bar_and_number() {
     let bar = &world.interface().quickbars[&hero];
     assert_eq!(bar.current, 1);
     assert!(bar.locked);
-    let of = |k| bar.slots.get(&k).map(|s| (s.ability, s.item));
+    let of = |k| bar.slots.get(&k).map(|s| (s.ability, s.item(&world, hero)));
     assert_eq!(of((0, 4)), Some((11, OBJECT_INVALID)), "the first of a key is kept");
     assert_eq!(of((1, 9)).map(|s| s.0), Some(100071));
     assert_eq!(of((0, 6)), Some((200203, OBJECT_INVALID)), "an item not held: kept");

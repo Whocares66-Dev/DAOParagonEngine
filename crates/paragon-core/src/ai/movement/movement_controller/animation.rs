@@ -148,9 +148,9 @@ impl<N> MovementController<N> {
         Some(input)
     }
 
-    /// `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`movement::transition::update_no_motion`]) for this
-    /// controller, by its anim controller's mode, its state, the start's lock (+0x6E), the combat byte (+0x6C) and the
-    /// turn bits of the frame's `flags` (+0x40).
+    /// Part of `MovementAnimController::UpdateNoMotion` (0x00A6BCC0, [`movement::transition::update_no_motion`]) (the
+    /// controller's inputs) for this controller, by its anim controller's mode, its state, the start's lock (+0x6E),
+    /// the combat byte (+0x6C) and the turn bits of the frame's `flags` (+0x40).
     pub fn update_no_motion(&self, flags: &movement::MoveFlags) -> movement::transition::NoMotion {
         movement::transition::update_no_motion(
             self.anim.mode().kind(),

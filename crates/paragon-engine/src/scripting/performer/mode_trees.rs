@@ -340,7 +340,8 @@ mod tests {
             }
             before = after;
         }
-        assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 1);
+        // The rise's clip and the die's its TransitionTo hands on to, both nodes of the creature's tree.
+        assert_eq!(app.world().resource::<Assets<AnimationClip>>().len(), 2);
     }
 
     #[test]

@@ -387,6 +387,16 @@ pub fn read(bytes: &[u8]) -> Result<MaterialObject, ReadError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn proof_mao_last_name_or_id_attribute_wins() {
+        // MaterialObjectBuilderXML2::ReadAttributes (0x00508220) assigns nameValue
+        // on each Name or ID. EndElement (0x005077F0) uses the last assignment.
+        let xml = br#"<MaterialObject Name="test">
+            <Texture Name="old" ID="mml_tDiffuse" ResName="cloth.dds"/>
+        </MaterialObject>"#;
+        assert_eq!(read(xml).unwrap().textures[0].slot, "mml_tDiffuse");
+    }
+
     const ARMOUR: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!-- dc:source=file:///C:/materials/arm.mmp   -->
 <MaterialObject Name="arm_mash">

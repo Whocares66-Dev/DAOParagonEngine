@@ -1,6 +1,19 @@
 use super::*;
 use crate::gff4::{GENERIC, LIST, REFERENCE, STRUCT, Type};
 
+#[test]
+fn proof_plot_loader_reads_the_list_without_a_plts_tag() {
+    // PlotManager::LoadPlotResources (0x0075DB80) selects .plo names and counts
+    // PlotPlots in the root. Plots::GetPlotStruct (0x0075C1B0) reads that list.
+    let mut b = Builder::new(*b"TEST", *b"V1.0");
+    let top = b.template(*b"PLTS", &[(PLOTS, 1, LIST | STRUCT)]);
+    let plot = b.template(*b"PLOT", &[(GUID, STRING, 0)]);
+    let root = b.add(top);
+    let row = b.inline_list(root, PLOTS, plot, 1)[0];
+    b.string(row, GUID, "7F0D8B7B630644D3BB8DC50023550AB7");
+    assert_eq!(plots(&b.bytes()).ok().map(|v| v.len()), Some(1));
+}
+
 /// A GFF4 V4.0 for the PC made in a test: templates whose fields are laid one after another, each its slot's size,
 /// and structs added to the data one after another, the first the top struct. Shared with the conversations'
 /// tests.

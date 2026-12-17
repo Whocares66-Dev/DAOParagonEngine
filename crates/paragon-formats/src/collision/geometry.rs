@@ -246,39 +246,6 @@ pub(super) fn overlaps_capsule_box(capsule: Capsule, half_extents: Point) -> boo
     segment_to_box(capsule.p0, capsule.p1, half_extents).squared <= capsule.radius * capsule.radius
 }
 
-/// Separating axis test of a triangle and an axis-aligned box (Akenine-Moller). Touching counts as meeting.
-pub(super) fn overlaps_triangle_box(triangle: Triangle, centre: Point, half_extents: Point) -> bool {
-    if half_extents[0] < 0.0 || half_extents[1] < 0.0 || half_extents[2] < 0.0 {
-        return false;
-    }
-    let v = [
-        minus(triangle.a, centre),
-        minus(triangle.b, centre),
-        minus(triangle.c, centre),
-    ];
-    let parts = |axis: Point| -> bool {
-        let p0 = dot(v[0], axis);
-        let p1 = dot(v[1], axis);
-        let p2 = dot(v[2], axis);
-        let reach =
-            (half_extents[0] * axis[0].abs()) + (half_extents[1] * axis[1].abs()) + (half_extents[2] * axis[2].abs());
-        p0.min(p1).min(p2) > reach || p0.max(p1).max(p2) < -reach
-    };
-    let box_axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let edges = [minus(v[1], v[0]), minus(v[2], v[1]), minus(v[0], v[2])];
-    if box_axes.iter().copied().any(parts) || parts(cross(edges[0], edges[1])) {
-        return false;
-    }
-    for axis in box_axes {
-        for edge in edges {
-            if parts(cross(axis, edge)) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 fn normal_against(motion: Point) -> Point {
     let length = dot(motion, motion).sqrt();
     if length < 1e-6 {

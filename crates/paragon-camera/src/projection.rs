@@ -152,6 +152,7 @@ impl ScreenProjector {
         }
     }
 
+    /// [`is_object_on_screen`] of `p` by the rig's camera.
     pub(crate) fn contains(&self, p: Vec3, margin: [f32; 2]) -> bool {
         let from_eye = p - self.eye;
         let (x, y, depth) = (
@@ -159,25 +160,44 @@ impl ScreenProjector {
             from_eye.dot(self.up),
             from_eye.dot(self.forward),
         );
-        if depth.is_nan() || depth < self.near {
-            return false;
-        }
-        // x = (ndc.x x 0.5 + 0.5) x width, y = (0.5 - ndc.y x 0.5) x height in double (0x00465C8F-0x00465CCB),
-        // truncated as a float pixel (`ProjectToScreenInt` 0x00465700).
+        // In front where at least the near plane away along the view (its clip z at 0x00465C5A); x = (ndc.x x 0.5 +
+        // 0.5) x width, y = (0.5 - ndc.y x 0.5) x height in double (0x00465C8F-0x00465CCB), stored as a float.
         let ndc = [x / (depth * self.half * self.aspect), y / (depth * self.half)];
         let ([ndc_x, ndc_y], half, [w, h]) = (ndc.map(f64::from), f64::from(NDC_HALF), self.client.map(f64::from));
-        let pixel = [((ndc_x * half + half) * w) as f32, ((half - ndc_y * half) * h) as f32].map(f32::trunc);
-        contains_point_with_margin([0.0; 2], self.client, pixel, margin)
+        let pixel = [((ndc_x * half + half) * w) as f32, ((half - ndc_y * half) * h) as f32];
+        is_object_on_screen(
+            (!depth.is_nan()).then_some((pixel, depth >= self.near)),
+            self.client,
+            margin,
+        )
     }
 }
 
-/// `World::IsObjectOnScreen` (0x007C4D20) for the camera as the rig last placed it, which is the camera last drawn,
-/// turned by the shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]): the game's point `p`
-/// is at least the near plane away along the view (`ICameraInternal::ProjectToScreen` 0x00465BB0, its clip z at
-/// 0x00465C5A) and its pixel, each axis truncated toward zero (`ProjectToScreenInt` 0x00465700), is inside the client
-/// less the margins ([`contains_point_with_margin`]).
+/// `World::IsObjectOnScreen` (0x007C4D20): a place as a camera projects it (`ICameraInternal::ProjectToScreen`
+/// 0x00465BB0: its pixel, stored as a float, and whether it is in front, the flag tested at 0x007C4DD2; none where it
+/// has no projection) is on the screen where it is in front and its whole pixel (each axis truncated toward zero,
+/// `ProjectToScreenInt` 0x00465700) is in the client rectangle of `size` from (0, 0), `margin` in from each side
+/// (`Rect::ContainsPointWithMargin` 0x0070A9B0 at 0x007C4E04). The projection is the camera's: the rig's
+/// ([`on_screen`]) or the host's drawn camera.
+///
+/// Left: the null-object check (0x007C4D31), every caller holding the place it asks about.
+pub fn is_object_on_screen(projected: Option<([f32; 2], bool)>, size: [f32; 2], margin: [f32; 2]) -> bool {
+    projected.is_some_and(|(pixel, front)| {
+        front && contains_point_with_margin([0.0; 2], size, pixel.map(f32::trunc), margin)
+    })
+}
+
+/// [`is_object_on_screen`] by the camera as the rig last placed it, which is the camera last drawn, turned by the
+/// shake as `FrameUpdate` (0x005D7560) turned it ([`CameraRig::view_orientation`]).
 pub fn on_screen(rig: &CameraRig, frame: &Frame, p: Vec3, margin: [f32; 2]) -> bool {
     ScreenProjector::new(rig, frame).contains(p, margin)
+}
+
+/// `IsCameraAboveRoofCutoff` (0x0076F6E0): the camera's height over the orbit's focus (`rise`: the rig's place, +0x70,
+/// less the focus, z alone) more than the area's cutoff height (+0xA0, [`get_roof_cutoff_height`]), strictly; a NaN is
+/// not above.
+pub fn is_camera_above_roof_cutoff(rise: f32, cutoff: f32) -> bool {
+    rise > cutoff
 }
 
 /// `CameraControllerExplore::GetRoofCutoffHeight` (0x0076FD30): in a level of rooms (the controller's +0x9D, `rooms`)

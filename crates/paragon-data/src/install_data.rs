@@ -488,6 +488,132 @@ mod tests {
     use super::{RowSlots, model_length_and_width, row_slot};
 
     #[test]
+    fn proof_prc_script_parts_require_id_in_column_zero() {
+        // CSAreaList::CollectPRCScripts (0x006FBA00) merges PRCSCR_ via M2DA::MergePart
+        // (0x004ECA10). A part with ID in the second column contributes no rows.
+        use paragon_core::world::game::Data;
+        use paragon_formats::gda;
+        use paragon_formats::gff4::{LIST, Type};
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let mut w = Writer::new("G2DA", "V0.2");
+        let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
+        let row_fields = [
+            F::scalar(10005, Type::String),
+            F::scalar(10006, Type::S32),
+            F::scalar(10007, Type::String),
+        ];
+        let rows = w.add_template("rows", &row_fields);
+        let root = w.root("gtop", &[F::of_struct(10002, cols, LIST), F::of_struct(10003, rows, LIST)]);
+        let columns = w.structs(root, 10002, 3);
+        w.u32(columns[0], 10001, gda::hash("AreaListName"));
+        w.u32(columns[1], 10001, gda::ID);
+        w.u32(columns[2], 10001, gda::hash("Script"));
+        let row = w.structs(root, 10003, 1)[0];
+        w.string(row, 10005, "any");
+        w.i32(row, 10006, 12);
+        w.string(row, 10007, "grant_reward");
+        let game = std::env::temp_dir().join("proof_prcscr");
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "prcscr_extra.gda", w.save());
+        let scripts = super::InstallData::new(&index, None).list_scripts();
+        assert!(scripts.is_empty(), "unexpected PRC scripts {scripts:?}");
+    }
+
+    #[test]
+    fn proof_uti_uses_the_objects_event_script() {
+        // CCItem::ReadFields (0x007572D0) calls CCObject::ReadFields (0x0069AAD0).
+        // Only the nonempty EventScript ResRef sets the object's event script.
+        let mut uti = b"UTI V3.2".to_vec();
+        let words: &[u32] = &[
+            56, 1, 68, 3, 104, 3, 152, 12, 164, 12, 176, 0, // sections
+            u32::MAX, 0, 3, 5, 0, 27, 11, 1, 0, 11, 2, 6, // root and fields
+        ];
+        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        for label in ["BaseItem", "EventScript", "Script"] {
+            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
+        }
+        uti.extend_from_slice(b"\x05event\x05other");
+        uti.extend([0u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+        let game = std::env::temp_dir().join("proof_uti_event");
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "probe.uti", uti);
+        let t = super::templates::item_template(&index, "probe").unwrap();
+        assert_eq!(t.script, "event");
+    }
+
+    #[test]
+    fn proof_missing_item_cannot_come_from_another_campaign() {
+        // CCItem::LoadTemplate (0x00755820) returns 0 on a resource miss. LoadModuleResources
+        // (0x005FCE80) mounts the current campaign and unloads the previous campaign.
+        let game = std::env::temp_dir().join(format!("proof_campaign_item_{}", std::process::id()));
+        let other = game.join("modules/other/data");
+        std::fs::create_dir_all(&other).unwrap();
+        let mut uti = b"UTI V3.2".to_vec();
+        let words: &[u32] = &[56, 1, 68, 1, 80, 1, 96, 0, 96, 0, 96, 0, u32::MAX, 0, 1, 5, 0, 27];
+        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        uti.extend_from_slice(b"BaseItem");
+        uti.resize(96, 0);
+        std::fs::write(other.join("probe.uti"), uti).unwrap();
+        let index = paragon_assets::Index::build_for_campaign(&game, None, None, "Single Player").unwrap();
+        let found = super::templates::item_template(&index, "probe");
+        std::fs::remove_dir_all(game).unwrap();
+        assert_eq!(found.map(|t| t.base_item), None);
+    }
+
+    #[test]
+    fn proof_uti_load_template_accepts_gff4_placement() {
+        // CCItem::LoadTemplate (0x00755820) dispatches valid GFF4 to LoadPlacementFromStruct
+        // (0x007545F0). Base 27 exists in worksheet 6 and the placement supplies stack and variation.
+        use paragon_formats::gff4::Type;
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let mut writer = Writer::new("UTI ", "V0.1");
+        let fields = [
+            FieldSpec::scalar(1000, Type::U32),
+            FieldSpec::scalar(1002, Type::U32),
+            FieldSpec::scalar(1007, Type::U8),
+        ];
+        let root = writer.root("ITEM", &fields);
+        writer.u32(root, 1000, 27);
+        writer.u32(root, 1002, 7);
+        writer.u8(root, 1007, 2);
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        assert!(crate::tables::Tables::worksheet_row(&index, 6, 27).is_ok());
+        index.add_virtual_file("test", "probe.uti", writer.save());
+        let found = super::templates::item_template(&index, "probe");
+        assert_eq!(found.map(|t| (t.base_item, t.stack, t.variation)), Some((27, 7, 2)));
+    }
+
+    #[test]
+    fn proof_uti_read_fields_preserves_stack_and_on_hit() {
+        // CCItem::ReadFields (0x007572D0) reads StackSize and appends the on-hit pair
+        // after PropertiesList, including when the list exists but has zero entries.
+        use paragon_core::game::items::ItemData;
+
+        let mut uti = b"UTI V3.2".to_vec();
+        let words: &[u32] = &[
+            56, 1, 68, 5, 128, 5, 208, 0, 208, 20, 228, 4, // section offsets and lengths
+            u32::MAX, 0, 5, // root
+            5, 0, 27, 5, 1, 7, 5, 2, 4001, 5, 3, 4, 15, 4, 0, // fields
+        ];
+        uti.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        for label in ["BaseItem", "StackSize", "OnHitEffectID", "OnHitPower", "PropertiesList"] {
+            uti.extend(label.bytes().chain(std::iter::repeat(0)).take(16));
+        }
+        uti.extend([0u32, 1, 2, 3, 4, 0].into_iter().flat_map(u32::to_le_bytes));
+        let game = std::env::temp_dir().join("proof_uti_fields");
+        let index = paragon_assets::Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "probe.uti", uti);
+        let template = super::templates::item_template(&index, "probe").unwrap();
+        let item = ItemData::of(&template);
+        assert_eq!((item.stack, item.props.properties, item.props.powers), (7, vec![4001], vec![4]));
+    }
+
+    #[test]
     fn concurrent_lookups_initialize_each_row_once_even_when_missing() {
         use std::sync::{
             Barrier,

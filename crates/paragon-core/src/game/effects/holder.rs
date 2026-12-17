@@ -31,8 +31,8 @@ fn link_object(link: &EffectData, index: usize) -> u32 {
     link.script.objects().get(index).copied().unwrap_or(OBJECT_INVALID)
 }
 
-/// `RefreshPoolMemberState` (0x006BBCB0) reads a lone link in either direction. A refreshed
-/// `SummonedCreatureID` always has a value, even when the engine stores -1 (0x006BBED1).
+/// Part of `RefreshPoolMemberState` (0x006BBCB0) (the summon link it reads) reads a lone link in either direction. A
+/// refreshed `SummonedCreatureID` always has a value, even when the engine stores -1 (0x006BBED1).
 pub(crate) fn summon_state(effects: &[EffectData], creature: u32) -> SummonLink {
     match only_link(effects) {
         Some(link) if link_object(link, 0) == creature => SummonLink {

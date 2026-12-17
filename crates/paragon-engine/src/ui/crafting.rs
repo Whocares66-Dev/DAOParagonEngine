@@ -61,8 +61,8 @@ fn template_fields(
     })
 }
 
-/// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
-/// as the callers' do.
+/// Part of `ItemTemplate::ReadDisplay` (0x007532E0) (paragon-core's `read_display`): over the resref's .uti, the
+/// outputs starting empty and 0 as the callers' do.
 fn template(
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,
@@ -73,8 +73,9 @@ fn template(
     out
 }
 
-/// `ReadDisplay` (0x007532E0) over the resref's .uti, written over `out` as the caller holds it (the tactics row's own
-/// name and icon, `PartyTacticEntry::RefreshItem` 0x007ACDF0): nothing written where there is no template.
+/// Part of `ItemTemplate::ReadDisplay` (0x007532E0) (paragon-core's `read_display`): over the resref's .uti, written
+/// over `out` as the caller holds it (the tactics row's own name and icon, `PartyTacticEntry::RefreshItem` 0x007ACDF0):
+/// nothing written where there is no template.
 pub(crate) fn read_template_display(
     install: &paragon_assets::Index,
     talks: &crate::conversation::dialogue::talks::Talks,

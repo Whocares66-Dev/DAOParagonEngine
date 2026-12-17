@@ -22,13 +22,13 @@ pub struct LookLatch {
 }
 
 impl LookLatch {
-    /// The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame. Latched,
-    /// it and its travel go once neither the act button (`look`, input 14) nor the middle one (`pan`, input 16) is held
-    /// (0x007EE030). Unlatched with neither held, nothing is written (0x007EE008 jumps past it all): the travel of a
-    /// press let go before it latched stays, and the next press adds to it. Unlatched with one held, the middle button
-    /// or both buttons (`both`, input 6 `LookAndRunForward`) latch at once (0x007EDE74); the act button alone adds the
-    /// frame's whole mickeys `delta`, x and y with their signs (y not in the tactical view: the controller's
-    /// `IsTacticalView` at 0x007EDEBF), and latches once the travel is past [`LATCH_TRAVEL`] either way
+    /// Part of The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame.
+    /// Latched, it and its travel go once neither the act button (`look`, input 14) nor the middle one (`pan`, input
+    /// 16) is held (0x007EE030). Unlatched with neither held, nothing is written (0x007EE008 jumps past it all): the
+    /// travel of a press let go before it latched stays, and the next press adds to it. Unlatched with one held, the
+    /// middle button or both buttons (`both`, input 6 `LookAndRunForward`) latch at once (0x007EDE74); the act button
+    /// alone adds the frame's whole mickeys `delta`, x and y with their signs (y not in the tactical view: the
+    /// controller's `IsTacticalView` at 0x007EDEBF), and latches once the travel is past [`LATCH_TRAVEL`] either way
     /// (0x007EDF31-0x007EDF43). Latching clears the travel (0x007EDF4D).
     ///
     /// Left: the latch by time (0x007EDE05, `DelayCameraLookTime` ClientOptions +0x624 against the held seconds +0x14)

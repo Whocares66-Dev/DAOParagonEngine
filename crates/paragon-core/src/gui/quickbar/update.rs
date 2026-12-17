@@ -121,8 +121,7 @@ pub fn rebuild_movie_quick_slots(f: &mut Game<'_>, o: u32) {
         let s = &f.world.interface().quickbars[&o].slots[&key];
         let ability = s.ability;
         // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
-        if ability == 0
-            || crate::game::combat::ability::find_instance_for(f.world, f.tables, o, ability, &s.tag).is_some()
+        if ability == 0 || crate::game::combat::ability::find_instance(f.world, f.tables, o, ability, &s.tag).is_some()
         {
             continue;
         }
@@ -182,8 +181,8 @@ pub fn update_quickbar_usable(f: &mut Game<'_>, o: u32) {
 /// rebuild ([`rebuild_movie_quick_slots`] through `RebuildQuickbar` 0x00719AB0, 0x0060C87A); both do nothing for a
 /// creature without the party's data, as an id the app does not have. The third call, `RefreshCreatureAttributes`
 /// (0x0071E300, 0x0060C881), keeps nothing here: the stats' attribute mirror is worked out where it is read
-/// (perception.rs). The tree's side, the screens' creature, is [`crate::gui::tree::Tree::set_selected_char`], which asks for
-/// this ([`crate::gui::tree::Tree::selected_asks`]).
+/// (perception.rs). The tree's side, the screens' creature, is [`crate::gui::tree::Tree::set_selected_char`], which
+/// asks for this ([`crate::gui::tree::Tree::selected_asks`]).
 pub fn set_selected_char(game: &mut Game<'_>, creature: u32) {
     game.world.interface_mut().selected_char = Some(creature);
     update_quickbar_usable(game, creature);

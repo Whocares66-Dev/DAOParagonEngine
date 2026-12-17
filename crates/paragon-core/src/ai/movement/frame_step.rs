@@ -64,10 +64,11 @@ pub struct Frame<'a> {
 /// What `FollowPath` (0x00A64350) asks a drawn creature's anim controller before it steps: how far its stop clip would
 /// carry it, so that the walk's stop is begun that far before the path's end.
 pub trait StopClip<N> {
-    /// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0): a quarter of the stop clip's travel; the travel left is
-    /// asked only where the distance left is past it.
+    /// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) (the host's clip): a quarter of the stop clip's
+    /// travel; the travel left is asked only where the distance left is past it.
     fn stop_trigger_guard(&self, controller: &MovementController<N>) -> f32;
-    /// `MovementController::StopClipTravelLeft` (0x00A636B0): the travel the stop clip would still carry the creature.
+    /// Part of `MovementController::StopClipTravelLeft` (0x00A636B0) (the host's clip): the travel the stop clip would
+    /// still carry the creature.
     fn stop_clip_travel_left(&self, controller: &MovementController<N>) -> f32;
 }
 

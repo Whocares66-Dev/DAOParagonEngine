@@ -15,8 +15,9 @@ pub const CASTER: Object = Object::at(0);
 /// The record's vector (+0x10, `SetVector(0, ..)` at 0x006AFB25).
 pub const AT: Vector = Vector::at(0);
 
-/// `CCCreature::RaiseProjectileLaunched` (0x006AFA40): creator the caster, object 0, int 0, vector 0 (0x006AFB07). It
-/// sets no target field: the delivery (`CCObject::DeliverEventScript` 0x006985F0) makes it the caster it runs on.
+/// Part of `CCCreature::RaiseProjectileLaunched` (0x006AFA40) (the event it delivers): creator the caster, object 0,
+/// int 0, vector 0 (0x006AFB07). It sets no target field: the delivery (`CCObject::DeliverEventScript` 0x006985F0)
+/// makes it the caster it runs on.
 pub fn launch(caster: u32, ability: i32, at: Vec3) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = caster;

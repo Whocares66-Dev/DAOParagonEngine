@@ -129,6 +129,14 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let plain = creature(&mut w, area, 0, Vec3::ZERO);
     assert_eq!(head_height(&w, plain), DEFAULT_HEAD);
     assert_eq!(head_height(&w, ogre), 3.0);
+    // A creature with no model at all is 1.75 too, as `GetHeight` answers it (0x006A1A8F), not a ground-level head.
+    let bare = creature(&mut w, area, 0, Vec3::ZERO);
+    let entity = w.entity_of(bare).unwrap();
+    w.ecs_mut()
+        .entity_mut(entity)
+        .remove::<crate::world::state::object::model_state::ModelState>();
+    assert!(w.model_state(bare).is_none());
+    assert_eq!(head_height(&w, bare), DEFAULT_HEAD);
     // The shift: along normalize(normalize(dir) x up), each Normalized giving +x for a way too short (0x00451A30).
     // (case, the target's place, the shift, the start)
     #[rustfmt::skip]
@@ -277,30 +285,33 @@ fn a_points_sight_runs_raised_1_8_at_both_ends() {
     assert!(point_sight_ray(&w, 9999, point).is_none(), "no such object");
 }
 
-/// When a sight ray's closest hit is found, the area shall immediately let the sight through only for a placeable's
-/// shape whose placeable exists and is ignored or blocks no sight. [CCArea::LineOfSight 0x0067C3F0: 0x0067C4B2,
-/// 0x0067C4BB, 0x0067C4CB, 0x0067C4D6]
+/// When a sight ray's closest hit is found, the area shall immediately let the sight through only for a shape in the
+/// placeables' group whose object id is the one ignored, compared before its placeable is looked up, or whose placeable
+/// exists and blocks no sight. [CCArea::LineOfSight 0x0067C3F0: 0x0067C4B2, 0x0067C4BB, 0x0067C4CB, 0x0067C4D6]
 #[test]
 fn a_hit_blocks_the_sight_unless_a_see_through_or_ignored_placeable() {
     /// Fixture: the hit placeable's id.
     const HIT_ID: u32 = 7;
-    // (case, a placeable's shape (group bit 4), its placeable (id, blocks sight), the id ignored, passes)
+    // (case, a placeables' group shape (bit 4), the hit's object id, its placeable's BlocksSight (none: not found),
+    // the id ignored, passes)
     #[rustfmt::skip]
-    const CASES: [(&str, bool, Option<(u32, bool)>, u32, bool); 11] = [
-        ("the level's shape", false, None, OBJECT_INVALID, false),
-        ("no bit 4, a see-through owner", false, Some((HIT_ID, false)), OBJECT_INVALID, false),
-        ("no bit 4, the owner ignored", false, Some((HIT_ID, false)), HIT_ID, false),
-        ("no bit 4, a door ignored", false, Some((HIT_ID, true)), HIT_ID, false),
-        ("a placeable's shape, its owner gone", true, None, OBJECT_INVALID, false),
-        ("a placeable's shape, its owner gone, another ignored", true, None, HIT_ID, false),
-        ("a see-through placeable", true, Some((HIT_ID, false)), OBJECT_INVALID, true),
-        ("a door", true, Some((HIT_ID, true)), OBJECT_INVALID, false),
-        ("the door ignored", true, Some((HIT_ID, true)), HIT_ID, true),
-        ("a see-through placeable ignored", true, Some((HIT_ID, false)), HIT_ID, true),
-        ("a door, another ignored", true, Some((HIT_ID, true)), HIT_ID + 1, false),
+    const CASES: [(&str, bool, u32, Option<bool>, u32, bool); 13] = [
+        ("the level's shape", false, OBJECT_INVALID, None, OBJECT_INVALID, false),
+        ("no bit 4, a see-through owner", false, HIT_ID, Some(false), OBJECT_INVALID, false),
+        ("no bit 4, the owner ignored", false, HIT_ID, Some(false), HIT_ID, false),
+        ("no bit 4, a door ignored", false, HIT_ID, Some(true), HIT_ID, false),
+        ("a placeable's shape, its placeable gone", true, HIT_ID, None, OBJECT_INVALID, false),
+        ("a placeable's shape, its placeable gone, itself ignored", true, HIT_ID, None, HIT_ID, true),
+        ("bit 4 with no object, the invalid id ignored", true, OBJECT_INVALID, None, OBJECT_INVALID, true),
+        ("bit 4 with no object, another ignored", true, OBJECT_INVALID, None, HIT_ID, false),
+        ("a see-through placeable", true, HIT_ID, Some(false), OBJECT_INVALID, true),
+        ("a door", true, HIT_ID, Some(true), OBJECT_INVALID, false),
+        ("the door ignored", true, HIT_ID, Some(true), HIT_ID, true),
+        ("a see-through placeable ignored", true, HIT_ID, Some(false), HIT_ID, true),
+        ("a door, another ignored", true, HIT_ID, Some(true), HIT_ID + 1, false),
     ];
-    for (case, shape, owner, ignore, passes) in CASES {
-        assert_eq!(line_of_sight_passes(shape, owner, ignore), passes, "{case}");
+    for (case, shape, id, blocks, ignore, passes) in CASES {
+        assert_eq!(line_of_sight_passes(shape, id, blocks, ignore), passes, "{case}");
     }
     // With no scene to cast in, CheckLineOfSightObject between two creatures answers TRUE.
     let (mut w, area) = world();
@@ -345,18 +356,10 @@ fn a_block_just_short_of_the_end_lets_the_sight_through() {
     assert!(!line_of_sight_raised(false, ray.to, ray.end));
     // A door far from the end blocks unless ignored; at the end it is seen through.
     let (far, door_end) = (Vec3::new(2.0, 0.0, 1.8), Vec3::new(4.0, 0.0, 0.0));
-    let door = Some((7, true));
-    assert!(!line_of_sight_raised(
-        line_of_sight_passes(true, door, 9),
-        far,
-        door_end
-    ));
-    assert!(line_of_sight_raised(line_of_sight_passes(true, door, 7), far, door_end));
-    assert!(line_of_sight_raised(
-        line_of_sight_passes(true, door, 9),
-        door_end,
-        door_end
-    ));
+    let door = |ignore| line_of_sight_passes(true, 7, Some(true), ignore);
+    assert!(!line_of_sight_raised(door(9), far, door_end));
+    assert!(line_of_sight_raised(door(7), far, door_end));
+    assert!(line_of_sight_raised(door(9), door_end, door_end));
 }
 
 /// When an attack's line of sight is asked, the attack command shall immediately cast the ray with its target ignored.

@@ -148,7 +148,7 @@ pub(super) fn refresh(
             }));
         member.gender = paragon_core::world::creature::appearance::gender(Some(c));
         // SetCombatState (0x006AE0A0) sets the token to combat state 1.
-        member.in_combat = c.combat.is_in_combat();
+        member.in_combat = c.combat.state().is_in_combat();
         member.ability_upkeep_cost = c.ability_upkeep_cost;
         member.equipment_locked = !c.gear.can_change_equipment;
         member.equipment_layout = layout.layout;

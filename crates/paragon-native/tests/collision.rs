@@ -62,7 +62,7 @@ fn level_with_record(meshes: &str, shapes: &str, pose: &str, record: Option<[i32
 fn level_bytes(meshes: &str, shapes: &str, pose: &str, record: Option<[i32; 4]>) -> Vec<u8> {
     let xml = format!(
         r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
-        {meshes}<NxSceneDesc><NxActorDesc hasBody="false" userProperties="0">
+        {meshes}<NxSceneDesc><NxActorDesc hasBody="false" userProperties="0,0,0,0,0,0,0,0">
         <globalPose>{pose}</globalPose>{shapes}
         </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#
     );
@@ -443,7 +443,7 @@ fn area_layout_room_at_skips_a_placeables_shape() {
 fn room_at_is_the_first_of_room_hits_where_two_rooms_floors_meet_at_one_distance() {
     let actor = |record: u32| {
         format!(
-            r#"<NxActorDesc hasBody="false" userProperties="{record}"><globalPose>{IDENTITY}</globalPose>
+            r#"<NxActorDesc hasBody="false" userProperties="{record},0"><globalPose>{IDENTITY}</globalPose>
             <NxTriangleMeshShapeDesc meshData="floor"><NxShapeDesc><NxGroupsMask bits0="32"/>
             </NxShapeDesc></NxTriangleMeshShapeDesc></NxActorDesc>"#
         )
@@ -481,32 +481,18 @@ fn room_at_is_the_first_of_room_hits_where_two_rooms_floors_meet_at_one_distance
     assert_eq!(scene.room_at(at), Some(7));
 }
 
+/// `PhysicsScene::RaycastAllSegment` (0x0082E420) asks each shape as the closest ray does: a box where the ray enters
+/// it, once, and not at all from inside it (`BoxShape::raycast`, PhysXCore.dll 2.8.1.21 0x1003A060), from near or 50
+/// km off.
 #[test]
-fn rays_inside_solids_keep_exits_but_cursor_rays_reject_them() {
+fn a_box_meets_every_ray_once_where_it_enters_and_none_from_inside() {
     let scene = level("", BOX, IDENTITY);
-    let hits = scene.cast_all([0.0; 3], [4.0, 0.0, 0.0], 32, 8);
-    assert_eq!(hits.len(), 1);
-    assert!((hits[0].distance - 1.0).abs() < 0.001);
-    assert!(scene.cast_all_front([0.0; 3], [4.0, 0.0, 0.0], 32, 8).is_empty());
-    let hits = scene.cast_all([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8);
-    assert_eq!(hits.len(), 2, "entry and exit exactly once");
-    assert!((hits[0].distance - 3.0).abs() < 0.001);
-    assert!((hits[1].distance - 5.0).abs() < 0.001);
-    assert_eq!(scene.cast_all_front([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 1);
-}
-
-/// A ray from 50 km off meets the box's front and back faces and ends: the search steps past each hit by at least the
-/// next float, where a fixed 1e-3 is lost to rounding (the back face, not counted, was found again and again).
-#[test]
-fn a_ray_from_far_off_steps_past_each_hit() {
-    let scene = level("", BOX, IDENTITY);
-    assert_eq!(scene.cast_all([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 2);
-    assert_eq!(
-        scene
-            .cast_all_front([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8)
-            .len(),
-        1
-    );
+    assert!(scene.cast_all([0.0; 3], [4.0, 0.0, 0.0], 32, 8).is_empty());
+    for from in [-4.0, -50_000.0] {
+        let hits = scene.cast_all([from, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert!((hits[0].distance - (-1.0 - from)).abs() < 0.01, "{hits:?}");
+    }
 }
 
 #[test]
@@ -547,16 +533,18 @@ fn mesh_rays_preserve_winding_and_a_mesh_overlaps_a_capsule_only_within_its_box(
         </NxShapeDesc></NxTriangleMeshShapeDesc>"#,
         IDENTITY,
     );
-    assert_eq!(scene.cast_all_front([0.0, 0.0, 2.0], [0.0, 0.0, -2.0], 32, 8).len(), 1);
-    assert!(
-        scene
-            .cast_all_front([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], 32, 8)
-            .is_empty()
-    );
+    assert_eq!(scene.cast_all([0.0, 0.0, 2.0], [0.0, 0.0, -2.0], 32, 8).len(), 1);
+    assert!(scene.cast_all([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], 32, 8).is_empty());
+    // The closest ray culls the back faces of a shape that is not double-sided (TriangleMeshShape::raycast, PhysXCore.dll
+    // 2.8.1.21 0x100F7CF0), as the all-hits ray above does.
     let hit = scene
-        .cast([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], 32)
-        .expect("back face for ground ray");
-    assert!(hit.normal[2] > 0.99);
+        .cast([0.0, 0.0, 2.0], [0.0, 0.0, -2.0], 32)
+        .expect("the front face");
+    assert!(hit.normal[2] > 0.99 && (hit.distance - 2.0).abs() < 0.001, "{hit:?}");
+    assert!(
+        scene.cast([0.0, 0.0, -2.0], [0.0, 0.0, 2.0], 32).is_none(),
+        "the back face"
+    );
     // OverlapCapsule (0x0082EC20) counts a mesh only where a triangle also meets the box between the caps' centres, half
     // sizes (radius, radius, p1.z - p0.z) (0x0082EDE5-0x0082EF3C, DAOLib #345): a squat capsule whose cap alone reaches
     // the floor does not overlap it, the box spanning -0.3 to -0.1; one whose box reaches it does.
@@ -575,6 +563,83 @@ fn mesh_rays_preserve_winding_and_a_mesh_overlaps_a_capsule_only_within_its_box(
         !scene.overlaps_sphere([0.0, 0.0, -0.4], 0.3, 32),
         "a sphere short of it"
     );
+}
+
+/// `NxScene::raycastClosestShape` as `PhysicsScene::RaycastClosestSegment` (0x0082DEB0) casts it, shape by shape as
+/// PhysX 2.8.1 answers (PhysXCore.dll 2.8.1.21): a box the ray starts inside is not met at all (`BoxShape::raycast`
+/// 0x1003A060: `NxRayAABBIntersect2` 0x1017A440 answers 0 for an origin within the bounds, 0x1017A602), so the ray goes
+/// on to what lies beyond it; a sphere or a capsule the ray starts inside is met at the start (`SphereShape::raycast`
+/// 0x100DE2E0 over the test at 0x101743E0, which writes the origin and time 0; `CapsuleShape::raycast` 0x1003ECB0,
+/// whose nearer root below 0 is taken as 0 at 0x1003F03F), its normal from the centre or the axis to the start.
+#[test]
+fn the_closest_ray_from_inside_a_solid_misses_a_box_and_meets_a_sphere_or_capsule_at_its_start() {
+    const SPHERE: &str = r#"<NxSphereShapeDesc radius="1"><NxShapeDesc>
+        <NxGroupsMask bits0="32"/></NxShapeDesc></NxSphereShapeDesc>"#;
+    const CAPSULE: &str = r#"<NxCapsuleShapeDesc radius="1" height="2"><NxShapeDesc>
+        <NxGroupsMask bits0="32"/></NxShapeDesc></NxCapsuleShapeDesc>"#;
+    let from_outside = |scene: &Collision| {
+        let hit = scene.cast([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32).expect("entered");
+        assert!((hit.distance - 3.0).abs() < 0.001, "{hit:?}");
+    };
+    let scene = level("", BOX, IDENTITY);
+    from_outside(&scene);
+    assert!(
+        scene.cast([0.0; 3], [4.0, 0.0, 0.0], 32).is_none(),
+        "from inside the box"
+    );
+    assert!(
+        scene.cast([0.5, 0.25, 0.0], [0.5, 0.25, -4.0], 32).is_none(),
+        "and downward"
+    );
+    // Two boxes of the level, at x 0 and x 3: from inside the first, the second's near face at x 2 is the closest hit.
+    let two = format!(
+        r#"{BOX}<NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 3 0 0</localPose>
+        <NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>"#
+    );
+    let hit = level("", &two, IDENTITY)
+        .cast([0.0; 3], [6.0, 0.0, 0.0], 32)
+        .expect("the box beyond");
+    assert!((hit.distance - 2.0).abs() < 0.001, "{hit:?}");
+    for round in [SPHERE, CAPSULE] {
+        let scene = level("", round, IDENTITY);
+        from_outside(&scene);
+        let start = [0.5, 0.0, 0.0];
+        let hit = scene.cast(start, [4.0, 0.0, 0.0], 32).expect("at the start");
+        assert!(hit.distance < 0.001, "{hit:?}");
+        assert!(
+            (hit.point[0] - start[0]).abs() < 0.001 && hit.point[1].abs() < 0.001,
+            "{hit:?}"
+        );
+        assert!(
+            hit.normal[0] > 0.99,
+            "from the centre or the axis to the start: {hit:?}"
+        );
+    }
+}
+
+/// `TriangleMeshShape::raycast` (PhysXCore.dll 2.8.1.21 0x100F7CF0) culls a mesh's back faces unless its shape has
+/// `NX_MESH_DOUBLE_SIDED` (0x100F802F..0x100F8045), which a level's shape takes from its file.
+#[test]
+fn the_closest_ray_meets_the_back_of_a_double_sided_mesh_shape_alone() {
+    const FLOOR: &str = r#"<NxTriangleMeshDesc id="floor"><NxSimpleTriangleMesh>
+        <points>-2 -2 0 2 -2 0 2 2 0 -2 2 0</points>
+        <triangles>0 1 2 0 2 3</triangles></NxSimpleTriangleMesh></NxTriangleMeshDesc>"#;
+    let shape = |double_sided: bool| {
+        format!(
+            r#"<NxTriangleMeshShapeDesc meshData="floor"><NxMeshShapeFlag id="meshFlags">
+            <NX_MESH_SMOOTH_SPHERE_COLLISIONS>false</NX_MESH_SMOOTH_SPHERE_COLLISIONS>
+            <NX_MESH_DOUBLE_SIDED>{double_sided}</NX_MESH_DOUBLE_SIDED></NxMeshShapeFlag>
+            <NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#
+        )
+    };
+    let (above, below) = ([0.0, 0.0, 2.0], [0.0, 0.0, -2.0]);
+    let single = level(FLOOR, &shape(false), IDENTITY);
+    assert!(single.cast(above, below, 32).is_some());
+    assert!(single.cast(below, above, 32).is_none());
+    let double = level(FLOOR, &shape(true), IDENTITY);
+    assert!(double.cast(above, below, 32).is_some());
+    let hit = double.cast(below, above, 32).expect("the back face");
+    assert!((hit.distance - 2.0).abs() < 0.001, "{hit:?}");
 }
 
 /// A tree's collision objects as `SpeedTreeInstance::CreatePhysicsActor` (0x005313E0) makes them: scaled by the instance,
@@ -782,7 +847,7 @@ fn cast_all_reports_multiple_walls_in_one_cooked_mesh_and_back_face_does_not_hid
         <NxGroupsMask bits0="32"/></NxShapeDesc></NxTriangleMeshShapeDesc>"#,
         IDENTITY,
     );
-    let front = scene.cast_all_front([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
+    let front = scene.cast_all([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
     assert_eq!(
         front.len(),
         2,
@@ -790,16 +855,6 @@ fn cast_all_reports_multiple_walls_in_one_cooked_mesh_and_back_face_does_not_hid
     );
     assert!((front[0].distance - 2.0002).abs() < 1e-3, "{front:?}");
     assert!((front[1].distance - 6.0).abs() < 1e-3, "{front:?}");
-
-    let all = scene.cast_all([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 32, 8);
-    assert_eq!(
-        all.len(),
-        3,
-        "all three walls (including back-face within 1 mm) reported: {all:?}"
-    );
-    assert!((all[0].distance - 2.0).abs() < 1e-3, "{all:?}");
-    assert!((all[1].distance - 2.0002).abs() < 1e-3, "{all:?}");
-    assert!((all[2].distance - 6.0).abs() < 1e-3, "{all:?}");
 }
 
 #[test]

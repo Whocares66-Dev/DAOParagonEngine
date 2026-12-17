@@ -107,7 +107,7 @@ impl SubAction {
             | Self::JumpToLocation
             | Self::ExecuteEffect { kept: None, .. }
             | Self::Drive
-            | Self::BeginAgain { .. } => {}
+            | Self::Resume { .. } => {}
         }
     }
 
@@ -161,6 +161,12 @@ impl SubAction {
     pub(super) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         if command.kind == crate::game::commands::ATTACK {
             return Self::read_attack(record);
+        }
+        // A use's own steps each as saved, its state made again at the first one's run; its approach is a walk's.
+        if command.kind == crate::game::commands::USE_ABILITY
+            && crate::game::cast::use_ability::UseStep::of(record.kind).is_some()
+        {
+            return Some(Self::Resume { kind: record.kind });
         }
         let object = record.data.get(Object::at(0));
         let flag = record.data.is_flag_set(0);
@@ -220,29 +226,48 @@ fn added_by(command: &CommandData) -> PlayAddedBy {
 }
 
 impl Entry {
-    /// The step as a save writes it (`SubAction::Write` 0x00743C70: the type, the +4 byte, the time spent, the length,
-    /// the data). Its LastTimeIndex (field 0x415F) is its own ([`Entry::last_ms`]), not the time spent.
+    /// The step as a save writes it (`SubAction::Write` 0x00743C70, each field on its own): the type, the +4 byte, the
+    /// time spent and the length the step keeps; the interruptable byte, the last time and the start delay as its
+    /// record holds them; the data its record holds with what the step writes of its own over it, element by element.
     pub(super) fn saved(&self, command: &CommandData) -> Subaction {
-        let mut record = Subaction::default();
-        self.action.write(command, &mut record);
+        let mut written = Subaction::default();
+        self.action.write(command, &mut written);
+        let (kept, own) = (self.record.data.to_lists(), written.data.to_lists());
+        let data = crate::game::data_arrays::Lists {
+            ints: over(&kept.ints, own.ints),
+            floats: over(&kept.floats, own.floats),
+            flags: over(&kept.flags, own.flags),
+            objects: over(&kept.objects, own.objects),
+            strings: over(&kept.strings, own.strings),
+            vectors: over(&kept.vectors, own.vectors),
+            quaternions: over(&kept.quaternions, own.quaternions),
+        };
         Subaction {
             kind: self.action.number(),
             flag: self.uninterruptible,
             elapsed_ms: self.spent_ms,
-            last_ms: self.last_ms,
             length_ms: self.length_ms,
-            ..record
+            data: data.into(),
+            ..self.record.clone()
         }
     }
 
-    /// The step a save's record holds (`CurrentActionQueue::Read` 0x00747100), its byte and time as saved.
+    /// The step a save's record holds (`CurrentActionQueue::Read` 0x00747100), its byte, time and record as saved.
     pub(super) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
         Some(Self {
             action: SubAction::read(command, record)?,
             uninterruptible: record.flag,
             spent_ms: record.elapsed_ms,
             length_ms: record.length_ms,
-            last_ms: record.last_ms,
+            record: record.clone(),
         })
     }
+}
+
+/// A list of a step's data as written: `own`, then what `kept` holds past it.
+fn over<T: Clone>(kept: &[T], mut own: Vec<T>) -> Vec<T> {
+    if kept.len() > own.len() {
+        own.extend_from_slice(&kept[own.len()..]);
+    }
+    own
 }

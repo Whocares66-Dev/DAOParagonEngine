@@ -127,11 +127,6 @@ pub fn mask_of_struct(shap: &gff4::Struct<'_>) -> u32 {
     mask
 }
 
-/// Returns the OR of shapes' masks: what the engine keeps at a placeable's `+0x6D8`.
-pub fn mask_of(shapes: &[Shape]) -> u32 {
-    shapes.iter().fold(0u32, |acc, s| acc | s.mask)
-}
-
 fn point_of_floats(floats: Option<gff4::Floats>) -> Point {
     match floats {
         Some(f) if f.len() >= 3 => [f[0], f[1], f[2]],

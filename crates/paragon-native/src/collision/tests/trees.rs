@@ -250,11 +250,8 @@ fn add_trees_handles_empty_and_large_batches() {
         .collect();
     assert_eq!(scene.add_trees(&forest), 40);
     assert!(scene.cast([0.0; 3], [300.0, 0.0, 0.0], TREE_MASK).is_some());
-    assert_eq!(scene.cast_all_front([0.0; 3], [300.0, 0.0, 0.0], TREE_MASK, 0).len(), 0);
-    assert_eq!(
-        scene.cast_all_front([0.0; 3], [300.0, 0.0, 0.0], TREE_MASK, 80).len(),
-        40
-    );
+    assert_eq!(scene.cast_all([0.0; 3], [300.0, 0.0, 0.0], TREE_MASK, 0).len(), 0);
+    assert_eq!(scene.cast_all([0.0; 3], [300.0, 0.0, 0.0], TREE_MASK, 80).len(), 40);
 }
 
 #[test]
@@ -267,9 +264,9 @@ fn tree_batches_and_ray_hits_cross_stack_limits() {
     assert_eq!(scene.add_trees(&forest[..32]), 32);
     assert_eq!(scene.add_trees(&forest[32..]), 33);
     let end = [140.0, 0.0, 0.0];
-    let all = scene.cast_all_front([0.0; 3], end, TREE_MASK, 66);
+    let all = scene.cast_all([0.0; 3], end, TREE_MASK, 66);
     assert_eq!(all.len(), 65);
     for cap in [63, 64, 65] {
-        assert_eq!(scene.cast_all_front([0.0; 3], end, TREE_MASK, cap), all[..cap]);
+        assert_eq!(scene.cast_all([0.0; 3], end, TREE_MASK, cap), all[..cap]);
     }
 }

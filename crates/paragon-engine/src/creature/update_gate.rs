@@ -178,7 +178,9 @@ pub(crate) fn gate(
     let last_run = previous.replace(ticks.this_run()).unwrap_or(ticks.last_run());
     // `ClientAIMaster::Update`'s timer, its milliseconds as seconds (FMUL by 0.001 at 0x0064A2F1).
     let dt = secs_of_ms(f.client.timer.update(f.clock.world_timer()) as f32);
-    let held = f.clock.world_held();
+    // The clocks' byte (0x0064A2E9: a pause or a cut's hold): `UpdateObjectsPaused` (0x0064A100) and return, no
+    // object's slot 0x160 (`CCCreature::AIUpdate` 0x006BD4D0), so no throttle's turn either.
+    let held = f.clock.world_clocks_stopped();
     let party = f.party.membership.active();
     f.client.turns.clear();
     scratch.flags.clear();
@@ -435,6 +437,87 @@ mod tests {
                 .id()
         });
         (id, drawing, mesh, ring_mesh)
+    }
+
+    /// ClientAIMaster::Update (0x0064A2D0) returns after UpdateObjectsPaused (0x0064A100).
+    /// Even a fully visible creature has no CCCreature::AIUpdate (0x006BD4D0) turn.
+    #[test]
+    fn ecs_proof_pause_does_not_run_creature_client_turns() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        spawn_cpu_visible_creature(&mut app, area, "visible", 0, false);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<ClientAiMaster>().turns.len(), 1);
+        assert!(RulesWorld::from_ecs_mut(app.world_mut()).set_paused(true));
+        app.update();
+        assert_eq!(app.world().resource::<ClientAiMaster>().turns.len(), 0);
+    }
+
+    /// ClientAIMaster::AddObject (0x00649BE0) appends immediately. The next Update
+    /// (0x0064A2D0) visits the listed, visible creature even on its first frame.
+    #[test]
+    fn ecs_proof_first_client_turn_is_due_when_listed() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let (id, _, _, _) = spawn_cpu_visible_creature(&mut app, area, "new", 0, false);
+        assert!(RulesWorld::from_ecs(app.world()).visible_order().contains(&id));
+        app.update();
+        assert_eq!(app.world().resource::<ClientAiMaster>().turns.len(), 1);
+    }
+
+    /// ClientAIMaster::Update (0x0064A2D0) follows AddObject (0x00649BE0) order,
+    /// independent of the order in which the renderer finishes preparing the creatures.
+    #[test]
+    fn ecs_proof_client_turns_follow_the_registration_list() {
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let (a, first, _, _) = spawn_cpu_visible_creature(&mut app, area, "a", 0, false);
+        let (b, second, _, _) = spawn_cpu_visible_creature(&mut app, area, "b", 0, false);
+        let listed = RulesWorld::from_ecs(app.world()).visible_order();
+        assert!(listed.ends_with(&[a, b]));
+        app.world_mut().entity_mut(second).insert(UpdateGate::default());
+        app.world_mut().entity_mut(first).insert(UpdateGate::default());
+        app.update();
+        let turns = &app.world().resource::<ClientAiMaster>().turns;
+        assert_eq!(turns.iter().map(|turn| turn.1).collect::<Vec<_>>(), [a, b]);
+    }
+
+    /// CCCreature::AIUpdate (0x006BD4D0) calls UpdateMeleeRingCentre (0x006A3060) once
+    /// per ring, after movement and corpse decay. The throttle cannot publish an earlier centre.
+    #[test]
+    fn ecs_proof_ring_is_refreshed_only_after_movement() {
+        use paragon_core::game::combat::melee_ring::{create_melee_rings, ring_centre};
+        use paragon_core::math::Vec3;
+
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), RulesWorld::default());
+        app.init_resource::<ClientAiMaster>().add_systems(Update, gate);
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let (id, drawing, _, _) = spawn_cpu_visible_creature(&mut app, area, "moving", 0, false);
+        app.world_mut().entity_mut(drawing).insert(UpdateGate::default());
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        create_melee_rings(w, &paragon_core::game::NO_TABLES, id);
+        assert_eq!(ring_centre(w, id, 0), Some(Vec3::ZERO));
+        w.place_mut(id).unwrap().position = Vec3::X;
+        app.update();
+        let w = RulesWorld::from_ecs_mut(app.world_mut());
+        let before_move = ring_centre(w, id, 0).unwrap();
+        w.place_mut(id).unwrap().position = Vec3::Y;
+        let mut game = paragon_core::game::Game::bare(w);
+        paragon_core::frame::client_parts(&mut game, 0.05);
+        let after_move = ring_centre(game.world, id, 0).unwrap();
+        assert_eq!((before_move, after_move), (Vec3::ZERO, Vec3::Y));
     }
 
     #[test]

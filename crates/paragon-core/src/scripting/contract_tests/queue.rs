@@ -96,7 +96,7 @@ enum Drain {
 /// and its clock giving `readings` in order, the last one repeated.
 fn budgeted(count: usize, readings: &'static [i64]) -> (World, u32, Book) {
     let mut w = world();
-    crate::ai::ai_slice::begin_frame(&mut w, FRAME_MS, false);
+    crate::ai::ai_slice::begin_frame(&mut w, false, true);
     let hero = w.hero();
     w.script_state_mut(hero).unwrap().script = "rec".into();
     for n in 0..count {
@@ -563,4 +563,62 @@ fn null_event_handles_never_execute_a_receiver() {
         });
         assert_eq!(deliveries, [runs; 3], "immediate, queued and delayed");
     }
+}
+
+/// AIMaster::UpdateObjects (0x0064B010) tests worldClocksStopped once, before AIMaster::Update
+/// (0x0064AF00). ToggleGamePause (0x0066A7A0) in the drain cannot cancel the walk already entered.
+#[test]
+fn ecs_proof_pause_in_drain_finishes_this_object_pass() {
+    use crate::frame::{HostPart, OpenHost, walk_frame};
+    use crate::game_modes::game_mode_controller::NoHost;
+    use crate::scripting::commands::names::TOGGLE_GAME_PAUSE;
+
+    let mut w = world();
+    let c = creature(&mut w, "pause");
+    crate::ai::ai_level::store_ai_level(&mut w, c, 4);
+    let mut book = Book::default().with("pause", vec![i(1), action(TOGGLE_GAME_PAUSE, 1), Op::Retn]);
+    queue(&mut w, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut book);
+    let mut steps = Vec::new();
+    walk_frame(&mut f.game, &mut NoHost, 0.016, 0.016, &OpenHost, &mut |game, part| {
+        if let HostPart::Step(turn) = part
+            && turn.id == c
+        {
+            steps.push(game.world.paused());
+        }
+    });
+    assert!(w.paused(), "the queued script paused the game");
+    assert_eq!(steps, [true]);
+}
+
+/// AIMaster::UpdateState (0x0064AE30) runs until no event is due for queues over 500,
+/// including a finite batch larger than ten thousand.
+#[test]
+fn ecs_proof_unbounded_drain_finishes_all_due_events() {
+    let (mut w, _, mut book) = budgeted(10_001, &[0]);
+    let done = frame_drain(&mut w, &mut book);
+    assert_eq!((done.ran.len(), w.queue_len()), (10_001, 0));
+}
+
+/// AIMaster::UpdateObjects (0x0064B010) asks for a budget outside loading even on its first
+/// call. UpdateState (0x0064AE30) checks the 1000 us allowance before the second event.
+#[test]
+fn ecs_proof_first_explore_frame_already_budgets_the_drain() {
+    use crate::frame::{OpenHost, walk_frame};
+    use crate::game_modes::game_mode_controller::NoHost;
+
+    let mut w = world();
+    let c = creature(&mut w, "rec");
+    let mut book = reporters(&["rec"]);
+    for _ in 0..2 {
+        queue(&mut w, c, 0, event(SCRIPTS_OWN, c, OBJECT_INVALID));
+    }
+    let reading = std::sync::atomic::AtomicI64::new(0);
+    w.slice_mut()
+        .set_clock(move || reading.fetch_add(1001, std::sync::atomic::Ordering::Relaxed));
+    let mut f = crate::scripting::delivery::functions(&mut w);
+    f.game.scripts = Some(&mut book);
+    let done = walk_frame(&mut f.game, &mut NoHost, 0.016, 0.016, &OpenHost, &mut |_, _| {});
+    assert_eq!(ran(&done), [("rec", c, SCRIPTS_OWN)]);
 }

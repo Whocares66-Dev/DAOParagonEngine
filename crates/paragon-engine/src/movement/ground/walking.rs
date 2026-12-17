@@ -1,6 +1,6 @@
 //! Ground heights, capsule movement, and walk-segment queries.
 
-use super::queries::{REACH, SOUND_RAY_HITS};
+use super::queries::REACH;
 use super::{Ground, SIGHT_MASK};
 use crate::vector::ToCore;
 use bevy::prelude::*;
@@ -17,8 +17,8 @@ pub(super) const WALKABLE: u32 = 0x0200_0000;
 /// without end (FLT_MAX in the engine; far below any level here).
 pub(super) const LIFT: f32 = 3.0;
 pub(super) const RAY2_LIFT: f32 = 100.0;
-/// The most hits ray 2 of GroundHeight keeps (the engine's vector is unbounded; a ray down through a level meets few).
-const RAY2_HITS: usize = SOUND_RAY_HITS;
+/// How far from the input z ray 2's hit may lie at most: the scan's first best distance, the float 65505 (0x00685430).
+const RAY2_REACH: f32 = 65505.0;
 /// The mask of the creature's capsule controller's moves.
 pub(super) const WALK_MASK: u32 = controller::MOVE_MASK;
 
@@ -64,7 +64,7 @@ impl Ground {
     pub fn trace_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
         let c = self.0.collision.read().ok()?;
         let [x, y, z] = at;
-        c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, RAY2_HITS)
+        c.cast_all([x, y, z + range], [x, y, -REACH], SIGHT_MASK, usize::MAX)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .map(|h| h.point[2])
@@ -81,8 +81,8 @@ impl Ground {
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
     /// DAOLib dev/PATHFINDING.md's GroundHeight block, 0x00685430: ray 1 from z + 3 m straight down,
     /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2
-    /// from z + 100 m down, every hit, the one nearest the input z that is not Nonwalkable. Ray 2 is what
-    /// brings a creature put below the ground back onto it (lib-agent-2, #72).
+    /// from z + 100 m down, every hit, the one strictly nearest the input z, and nearer than [`RAY2_REACH`], that is not
+    /// Nonwalkable. Ray 2 is what brings a creature put below the ground back onto it (lib-agent-2, #72).
     pub fn ground_height(&self, at: [f32; 3]) -> Option<Hit> {
         let c = self.0.collision.read().ok()?;
         let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
@@ -100,12 +100,14 @@ impl Ground {
         // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be
         // absent.
         let (from, to) = down(at[2] + RAY2_LIFT);
-        // One hit a shape, where the ray enters it, as the SDK's all-shapes ray reports: a solid's far face, which the
-        // shim's stepping ray also meets, is no hit of the game's (a box above the point answered its underside).
-        c.cast_all_front(from, to, SIGHT_MASK, RAY2_HITS)
+        c.cast_all(from, to, SIGHT_MASK, usize::MAX)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
-            .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
+            .fold((None, RAY2_REACH), |(best, reach), h| {
+                let off = (at[2] - h.point[2]).abs();
+                if off < reach { (Some(h), off) } else { (best, reach) }
+            })
+            .0
     }
 
     /// The floor under a walker outside the script world at `from` (see the module): the first hit of a ray from 0.5 m
@@ -268,8 +270,9 @@ impl Ground {
     /// its two answers: GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0,
     /// `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's
     /// static geometry and the placeables (a shut door's shapes; an open one's are Items only, DAOLib
-    /// dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it, and a segment too short to cast
-    /// ([`raycast_all_segment_casts`]) meets nothing.
+    /// dev/COLLISION.md), as the eye-to-eye ray's: any hit of that report fails it (a hit at the segment's end is none
+    /// of it, `RaycastReportAll::onHit` 0x00828400), and a segment too short to cast ([`raycast_all_segment_casts`])
+    /// meets nothing.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         let side = {
             let CoreVec3 { x, y, .. } = Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
@@ -285,7 +288,7 @@ impl Ground {
                 |at| self.ground_height(at).map(|h| h.point[2]),
                 |start, end| {
                     self.0.collision.read().is_ok_and(|c| {
-                        !raycast_all_segment_casts(start, end) || c.cast(start, end, SIGHT_MASK).is_none()
+                        !raycast_all_segment_casts(start, end) || c.cast_all(start, end, SIGHT_MASK, 1).is_empty()
                     })
                 },
             )

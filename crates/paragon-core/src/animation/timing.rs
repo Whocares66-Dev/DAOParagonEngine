@@ -1,6 +1,6 @@
 //! Clip and event times and the duration of an animation step.
 
-/// What `CCCreature::AnimationStepLength` (0x006957A0) asks of a creature's animation set, row by row. Lengths are
+/// What `CCObject::AnimationStepLength` (0x006957A0) asks of a creature's animation set, row by row. Lengths are
 /// milliseconds (`AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for a row with no clip).
 pub struct StepRows<'a> {
     /// The row's clip length in ms; 0 where the creature has none.
@@ -20,7 +20,7 @@ pub struct StepRows<'a> {
 
 pub use paragon_math::time::get_node_length_by_id;
 
-/// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0
+/// `CCObject::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0
 /// for a creature with no animation object (`animated` false: its +0x154 null, the test at 0x00694E56), whatever the
 /// row; else the object's [`get_node_length_by_id`] (the tail jump at 0x00694E5A) of the row, with its own node's
 /// length in seconds and whether the row has an AnimName.
@@ -70,7 +70,7 @@ pub fn get_killer_death_animation(record: crate::game::combat::combat_data::Weap
     }
 }
 
-/// `CCCreature::AnimationStepLength` (0x006957A0), for a creature with a model (none: 0): a looping row is its node's
+/// `CCObject::AnimationStepLength` (0x006957A0), for a creature with a model (none: 0): a looping row is its node's
 /// length; a row with the clip event 0x1F adds the killer's deathblow attack row's length, with 0x20 the killer's death
 /// row's; any other sums the lengths along TransitionTo up to the first looping row, at most 5 steps. Milliseconds.
 pub fn animation_step_length(rows: &StepRows, row: i32) -> i32 {

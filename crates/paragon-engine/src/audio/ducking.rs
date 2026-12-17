@@ -12,7 +12,7 @@
 //! - the engine's own in `audio_categories/ducking`, by the game mode as it changes (0x005BD220): `OnDeath` from the
 //!   death mode's start to its end, `OnCutscene` through a conversation or a cutscene (one for both, running on between
 //!   them), by the pause (0x005D6740) `OnGamePause` from a pause begun in explore, combat, death, conversation or
-//!   cutscene to the unpause (`paragon_core::audio::ducking::Ducking::set_paused`),
+//!   cutscene to the unpause (`paragon_core::audio::ducking::Ducking::pause_changed`),
 //!   `OnGameLoading` through a load (the exe's own spelling, the string at 0x00AFEF60; the bank's event is found by
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`

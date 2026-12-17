@@ -147,6 +147,79 @@ mod tests {
     use crate::tables::Tables;
     use paragon_core::world::game::Data;
 
+    #[test]
+    fn proof_standalone_row_key_is_the_first_cell() {
+        // G2DA::FindRow (0x004ED250) reads field 10005, even when another column
+        // carries the ID hash. GetIntByRowId (0x004ED0A0) then reads the requested column.
+        use paragon_formats::gff4::Type;
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let mut w = Writer::new("G2DA", "V0.2");
+        let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
+        let rows = w.add_template("rows", &[F::scalar(10005, Type::S32), F::scalar(10006, Type::S32)]);
+        let fields = [F::of_struct(10002, cols, gff4::LIST), F::of_struct(10003, rows, gff4::LIST)];
+        let root = w.root("gtop", &fields);
+        let columns = w.structs(root, 10002, 2);
+        w.u32(columns[0], 10001, gda::hash("Key"));
+        w.u32(columns[1], 10001, gda::ID);
+        let row = w.structs(root, 10003, 1)[0];
+        w.i32(row, 10005, 7);
+        w.i32(row, 10006, 42);
+        let game = std::env::temp_dir().join("proof_first_cell");
+        let index = Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "probe.gda", w.save());
+        let file = GdaTables::of(&index).file(&index, "probe.gda").unwrap();
+        assert_eq!(file.int_by_id(7, gda::ID), Some(42));
+        let data = InstallData::new(&index, None);
+        assert_eq!(data.m2da_int(-1, "ID", 7, "probe"), Some(42));
+    }
+
+    #[test]
+    fn proof_script_worksheet_requires_id_first() {
+        // GdaStore::Load (0x004E0BF0) builds the name map from the merged M2DA_ rows.
+        // MergePart (0x004ECA10) rejects a part with ID at ordinal 1.
+        use paragon_formats::gff4::Type;
+        use paragon_formats::gff4_writer::{FieldSpec as F, Writer};
+
+        let mut w = Writer::new("G2DA", "V0.2");
+        let cols = w.add_template("colm", &[F::scalar(10001, Type::U32)]);
+        let rows = w.add_template("rows", &[F::scalar(10005, Type::String), F::scalar(10006, Type::S32)]);
+        let fields = [F::of_struct(10002, cols, gff4::LIST), F::of_struct(10003, rows, gff4::LIST)];
+        let root = w.root("gtop", &fields);
+        let columns = w.structs(root, 10002, 2);
+        w.u32(columns[0], 10001, gda::hash("Worksheet"));
+        w.u32(columns[1], 10001, gda::ID);
+        let row = w.structs(root, 10003, 1)[0];
+        w.string(row, 10005, "phantom");
+        w.i32(row, 10006, 77);
+        let game = std::env::temp_dir().join("proof_sheet");
+        let index = Index::build(&game, None, None).unwrap();
+        index.add_virtual_file("test", "m2da_extra.gda", w.save());
+        assert_eq!(crate::install_data::worksheet_named(&index, "phantom"), None);
+        let data = InstallData::new(&index, None);
+        assert!(data.script_table(-1, "phantom").is_none(), "script lookup invented worksheet 77");
+    }
+
+    #[test]
+    fn proof_script_table_excludes_env_only_stems() {
+        // GdaStore::LoadEnvironmentTables (0x004E0EA0) excludes ENV: sources.
+        // FindTableByName (0x004E0590) cannot answer an unindexed stem.
+        use paragon_formats::gff4_writer::{FieldSpec, Writer};
+
+        let game = std::env::temp_dir().join(format!("proof_env_gda_{}", std::process::id()));
+        let env = game.join("packages/core/env");
+        std::fs::create_dir_all(&env).unwrap();
+        let mut writer = Writer::new("G2DA", "V0.2");
+        writer.root("gtop", &[FieldSpec::scalar(123, gff4::Type::U32)]);
+        std::fs::write(env.join("private.gda"), writer.save()).unwrap();
+        let index = Index::build(&game, None, None).unwrap();
+        assert!(index.has("private.gda"));
+        let data = InstallData::new(&index, None);
+        let found = data.script_table(-1, "private").is_some();
+        std::fs::remove_dir_all(game).unwrap();
+        assert!(!found, "script_table resolved an ENV:-only file");
+    }
+
     /// A script supplies a stem, with spaces, tabs, and ASCII case folded as in GdaStore::FindTableByName.
     #[test]
     fn a_table_named_by_a_script_is_found_by_its_trimmed_name_without_case() {

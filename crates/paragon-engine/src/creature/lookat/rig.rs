@@ -37,7 +37,8 @@ pub struct LookAt {
     /// bones ([`LookAt::write_by_owner`]).
     #[cfg(feature = "gui")]
     owner_updated: bool,
-    /// Reusable per-part delta buffer parallel to `bones` for [`Self::write`] to avoid per-frame allocations and hashing.
+    /// Reusable per-part delta buffer parallel to `bones` for [`Self::write`] to avoid per-frame allocations and
+    /// hashing.
     scratch: Vec<Option<Quat>>,
 }
 
@@ -209,7 +210,8 @@ impl LookAt {
         self
     }
 
-    /// `CCCreature::UpdateLookAt` (0x0069EAF0) for a creature its owner updates, the party picker's stage clone
+    /// Part of `CCCreature::UpdateLookAt` (0x0069EAF0): the host's eyes and pose for a creature its owner updates, the
+    /// party picker's stage clone
     /// (`PartyPickerEntry::Update` 0x00765880, core's `LookAt::update_as_stage_clone`). `at` is the owner's place and
     /// turn and `pose` its model as last drawn (its eyes' hook), `slots` the four candidates' places (a stage clone's:
     /// core's `stage_clone_look_slots`), `dt` the owner's clock's step, `random` the world's streams its target's
@@ -281,8 +283,9 @@ impl LookAt {
         self.look.neutral();
     }
 
-    /// The parts' clips begun again where they are (`LookAt::StartPartClips` 0x006C9EF0), as
-    /// `CCCreature::ApplyAnimationTree` (0x006B5B30, CALL at 0x006B5CD8) does after its change of the creature's trees.
+    /// Part of `LookAt::StartPartClips` (0x006C9EF0): the figure's look-at begins its parts' clips again where they
+    /// are, as `CCCreature::ApplyAnimationTree` (0x006B5B30, CALL at 0x006B5CD8) does after its change of the
+    /// creature's trees.
     pub fn start_part_clips(&mut self) {
         self.look.start_part_clips();
     }

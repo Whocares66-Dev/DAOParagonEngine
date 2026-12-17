@@ -81,7 +81,7 @@ pub trait Frame {
     fn world_to_stage(&self, at: Vec3) -> Option<(f32, f32, bool)>;
     /// The place's distance from the camera.
     fn distance(&self, at: Vec3) -> f32;
-    /// `IsObjectOnScreen` (0x007C4D20) of a place, no offset or margins.
+    /// [`crate::camera::is_object_on_screen`] of a place by the host's camera, no offset or margins.
     fn on_screen(&self, at: Vec3) -> bool;
     /// `GetOffscreenIndicatorPosition` (0x006960C0) of a place: its pixel, or the pixel of where the line to it from
     /// the camera's pivot crosses a side of the view ([`super::edge_crossing`]).

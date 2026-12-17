@@ -151,7 +151,7 @@ pub(super) fn overlay(
     }
 }
 
-/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the overlay's entry: its tween stepped every frame by the
+/// Part of `ModelAnimationTree::UpdateWeights` (0x00814340): the overlay's entry, its tween stepped every frame by the
 /// creature's frame delta, the animation clock's game step (none while the game is paused, slowed with the time scale;
 /// movement/walk.rs `step_move_weights` says why a world creature's is that), with the animation's update, and the clip
 /// weighed at what it comes to.

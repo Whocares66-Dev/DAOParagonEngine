@@ -8,8 +8,8 @@ pub const KIND: i32 = 8;
 /// `EVENT_TYPE_EXIT`.
 pub const EXIT: i32 = 9;
 
-/// `CCPlayer::RaiseEntryEvents` (0x0069DA70, 0x0069DAE9..0x0069DAF8): creator the entering creature, no slot, no target
-/// field.
+/// Part of `CCPlayer::RaiseEntryEvents` (0x0069DA70, 0x0069DAE9..0x0069DAF8) (the ENTER event it queues): creator the
+/// entering creature, no slot, no target field.
 pub fn player_entry(creature: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

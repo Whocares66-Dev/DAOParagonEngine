@@ -137,7 +137,7 @@ impl View {
         ))
     }
 
-    /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins.
+    /// [`paragon_core::camera::is_object_on_screen`] of a game place by the drawn camera, no offset or margins.
     fn on_screen(&self, game: Vec3) -> bool {
         crate::camera::projection::is_object_on_screen(&self.camera, &self.eye, self.size, self.bevy(game), [0.0; 2])
     }

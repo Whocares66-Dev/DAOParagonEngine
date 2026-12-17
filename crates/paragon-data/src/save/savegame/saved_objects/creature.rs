@@ -128,7 +128,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         class_ranks,         // each entry through SetClassRank (CALL 0x006BEF48 in 0x006BE980), below
         morph: _,            // the hero's head, embedded by the caller
         portrait: _,         // the hero's portrait camera, read by the portrait screen
-        quickslots: _,       // restored with the quick bars (restore_quickbars), once the backpack is back
+        quickslots: _,       // restored with the quick bars (restore_quickbars), with the stats
         has_quickbar: _,     // restored with the quick bars
         current_quickbar: _, // restored with the quick bars
         quickbar_locked: _,  // restored with the quick bars
@@ -207,6 +207,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         &c.skills,
         &c.modal_abilities,
     );
+    // The quick bars, the stats' own load's (`CreatureAbilities::LoadQuickbars` 0x0062C3D0 within
+    // `CCCreatureStats::LoadFromStruct` 0x0071EDC0), before the creature's inventory: an item slot names its item by tag.
+    restore_quickbars(f.game.world, id, c);
     // Immortal under `HasField` (`CCObject::LoadFromStruct` 0x00698ED0).
     if let Some(immortal) = c.immortal {
         paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, immortal.into());

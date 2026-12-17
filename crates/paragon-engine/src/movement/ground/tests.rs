@@ -475,7 +475,7 @@ fn floors(chunked: bool, boxes: &[(f32, u32)]) -> Ground {
             [0.0, 0.0, top - HALF_EXTENT],
             true,
         );
-        g.0.collision.write().unwrap().set_prop_mask(prop, groups);
+        g.0.collision.write().unwrap().set_prop_mask(prop, Some(groups));
     }
     g
 }
@@ -557,7 +557,7 @@ impl Ground {
         let prop = ground
             .add_placeable(OWNER, &phy, &[], centre.to_array(), turn.to_array(), true, false)
             .unwrap();
-        ground.0.collision.write().unwrap().set_prop_mask(prop, WALKABLE);
+        ground.0.collision.write().unwrap().set_prop_mask(prop, Some(WALKABLE));
         ground
     }
 }

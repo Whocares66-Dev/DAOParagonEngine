@@ -64,7 +64,6 @@ pub(in crate::scripting) fn effect_poses(
         bodied,
         unbodied,
         impacts,
-        lengths,
     } = &mut *drawings;
     creatures.clear();
     bodied.clear();
@@ -224,7 +223,6 @@ pub(in crate::scripting) fn effect_poses(
                     playing_row,
                     replacing_paralysis,
                     top,
-                    lengths,
                 )
                 .is_none()
                 {
@@ -249,7 +247,6 @@ pub(in crate::scripting) fn effect_poses(
                     now,
                     kind,
                     row,
-                    lengths,
                 )
                 .is_none()
                 {

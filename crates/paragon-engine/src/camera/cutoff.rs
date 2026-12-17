@@ -79,19 +79,13 @@ impl Default for Cutoff {
 }
 
 impl Cutoff {
-    /// `IsCameraAboveRoofCutoff` (0x0076F6E0)'s comparison: the camera's height over the focus (`rise`) more than the
-    /// cutoff height (+0xA0), strictly; a NaN is not above.
-    pub fn above(&self, rise: f32) -> bool {
-        rise > self.height
-    }
-
-    /// The explore controller's slot 0x38 (0x0076F6E0) asked of the camera as it stands ([`Self::above`]): whether it
-    /// is more than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick,
+    /// The explore controller's slot 0x38 (0x0076F6E0, [`paragon_core::camera::is_camera_above_roof_cutoff`]) asked of
+    /// the camera as it stands: whether it is more than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick,
     /// controls.rs, takes a null controller as true).
     pub fn camera_above(&self, camera: &crate::camera::GameCamera) -> bool {
         camera
             .eye_and_focus()
-            .is_none_or(|(eye, focus)| self.above(eye.z - focus.z))
+            .is_none_or(|(eye, focus)| paragon_core::camera::is_camera_above_roof_cutoff(eye.z - focus.z, self.height))
     }
 
     /// The level's, from its layout (none: off). A chunked layout has no rooms (`CCObject::IsInChunkedArea` 0x00695150
@@ -145,7 +139,7 @@ pub(super) fn fade_roofs(
     // own, the last of each.
     let (mut reset, mut above) = (None, None);
     for test in tests.read() {
-        let answer = cutoff.above(test.rise);
+        let answer = paragon_core::camera::is_camera_above_roof_cutoff(test.rise, cutoff.height);
         if test.reset {
             reset = Some(answer);
         } else {

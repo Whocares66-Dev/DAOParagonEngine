@@ -193,6 +193,9 @@ extern "C"
         float height;         // capsule height
         float rotation[9];    // world pose 3x3 row-major rotation
         float translation[3]; // world pose translation
+        int32_t double_sided; // non-zero: a mesh shape's NX_MESH_DOUBLE_SIDED (its mesh flags' bit 1)
+        uint32_t flags;       // the shape's NxShapeFlag
+        int32_t recorded;     // non-zero: the shape has a user record (its userProperties token is not -1)
     } dl_parsed_level_shape;
 
     // One placeable shape from a model's .phy (with optional .mmh hierarchy already applied).
@@ -207,7 +210,7 @@ extern "C"
         float local_translation[3]; // model-space LocalPoseOf(shape) translation
         dl_parsed_mesh mesh;        // triangle mesh in shape's own frame (used when kind == 5)
         int32_t is_kinematic;       // non-zero if kinematic follower (object_type == 1 with hierarchy & node)
-        const char *node;           // UTF-8 node name when is_kinematic != 0 (lowercased internally), else null
+        const char *node;           // UTF-8 node name when is_kinematic != 0, as the file gives it, else null
         float inner_rotation[9];    // node-local pose (LocalPoseOf without node frame) 3x3 row-major rotation
         float inner_translation[3]; // node-local pose translation
     } dl_parsed_prop_shape;
@@ -228,7 +231,8 @@ extern "C"
 
     int64_t dl_collision_add_trees(dl_collision *collision, const dl_tree_instance *trees, size_t count);
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
-    void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
+    // Writes `mask` over every shape of a placeable where `written` is non-zero; else each shape has its own again.
+    void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask, int written);
     // Gives each box of a placeable its trigger twin, the box grown by `margin` on every half extent, a shape of the
     // placeable's that the rays and the overlaps meet and the sweeps and the controller do not (CreateTriggerShapes
     // 0x00820120); 0 takes the twins away.
@@ -243,18 +247,19 @@ extern "C"
     int dl_collision_level_meets(const dl_collision *collision, uint32_t mask);
     int dl_collision_cast(const dl_collision *collision, const float from[3], const float to[3], uint32_t mask,
                           dl_collision_hit *hit);
+    // Writes the nearest `capacity` hits and answers how many there are (dl_collision_room_hits likewise).
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
                                    uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
-    uint32_t dl_collision_cast_all_front(const dl_collision *collision, const float from[3], const float to[3],
-                                         uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
     uint32_t dl_collision_room_hits(const dl_collision *collision, const float at[3], int32_t *rooms,
                                     uint32_t capacity);
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);
     int dl_collision_overlap_capsule(const dl_collision *collision, const float feet[3], float radius, float height,
                                      float centre_above, uint32_t mask);
     int dl_collision_overlap_sphere(const dl_collision *collision, const float centre[3], float radius, uint32_t mask);
-    int dl_collision_sweep_capsule(const dl_collision *collision, const float from[3], const float to[3], float radius,
-                                   float height, uint32_t mask, float centre[3]);
+    // SweepCapsule's report (0x0082F600): writes the first `capacity` touches and answers how many there are.
+    uint32_t dl_collision_sweep_capsule(const dl_collision *collision, const float from[3], const float to[3],
+                                        float radius, float height, uint32_t mask, dl_sweep_hit *hits,
+                                        uint32_t capacity);
     int dl_collision_sweep_first(const dl_collision *collision, const float p0[3], float height, float radius,
                                  const float motion[3], uint32_t mask, const float *others, uint32_t count,
                                  dl_sweep_hit *hit);

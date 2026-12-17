@@ -34,7 +34,6 @@ pub use bindings::{ActionKeys, Inputs};
 pub use controls::UnderCursor;
 pub use paragon_core::input::bindings::KeyMessage;
 
-use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::rules;
 use crate::world::level::Install;
 use bevy::prelude::*;
@@ -122,14 +121,10 @@ impl Plugin for InputPlugin {
 mod game_mode_explore {
     use super::*;
 
-    /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): first the aim's check and the
-    /// post-cutscene filter's time (core's `update_explore_input`, by the mode's seconds, which the game's pause does
-    /// not stop); the selected target's marker, then the pending target (core's `store_pending_target`); after the
-    /// interaction markers and before the drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at
-    /// 0x00713135, byPlayer 0) every frame one of the pausing inputs is down (`paragon_core::input::target_mode_down`).
-    /// It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause. Run in
-    /// explore or combat alone (its run condition, crate::modes). The aim and target marker rules run after input
-    /// sampling, using the object graph.
+    /// Part of `GameModeExplore::Update` (0x00712F90): core's `game_mode_explore_update` run with the install's
+    /// scripts and tables, the mode's seconds (which the game's pause does not stop) and whether a pausing input is down
+    /// (`paragon_core::input::target_mode_down`), in explore or combat alone (its run condition, crate::modes), after
+    /// the pick and before the steering. Before the script host stands, it runs with no scripts or tables.
     pub(super) fn update(
         mut commands: Commands,
         object_table: Option<Res<Objects>>,
@@ -142,40 +137,18 @@ mod game_mode_explore {
         let seconds = clock.delta_secs();
         let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
         commands.queue(move |world: &mut World| {
+            let update = |f: &mut paragon_core::scripting::commands::Functions<'_>| {
+                paragon_core::input::explore::game_mode_explore_update(&mut f.game, seconds, pausing);
+            };
             let updated = rules::with_scripts(world, |rules, install, cache, talks| {
-                crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                    paragon_core::input::explore::update_explore_input(&mut f.game, seconds);
-                });
-                update_target_and_pause(rules, Some(install), pausing);
+                crate::scripting::with_world_functions(rules, install, cache, talks, update);
             });
-            // The aim and filter wait for the script host. The target marker and pause still run.
             if updated.is_none() && world.contains_resource::<paragon_core::world::ActiveModule>() {
-                let install = Install::of(world);
-                update_target_and_pause(
+                update(&mut paragon_core::scripting::delivery::functions(
                     paragon_core::world::World::from_ecs_mut(world),
-                    install.as_deref(),
-                    pausing,
-                );
+                ));
             }
         });
-    }
-
-    fn update_target_and_pause(
-        rules: &mut paragon_core::world::World,
-        install: Option<&paragon_assets::Index>,
-        pausing: bool,
-    ) {
-        // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
-        let data = InstallData::of(install);
-        paragon_core::gui::explore_target_marker::update_selected_target_marker(
-            rules,
-            as_data(data.as_ref()).unwrap_or(&paragon_core::game::NO_TABLES),
-        );
-        // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
-        rules.store_pending_target();
-        if pausing {
-            rules.set_paused(true);
-        }
     }
 }
 

@@ -558,18 +558,21 @@ impl World {
     }
 
     /// `ObjectTimer::Update` (0x006FA1D0) on an object's own timer (`CCObject` +0x2B8, an area's its own), at the world
-    /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: by
-    /// the object's update before its effects' ([`crate::game::effects::age::age_effects`]), at each change of its
+    /// timer's reading now: the timer's step is the world time since its last update. Called where the exe calls it: at
+    /// the head of the object's update ([`crate::ai::ai_slice::next_creature`]), at each change of its
     /// active byte (`CCObject::SetActive` 0x00698CD0, at 0x00698E17) and at its release from a conversation
     /// (`Conversation::ReleaseObjectFromScene` 0x007F2800, at 0x007F2B0B and 0x007F2B50); the last two so that the time
-    /// an object spent inactive or held is not in the step of its next update.
-    pub(crate) fn update_object_timer(&mut self, object: u32) {
+    /// an object spent inactive or held is not in the step of its next update. Answers the step (+8), what the update
+    /// reads (0x006BE59A): the one timer its commands, its AI and its effects are given.
+    pub(crate) fn update_object_timer(&mut self, object: u32) -> f32 {
         let now = self.world_timer();
-        if let Some(entity) = self.entity_of(object)
-            && let Some(mut o) = self.0.get_mut::<crate::world::state::activity::Activity>(entity)
-        {
-            o.bypass_change_detection().timer.update(now);
-        }
+        let Some(mut o) = self
+            .entity_of(object)
+            .and_then(|e| self.0.get_mut::<crate::world::state::activity::Activity>(e))
+        else {
+            return 0.0;
+        };
+        o.bypass_change_detection().timer.update(now) as f32
     }
 
     /// The app's byte +0x100 ([`WorldClock::world_clocks_stopped`]): the world's clocks are stopped, by a pause or a
@@ -601,7 +604,7 @@ impl World {
     /// over a pause the player lifted no longer unpauses at its consume
     /// ([`crate::gui::tutorials::TutorialControl::consume_in`]). The explore and combat modes' own addition,
     /// `StopIfNoInput`, is the host's (steer.rs). What the change does to the sound (the `OnGamePause` duck and the
-    /// speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::set_paused`], which the host
+    /// speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::ducking::Ducking::pause_changed`], which the host
     /// gives each change told ([`PauseChanged`]).
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while
@@ -621,7 +624,7 @@ impl World {
     /// `CClientExoApp::SetPaused` (0x005D6740) with `by_player`: sets the pause state and records `byPlayer` in
     /// `UserPaused` (+0xE8, 0x005D69FA) when the state changes. Its parts: the call with byPlayer 0
     /// ([`Self::set_paused`]), the player's unpause of a training step ([`crate::gui::tutorials::user_set_paused`]),
-    /// the sound's share (`Ducking::set_paused`, from [`PauseChanged`]).
+    /// the sound's share (`Ducking::pause_changed`, from [`PauseChanged`]).
     pub(crate) fn set_paused_by(&mut self, paused: bool, by_player: bool) -> bool {
         if self.paused() == paused {
             return true;
@@ -690,7 +693,7 @@ impl World {
 /// A `CClientExoApp::SetPaused` (0x005D6740) that changed the pause, with the mode current at the call: the host carries
 /// out its effects for each change in order, the mode told (`GameModeExplore::OnPausedChanged` 0x0070B950, the steering
 /// stopped on an unpause) and the sound (the `OnGamePause` duck and the speech categories, 0x005D67E8..0x005D69CF,
-/// [`crate::audio::ducking::Ducking::set_paused`]).
+/// [`crate::audio::ducking::Ducking::pause_changed`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct PauseChanged {
     pub paused: bool,

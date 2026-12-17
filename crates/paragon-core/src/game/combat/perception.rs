@@ -176,8 +176,8 @@ impl Perception {
     }
 }
 
-/// `ForScript_ClearPerceptionList` (0x006B8D20): a creature's perception forgotten, with no event; by a death
-/// (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
+/// Part of `ForScript_ClearPerceptionList` (0x006B8D20) (the creature found by its id): a creature's perception
+/// forgotten, with no event; by a death (`OnHealthChanged` 0x006BC516) and by the scripts' ClearPerceptionList.
 pub(crate) fn clear_perception_list(world: &mut World, o: u32) {
     if let Some(x) = world.creature_mut(o) {
         x.perception.forget_all();

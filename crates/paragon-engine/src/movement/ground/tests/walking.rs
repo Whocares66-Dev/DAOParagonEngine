@@ -88,9 +88,13 @@ fn a_walker_climbs_ostagars_ramp_in_long_steps() {
     // 15.75 m), GroundHeight's second ray brings it back onto the ramp.
     let up = ground.height([668.8, 238.3, 0.8]);
     assert!((up - 15.75).abs() < 0.2, "GroundHeight from below gave {up}");
-    // Below every layer at (646, 275) (2.3 to 9.3 m), the nearest to the input z wins: 2.3.
+    // Below every layer at (646, 275): upward faces at 9.33, 9.07 and 4.94 (the terrain), and a walkable shape's
+    // underside at 2.3. The first ray, from 3 m above the input z, starts above that underside and below the rest: the
+    // game's rays answer neither a mesh's back face nor a box they start inside (PhysXCore.dll 2.8.1.21
+    // `TriangleMeshShape::raycast` 0x100F7CF0, `BoxShape::raycast` 0x1003A060), so it meets nothing, and of the second
+    // ray's hits the nearest to the input z wins: 4.94.
     let low = ground.height([646.0, 275.0, 0.5]);
-    assert!((low - 2.3).abs() < 0.2, "GroundHeight from below gave {low}");
+    assert!((low - 4.94).abs() < 0.2, "GroundHeight from below gave {low}");
 }
 
 /// The Circle tower's first floor stair (lak303d, bhm100ar_tower_level_1), walked up by an elf hero in the game
@@ -373,7 +377,7 @@ fn controller_move_after_a_reset_and_after_a_node_pose() {
     let node = ground
         .kinematic_nodes(plate)
         .first()
-        .map(|n| n.key.clone())
+        .map(|n| n.actor.clone())
         .expect("the plate is kinematic");
     let capsule = Controller::new(1.8, 0.35);
     let step = |ground: &Ground| {
@@ -695,7 +699,7 @@ fn ground_height_0x00685430_a_nonwalkable_trigger_twin_is_no_ground() {
     g.0.collision
         .write()
         .unwrap()
-        .set_prop_mask(door, PLACEABLES_GROUP | NONWALKABLE);
+        .set_prop_mask(door, Some(PLACEABLES_GROUP | NONWALKABLE));
     assert!(near(ground_z(&g, 0.0), 0.0));
     g.set_trigger_twins(door, true);
     // From the floor (ray 1 starts inside the twin, which answers nothing) and from over the twin (ray 1 meets its
@@ -738,4 +742,26 @@ fn a_controller_walks_through_a_trigger_twin_to_its_box() {
         "in the twin's margin: {twinned}"
     );
     assert!(twinned < 2.0 - CAPSULE.radius + 0.01, "stopped by the box: {twinned}");
+}
+
+#[test]
+fn proof_ground_fallback_reaches_past_nonwalkable_shapes() {
+    // CCArea::GroundHeight 0x00685430 scans the full RaycastAllRay 0x0082E830 report.
+    let mut layers: Vec<_> = (1..=64).map(|n| (n as f32, 0x20 | NONWALKABLE)).collect();
+    layers.push((0.0, 0x20));
+    assert_eq!(ground_z(&floors(false, &layers), 0.0), Some(0.0));
+}
+
+#[test]
+fn proof_ground_fallback_rejects_distant_floor() {
+    // CCArea::GroundHeight 0x00685430 starts ray two with bestDistance = 65505 and requires a strict improvement.
+    assert_eq!(ground_z(&floors(false, &[(-66_000.0, 0x20)]), 0.0), None);
+}
+
+#[test]
+fn proof_walk_line_can_end_at_a_box_face() {
+    // CCArea::RaycastAllSegmentWalk 0x006851D0 uses RaycastReportAll::onHit 0x00828400.
+    // Ground clearance keeps all three segments level. They touch the box only at the far endpoint.
+    let ground = boxes_at(&[(OWNER, [1.5, 0.0, 0.0])]);
+    assert!(ground.walk_line(Vec3::ZERO, Vec3::X, 0.4, 0.25, 0.0));
 }

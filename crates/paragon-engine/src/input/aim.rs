@@ -236,7 +236,14 @@ pub(crate) fn use_ability(
     point: Option<Vec3>,
 ) {
     let order = crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::input::aim::use_ability(&mut f.game, ability, caster, item, target, point.core())
+        paragon_core::gui::explore_actions::game_mode_explore_use_ability(
+            &mut f.game,
+            ability,
+            caster,
+            item,
+            target,
+            point.core(),
+        )
     });
     info!("use ability {ability} of {caster} at {target} {point:?}: {order:?}");
 }

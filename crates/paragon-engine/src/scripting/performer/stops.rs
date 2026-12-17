@@ -2,13 +2,14 @@
 
 use bevy::prelude::*;
 
-/// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0
-/// (`SetState(0)`, then `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips
-/// stopped). Here: the path dropped, the motion idle, the start, stop or turn clip let go (`held`) and that clip's root
-/// motion ended: `SetMode(1, 0)` enters idle from a transition, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition`
-/// (0x00A6B6ED), which resets the root motion (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) only where its held clip
-/// is the controller's transition clip (0x00A6A2CA): a knockback's, a lunge's or a placed clip's root motion runs on.
-/// A creature's death does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at
+/// Part of `MovementController::HardStop` (0x00A63AF0) (core's `MovementController::hard_stop`): the host's clips and
+/// root motion as the controller goes idle at once, with no clip left (`SetState(0)`, then
+/// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the
+/// path dropped, the motion idle, the start, stop or turn clip let go (`held`) and that clip's root motion ended:
+/// `SetMode(1, 0)` enters idle from a transition, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition` (0x00A6B6ED),
+/// which resets the root motion (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) only where its held clip is the
+/// controller's transition clip (0x00A6A2CA): a knockback's, a lunge's or a placed clip's root motion runs on. A
+/// creature's death does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at
 /// 0x006B363B.
 pub(crate) fn hard_stop(commands: &mut Commands, entity: Entity, walker: &mut crate::world::level::Walker) {
     let held = walker.anim.held().map(|h| (h.node, h.row));

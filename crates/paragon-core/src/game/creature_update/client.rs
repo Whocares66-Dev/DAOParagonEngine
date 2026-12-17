@@ -46,16 +46,17 @@ pub fn client_update(world: &mut World, data: &dyn crate::world::game::Data, id:
     woke
 }
 
-/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for the one element a rule reads: the level's Total
-/// (element 15, its +0x78) made property 15's total. The interface's other copies are read from the properties
-/// themselves.
+/// Part of `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) (the shown level,
+/// [`crate::world::properties::refresh_creature_attribute`]) for the one element a rule reads: the level's Total
+/// (element 15, its +0x78) made property 15's total. The interface's other copies are read
+/// from the properties themselves.
 pub fn refresh_shown_level(world: &mut World, id: u32) {
     let Some(entity) = world.entity_of(id) else { return };
     refresh_shown_level_entity(world, id, entity);
 }
 
 fn refresh_shown_level_entity(world: &mut World, id: u32, entity: Entity) {
-    let level = world.property(id, LEVEL, crate::world::properties::TOTAL);
+    let level = crate::world::properties::refresh_creature_attribute(world, id, LEVEL).total;
     if world
         .ecs()
         .get::<CreatureData>(entity)

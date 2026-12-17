@@ -337,14 +337,16 @@ fn make_new_hero_folder_name_counts_up_past_a_character_that_has_saves() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `GatherSaves` 0x006D0A50: the lowest manual slot from 1 no `Slot_` folder has; an autosave's folder takes none.
+/// `GatherSaves` 0x006D0A50: the lowest manual slot from 1 no `Slot_` folder holding a save has; an autosave's folder
+/// takes none.
 #[test]
 fn the_next_slot_is_the_lowest_free() {
     let dir = std::env::temp_dir().join(format!("paragon-slots-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("Slot_1")).unwrap();
-    std::fs::create_dir_all(dir.join("Slot_10")).unwrap();
-    std::fs::create_dir_all(dir.join("AutoSave_2")).unwrap();
-    assert_eq!(next_slot(&dir), "Slot_2");
+    for slot in ["Slot_1", "Slot_10", "AutoSave_2"] {
+        std::fs::create_dir_all(dir.join(slot)).unwrap();
+        std::fs::write(dir.join(slot).join("a.das"), b"save").unwrap();
+    }
+    assert_eq!(next_slot(&dir, false), "Slot_2");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -832,4 +834,18 @@ fn write_slot_preserves_meta_story_inactive_placeable_inline_name_and_id_pools()
     assert_eq!(met_back.story, "The Joining awaits at Ostagar.");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// When a character's slot folder holds no save (none, or an empty `.das` first), its number shall be free for the next
+/// manual save in Paragon's own characters folder; where every folder counts (a collection Paragon only adds to, A34)
+/// it stays taken. [`SaveLoadProxy::GatherSaves` 0x006D0A50 counts a folder only with a nonempty first `*.das`,
+/// 0x006D0D1B, 0x006D0D25]
+#[test]
+fn audit_save_empty_slot_does_not_reserve_a_number() {
+    let dir = scratch("empty_manual_slot");
+    std::fs::create_dir_all(dir.join("Slot_1")).unwrap();
+    std::fs::create_dir_all(dir.join("Slot_2")).unwrap();
+    std::fs::write(dir.join("Slot_2").join("a.das"), b"").unwrap();
+    assert_eq!(next_slot(&dir, false), "Slot_1");
+    assert_eq!(next_slot(&dir, true), "Slot_3");
 }

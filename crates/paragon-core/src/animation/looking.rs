@@ -93,26 +93,30 @@ pub struct LookAtWrites {
 }
 
 impl LookAtWrites {
-    /// `LookAt::Disable` (0x006C9E60): an idle twitch queued for the creature (called at 0x006AB8D7 by
+    /// Part of `LookAt::Disable` (0x006C9E60): the call recorded for the look-at's next update, which makes it
+    /// ([`crate::animation::look_at::Aim::disable`]): an idle twitch queued for the creature (called at 0x006AB8D7 by
     /// `UpdateIdleTwitch`), or its animation paused (`CCCreature::SetAnimationPaused` 0x0069F590, at 0x0069F5AC).
     pub fn disable(&mut self) {
         self.switches.push(false);
     }
 
-    /// `LookAt::Enable` (0x006CAB00): its animation resumed (0x0069F5B6), or the creature revived
+    /// Part of `LookAt::Enable` (0x006CAB00): the call recorded for the look-at's next update, which makes it
+    /// ([`crate::animation::look_at::Aim::enable`]): its animation resumed (0x0069F5B6), or the creature revived
     /// (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690, at 0x006B369D).
     pub fn enable(&mut self) {
         self.switches.push(true);
     }
 
-    /// `CCCreature::SetLookAtEnabled` (0x0069EA50), a script's (805: case 0x325 of `ScriptCommand::SetObjectProperty`
-    /// 0x0066BE50): the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an
-    /// enabled one off.
+    /// Part of `CCCreature::SetLookAtEnabled` (0x0069EA50): the call recorded for the look-at's next update, which
+    /// makes it ([`crate::animation::look_at::Aim::set_look_at_enabled`]); a script's (805: case 0x325 of
+    /// `ScriptCommand::SetObjectProperty` 0x0066BE50): the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a
+    /// `ResetToNeutral` when it turns an enabled one off.
     pub fn set_look_at_enabled(&mut self, enabled: bool) {
         self.asked.push(enabled);
     }
 
-    /// `CCCreature::ResumeLookAt` (0x006A0040), from a play (`CCObject::Play`'s slot 0x114,
+    /// Part of `CCCreature::ResumeLookAt` (0x006A0040): the call recorded for the look-at's next update, which makes it
+    /// ([`LookAt::hear`]); from a play (`CCObject::Play`'s slot 0x114,
     /// `CCCreature::ClearByte_0x250` 0x006A53D0) or a conversation's end (0x007F1091). It reads the creature's playing
     /// row, which is its body's: heard at the look-at's update with that row ([`Heard::playing`]).
     pub fn resume(&mut self) {
@@ -288,10 +292,11 @@ impl LookAt {
         self.aim.reset_to_neutral_no_restart(&mut self.parts);
     }
 
-    /// The parts' clips begun again where they are (`LookAt::StartPartClips` 0x006C9EF0), after a change of the
-    /// creature's trees (`CCCreature::ApplyAnimationTree` 0x006B5B30, CALL at 0x006B5CD8).
+    /// `LookAt::StartPartClips` (0x006C9EF0): the parts' clips begun again where they are ([`Parts::start_clips`]),
+    /// after a change of the creature's trees (`CCCreature::ApplyAnimationTree`
+    /// 0x006B5B30, CALL at 0x006B5CD8).
     pub fn start_part_clips(&mut self) {
-        self.parts.start_part_clips();
+        self.parts.start_clips();
     }
 
     /// `CCCreature::ResumeLookAt` (0x006A0040): with no animation object nothing; a row with DisableLookAt puts it to
@@ -411,7 +416,8 @@ impl LookAt {
         pick(frame.eye, frame.forward, eyes, globals.slot_limits())
     }
 
-    /// `CCCreature::UpdateLookAt` (0x0069EAF0) for a look-at its owner updates, the party picker's stage clone
+    /// Part of `CCCreature::UpdateLookAt` (0x0069EAF0): the update ([`update_look_at`]) for a look-at its owner
+    /// updates, the party picker's stage clone
     /// (`PartyPickerEntry::Update` 0x00765880): `LookAt::Update` (0x006CAD80) in automatic mode for a live owner drawn
     /// at its level 0, its eyes `placement`, the four candidates' places `slots`, `dt` the owner's clock's step.
     pub fn update_as_stage_clone(
@@ -452,7 +458,7 @@ pub fn hear_look_at(look: &mut LookAt, heard: &Heard, shots: Option<&LoadedShots
         && crate::conversation::cutscene::actor_realign::resets_look_at_at_cut_end(true, participant)
     {
         look.aim.reset_to_neutral_no_restart(&mut look.parts);
-        look.parts.start_part_clips();
+        look.parts.start_clips();
     }
     // ResumeLookAt's callers: a command's end (`EndShared` 0x00746900), a play's slot 0x114 (`CCObject::Play`
     // 0x0069B3D0), the end of a conversation for each participant (CALL at 0x007F1091) and a cut's letting go

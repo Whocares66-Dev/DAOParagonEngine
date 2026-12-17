@@ -74,3 +74,20 @@ fn attach_to_physics_scene_answers_true_for_a_tree_with_no_collision_object() {
     assert!(attach_to_physics_scene(Some(&scene), &trees));
     assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "nothing to meet");
 }
+
+#[test]
+fn proof_embedded_physics_precedes_external_opf() {
+    // CCArea::LoadLevelPhysics 0x0067D850 tries LoadEnvStatPhys 0x00822B10 first with
+    // UseOptimizedPhysics on (the default). Only a scene still unloaded asks for the OPF.
+    let Some(game) = crate::test_support::install() else {
+        return;
+    };
+    let arl = game.read("ost100d.arl").unwrap();
+    let grid = paragon_assets::Grid::parse(&arl).unwrap();
+    let mut embedded = Collision::new();
+    assert!(embedded.add_level(&grid.collision).unwrap() > 0);
+    let install = Arc::new(Index::build(&std::env::temp_dir().join("empty-physics"), None, None).unwrap());
+    install.add_virtual_file("test", "dual.opf", vec![0_u8; 8]);
+    let g = Ground::prepare_with_collision_arl(&install, "dual", true, Some(&arl), Some(&grid));
+    assert!(g.is_static_physics_loaded());
+}

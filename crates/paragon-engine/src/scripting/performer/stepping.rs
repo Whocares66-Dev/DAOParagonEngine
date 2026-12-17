@@ -57,9 +57,9 @@ pub(in crate::scripting) fn trace_clips(
     }
 }
 
-/// `CCCreature::AnimationStepLength` (0x006957A0) of a creature's row in seconds: the row's clip and what its
-/// `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), over the creature's own nodes. A
-/// row its trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
+/// Part of `CCObject::AnimationStepLength` (0x006957A0): [`rows_step_seconds`] of a creature in the world, its rows'
+/// looping the body's trees before the table (`CCObject::IsAnimationLooping` 0x00695390) and its killer's rows the
+/// world's (`paragon_core::game::effects::death::killer_rows`).
 pub(in crate::scripting) fn step_seconds(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -68,8 +68,28 @@ pub(in crate::scripting) fn step_seconds(
     performer: &Performer,
     row: i32,
 ) -> f32 {
-    use paragon_core::world::game::Data;
     let data = InstallData::new(install, talks);
+    let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
+    let killer = paragon_core::game::effects::death::killer_rows(world, object);
+    rows_step_seconds(install, &data, performer, row, &looping, killer)
+}
+
+/// Part of `CCObject::AnimationStepLength` (0x006957A0): a creature's rows over its own nodes, from the install and its
+/// performer, handed to core's `animation_step_length` (the row's clip and what its `TransitionTo`s lead on to up to
+/// the first loop), in seconds; `looping` is `IsAnimationLooping` of a row, `killer` the killer's deathblow and death
+/// rows. A row its trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0,
+/// and a row loaded through its Replacement is no node of the creature's (`FindNodeByAnimationId` 0x00A5E500), so it
+/// gives neither its length nor its events. What a command's step (`PlayAnimation` 0x007A4390) and an effect's clip
+/// (`PlayClipTimed` 0x007A4D50, at 0x007A4D5F) are both timed by.
+pub(in crate::scripting) fn rows_step_seconds(
+    install: &paragon_assets::Index,
+    data: &InstallData,
+    performer: &Performer,
+    row: i32,
+    looping: &dyn Fn(i32) -> bool,
+    killer: Option<(i32, i32)>,
+) -> f32 {
+    use paragon_core::world::game::Data;
     let node = |r: i32| -> i32 {
         let seconds = own_clip_seconds(install, performer, r);
         let named = data
@@ -77,10 +97,7 @@ pub(in crate::scripting) fn step_seconds(
             .is_some_and(|n| !n.is_empty());
         paragon_core::animation::get_node_length_by_id(r, seconds, named)
     };
-    // `AnimationStepLength` (0x006957A0) asks `CCObject::IsAnimationLooping` (0x00695390): the body's trees before the
-    // table.
-    let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
-    let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
+    let next = |r: i32| row_transition(data, r);
     let file = |r| node_file(install, performer, r);
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
@@ -88,10 +105,10 @@ pub(in crate::scripting) fn step_seconds(
             // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is
             // no node.
             has_node: &|r| file(r).is_some(),
-            loops: &looping,
+            loops: looping,
             transition_to: &next,
             event_ms: &|r, id| file(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
-            killer: paragon_core::game::effects::death::killer_rows(world, object),
+            killer,
         },
         row,
     ))
@@ -143,6 +160,13 @@ fn modal_step_does_not_wait_for_a_replacement_idle() {
     for row in [136, 137] {
         assert!(performer.clip(row).is_some());
         assert_eq!(step_seconds(&install, None, &world, actor, &performer, row), -1.0);
+        // An effect's one-shot (`PlayClipTimed` 0x007A4D50) is timed by the same step length: not the replacement's
+        // 9.967 s it was given from the clips loaded for the picture.
+        let data = InstallData::new(&install, None);
+        assert_eq!(
+            rows_step_seconds(&install, &data, &performer, row, &|_| false, None),
+            -1.0
+        );
     }
 }
 

@@ -58,7 +58,7 @@ pub(crate) fn register(app: &mut App) {
 /// The manager's mode (+0x5C) for the frame: what `SoundManager::Update` 0x005BD880 is given. One of the two callers of
 /// `SetCategoryPaused` outside the sound events is carried out here too: `CClientExoApp::SetPaused` (0x005D6740), each
 /// change core tells (`PauseChanged`) in order with the mode it was made in (its duck too:
-/// `paragon_core::audio::ducking::Ducking::set_paused`). The other is the switch's ([`picker_categories`]).
+/// `paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
 pub(super) fn track_mode(
     controller: Option<Res<paragon_core::game_modes::game_mode_controller::GameModeController>>,
     mut pauses: MessageReader<paragon_core::world::state::timer::PauseChanged>,
@@ -68,7 +68,7 @@ pub(super) fn track_mode(
     for change in pauses.read() {
         if let Some((categories, paused)) = ducking
             .as_mut()
-            .and_then(|d| d.0.set_paused(change.paused, change.mode))
+            .and_then(|d| d.0.pause_changed(change.paused, change.mode))
         {
             for category in categories {
                 mixer.set_category_paused(category, paused);

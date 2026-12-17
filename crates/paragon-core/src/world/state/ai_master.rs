@@ -181,9 +181,9 @@ impl World {
     /// effects' ageing, regeneration, threat and decay all stand. A paused game updates none either. Nor does a mode
     /// whose slot 18 is false (a cutscene, a load, a movie, character creation, the party picker, the fixed camera):
     /// `GameModeController::Update` (0x00641F90) runs `ClientAIMaster::Update` and `World_Update` only when
-    /// `GameMode::runs_world`.
+    /// `GameMode::runs_world`. Inside the walk its head's gate stands (0x0064B027; 0x006BE4B0 asks no clock).
     pub fn update_held(&self, id: u32) -> bool {
-        !self.world_runs() || self.is_frozen(id)
+        !(self.slice().walking() || self.world_runs()) || self.is_frozen(id)
     }
 
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's

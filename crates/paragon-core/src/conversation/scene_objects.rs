@@ -120,7 +120,7 @@ pub struct ReleaseShown {
 ///   0x006B1ED0 at 0x007F2B00), with its snap: forced outside the loading mode, so a creature left where it is not safe
 ///   is moved to the nearest place that is ([`crate::world::placement::snap_placement_forced`]).
 /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-///   [`crate::world::World::object_timer_update`]): the time it was held is not handed to its next update
+///   [`crate::world::World::update_object_timer`]): the time it was held is not handed to its next update
 ///   in the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
 /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
 ///
@@ -130,8 +130,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
     game.world.restore_lod_state(creature);
     if game.world.get(creature)?.kind == ObjectType::Placeable {
-        game.world.object_timer_update(creature); // 0x007F2B50
-        game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+        game.world.update_object_timer(creature); // 0x007F2B50
         snap_to_current_state(game, creature); // 0x007F2B57
         return None;
     }
@@ -186,8 +185,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
     game.world.create_physics_controller(tables, creature);
     // `ObjectTimer::Update` on the creature's timer (+0x2B8, 0x007F2B0B), just before `ApplySpawnDead`: its next update
     // counts from the release, not from before it was held.
-    game.world.object_timer_update(creature);
-    game.world.update_object_timer(creature); // the same call, for the timer its effects count by
+    game.world.update_object_timer(creature);
     let play_pause = death::spawn_dead(game, creature);
     let shown = ReleaseShown {
         pause: !ambient,

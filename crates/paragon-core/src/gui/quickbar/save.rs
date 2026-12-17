@@ -1,5 +1,4 @@
 use super::{QUICKBARS, QuickSlot, Quickbar};
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
 /// A slot as a save's quick bar lists hold it: its ability, its item's tag and template (empty for an ability not an
@@ -17,11 +16,10 @@ pub struct SavedQuickslot {
 /// A party member's quick bars as the stats' load puts them (`CreatureAbilities::LoadQuickbars` 0x0062C3D0, read for
 /// #196): each of the five lists is its bar, each slot keyed by its SavegameQuickslotNumber (the writer 0x0062B1E0
 /// always writes it; the load takes the list index where it is absent) and kept the first where two share a key (the
-/// map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item names the
-/// item by tag and template: the slot keeps them as its copies, and its item is the one of that tag in the backpack
-/// (the GUI ability record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed
-/// (CanUseAbility's 244342; DAOLib dev/GUI.md, "The quickbar: ... a slot's item"). The party data's auto level-up
-/// (16329) is read by the same load.
+/// map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item keeps its
+/// tag and template and nothing more (the entry's +0x4 and +0x20): its item is found by them when asked
+/// ([`QuickSlot::item`]), so the load needs no inventory yet, as the creature's stats read it before its inventory
+/// (`CCCreature::LoadFromStruct` 0x006BE980). The party data's auto level-up (16329) is read by the same load.
 pub fn load_quickbars(
     world: &mut World,
     id: u32,
@@ -54,14 +52,6 @@ pub fn load_quickbars(
         // is empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
         slot.tag = q.item_tag.clone();
         slot.template = q.template.to_ascii_lowercase();
-        if !q.item_tag.is_empty() {
-            let found = world
-                .backpack(id)
-                .iter()
-                .copied()
-                .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)));
-            slot.item = found.unwrap_or(OBJECT_INVALID);
-        }
         bar.slots.insert(key, slot);
     }
     // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
@@ -87,7 +77,7 @@ pub fn save_quickbars(world: &World, id: u32) -> Vec<SavedQuickslot> {
         .iter()
         .map(|(&(bar, number), s)| {
             // The copies, rewritten from the item while it exists (0x0062D760).
-            let live = s.is_item().then(|| world.get(s.item)).flatten();
+            let live = world.get(s.item(world, id));
             SavedQuickslot {
                 ability: s.ability,
                 item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),

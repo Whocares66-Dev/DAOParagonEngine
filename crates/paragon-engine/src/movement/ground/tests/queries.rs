@@ -94,7 +94,7 @@ fn is_segment_clear_0x0067c530_a_placeable_or_static_geometry_blocks() {
 fn is_segment_clear_0x0067c530_a_shape_outside_the_mask_does_not_block() {
     let g = scene(&[]);
     let prop = add(&g, OWNER, &phy_of_actors(&[[0.0; 3]]), &[], [10.0, 0.0, 0.0], true);
-    let set = |mask: u32| g.0.collision.write().unwrap().set_prop_mask(prop, mask);
+    let set = |mask: u32| g.0.collision.write().unwrap().set_prop_mask(prop, Some(mask));
     set(0x2 | 0x0200_0000);
     assert!(g.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
     set(PLACEABLES_GROUP);
@@ -450,4 +450,42 @@ fn proof_cursor_deduplicates_before_limiting_hits() {
         .map(|h| h.1)
         .collect();
     assert_eq!(owners, [Some(OWNER), Some(OWNER + 1)]);
+}
+
+#[test]
+fn proof_script_sight_ignores_a_matching_invalid_id() {
+    // CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1. CCArea::LineOfSight 0x0067C3F0
+    // compares that to GetActorObjectId 0x0081C970 before looking up any placeable.
+    let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+      <NxSceneDesc><NxActorDesc hasBody="false">
+      <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="4"/></NxShapeDesc></NxBoxShapeDesc>
+      </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+    let mut bytes = ((xml.len() + 16) as u32).to_le_bytes().to_vec();
+    bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(xml.as_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    let g = Ground::empty_static();
+    assert_eq!(g.0.collision.write().unwrap().add_level(&bytes).unwrap(), 1);
+    let (a, b) = ([-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]);
+    assert!(!g.ray_clear(a, b, 0x24));
+    assert!(g.line_of_sight(a, b));
+}
+
+#[test]
+fn proof_splat_fallback_reaches_beyond_one_kilometre() {
+    // SpawnSplat 0x005405E0 falls back to RaycastClosestRay 0x0082E620 with NX_MAX_F32.
+    let g = floors(false, &[(0.0, 0x20)]);
+    assert!(near(g.splat_ground([0.0, 0.0, 1100.0]), 0.0));
+}
+
+/// `Combat::LineOfSight`'s ray (0x0067C750 over `CCArea::LineOfSight` 0x0067C3F0) is the scene's closest ray, which a
+/// box containing its start does not answer (PhysXCore.dll 2.8.1.21 `NxRayAABBIntersect2` 0x1017A440): from inside a
+/// sight-blocking placeable's box the sight passes, where from outside that box blocks it.
+#[test]
+fn combat_line_of_sight_is_not_blocked_by_a_box_its_ray_starts_inside() {
+    let g = boxes_at(&[(OWNER, [0.0; 3])]);
+    let (inside, outside, beyond) = ([0.0; 3], [-ACROSS, 0.0, 0.0], [ACROSS, 0.0, 0.0]);
+    let target = OWNER + 1;
+    assert!(g.attack_sight(inside, beyond, target, beyond, SIGHT_MASK));
+    assert!(!g.attack_sight(outside, beyond, target, beyond, SIGHT_MASK));
 }

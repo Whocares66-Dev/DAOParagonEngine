@@ -105,11 +105,11 @@ fn the_modes_the_pause_and_a_categorys_sounds_play_their_ducking_events() {
         assert_eq!(d.music.playing(), playing, "{case}");
     }
     let mut d: Ducking<u32> = Ducking::default();
-    assert_eq!(d.set_paused(true, GameMode::Combat), None);
+    assert_eq!(d.pause_changed(true, GameMode::Combat), None);
     assert_eq!(d.music.playing(), [ON_GAME_PAUSE]);
-    d.set_paused(false, GameMode::Combat);
+    d.pause_changed(false, GameMode::Combat);
     assert!(d.music.playing().is_empty());
-    let (categories, paused) = d.set_paused(true, GameMode::Gui).expect("the speech held");
+    let (categories, paused) = d.pause_changed(true, GameMode::Gui).expect("the speech held");
     assert!(paused && categories.contains(&"VOconversation"));
     assert!(d.music.playing().is_empty());
 

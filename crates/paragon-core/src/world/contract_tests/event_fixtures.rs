@@ -128,7 +128,7 @@ pub(super) fn out_of_time(count: usize, kind: i32) -> World {
     /// A second of real time in microseconds, past any budget of the drain below 500 events.
     const PAST_ANY_BUDGET_US: i64 = 1_000_000;
     let mut w = bare_world();
-    crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+    crate::ai::ai_slice::begin_frame(&mut w, false, true);
     for _ in 0..count {
         assert!(queue_kind(&mut w, (0, 0), kind));
     }

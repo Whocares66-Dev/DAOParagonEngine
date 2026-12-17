@@ -24,39 +24,28 @@ pub fn hero_template_script(
     template: &str,
     data: &dyn paragon_core::world::game::Data,
 ) -> bool {
-    let Some(t) = crate::templates::template_script(install, &format!("{template}.utc")) else {
+    let file = format!("{template}.utc");
+    if world.get(hero).is_none() {
         return false;
-    };
-    let Some(s) = world.script_state_mut(hero) else {
-        return false;
-    };
-    s.script = t.script;
-    s.locals = t.locals;
-    let Some(_) = world.get(hero) else {
-        return false;
-    };
-    // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of
-    // `CCCreature::ReadFields` 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name
-    // (default_player's LocName), which character creation's SetName and a save's name replace.
-    crate::fields::with_template_fields(install, &format!("{template}.utc"), &mut |s| {
-        paragon_core::world::state::object::saved::read_fields(world, hero, s);
-    });
-    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), and its
-    // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520): default_player's class 12.
-    if let Some(c) = world.creature_mut(hero) {
-        c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
-        if let Some(range) = t.perception_range {
-            c.perception.set_range(range);
-        }
     }
-    // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
-    paragon_core::world::creature::set_sound_set::load_sound_set(world, hero, &t.sound_set);
-    lay_template_looks(world, install, hero, template, data);
+    let Some(t) = data.object_template(&file) else {
+        return false;
+    };
+    // `CCCreature::LoadTemplate` (0x006A27B0), core's one port of a creature's template read; its abilities quiet, as
+    // `CCCreature::Load` (0x006ABDC0) holds its loading word over the template's lists.
+    let mut f = paragon_core::scripting::delivery::functions(world);
+    f.game.tables = data;
+    paragon_core::world::objects::create::load_creature_template(
+        &mut f.game,
+        hero,
+        &file,
+        t,
+        paragon_core::game::abilities::giving::Acquisition::FromSave,
+    );
+    lay_template_looks(f.game.world, install, hero, template, data);
     // `CCCreature::Load`'s last step (`OnCreated` 0x006C2010, called through slot 0x1D8 at 0x006AC060), with its model
     // loaded: its melee rings built (#589: a hero with none could never be struck in melee). A save's or an import's
     // record laid over the hero after this ends its load again (world_restore.rs, `restore_hero`).
-    let mut f = paragon_core::scripting::delivery::functions(world);
-    f.game.tables = data;
     paragon_core::world::creature::model_loaded::on_created(&mut f.game, hero);
     for line in f.game.take_printed() {
         info!("script: {line}");

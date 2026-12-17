@@ -40,11 +40,12 @@ fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i
     (id != 0).then_some(id)
 }
 
-/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature, from its walker and its animation player: the
-/// clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop
-/// clip playing, else the one named), at its start, else, while the controller stops (state 3), the clip it holds at
-/// its own time (the player's); a creature in combat plays no transition clip (the combat trees' `Transition` node is
-/// empty), and one with no animation player (`player` none) has no anim controller.
+/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0) (the clip and its playhead) for a creature, from its
+/// walker and its animation player: the clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId`
+/// 0x00A69BA0 with argument 0: the stop clip playing, else the one named), at its start, else, while the controller
+/// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip
+/// (the combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim
+/// controller.
 pub fn stop_clip_travel_left(
     install: &Index,
     tree: Option<&ClipTree>,
@@ -79,12 +80,12 @@ pub fn stop_clip_travel_left(
     )
 }
 
-/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) for a creature with an anim controller: a quarter (the
-/// double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
-/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is
-/// empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
-/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the
-/// stop's band is 0.024 to 0.096 m.
+/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) (the clip's end) for a creature with an anim
+/// controller: a quarter (the double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the
+/// clip the chooser names ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees'
+/// `Transition` node is empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop
+/// clip's travel left ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run
+/// stops (0.0958 m) the stop's band is 0.024 to 0.096 m.
 pub fn stop_trigger_guard(
     install: &Index,
     tree: Option<&ClipTree>,

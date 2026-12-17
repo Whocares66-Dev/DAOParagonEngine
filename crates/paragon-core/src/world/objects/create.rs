@@ -95,6 +95,56 @@ pub(crate) fn create_in_area(
     make_object(game, kind, template, Location { area, ..l }, script, active)
 }
 
+/// `CCCreature::LoadTemplate` (0x006A27B0) with its read (`CCCreature::ReadFields` 0x006C06F0): the template `t`, read
+/// from `file` (a `.utc`), over the creature `id`, as every creature is made from its template, the hero, a pool
+/// member, an area's and a script's alike:
+/// - CCObject's part first (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal,
+///   IsDestroyable, the name, InteractRadius) and its script and variables;
+/// - the appearance, sized with the creature's gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SizeFromAprBase`
+///   0x00748A40), the head-morph name (`SetMorphName` at 0x00748CB9) and the template's state;
+/// - the sound set, its default too (0x006C0972 to 0x006C09DE), and the conversation (0x006C0B87);
+/// - the stats' template (`CCCreatureStats::LoadFromTemplate` 0x0071F520): the perception range and the ability lists
+///   (`LoadTemplateAbilityLists` 0x0071F1F0), given `how` (quietly where a save's record is read after);
+/// - the GroupId's `SetGroupId` (0x006C0833), which caches the creature's IsHostile (`OnGroupChanged` 0x006B8250).
+///
+/// The template's file not loading is the caller's to answer (0x006A2564: `LoadTemplate` answers 0 and reads nothing).
+pub fn load_creature_template(
+    game: &mut Game<'_>,
+    id: u32,
+    file: &str,
+    t: crate::world::game::ObjectTemplate,
+    how: crate::game::abilities::giving::Acquisition,
+) {
+    let d = game.tables;
+    d.with_template_fields(file, &mut |s| {
+        crate::world::state::object::saved::read_fields(game.world, id, s);
+    });
+    if let Some(st) = game.world.script_state_mut(id) {
+        st.script = t.script;
+        st.locals = t.locals;
+    }
+    if let Some(m) = game.world.model_state_mut(id) {
+        m.appearance = t.appearance;
+    }
+    for (key, v) in t.state {
+        game.world
+            .set_object_field(id, key, crate::world::state::record::Value::Int(v));
+    }
+    crate::world::creature::appearance::size_from_apr_base(game.world, d, id);
+    if let Some(c) = game.world.creature_mut(id) {
+        c.morph_name = character::set_morph_name(&t.head_morph).to_owned();
+        if let Some(range) = t.perception_range {
+            c.perception.set_range(range);
+        }
+    }
+    set_sound_set::load_sound_set(game.world, id, &t.sound_set);
+    if let Some(o) = game.world.get_mut(id) {
+        crate::world::area::load_template_dialog(o, &t.dialog);
+    }
+    lists::give_template_abilities(game, id, &t.abilities, how);
+    perception::cache_hostility(game.world, id);
+}
+
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0): a creature (type 6) or a placeable (10) made from its template,
 /// nothing for another type or a template that does not load; its `RestoreState` (slot 0x158); then its class's
 /// SetLocation, slot +0xF8, with the area, the location's x and y on the ground (`GroundHeight` 0x00685430) and mode 0
@@ -134,15 +184,6 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 position.z = z;
             }
             let id = game.world.add(k, tag, &name, OBJECT_INVALID, position);
-            // The template load's sound set (0x006C06F0): its default and its set.
-            if k == ObjectType::Creature {
-                set_sound_set::load_sound_set(game.world, id, &t.sound_set);
-            }
-            game.world.get(id).expect("just added");
-            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
-            if let Some(c) = game.world.creature_mut(id) {
-                c.morph_name = character::set_morph_name(&t.head_morph).to_owned();
-            }
             // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
             // default location's.
             if let Some(at) = game.world.place_mut(id) {
@@ -157,57 +198,33 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if made_active {
                 game.world.make_unshown(id);
             }
-            let s = game.world.script_state_mut(id).expect("just added");
-            s.script = t.script;
-            s.locals = t.locals;
-            if !script.is_empty() {
-                s.script = script.to_string();
-            }
-            game.world.model_state_mut(id).expect("just added").appearance = t.appearance;
-            for (key, v) in t.state {
-                game.world
-                    .set_object_field(id, key, crate::world::state::record::Value::Int(v));
-            }
-            // The template's appearance sized with its gender (`CAppearance::ReadFromGff3` 0x00748AE0: `SetGender`,
-            // then `SizeFromAprBase` 0x00748A40).
-            let data = game.tables;
-            crate::world::creature::appearance::size_from_apr_base(game.world, data, id);
-            let template_abilities = t.abilities;
-            if let Some(range) = t.perception_range
-                && let Some(c) = game.world.creature_mut(id)
-            {
-                c.perception.set_range(range);
-            }
-            let o = game.world.get_mut(id).expect("just added");
-            crate::world::area::load_template_dialog(o, &t.dialog);
-            // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`): each ability given
-            // with its passive, before the items.
-            lists::give_template_abilities(
-                game,
-                id,
-                &template_abilities,
-                crate::game::abilities::giving::Acquisition::Live,
-            );
-            // The template read by its class: a placeable's (`CCPlaceable::ReadFields` 0x00750370, from the template's
-            // load 0x0074BB30: its records' fields by name and its setters, in the function's order), a creature's
-            // (`CCCreature::ReadFields` 0x006C06F0, from `LoadTemplate` 0x006A27B0), whose first step is CCObject's
-            // (`CCObject::ReadFields` 0x0069AAD0 at 0x006C0745: GroupId, TeamId, Plot, Immortal, IsDestroyable, the
-            // name).
-            let d = game.tables;
             let file = format!("{name}.{extension}");
-            if k == ObjectType::Placeable {
+            if k == ObjectType::Creature {
+                load_creature_template(game, id, &file, t, crate::game::abilities::giving::Acquisition::Live);
+            } else {
+                // A placeable's template read (`CCPlaceable::ReadFields` 0x00750370, from the template's load
+                // 0x0074BB30: its records' fields by name and its setters, in the function's order) over what the
+                // template file gives of its script, variables, appearance, state and conversation.
+                let st = game.world.script_state_mut(id).expect("just added");
+                st.script = t.script;
+                st.locals = t.locals;
+                game.world.model_state_mut(id).expect("just added").appearance = t.appearance;
+                for (key, v) in t.state {
+                    game.world
+                        .set_object_field(id, key, crate::world::state::record::Value::Int(v));
+                }
+                let o = game.world.get_mut(id).expect("just added");
+                crate::world::area::load_template_dialog(o, &t.dialog);
+                let d = game.tables;
                 d.with_template_fields(&file, &mut |s| {
                     crate::world::objects::placeable::saved::read_fields(game, id, s);
                 });
-            } else {
-                d.with_template_fields(&file, &mut |s| {
-                    crate::world::state::object::saved::read_fields(game.world, id, s);
-                });
             }
-            // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the
-            // creature's IsHostile (`OnGroupChanged` 0x006B8250).
-            if k == ObjectType::Creature {
-                perception::cache_hostility(game.world, id);
+            // The handler's own event script over the template's (`CREATEOBJECT` 0x00669550).
+            if !script.is_empty()
+                && let Some(st) = game.world.script_state_mut(id)
+            {
+                st.script = script.to_string();
             }
             // Template items (`LoadItemsFromTemplate` 0x00761EC0): creatures from `.utc` (`Equip_ItemList` + `ItemList`),
             // placeables from `.utp` (`ItemList`, matching `CCPlaceable::ReadFields` 0x00750370 / 0x007503A0).

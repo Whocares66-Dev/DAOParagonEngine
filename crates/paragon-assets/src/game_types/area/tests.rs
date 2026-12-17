@@ -159,3 +159,38 @@ fn an_areas_event_scripts_are_its_listeners_and_switched_off_events() {
     assert_eq!(area.reactions.listeners, [(9, vec![77])]);
     assert_eq!(area.reactions.event_script, None);
 }
+
+#[test]
+fn proof_area_protection_flags_require_bytes() {
+    // CCObject::ReadFields (0x0069AAD0) asks ReadFieldBYTE (0x00A36E90) for both
+    // flags. A field of another type must leave the template's protection unchanged.
+    let placed = vec![("Plot", F::Int(0)), ("IsDestroyable", F::Int(1))];
+    let bytes = gff3(*b"ARE ", vec![("PlaceableList", F::List(vec![placed]))]);
+    let area = Area::parse(&bytes).unwrap();
+    let flags = &area.placeables[0].reactions;
+    assert_eq!((flags.plot, flags.is_destroyable), (None, None));
+}
+
+#[test]
+fn proof_map_note_requires_successful_locstring_read() {
+    // CCWayPoint::Load (0x007C4520) commits all three flags and the label only if
+    // ReadFieldCExoLocString("MapNote") succeeds after HasMapNote.
+    let point = vec![("HasMapNote", F::Byte(1)), ("MapNoteEnabled", F::Byte(1))];
+    let bytes = gff3(*b"ARE ", vec![("WaypointList", F::List(vec![point]))]);
+    let area = Area::parse(&bytes).unwrap();
+    assert!(area.waypoints[0].map_note.is_none(), "unexpected note {:?}", area.waypoints[0].map_note);
+}
+
+#[test]
+fn proof_area_variables_dispatch_by_declared_type() {
+    // ScriptVariableTable::ReadFromGff3 (0x00704240) selects the getter by Type, with
+    // zero for an absent or non-INT Value. Type 7 runs no setter.
+    let vars = vec![
+        var("COUNT", 1, F::Float(3.5)),
+        vec![("Name", F::Str("EMPTY")), ("Type", F::Byte(1))],
+        var("IGNORED", 7, F::Int(42)),
+    ];
+    let bytes = gff3(*b"ARE ", vec![("VarTable", F::List(vars))]);
+    let area = Area::parse(&bytes).unwrap();
+    assert_eq!(area.variables.ints, [("COUNT".into(), 0), ("EMPTY".into(), 0)]);
+}

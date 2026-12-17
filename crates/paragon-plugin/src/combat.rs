@@ -317,7 +317,7 @@ pub fn snapshot_creature(world: &ParagonWorld, tables: &ModTables, id: u32) -> C
         .is_some_and(paragon_core::world::state::activity::Activity::is_active);
     let dead = world.is_dead(id);
     let creature = world.creature(id);
-    let in_combat = creature.is_some_and(|c| c.combat.is_in_combat());
+    let in_combat = creature.is_some_and(|c| c.combat.state().is_in_combat());
     let rank = creature.map_or(2, |c| c.profile.rank);
     let dexterity = creature_property(world, id, 2, PropertyValue::Total);
     let appearance = world.model_state(id).map_or(0, |m| m.appearance);

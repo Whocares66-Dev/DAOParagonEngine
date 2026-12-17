@@ -127,9 +127,9 @@ impl World {
         self.input_mut().explore.move_pressed.press();
     }
 
-    /// `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`): the
-    /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored
-    /// as the pending target (+0xBC); with none the last one stays.
+    /// Part of `GameModeExplore::Update` (0x00712F90, 0x007130C0 to 0x007130E4, after `UpdateSelectedTargetMarker`):
+    /// the controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF),
+    /// stored as the pending target (+0xBC); with none the last one stays.
     pub fn store_pending_target(&mut self) {
         let controlled = crate::game::party::selection::controlled(self.party_state()); // 0x007130C0 and 0x007130D7
         let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
@@ -156,19 +156,33 @@ impl World {
     }
 }
 
-/// The input's share of the explore mode's update (`GameModeExplore::Update` 0x00712F90, which the combat mode's update
-/// 0x0076E6C0 runs first): the aim checked (0x00711E80, [`super::aim::check_targeting`] with the install's tables `f`
-/// carries), then the filter's time run down by the mode's `dt` seconds, the game's pause not stopping it.
-pub fn update_explore_input(game: &mut Game<'_>, dt: f32) {
+/// `GameModeExplore::Update` (0x00712F90, which the combat mode's update 0x0076E6C0 runs first), its rules in the exe's
+/// order: the aim checked (0x00711E80, [`super::aim::check_targeting`] with the tables `game` carries); the filter's time
+/// run down by the mode's `dt` seconds, the game's pause not stopping it; the party's common attack target marked
+/// (`UpdateSelectedTargetMarker` 0x00712700, at 0x007130B5); the controlled creature's attack target kept as the
+/// pending target ([`World::store_pending_target`], 0x007130C0..0x007130E4); and `SetPaused(1, 0)` (0x00713135) where
+/// one of the pausing inputs is down (`pausing`, [`super::target_mode_down`]: it only pauses).
+///
+/// Its parts the host carries out at their place in the frame, for they read the scene: the pick's countdown and the
+/// pick (`paragon_input::cursor::PickCountdowns::explore_update`, `UpdateCursor` 0x0070F270 and
+/// `UpdateHighlightedObject` 0x0070D6E0), the box select (`UpdateDragSelect` 0x00712450), the steering
+/// (`UpdatePlayerSteering` 0x0070BE60) and the aim's mark (`UpdateAim` 0x00710F80).
+pub fn game_mode_explore_update(game: &mut Game<'_>, dt: f32, pausing: bool) {
     super::aim::check_targeting(game);
     game.world.input_mut().run_down_filter(dt);
+    crate::gui::explore_target_marker::update_selected_target_marker(game.world, game.tables);
+    game.world.store_pending_target();
+    if pausing {
+        game.world.set_paused(true);
+    }
 }
 
 impl super::InputState {
     /// `GameModeExplore::Leave` (0x00711480), its input part: the aim ended unless the next mode is explore or combat
     /// (`EndTargeting` at 0x00711567, behind the tests at 0x00711555 and 0x00711559), and the filter popped
     /// (0x00711640), its time left as it is. The explore group's own `Deactivate` (0x0071153F) is the switch's
-    /// ([`mode_group`]).
+    /// ([`mode_group`]). Its part the host's: the glow put out (`ClearAllGlow`, `SetHoverObject(-1)`, the
+    /// `DisableObjectGlowMessage` handler: render/glow.rs's `ObjectGlow::leave_explore`, on the switch's message).
     fn explore_leave(&mut self, entered: GameMode) {
         if !entered.is_explore_or_combat() {
             self.aim.end();
@@ -176,7 +190,7 @@ impl super::InputState {
         self.modes.pop(Group::PostCutsceneInputFilter);
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
+    /// Part of `GameModeExplore::Enter` (0x0070E820), its input part: the pending target forgotten from whatever mode
     /// (0x0070E92F: `MOV [ESI+0xBC], -1`); from a mode other than explore or combat (0x0070E92D) the pressed byte
     /// cleared (0x0070E943); from a conversation (4) or a cutscene (5) the filter's time set (0x0070E96B, 0x0070E97B),
     /// and the filter pushed whenever time is left (0x0070E9B4), so time left from an earlier entry pushes it again;

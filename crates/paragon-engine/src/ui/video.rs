@@ -62,7 +62,7 @@ impl Plugin for VideoPlugin {
                     .chain()
                     .in_set(crate::frame::ModeUpdateSet),
             )
-            .add_systems(OnEnter(GameMode::Pregame), playback::end_first_run);
+            .add_systems(OnEnter(GameMode::Pregame), playback::save_first_run_cleared);
     }
 }
 

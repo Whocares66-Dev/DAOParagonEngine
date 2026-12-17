@@ -116,14 +116,40 @@ pub(super) fn run<N>(
     answer
 }
 
-/// A use a load put back with no conjure set up ([`crate::game::carry_out::sub_actions::SubAction::BeginAgain`]): its
-/// start run again, its steps put behind this one, which is done.
-pub(super) fn begin_again<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Answer {
-    let Some(command) = cx.game.world.under_way(cx.object).cloned() else {
-        return Answer::Done;
+/// A use's step a load put back ([`crate::game::carry_out::sub_actions::SubAction::Resume`], `CurrentActionQueue::Read`
+/// 0x00747100 appending each as saved) at its first run: the use's state made from the command under way
+/// (`Casting::begin`, as the use's start makes it, `Commands::UseAbilityStart` 0x00743F50) and the step made that use's
+/// step of its saved type, the steps behind it given the same state. A conjure saved set up (its flag 0) goes on
+/// counting down what was left of its length, its clip not played again (`CSSubActionHandler::Conjure` 0x007A66A0 past
+/// its first run). False where the command makes no use: the step is then done.
+pub(super) fn resume<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, entry: &mut Entry, kind: u32) -> bool {
+    let Some(step) = UseStep::of(kind) else {
+        return false;
     };
-    use_start(cx, host, &command);
-    Answer::Done
+    let Some(command) = cx.game.world.under_way(cx.object).cloned() else {
+        return false;
+    };
+    let (object, now, ms) = (cx.object, cx.now, cx.update_ms);
+    let mut casting = None;
+    host.using(cx.game, now, ms, &mut |game, caster| {
+        casting = Casting::begin(game, caster, object, &command);
+    });
+    let Some(mut casting) = casting else {
+        return false;
+    };
+    if step == UseStep::Conjure && entry.record.data.is_flag_set(0) {
+        let from = now - entry.spent_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+        casting.phase = crate::game::cast::use_ability::CastPhase::Conjure {
+            from,
+            until: from + entry.length_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND,
+            loop_from: None,
+        };
+    }
+    entry.action = SubAction::Use(Box::new(UseAbility { step, casting }));
+    if let Some(o) = cx.game.world.orders_mut(object) {
+        o.sub_actions.hand_on_use(casting);
+    }
+    true
 }
 
 /// `Commands::UseAbilityEnd` (0x00746BA0) on the caster's body for a use that did not succeed: handed back, or only its

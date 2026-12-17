@@ -125,7 +125,7 @@ fn load_quickbars_0x0062c3d0_makes_a_new_record_and_marks_the_bar_dirty() {
         (9, "My_Potion", "gen_im_potion")
     );
     assert_eq!((s.reason, s.changed), (-1, true));
-    assert_eq!(s.item, OBJECT_INVALID, "no such item in the backpack");
+    assert_eq!(s.item(&world, hero), OBJECT_INVALID, "no such item in the backpack");
     assert!(bar.dirty);
 }
 

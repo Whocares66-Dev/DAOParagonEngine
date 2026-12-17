@@ -35,8 +35,8 @@ pub struct Seen {
     pub every_update: bool,
 }
 
-/// `CCCreature::SendPerceptionAppear` (0x006AFCF0, 0x006AFD95..0x006AFDF7): the target field the other, ints 0 to 3,
-/// object 0 the other; no creator.
+/// Part of `CCCreature::SendPerceptionAppear` (0x006AFCF0, 0x006AFD95..0x006AFDF7) (the event it raises): the target
+/// field the other, ints 0 to 3, object 0 the other; no creator.
 pub fn appear(other: u32, seen: Seen) -> EventData {
     let mut e = EventData::new(APPEAR);
     e.target = other;

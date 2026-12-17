@@ -338,7 +338,13 @@ fn exit_pose_uses_the_first_death_even_if_invalid_or_its_creator_is_missing() {
         }
         app.update();
         let pose = app.world().get::<Performer>(drawing).unwrap().pose.as_ref().unwrap();
-        assert_eq!((pose.row, pose.ending), (152, Some(now + seconds)));
+        assert_eq!(pose.row, 152);
+        // The step length is whole milliseconds made seconds (core's `ms_seconds`), so within a float's step.
+        assert!(
+            pose.ending.is_some_and(|end| (end - (now + seconds)).abs() < 1e-5),
+            "{:?}",
+            pose.ending
+        );
     }
 }
 

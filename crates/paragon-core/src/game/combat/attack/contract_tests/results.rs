@@ -3,9 +3,7 @@
 //! `PlayAttackAnimationRow` 0x006A41A0, `Commands::AttackEnd` 0x00746B30).
 
 use super::*;
-use crate::game::combat::attack::swing::{
-    attack_end, blend_length_ms, merge_attack_results, swing_key, swing_results, swing_timing,
-};
+use crate::game::combat::attack::swing::{attack_end, merge_attack_results, swing_key, swing_results, swing_timing};
 use crate::game::combat::attack::swing_row::CombatAnimPicker;
 use crate::game::combat::attack::tests_support::{fight as scripted, swing_of};
 use crate::game::combat::attack::turn_toward::TURN_DISABLED;
@@ -305,7 +303,7 @@ fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
         }
     }
     assert_eq!(
-        [blend_length_ms(1999), blend_length_ms(2000), blend_length_ms(4)],
+        [1999, 2000, 4].map(|ms| crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH)),
         [399, 400, 0]
     );
     // Through the stage: the clip less its blend, then the scripts' duration; the command ends with success after.

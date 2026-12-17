@@ -67,7 +67,7 @@ pub(crate) fn drive_weapon_state(world: &mut World, stance: Entity, object: u32,
     let combat = &creature.combat;
     let (drawn, in_combat, has_weapon_set) = (
         combat.weapons_drawn(),
-        combat.is_in_combat(),
+        combat.state().is_in_combat(),
         combat.weapon_set() != WeaponSet::None,
     );
     let Ok(mut drawing) = world.get_entity_mut(stance) else {

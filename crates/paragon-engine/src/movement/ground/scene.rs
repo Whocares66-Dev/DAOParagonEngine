@@ -92,7 +92,7 @@ pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[TreeActor]) -> b
     true
 }
 impl Ground {
-    /// The scene of a level: its static physics (its `.opf`, or its `.arl`'s) where it has readable shapes, else none
+    /// The scene of a level: its static physics (its `.arl`'s, else its `.opf`) where it has readable shapes, else none
     /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
     /// ([`super::placeable_shapes`]). Replaces [`current`].
     pub fn read(install: &Arc<Index>, level: &str) -> Self {
@@ -176,8 +176,6 @@ impl Ground {
         grid: Option<&paragon_assets::Grid>,
     ) -> Self {
         let _phase = paragon_assets::profile::phase("Ground::read");
-        // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
-        // NXU's binary form (core reads both into the same shapes, DAOLib #197).
         let owned_arl;
         let arl = if let Some(bytes) = arl_bytes {
             Some(bytes)
@@ -192,34 +190,34 @@ impl Ground {
         } else {
             grid
         };
-        let opf = install.read(&format!("{level}.opf")).ok();
-        let physics = opf
-            .as_deref()
-            .or_else(|| grid.map(|g| g.collision.as_slice()).filter(|c| !c.is_empty()))
-            .ok_or_else(|| "no static physics in its .opf or .arl".to_string());
-        let ground = physics.and_then(|bytes| {
-            if !collision_enabled {
-                return Err("PARAGON_NO_GROUND".to_string());
-            }
+        // `CCArea::LoadLevelPhysics` (0x0067D850): the `.arl`'s EnvStatPhysData first (`LoadEnvStatPhys` 0x00822B10,
+        // UseOptimizedPhysics on by default), the `.opf` only where the static physics is still not loaded.
+        let load = |bytes: &[u8]| {
             let mut collision = Collision::new();
-            let shapes = collision.add_level(bytes).map_err(|e| e.to_string())?;
+            let shapes = collision.add_level(bytes).ok()?;
             info!(
                 "{level}: collision of {shapes} shapes, {} triangles",
                 collision.triangle_count()
             );
-            Ok(collision)
-        });
+            Some(collision)
+        };
+        let embedded = grid.map(|g| g.collision.as_slice()).filter(|c| !c.is_empty());
+        let ground = collision_enabled
+            .then(|| {
+                embedded
+                    .and_then(load)
+                    .or_else(|| load(&install.read(&format!("{level}.opf")).ok()?))
+            })
+            .flatten();
         let layout = arl.and_then(|bytes| paragon_assets::LevelLayout::parse(bytes).ok());
         let (sees, connects) = layout.as_ref().map_or_default(|l| room_visibility(install, l));
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
         let chunked = layout.as_ref().is_some_and(|l| l.chunked);
-        let (collision, static_physics) = match ground {
-            Ok(collision) => (collision, true),
-            Err(e) => {
-                warn!("{level}: no static physics: {e}");
-                (Collision::new(), false)
-            }
-        };
+        let static_physics = ground.is_some();
+        if !static_physics {
+            warn!("{level}: no static physics (none loads from its .arl or .opf, or PARAGON_NO_GROUND)");
+        }
+        let collision = ground.unwrap_or_else(Collision::new);
         Self::of(
             collision,
             static_physics,

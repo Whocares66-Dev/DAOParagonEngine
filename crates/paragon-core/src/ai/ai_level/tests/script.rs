@@ -40,7 +40,7 @@ fn for_script_set_ai_level_0x0064b480_a_new_placeable_already_holds_0() {
     let (mut w, here) = crate::test_support::world();
     let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
     let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
-    crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
+    crate::ai::ai_slice::begin_frame(&mut w, false, true);
     let before = w.slice().list(0).to_vec();
     assert!(before.contains(&p) && before.contains(&q));
     for_script_set_ai_level(&mut w, p, 0);

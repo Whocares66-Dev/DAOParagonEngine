@@ -308,7 +308,7 @@ pub(crate) fn ring_creatures(
             // (0x0064B900) is not part of it. A group not given is the constructor's -1 (0x00699670). Core keeps the
             // byte (`cache_hostility`).
             hostile: c.hostility.is_hostile,
-            in_combat: c.combat.is_in_combat(),
+            in_combat: c.combat.state().is_in_combat(),
             // The byte +0xA10 (0x006AAD8A) `SetCursorTargeted` (0x006AAE00) sets from `UpdateSelectedTargetMarker`
             // (0x00712700, core's `update_selected_target_marker`) on the party's common attack target and clears on
             // the one before.

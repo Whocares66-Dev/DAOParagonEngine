@@ -61,11 +61,12 @@ pub struct ObjectGlow {
 }
 
 impl ObjectGlow {
-    /// `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow out as
-    /// it goes: `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled creature's
-    /// area), `SetHoverObject(-1)` and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C, cleared).
-    /// A Tab held through a conversation or a cutscene lights nothing, and is not still lit when the explore mode comes
-    /// back. The objects' glow is drawn from this state ([`draw`]), so clearing it is the clear of every object.
+    /// Part of `GameModeExplore::Leave` (0x00711480, which the combat mode's leave calls too: 0x0076E69C) puts the glow
+    /// out as it goes: `ClearAllGlow` (0x0070D410: slot 0x1B8 with 0, black, on every object of the controlled
+    /// creature's area), `SetHoverObject(-1)` and the `DisableObjectGlowMessage`'s handler (the key's byte, 0x00C3525C,
+    /// cleared). A Tab held through a conversation or a cutscene lights nothing, and is not still lit when the explore
+    /// mode comes back. The objects' glow is drawn from this state ([`draw`]), so clearing it is the clear of every
+    /// object.
     pub fn leave_explore(&mut self) {
         *self = Self::default();
     }
@@ -273,7 +274,7 @@ impl Plugin for GlowPlugin {
     }
 }
 
-/// `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
+/// Part of `GameModeExplore::Enter` (0x0070E820, combat's enter too): `Input::IsDown` (0x0070E9E1) of input 0x2C,
 /// `ObjectGlowEnabled`, runs the `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on
 /// entering.
 fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>) {
@@ -282,7 +283,7 @@ fn enter_explore(mut glow: ResMut<ObjectGlow>, inputs: Res<crate::input::Inputs>
     }
 }
 
-/// `GameModeExplore::Leave` (0x00711480, combat's leave too): every glow put out ([`ObjectGlow::leave_explore`]).
+/// The glow's leave at each switch out of explore or combat: every glow put out ([`ObjectGlow::leave_explore`]).
 fn leave_explore(mut glow: ResMut<ObjectGlow>) {
     glow.leave_explore();
 }

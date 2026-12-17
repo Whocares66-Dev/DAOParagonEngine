@@ -161,7 +161,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
     {
         i.newly_acquired = true;
     }
-    item_abilities::on_item_added_in(game, item);
+    item_abilities::add_item_ability_to_members(game, item);
 }
 
 /// The party's event, which goes to the controlled creature in its place (`GetControlledCreatureId`, then

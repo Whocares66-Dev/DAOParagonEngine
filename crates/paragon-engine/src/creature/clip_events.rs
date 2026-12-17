@@ -34,11 +34,11 @@ use std::sync::Arc;
 
 pub(crate) use dispatch::hand_out;
 
-/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) of a figure, called by `OnDecapitateEvent` (0x006AAC20, the
-/// call at 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which nodes are hidden is core's
-/// [`paragon_core::animation::character::update_head_part_visibility`]; here each is found among the figure's nodes by
-/// its name in any letter case and its `Visibility` set. The flag is the node's own bit, apart from the level of
-/// detail's ([`ModelLods::shows`]).
+/// Part of `CAppearance::UpdateHeadPartVisibility` (0x006A6B90): the host's nodes of a figure, called by
+/// `OnDecapitateEvent` (0x006AAC20, the call at 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which
+/// nodes are hidden is core's [`paragon_core::animation::character::update_head_part_visibility`]; here each is found
+/// among the figure's nodes by its name in any letter case and its `Visibility` set. The flag is the node's own bit,
+/// apart from the level of detail's ([`ModelLods::shows`]).
 pub fn update_head_part_visibility(
     figure: Entity,
     headless: bool,

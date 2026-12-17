@@ -27,7 +27,6 @@ pub use dispatch::{
     queue_ability_cast_impact, reset_cast_record,
 };
 pub use flight::{Flight, TABLE_PROJECTILES};
-pub(crate) use item_use::find_instance_for;
 pub use item_use::{
     ITEM_TYPE, check_use_why, find_ability_item, find_instance, get_ability_gui_info, item_for_use, usable, use_item,
 };

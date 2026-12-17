@@ -77,9 +77,9 @@ pub(super) fn still_perceived(
     Ok(())
 }
 
-/// `IsStillPerceived` (0x006A8D60) measured by the perceiver's own range and in sight, as `CCParty::CatchUpMembers`
-/// (0x006326C0, its call at 0x0063279B) asks it of a member and the controlled creature: `view` as the update's, `ray`
-/// the eye-to-eye line of sight.
+/// Part of `IsStillPerceived` (0x006A8D60): [`still_perceived`] measured by the perceiver's own range and in sight, as
+/// `CCParty::CatchUpMembers` (0x006326C0, its call at 0x0063279B) asks it of a member and the controlled creature:
+/// `view` as the update's, `ray` the eye-to-eye line of sight.
 pub fn still_perceived_in_own_range(
     world: &World,
     perceiver: u32,

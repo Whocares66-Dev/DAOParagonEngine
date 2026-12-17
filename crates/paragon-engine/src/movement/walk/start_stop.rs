@@ -47,14 +47,15 @@ pub(super) struct MoveClips {
 /// A transition clip found for a creature: its node, its `.gad` and its totals.
 type TransitionClip = (AnimationNodeIndex, Arc<paragon_assets::Gad>, GadTotals);
 
-/// `MovementAnimController::ClearTransition` (0x00A6A2B0) for the clip `held`, which the controller has let go of (with
-/// none held, +0x5C 0, nothing is done, 0x00A6A2B8: core's update does not call this). The root motion is reset only
-/// when its clip is the held row (0x00A6A2CA; a root motion of another clip, a swing's or a victim's, is left to run),
-/// and the held clip's weight fades to 0 over the blend (`AnimBase::SetWeightById` 0x00A5C840 with the blend time
-/// +0x50, [`MOVE_BLEND`](crate::scripting::performer::MOVE_BLEND)), by [`ClipSet::let_go`]. The clip that is the main
-/// one is faded by the play that follows each call here (`PlayTransition` 0x00A6A300, `EnterStop`:
-/// [`ClipSet::play_transition`] lets the clip before it go, over the same blend or the left animation's), so `let_go`,
-/// which leaves the main clip to that play, is all the fade the other clips need.
+/// Part of `MovementAnimController::ClearTransition` (0x00A6A2B0) (the host's fade) for the clip `held`, which the
+/// controller has let go of (with none held, +0x5C 0, nothing is done, 0x00A6A2B8: core's update does not call this).
+/// The root motion is reset only when its clip is the held row (0x00A6A2CA; a root motion of another clip, a swing's or
+/// a victim's, is left to run), and the held clip's weight fades to 0 over the blend (`AnimBase::SetWeightById`
+/// 0x00A5C840 with the blend time +0x50, [`MOVE_BLEND`](crate::scripting::performer::MOVE_BLEND)), by
+/// [`ClipSet::let_go`]. The clip that is the main one is faded by the play that follows each call here
+/// (`PlayTransition` 0x00A6A300, `EnterStop`: [`ClipSet::play_transition`] lets the clip before it go, over the same
+/// blend or the left animation's), so `let_go`, which leaves the main clip to that play, is all the fade the other
+/// clips need.
 pub(super) fn clear_transition(
     commands: &mut Commands,
     entity: Entity,
@@ -86,9 +87,10 @@ pub(super) fn stop_row_of(controller: &MovementController<AnimationNodeIndex>) -
     paragon_core::ai::movement::transition::stop_row(controller.anim.stop_row()).unwrap_or(0)
 }
 
-/// The stop's clip begun (`EnterStop` 0x00A6AD50, mode 8): the clip named, its translation made the distance left (a
-/// quarter of its travel at least), at rate 1, with its root motion. With none, the stop ends at once and the pause
-/// fades in (`EndTransition`, mode 1). The clip begun. Core's update forgets the clip named after it (+0x60 zeroed).
+/// Part of `EnterStop` (0x00A6AD50) (the host's play): the stop's clip begun (mode 8), the clip named, its translation
+/// made the distance left (a quarter of its travel at least), at rate 1, with its root motion. With none, the stop ends
+/// at once and the pause fades in (`EndTransition`, mode 1). The clip begun. Core's update forgets the clip named after
+/// it (+0x60 zeroed).
 pub(super) fn enter_stop(
     commands: &mut Commands,
     entity: Entity,
@@ -138,13 +140,14 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
     player?.animation(node).map(bevy::animation::ActiveAnimation::seek_time)
 }
 
-/// The start entered (`EnterStart` 0x00A6AE30, mode 4): the clip core's `start_clip` chooses by the move direction this
-/// frame's step has left and the facing, played with its root motion, its translation shortened to the distance left;
-/// with no clip (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle,
-/// taken up where a clip's `MvmtSetOffset` said. The run's start or the walk's by `IsRunSpeed` (0x00A69C70, called at
-/// 0x00A6AEA4) of `target_speed`, the frame's target speed the anim controller's input holds (+0x138: the pace, a
-/// follower's catch-up included), not by the run flag. `remaining` is the distance to the path's end as the frame's
-/// step began (the input's +0x130, `FollowPath` 0x00A64350's `DistanceToEnd`). The clip begun.
+/// Part of `EnterStart` (0x00A6AE30) (the host's play): the start entered (mode 4), the clip core's `start_clip`
+/// chooses by the move direction this frame's step has left and the facing, played with its root motion, its
+/// translation shortened to the distance left; with no clip (a walk, a fight: `PlayTransition` 0x00A6A300 falls to
+/// `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a clip's `MvmtSetOffset` said. The run's start or the
+/// walk's by `IsRunSpeed` (0x00A69C70, called at 0x00A6AEA4) of `target_speed`, the frame's target speed the anim
+/// controller's input holds (+0x138: the pace, a follower's catch-up included), not by the run flag. `remaining` is the
+/// distance to the path's end as the frame's step began (the input's +0x130, `FollowPath` 0x00A64350's
+/// `DistanceToEnd`). The clip begun.
 pub(super) fn enter_start(
     commands: &mut Commands,
     entity: Entity,

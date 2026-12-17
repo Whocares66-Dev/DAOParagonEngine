@@ -66,9 +66,7 @@ pub fn set_quickslot(f: &mut Game<'_>, o: u32, slot: i32, ability: i32, tag: &st
         return;
     }
     // The item the slot is used from: the pack's, found by its ability and tag (`FindAbilityItem` 0x006A6400: the first
-    // item of the ability whose tag matches without case, else the first item of the ability). The exe keeps only its
-    // template; the item's id is the slot's record here (what the interface reads of an item that may be gone), so it
-    // is found whenever a tag is given.
+    // item of the ability whose tag matches without case, else the first item of the ability), for its template.
     let item = if tag.is_empty() {
         OBJECT_INVALID
     } else {
@@ -134,7 +132,6 @@ pub fn set_quickslot(f: &mut Game<'_>, o: u32, slot: i32, ability: i32, tag: &st
     record.ability = ability;
     record.tag = tag.to_owned();
     record.template = template.to_ascii_lowercase();
-    record.item = item;
     // 0x0071F47C: the bar is to be rebuilt.
     bar.dirty = true;
     if let Some((ability, tag)) = before.filter(|(a, _)| *a != 0) {

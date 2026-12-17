@@ -175,21 +175,14 @@ pub fn use_item(
     Ok(ability)
 }
 
-/// `CreatureAbilities::FindInstance(ability, no tag)` (0x0062AF90): none for an ability with no `AbilityType`
+/// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90): none for an ability with no `AbilityType`
 /// (0x0062AF9C); else the instance list of its type (`GetInstanceList`, 0x00629F90: types 2, 3 and 4 have their own,
-/// any other the default list), walked by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability,
-/// is the creature's item-ability instances (the party's `item_abilities`); the others are the abilities the creature
-/// has. Whether one was found.
-pub fn find_instance(world: &World, data: &dyn Data, who: u32, ability: i32) -> bool {
-    find_instance_for(world, data, who, ability, "").is_some()
-}
-
-/// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90) with an item's tag: as [`find_instance`], the list
-/// walked by `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the
-/// ability's first). The creature's own abilities have instances with no tag, so a tag finds none of them. The instance
-/// found is given by its `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own
-/// abilities.
-pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
+/// any other the default list), walked by `AbilityInstance::FindInList` for the ability and the tag (equal without
+/// case; an empty tag takes the ability's first). Type 4, an item's ability, is the creature's item-ability instances
+/// (the party's `item_abilities`); the others are the abilities the creature has, whose instances have no tag, so a tag
+/// finds none of them. The instance found is given by its `SourceItem` (+0xB8): an item instance's item,
+/// `OBJECT_INVALID` for one of the creature's own abilities.
+pub fn find_instance(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
     let kind = abi_base::ability_type(data, ability).unwrap_or(0);
     if kind == 0 {
         return None;
@@ -201,11 +194,11 @@ pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, abilit
 }
 
 /// `CCCreatureStats::GetAbilityGuiInfo` (0x00719A70): the instance `FindInstance` finds for the ability and tag (as
-/// [`find_instance`], with the tag), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party
+/// [`find_instance`]), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party
 /// data, +0x1B4 null, 0x00719A78).
 pub fn get_ability_gui_info(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
     if !quickbar::has_party_data(world, who) {
         return None;
     }
-    find_instance_for(world, data, who, ability, tag)
+    find_instance(world, data, who, ability, tag)
 }

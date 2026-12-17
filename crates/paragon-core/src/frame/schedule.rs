@@ -135,7 +135,7 @@ pub struct FrameRun {
     runs_world: bool,
     seconds: f32,
     pass: Option<Pass>,
-    /// Whether the objects' update ran: World_Update did not return at its head (0x0064B027).
+    /// Whether the objects' update runs: World_Update did not return at its head (0x0064B027), asked before its drain.
     updated: bool,
     /// Whether this frame's world update is step 5 of an area's load (`AIMaster::UpdateObjects` at 0x006C915E), which
     /// the loading mode, a mode that does not run the world, runs once.
@@ -197,6 +197,9 @@ impl FrameRun {
                 Step::Projectiles => return Some(HostPart::Projectiles),
                 Step::ClientParts => client_parts(f, self.seconds),
                 Step::Drain => {
+                    // World_Update's head: the clocks asked once (0x0064B027), so a drained pause stops no walk.
+                    let loading = f.world.game_mode_controller().mode() == crate::gui::GameMode::Loading;
+                    self.updated = crate::ai::ai_slice::world_update_runs(f.world, loading);
                     drain(f, done);
                     self.load_update = crate::world::area::area_load_drained(f.world);
                 }
@@ -207,8 +210,7 @@ impl FrameRun {
                     // does not perceive (slot +0x4C), the creature trees rebuilt all the same (0x0064B05F).
                     let loading = mode == crate::gui::GameMode::Loading;
                     let perceives = mode != crate::gui::GameMode::Dialog;
-                    self.pass = Pass::begin(f, host, ms, loading, perceives);
-                    self.updated = self.pass.is_some();
+                    self.pass = Pass::begin(f, host, ms, loading, perceives, self.updated);
                 }
                 Step::AreaStep => {
                     if self.updated {

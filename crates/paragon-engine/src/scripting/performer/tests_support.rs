@@ -85,7 +85,8 @@ pub(super) fn event_track(id: u32, times: &[f64]) -> Vec<u8> {
     bytes
 }
 
-/// Row 148 exits through 152, whose event 32 adds the killer's row if it occurs in the chain.
+/// Row 148 exits through 152, whose event 32 adds the killer's row (364, a node of the creature's own tree, 2 s) if it
+/// occurs in the chain.
 fn pose_install() -> paragon_assets::Index {
     use crate::scripting::install_data::test_table;
     use paragon_formats::gda::Cell::{Int, Text};
@@ -105,6 +106,7 @@ fn pose_install() -> paragon_assets::Index {
             &[
                 &[Int(148), Text("fall".into()), Int(152)],
                 &[Int(152), Text("rise".into()), Int(364)],
+                &[Int(364), Text("die".into()), Int(0)],
             ],
         ),
     );
@@ -118,15 +120,18 @@ fn pose_install() -> paragon_assets::Index {
         ],
     );
     let root = tree.root("TREE", &[FieldSpec::of_struct(4021, node, LIST)]);
-    let rise = tree.structs(root, 4021, 1)[0];
-    tree.string(rise, 4024, "rise");
-    tree.string(rise, 4025, "rise.ani");
-    tree.u32(rise, 4027, 1);
+    for (at, name) in tree.structs(root, 4021, 2).into_iter().zip(["rise", "die"]) {
+        tree.string(at, 4024, name);
+        tree.string(at, 4025, &format!("{name}.ani"));
+        tree.u32(at, 4027, 1);
+    }
     index.add_virtual_file("test", "pose.anb", tree.save());
-    let mut clip = Writer::new("ANI", "V1.0");
-    let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
-    clip.f32(root, 4009, 1.0);
-    index.add_virtual_file("test", "rise.ani", clip.save());
+    for (name, seconds) in [("rise", 1.0), ("die", 2.0)] {
+        let mut clip = Writer::new("ANI", "V1.0");
+        let root = clip.root("ANI", &[FieldSpec::scalar(4009, Type::F32)]);
+        clip.f32(root, 4009, seconds);
+        index.add_virtual_file("test", &format!("{name}.ani"), clip.save());
+    }
     index.add_virtual_file("test", "rise.evt", event_track(32, &[0.5]));
     index
 }

@@ -47,12 +47,13 @@ impl WeaponSet {
         }
     }
 
-    /// `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40)'s choice for a creature of apr_base row `appearance` whose
-    /// hands hold items of base items `main` and `off`: none where the appearance is no combat humanoid (the gate
-    /// `ForScript_IsHumanoid` 0x006A25A0, `CAppearance::IsCombatHumanoid` 0x0069F030, case-sensitive:
-    /// [`crate::animation::trees::AppearanceTrees::is_combat_humanoid`]), which leaves the record as it was; else
-    /// [`Self::choose`] of each hand's bitm_base `Type` and whether its `EquippableSlots` is 1 (0x00A664C0). The one
-    /// rule for the creature's update and for a figure built from a look before any creature holds the items.
+    /// Part of `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40)
+    /// ([`crate::animation::trees::refresh_weapon_style_trees`]): the record chosen for a creature of apr_base row
+    /// `appearance` whose hands hold items of base items `main` and `off`: none where the appearance is no combat
+    /// humanoid (the gate `ForScript_IsHumanoid` 0x006A25A0, `CAppearance::IsCombatHumanoid` 0x0069F030,
+    /// case-sensitive: [`crate::animation::trees::AppearanceTrees::is_combat_humanoid`]), which leaves the record as it
+    /// was; else [`Self::choose`] of each hand's bitm_base `Type` and whether its `EquippableSlots` is 1 (0x00A664C0).
+    /// The one rule for the creature's update and for a figure built from a look before any creature holds the items.
     pub fn of_hands(
         data: &dyn crate::world::game::Data,
         appearance: i32,

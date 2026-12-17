@@ -173,12 +173,12 @@ pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
 
 /// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the
 /// row `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds
-/// (`AnimBase::GetNodeLengthById` 0x00A5F7A0 at 0x007F5AC8, [`crate::animation::get_node_length_by_id`]), in seconds (the
-/// double 0.001 at 0x00AE7118, [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8,
-/// [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The length is
-/// asked only of a clip the creature has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole milliseconds
-/// by either of `GetNodeLengthById`'s ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName` 0x00A5EE50's
-/// truncation at 0x00A5EEA6).
+/// (`AnimBase::GetNodeLengthById` 0x00A5F7A0 at 0x007F5AC8, [`crate::animation::get_node_length_by_id`]), in seconds
+/// (the double 0.001 at 0x00AE7118, [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at
+/// 0x00B231B8, [`FRAME_SECONDS`] widened). It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The
+/// length is asked only of a clip the creature has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole
+/// milliseconds by either of `GetNodeLengthById`'s ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName`
+/// 0x00A5EE50's truncation at 0x00A5EEA6).
 pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
     let ms = crate::animation::get_node_length_by_id(center_row, Some(center_seconds), true);
     (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
@@ -276,8 +276,8 @@ impl Controller {
         }
     }
 
-    /// `SetTurnSpeedMultiplier` (0x006C9F10), one part's share: the settings' speeds times `k`, the turn in hand
-    /// forgotten.
+    /// Part of `SetTurnSpeedMultiplier` (0x006C9F10): one part's share, the settings' speeds times `k`, the turn in
+    /// hand forgotten.
     pub fn set_turn_speed_multiplier(&mut self, k: f32) {
         self.min_speed = self.config.min_speed * k;
         self.max_speed = self.config.max_speed * k;
@@ -473,9 +473,10 @@ impl Parts {
         }
     }
 
-    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the
-    /// eyes', head's and body's, in the order the struct holds them.
-    pub fn start_part_clips(&mut self) {
+    /// Part of `LookAt::StartPartClips` (0x006C9EF0) (`crate::animation::looking::LookAt::start_part_clips`):
+    /// `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the eyes', head's and body's, in the order
+    /// the struct holds them.
+    pub fn start_clips(&mut self) {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.start_clips();
         }
@@ -488,7 +489,8 @@ impl Parts {
         }
     }
 
-    /// `LookAt::Apply` (0x006CA990) with the target rotation: the body, the head and the eyes in turn. A part that is
+    /// Part of `LookAt::Apply` (0x006CA990) ([`super::Aim::apply_steps`]): the three `ApplyPart` calls with the target
+    /// rotation, the body, the head and the eyes in turn. A part that is
     /// on is updated to the target it is handed; one that is off is sent to neutral (updated to the identity, unless it
     /// is there already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times
     /// the conjugate of where this one is. Answers what is left of the target after the three (the exe's local

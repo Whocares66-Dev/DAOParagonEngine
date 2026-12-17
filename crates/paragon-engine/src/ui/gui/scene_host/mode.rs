@@ -44,10 +44,10 @@ pub(in crate::ui::gui) fn screen_pause(world: &mut World, mut follow: Local<GuiM
     tree.lock().follow_gui_mode(rules::rules_mut(world), &mut follow);
 }
 
-/// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
-/// (0x0070E959, [`paragon_core::gui::tree::Tree::select_default_character`]): a follower the screens' arrows left
-/// selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF). Run at the
-/// enter of explore or combat (crate::modes).
+/// Part of `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default
+/// character (0x0070E959, [`paragon_core::gui::tree::Tree::select_default_character`]): a follower the screens' arrows
+/// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF). Run
+/// at the enter of explore or combat (crate::modes).
 pub(in crate::ui::gui) fn explore_select_default(tree: Res<SharedTree>) {
     tree.lock().select_default_character(None);
 }

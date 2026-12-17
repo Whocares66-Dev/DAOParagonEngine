@@ -41,8 +41,9 @@ pub struct Cast {
     pub at: Vec3,
 }
 
-/// Sub-action 8's direct impact (`CSSubActionHandler::UseAbility` 0x007A7440, 0x007A76AB..0x007A7746): creator the
-/// caster, objects 0 to 2, ints 0 and 1, vector 0. The target field is left at the constructor's -1 (0x0069BAC0).
+/// Part of `CSSubActionHandler::UseAbility` (0x007A7440, 0x007A76AB..0x007A7746): sub-action 8's direct impact event,
+/// creator the caster, objects 0 to 2, ints 0 and 1, vector 0. The target field is left at the constructor's -1
+/// (0x0069BAC0).
 pub fn use_ability(cast: Cast) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = cast.caster;
@@ -75,8 +76,8 @@ pub fn animation(cast: Cast, hit: i32, not_left: Option<i32>) -> EventData {
     e
 }
 
-/// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's, creator `creator` (the projectile's own
-/// id, 0x007E722D), the target field left -1; object 0 the receiver and 1 the item
+/// Part of `CProjectile::QueueAbilityCastImpact` (0x007E71C0) (the event it queues): an ability projectile's, creator
+/// `creator` (the projectile's own id, 0x007E722D), the target field left -1; object 0 the receiver and 1 the item
 /// (0x007E7230, 0x007E7240), ints 0 and 1 (0x007E726A..0x007E727E), vectors 0 and 1, then the ids struck from object 2.
 pub fn projectile(
     creator: u32,

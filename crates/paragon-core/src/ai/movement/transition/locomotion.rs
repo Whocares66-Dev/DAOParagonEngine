@@ -49,8 +49,8 @@ pub fn stop_translation_scale(remaining: f32, travel: f32) -> f32 {
 /// run's (`IsRunSpeed` 0x00A69C70): under 45 degrees (0x00B59A6C) the straight start, 84 `pauserunf` or 85
 /// `pausewalkf`; to 157.5 (0x00B59A70) the 90-degree ones, 91/92 run right/left, 93/94 walk, the clip's turn scaled by
 /// angle / 90; beyond, the 180-degree ones, 87/88 and 89/90, by angle / 180. A start backwards is
-/// [`START_BACKWARD_ROW`] ([`crate::ai::movement::movement_controller::MovementController::start_clip`] chooses it by the move flags
-/// first).
+/// [`START_BACKWARD_ROW`] ([`crate::ai::movement::movement_controller::MovementController::start_clip`] chooses it by
+/// the move flags first).
 pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     let side = i32::from(left);
     let walk = 2 * i32::from(!running);
@@ -73,12 +73,12 @@ pub const UNSCALED: f32 = 1.0;
 /// 0x00A6BD80 compares the clip's time with 0xFA at 0x00A6BDC2, `JGE` past the restart).
 const START_RESTART_MS: i32 = 250;
 
-/// `MovementAnimController::UpdateMotion` (0x00A6BD80) in mode 4, a start clip held (+0x5C): the start is begun again
-/// (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and `EnterStart` 0x00A6AE30, which now
-/// takes the run's clip) where the clip has played less than [`START_RESTART_MS`] (`played_ms`,
-/// [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has become a run
-/// speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes, 0x00A6B1DB) not one
-/// (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
+/// Part of `MovementAnimController::UpdateMotion` (0x00A6BD80) (the restart's test) in mode 4, a start clip held
+/// (+0x5C): the start is begun again (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and
+/// `EnterStart` 0x00A6AE30, which now takes the run's clip) where the clip has played less than [`START_RESTART_MS`]
+/// (`played_ms`, [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has
+/// become a run speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes,
+/// 0x00A6B1DB) not one (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
 /// [`crate::ai::movement::is_run_speed`]) against the run speed (+0x34).
 pub fn restarts_start(played_ms: i32, previous_target: f32, target: f32, run_speed: f32) -> bool {
     played_ms < START_RESTART_MS

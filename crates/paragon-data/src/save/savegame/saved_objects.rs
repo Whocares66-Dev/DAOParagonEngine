@@ -8,7 +8,6 @@ mod store;
 mod tests;
 
 pub(super) use crate::saved_effects::effect as effect_of;
-pub(crate) use creature::restore_quickbars;
 pub use creature::{apply_creature, hero_turn};
 pub use placeable::apply_placeable;
 pub(crate) use record::set_vars;
@@ -16,6 +15,8 @@ pub(super) use record::{apply_effects, apply_script_state, item_of, turn_of};
 pub use store::apply_store;
 
 use crate::save::savegame::SavedObject;
+#[cfg(test)]
+pub(crate) use creature::restore_quickbars;
 use paragon_core::scripting::commands::Functions;
 use paragon_formats::save::SavedPlaceable;
 use record::restore_item;
@@ -37,17 +38,16 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject, raw: Opt
             if let Some(a) = f.game.world.activity_mut(id) {
                 a.active = t.active.unwrap_or(false);
             }
-            if let Some(trigger) = f.game.world.trigger_mut(id) {
-                if (t.trigger_type == Some(2) || t.kind == "TRTP")
-                    && !matches!(
-                        trigger.class,
-                        paragon_core::world::objects::trigger::TriggerClass::Trap(_)
-                    )
-                {
-                    trigger.class = paragon_core::world::objects::trigger::TriggerClass::made(2);
-                }
-                // The trap's saved difficulties (16105, 16106) are not read back: `CCTriggerTrap::LoadFromStruct`
-                // (0x0079A9B0) reads only the base trigger's struct (0x0079A7E0).
+            // The trap's saved difficulties (16105, 16106) are not read back: `CCTriggerTrap::LoadFromStruct`
+            // (0x0079A9B0) reads only the base trigger's struct (0x0079A7E0).
+            if let Some(trigger) = f.game.world.trigger_mut(id)
+                && (t.trigger_type == Some(2) || t.kind == "TRTP")
+                && !matches!(
+                    trigger.class,
+                    paragon_core::world::objects::trigger::TriggerClass::Trap(_)
+                )
+            {
+                trigger.class = paragon_core::world::objects::trigger::TriggerClass::made(2);
             }
             // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0
             // reads 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP +

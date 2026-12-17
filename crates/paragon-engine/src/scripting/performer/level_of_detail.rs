@@ -386,6 +386,46 @@ mod tests {
     use paragon_core::world::objects::scene::{draw_alpha, set_visibility_target};
     use std::time::Duration;
 
+    /// GameModeController::Update (0x00641F90) skips ClientAIMaster::Update (0x0064A2D0)
+    /// entirely in PartyPicker, including CCObject::UpdateFade (0x00695A90).
+    #[test]
+    fn ecs_proof_party_picker_skips_client_fades() {
+        use crate::scripting::world_pass::{ClientPass, ClientProjectiles, FrameSwitched, world_frame};
+        use paragon_core::gui::GameMode;
+
+        let mut made = paragon_core::world::World::default();
+        let id = made.add(
+            ObjectType::Placeable,
+            "fade",
+            "",
+            made.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        set_visibility_target(&mut made, id, false);
+        made.set_game_mode(GameMode::PartyPicker, false);
+        made.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        assert_eq!(made.game_mode_controller().mode(), GameMode::PartyPicker);
+        assert_eq!(draw_alpha(&made, id), 1.0);
+        let mut real = Time::<Real>::default();
+        real.advance_by(Duration::from_millis(100));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), made);
+        app.insert_resource(real)
+            .init_resource::<Time>()
+            .init_resource::<Time<crate::frame::Frame>>()
+            .init_resource::<crate::scripting::ScriptCache>()
+            .insert_resource(crate::world::level::Install(index.into()))
+            .init_schedule(FrameSwitched)
+            .init_schedule(ClientProjectiles)
+            .add_systems(ClientPass, scene_fades)
+            .add_systems(Update, world_frame);
+        app.update();
+        let world = rules::rules(app.world());
+        assert_eq!(world.game_mode_controller().mode(), GameMode::PartyPicker);
+        assert_eq!(draw_alpha(world, id), 1.0);
+    }
+
     #[test]
     fn client_gate_sees_fades_advanced_in_the_same_pass() {
         let mut made = paragon_core::world::World::default();

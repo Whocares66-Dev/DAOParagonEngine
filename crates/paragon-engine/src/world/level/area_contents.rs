@@ -211,7 +211,8 @@ fn load_area(
 ) {
     let _phase = paragon_assets::profile::phase("spawn_area (self)");
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430), before any area of the list is made (the
-    // game load's step 8, ahead of its step 0x11): MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the
+    // game load's step 8, ahead of its step 0x11), where no save's restore or new game sent it: a level started
+    // directly. MODULE_LOAD (20) and, for a new game, MODULE_START (19), to the
     // module (world::area::send_module_events queues them with the module as the target and no script of their own, so
     // the queue's drain runs the target's event script). That script is the campaign's (singleplayer.cif through core's
     // CampaignOf, scripting::world_of_campaign: sp_module), so they reach it. The hero's event script is
@@ -225,16 +226,8 @@ fn load_area(
             .ecs()
             .get_resource::<crate::conversation::dialogue::talks::Talks>()
             .cloned();
+        // A save's load sent them, with the hero's entry, in its restore (paragon-data's `restore_world`).
         send_module_events(world, from_save, install, cache, talks.as_ref()); // CALL 0x00605430 at 0x006C7B83
-        // The game load's step 0xB, once a load (CALL 0x0069DBB0 at 0x006C7F2B): the hero's module ENTER (and DEATH).
-        if !paragon_core::game::party::player::load_from_savegame(world) {
-            // `FailLoad(0x23)`, the CALL of 0x006C5A60 in `UpdateGameLoad` (0x006C76F0).
-            let failure = world.fail_load(paragon_core::gui::mode_effects::FAIL_CHARACTER);
-            warn!(
-                "game load: the party's hero is not made ({})",
-                failure.reason.unwrap_or_default()
-            );
-        }
     }
     // An area in the list already in memory keeps its objects, including its script triggers.
     let mut arrived = kept;

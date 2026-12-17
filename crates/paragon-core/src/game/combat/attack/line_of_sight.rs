@@ -127,17 +127,15 @@ pub fn sight_ray_from(world: &World, from: Vec3, target: u32) -> Option<SightRay
     })
 }
 
-/// `CCCreature::GetHeight(1)` (0x006A1A30, slot 0x1B0, the argument 1 at 0x006A1A69 sending it past the appearance's
-/// height): the `head` node's height above the model's place as the host last posed it (`Posed::head`, 0x006A1AF6
-/// found), else [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE,
-/// 0x006A1AF6). An object that is no creature has no head (its own `GetHeight` ignores the argument;
-/// [`crate::world::objects::get_height`]): 0 here, as no caller asks it of one, nor for an id naming no object with a
-/// model.
+/// Part of `CCCreature::GetHeight` (0x006A1A30) ([`crate::world::objects::creature_get_height`]) asked with the
+/// argument 1 (0x006A1A69 sending it past the appearance's height): the `head` node's height above the model's place
+/// as the host last posed it (`Posed::head`), [`DEFAULT_HEAD`] for a creature with no model or no such node. An object
+/// that is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0
+/// here, as no caller asks it of one.
 pub fn head_height(world: &World, o: u32) -> f32 {
-    world
-        .creature(o)
-        .and(world.model_state(o))
-        .map_or(0.0, |model| model.posed.head.unwrap_or(DEFAULT_HEAD))
+    world.creature(o).map_or(0.0, |_| {
+        crate::world::objects::creature_get_height(None, true, world.model_state(o).and_then(|m| m.posed.head))
+    })
 }
 
 /// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for
@@ -184,12 +182,13 @@ pub fn placeable_blocks_sight(base_type: Option<i32>) -> bool {
 }
 
 /// What the closest hit of `CCArea::LineOfSight`'s ray (0x0067C3F0) does to the sight, true where it lets it through: a
-/// hit whose shape is not a placeable's (its group bits lack 4, 0x0067C4B2), the level's included, blocks; a
-/// placeable's lets it through when it is the object ignored (0x0067C4BB) or does not block sight
-/// (`CCPlaceable::BlocksSight` 0x0067A670, a door or base type 8; 0x0067C4D6), and blocks when no placeable is found
-/// for it (`GetPlaceableById` null, 0x0067C4CB). `owner` is the placeable found, with whether it blocks sight.
-pub fn line_of_sight_passes(placeable_shape: bool, owner: Option<(u32, bool)>, ignore: u32) -> bool {
-    placeable_shape && owner.is_some_and(|(id, blocks)| id == ignore || !blocks)
+/// hit whose shape is not in the placeables' group (its bits lack 4, 0x0067C4B2), the level's included, blocks; one in
+/// it lets the sight through where the hit's object id (`GetActorObjectId` 0x0081C970, `OBJECT_INVALID` for an actor
+/// with none) is the one ignored, compared before any lookup (0x0067C4BB), or where the placeable of that id does not
+/// block sight (`blocks_sight`: `CCPlaceable::BlocksSight` 0x0067A670, a door or base type 8; 0x0067C4D6), and blocks
+/// where no placeable is found for it (`GetPlaceableById` null, none here, 0x0067C4CB).
+pub fn line_of_sight_passes(placeable_shape: bool, object_id: u32, blocks_sight: Option<bool>, ignore: u32) -> bool {
+    placeable_shape && (object_id == ignore || blocks_sight == Some(false))
 }
 
 /// How near the unraised end a blocking hit lets the sight through anyway (the double 0.1 at 0x00AE7D70, `FCOMP` at

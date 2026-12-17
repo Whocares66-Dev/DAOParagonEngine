@@ -582,11 +582,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 }
 
-/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the movement tree: every frame, whether or not the controller
-/// ran (a throttled frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens
-/// step by the creature's frame delta, and the cycles the controller last chose are weighed by what the weights come
-/// to. It runs with the animation's update, after the frame's time scale is taken (`EclipseGame::FrameStep` 0x004025C0
-/// runs `AnimationManager::Update` 0x0080E280 after `FrameUpdate`), before the clip set weighs its clips.
+/// Part of `ModelAnimationTree::UpdateWeights` (0x00814340): the movement tree's tweens
+/// ([`paragon_core::ai::movement::MoveTweens::update`]), every frame, whether or not the controller ran (a throttled
+/// frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens step by the
+/// creature's frame delta, and the cycles the controller last chose are weighed by what the weights come to. It runs
+/// with the animation's update, after the frame's time scale is taken (`EclipseGame::FrameStep` 0x004025C0 runs
+/// `AnimationManager::Update` 0x0080E280 after `FrameUpdate`), before the clip set weighs its clips.
 ///
 /// The delta is `Object::GetFrameDelta` (0x005502D0, core's `scene_object::frame_delta`): a world creature's object
 /// never has the real clock's flag 0x2000, which only the paperdoll's and character creation's figures are given

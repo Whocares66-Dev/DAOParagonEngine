@@ -59,11 +59,6 @@ impl CombatData {
         self.state = state;
     }
 
-    /// `CCCreature::IsInCombat` (0x006A2580).
-    pub fn is_in_combat(&self) -> bool {
-        self.state.is_in_combat()
-    }
-
     /// The attack target (+0x04, `GetAttackTarget` 0x00655000, `[[creature+0xC60]+4]` at 0x00655063), none for -1.
     /// Nothing clears it at an attack's end: an enemy between two swings still has its target, which the AI's "being
     /// attacked by a melee attack" condition reads.
@@ -93,7 +88,7 @@ impl CombatData {
     /// (`in_party`, the creature's byte +0xC95, `InPartyByte`) that is not in combat is left with no target; anyone
     /// else keeps it.
     pub fn ability_ended(&mut self, in_party: bool) {
-        if in_party && !self.is_in_combat() {
+        if in_party && !self.state.is_in_combat() {
             self.attack_target = None;
         }
     }

@@ -417,3 +417,17 @@ fn rejects_zero_stride_huge_list_count_and_template_field_amplification() {
     amp.extend_from_slice(&0u32.to_le_bytes());
     assert!(File::parse(&amp).is_err());
 }
+
+#[test]
+fn proof_gff4_binary_search_does_not_rescue_unsorted_labels() {
+    // Gff4::TemplateView::FindFieldById (0x004D5230) starts at index 0 for two fields.
+    // Searching for 7 sees 9 and moves hi to -1, even though slot 1 contains 7.
+    let shape = Shape {
+        label: b"ROOT",
+        size: 8,
+        fields: vec![(9, Type::U32 as u16, 0, 0), (7, Type::U32 as u16, 0, 4)],
+    };
+    let bytes = file(&[shape], &words(&[13, 42]));
+    let f = File::parse(&bytes).unwrap();
+    assert_eq!(f.root().unwrap().u32(7), None);
+}

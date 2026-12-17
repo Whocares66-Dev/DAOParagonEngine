@@ -29,21 +29,23 @@ pub fn set_gender(gender: i32) -> i32 {
     }
 }
 
-/// `CCCreature::ReadFields` (0x006C06F0): with its template's appearance read (`CAppearance::ReadFields`), the creature's
-/// animation base is made for that row's model kind (`CreateAnimBase(appearance->GetModelKind(0))`, 0x006C0738; the base
-/// [`crate::game::combat::CreatureData::first_appearance`] stands for). A save's creature is made the same way before its
-/// record is laid over it (`CCCreature::Load` 0x006ABDC0: `LoadTemplate`, whose read is this, then `LoadFromStruct`), so
-/// its base is its template's row's even where the saved row is another: a hero saved in a Fade form keeps a humanoid's
-/// base, and the form's end (`SetAppearanceType(-1)`, `SETAPPEARANCETYPE` 0x00674C80's kind test at 0x00674DF6) may give
-/// him his own row back. Each load makes a new base, so what an earlier one left is replaced.
+/// `CCCreature::ReadFields` (0x006C06F0): with its template's appearance read (`CAppearance::ReadFields`), the
+/// creature's animation base is made for that row's model kind (`CreateAnimBase(appearance->GetModelKind(0))`,
+/// 0x006C0738; the base [`crate::game::combat::CreatureData::first_appearance`] stands for). A save's creature is made
+/// the same way before its record is laid over it (`CCCreature::Load` 0x006ABDC0: `LoadTemplate`, whose read is this,
+/// then `LoadFromStruct`), so its base is its template's row's even where the saved row is another: a hero saved in a
+/// Fade form keeps a humanoid's base, and the form's end (`SetAppearanceType(-1)`, `SETAPPEARANCETYPE` 0x00674C80's
+/// kind test at 0x00674DF6) may give him his own row back. Each load makes a new base, so what an earlier one left is
+/// replaced.
 pub fn create_anim_base(world: &mut crate::world::World, creature: u32, template_row: i32) {
     if let Some(c) = world.creature_mut(creature) {
         c.first_appearance = Some(template_row);
     }
 }
 
-/// `CAppearance::SizeFromAprBase` (0x00748A40) for a creature: its appearance sized to its row (+0x58) as it now
-/// stands, the height stored from the gender the appearance has at this call (`CMP byte [ECX+0x50], 2` at 0x00748A7C;
+/// Part of `CAppearance::SizeFromAprBase` (0x00748A40) ([`crate::world::area::size_from_apr_base`] stored on a
+/// creature) for a creature: its appearance sized to its row (+0x58) as it now stands, the height stored from the
+/// gender the appearance has at this call (`CMP byte [ECX+0x50], 2` at 0x00748A7C;
 /// [`crate::world::area::apr_base_height`]). Called where the exe sizes: a template's read after its gender
 /// (`ReadFromGff3` 0x00748AE0: `SetGender`, then this), a save's read before its gender (`LoadFromStruct` 0x0074A890:
 /// this for the saved type at 0x0074A8F7, `SetGender` after, so the height is the gender's from before the load), and a

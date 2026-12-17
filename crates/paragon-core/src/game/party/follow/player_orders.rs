@@ -54,7 +54,7 @@ pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
 pub struct MovePressed(bool);
 
 impl MovePressed {
-    /// `PreMoveCharacterToLocationMessage` (0x0070AAF0): `s_movePressed = 1`.
+    /// Part of `PreMoveCharacterToLocationMessage` (0x0070AAF0) (the flag's setter): `s_movePressed = 1`.
     pub fn press(&mut self) {
         self.0 = true;
     }

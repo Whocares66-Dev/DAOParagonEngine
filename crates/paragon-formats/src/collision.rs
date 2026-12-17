@@ -26,10 +26,9 @@ mod static_physics;
 #[cfg(test)]
 mod tests;
 
-pub use placeable::{cooked_mesh_of, local_pose_of, mask_of, mask_of_struct, shapes_of, shapes_of_with_model};
+pub use placeable::{cooked_mesh_of, local_pose_of, mask_of_struct, shapes_of, shapes_of_with_model};
 pub use query::{
-    creature_capsule, overlaps_mesh, overlaps_placeable, overlaps_shape, overlaps_sphere, overlaps_static,
-    picked_centre, sphere_at, sweep_all_placeable, sweep_all_static, sweep_mesh, sweep_shape, swept_capsule,
+    creature_capsule, overlaps_mesh, overlaps_shape, picked_centre, sphere_at, sweep_mesh, sweep_shape, swept_capsule,
 };
 pub use static_physics::static_physics_of;
 
@@ -239,8 +238,14 @@ pub struct StaticShape {
     pub height: f32,
     /// A mesh shape's index in [`StaticPhysics::meshes`]; `-1` for none.
     pub mesh: i32,
+    /// A mesh shape's `NX_MESH_DOUBLE_SIDED` (its mesh flags' bit 1): the scene's rays cull its back faces without it
+    /// (`TriangleMeshShape::raycast`, PhysXCore.dll 2.8.1.21 0x100F7CF0 at 0x100F802F..0x100F8045).
+    pub double_sided: bool,
     /// In its actor's space.
     pub local_pose: Pose,
+    /// Its `NxShapeFlag`: the scene's rays pass over `NX_SF_DISABLE_RAYCASTING` (0x40), its sweeps and controllers over
+    /// a trigger (`NX_TRIGGER_ENABLE`, 0x7).
+    pub flags: u32,
     /// The file's group; the engine puts every one in group 5 at load.
     pub group: u32,
     /// `bits0` to `bits3`; `bits0` is what a ray tests.
@@ -258,7 +263,9 @@ impl Default for StaticShape {
             radius: 0.0,
             height: 0.0,
             mesh: -1,
+            double_sided: false,
             local_pose: Pose::default(),
+            flags: 0,
             group: 0,
             groups_mask: [0; 4],
             record: -1,
@@ -393,32 +400,6 @@ impl Default for Shape {
             volume: 0.0,
             frame: Pose::default(),
             mesh: TriangleMesh::default(),
-        }
-    }
-}
-
-/// One shape a swept capsule touched.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShapeHit {
-    pub hit: SweepHit,
-    /// The shape's own mask; the engine's record holds the query's instead.
-    pub bits0: u32,
-    /// A level's actor index in [`StaticPhysics::actors`]; `-1` for a placeable's.
-    pub actor: i32,
-    /// A level's actor room; `-1` for a placeable's.
-    pub room: i32,
-    /// The shape's index in its actor's shapes, or in the placeable's.
-    pub shape: i32,
-}
-
-impl Default for ShapeHit {
-    fn default() -> Self {
-        Self {
-            hit: SweepHit::default(),
-            bits0: 0,
-            actor: -1,
-            room: -1,
-            shape: -1,
         }
     }
 }

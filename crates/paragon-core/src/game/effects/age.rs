@@ -56,15 +56,14 @@ use bevy_ecs::change_detection::{DetectChangesMut, Mut};
 /// given the whole of the time since its last. A creature's death is advanced by this same update, so a creature that
 /// is not updated gets its DEATH at its first update after.
 ///
-/// Stands for the object's `ObjectTimer::Update` 0x006FA1D0 and `SEffectsHolder::UpdateEffects` 0x007A1800 as
-/// `CCCreature::Update` 0x006BE4B0 (the timer at 0x006BE58D), `CCPlaceable::Update` 0x0074DA40, `CCItem::Update`
-/// 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call them, the timer first, and `EffectsManager::Update`
-/// 0x007A1500 under it.
+/// Stands for `SEffectsHolder::UpdateEffects` 0x007A1800 as `CCCreature::Update` 0x006BE4B0, `CCPlaceable::Update`
+/// 0x0074DA40, `CCItem::Update` 0x00752B40 and `CCAreaOfEffectObject::Update` 0x007E4AF0 call it, and
+/// `EffectsManager::Update` 0x007A1500 under it, by the step of the object's `ObjectTimer::Update` 0x006FA1D0 read at
+/// its update's head ([`crate::ai::ai_slice::next_creature`]; 0x006BE58D for a creature).
 pub(crate) fn age_effects(game: &mut Game<'_>, holder: u32) {
     if !crate::game::creature_update::object_updates(game.world, holder) {
         return;
     }
-    game.world.update_object_timer(holder);
     age_listed(game, holder);
     if game.world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
         super::death::advance_death(game, holder);

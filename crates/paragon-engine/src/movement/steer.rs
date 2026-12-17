@@ -548,6 +548,21 @@ mod tests {
         (app, controlled)
     }
 
+    /// SetPaused (0x005D6740) calls GameModeExplore::OnPausedChanged (0x0070B950)
+    /// synchronously. StopIfNoInput (0x00763C90) precedes the next client movement update.
+    #[test]
+    fn ecs_proof_unpause_stops_an_inputless_drive_before_the_client_pass() {
+        let (mut app, entity) = with_creature(false);
+        let id = crate::scripting::objects::drawn_id(app.world(), entity).unwrap();
+        let w = ScriptWorld::from_ecs_mut(app.world_mut());
+        assert!(paragon_core::game::party::selection::set_selection(w, id, false));
+        assert!(w.set_paused(true));
+        app.update();
+        assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Moving);
+        assert!(ScriptWorld::from_ecs_mut(app.world_mut()).set_paused(false));
+        assert_eq!(app.world().get::<Walker>(entity).unwrap().motion, Motion::Stopping);
+    }
+
     #[test]
     fn scripted_steering_starts_and_refreshes_the_drive_in_the_same_frame() {
         let (mut app, entity) = with_creature(false);

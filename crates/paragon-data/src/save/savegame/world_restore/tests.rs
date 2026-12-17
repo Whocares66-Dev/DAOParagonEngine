@@ -10,10 +10,16 @@ use crate::save::capture::game_record::events_of;
 use crate::save::test_support::empty_save;
 use paragon_core::game::party::stored_items::StoredItem;
 
+/// When a hero's record is read before its party's inventory, as an import and a load read them, an item slot of its
+/// quick bars shall find its item, by its ability and tag, once the inventory is there; the bars are the new hero's,
+/// not the record's id's. [`CreatureAbilities::LoadQuickbars` 0x0062C3D0 keeps the slot's tag and template only (the
+/// entry's +0x4, +0x20), read in the creature's stats before its inventory (`CCCreature::LoadFromStruct` 0x006BE980);
+/// the item is `CCCreature::FindAbilityItem` 0x006A6400's when used]
 #[test]
-fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
+fn an_imported_heros_item_slot_finds_its_item_by_tag_after_the_inventory() {
     let (mut world, _) = crate::save::test_support::party_area();
     let hero = world.hero();
+    let party = world.party();
     let saved = SavedCreature {
         id: Some(hero + 100),
         has_quickbar: true,
@@ -22,23 +28,29 @@ fn imported_quickbars_follow_the_new_hero_without_the_old_pool() {
             bar: 1,
             number: Some(4),
             ability: 13001,
-            item_tag: String::new(),
-            template: String::new(),
+            item_tag: "potion".into(),
+            template: "gen_im_potion".into(),
         }],
         ..Default::default()
     };
-    let party = SavedParty {
-        pool: vec![saved.clone()],
+    let pack = SavedParty {
+        backpack: Some(vec![paragon_formats::save::SavedItem {
+            template: Some("gen_im_potion".into()),
+            tag: Some("potion".into()),
+            ability: Some(13001),
+            stack: Some(1),
+            ..Default::default()
+        }]),
         ..Default::default()
     };
-    super::restore_hero_inventory(
-        &mut paragon_core::scripting::delivery::functions(&mut world),
-        &party,
-        &saved,
-    );
+    let mut f = paragon_core::scripting::delivery::functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    super::restore_hero(&mut f, hero, &saved);
+    super::restore_inventory(&mut f, party, &pack);
+    let potion = world.backpack(party)[0];
     let bars = &world.interface().quickbars;
     assert_eq!(bars[&hero].current, 1);
-    assert_eq!(bars[&hero].slots[&(1, 4)].ability, 13001);
+    assert_eq!(bars[&hero].slots[&(1, 4)].item(&world, hero), potion);
     assert!(!bars.contains_key(&saved.id.unwrap()));
 }
 
@@ -437,9 +449,6 @@ fn a_loaded_creature_has_its_templates_animation_base() {
 fn audit_save_failed_pool_template_does_not_leave_a_follower() {
     // CCParty::Load 0x00637D50 deletes a creature when CCCreature::Load 0x006ABDC0
     // cannot load its saved template (LoadTemplate 0x006A27B0).
-    let root = std::env::temp_dir().join(format!("absent-utc-{}", std::process::id()));
-    std::fs::create_dir_all(root.join("packages/core/data")).unwrap();
-    let install = paragon_assets::Index::build(&root, None, None).unwrap();
     let (mut world, _) = crate::save::test_support::party_area();
     let mut save = empty_save();
     save.party = Some(SavedParty {
@@ -451,11 +460,8 @@ fn audit_save_failed_pool_template_does_not_leave_a_follower() {
         }],
         ..Default::default()
     });
-    super::party::read_party(
-        &mut paragon_core::scripting::delivery::functions(&mut world),
-        &install,
-        &save,
-    );
+    // The tables answer no template: "absent" does not load.
+    super::party::read_party(&mut paragon_core::scripting::delivery::functions(&mut world), &save);
     assert!(world.get(9001).is_none());
 }
 
@@ -483,6 +489,60 @@ fn audit_save_seen_lines_are_installed_after_party_inventory() {
     });
     assert!(seen(&world));
     assert_eq!(before, [false, false]);
+}
+
+#[test]
+fn audit_save_hero_inherits_the_template_named_by_its_record() {
+    // CCPlayer::CreateHero 0x0069D910 selects the record's TemplateResRef,
+    // then LoadCreatureFromTemplate 0x0069D790 reads it before the saved overrides.
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let template = crate::templates::template_script(&install, "bhm600cr_wispwraith.utc").unwrap();
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let mut save = crate::save::test_support::hero_save();
+    save.hero.as_mut().unwrap().template = Some("bhm600cr_wispwraith".into());
+    let world =
+        crate::save::test_support::world_from_save(&crate::test_support::game().unwrap(), &install, &talks, &save);
+    assert_eq!(world.script_state(world.hero()).unwrap().script, template.script);
+}
+
+#[test]
+fn audit_save_module_load_and_entry_are_queued_before_party_restore() {
+    // GameModeLoading::UpdateGameLoad 0x006C76F0 calls CCModule::Load 0x00605430
+    // and CCPlayer::LoadFromSavegame 0x0069DBB0 before CCParty::Load 0x00637D50.
+    use paragon_core::scripting::event_types::{enter, module_load};
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let data = crate::install_data::InstallData::new(&install, None);
+    let mut save = crate::save::test_support::hero_save();
+    let mut world = World::default();
+    save.party = Some(SavedParty {
+        id: world.party(),
+        ..Default::default()
+    });
+    let mut before = Vec::new();
+    super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        let events = w
+            .pending_events()
+            .into_iter()
+            .filter(|(id, q)| *id == w.module() && matches!(q.event.kind, module_load::LOAD | enter::KIND))
+            .map(|(_, q)| q.event.kind)
+            .collect::<Vec<_>>();
+        before.push(events);
+        call(&mut paragon_core::scripting::delivery::functions(w));
+    });
+    // MODULE_GETCHARSTAGE's run, the hero's, the party's.
+    assert_eq!(
+        before,
+        [
+            vec![module_load::LOAD],
+            vec![module_load::LOAD],
+            vec![module_load::LOAD, enter::KIND]
+        ]
+    );
 }
 
 #[test]

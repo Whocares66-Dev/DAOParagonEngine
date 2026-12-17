@@ -6,8 +6,8 @@ use crate::scripting::events::EventData;
 /// Its type number (0x40).
 pub const KIND: i32 = 64;
 
-/// `CCCreature::OnManaStaminaChanged` (0x006AFB90, 0x006AFC85..0x006AFC96): creator the creature, no slot, no target
-/// field.
+/// Part of `CCCreature::OnManaStaminaChanged` (0x006AFB90, 0x006AFC85..0x006AFC96) (the event it queues): creator the
+/// creature, no slot, no target field.
 pub fn depleted(creature: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

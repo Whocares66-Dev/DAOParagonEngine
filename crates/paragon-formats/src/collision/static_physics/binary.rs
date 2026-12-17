@@ -13,6 +13,9 @@ const STREAM_HEAD: usize = 19;
 const MAX_BINARY_DEPTH: usize = 8;
 /// `NX_MF_16_BIT_INDICES`.
 pub(super) const MESH_FLAG_16_BIT: u32 = 2;
+/// `NX_MESH_DOUBLE_SIDED` in a mesh shape's flags (`NxMeshShapeFlag`, bit 1: the bit `TriangleMeshShape::raycast` tests,
+/// PhysXCore.dll 2.8.1.21 0x100F803F).
+const MESH_SHAPE_DOUBLE_SIDED: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 struct BlockTypes {
@@ -159,6 +162,7 @@ struct BinaryReader<'a> {
     failed: bool,
     mesh_ids: BTreeMap<Cow<'a, str>, i32>,
     actor_records: &'a [ActorRecord],
+    next_records: [i32; 2],
 }
 
 impl<'a> BinaryReader<'a> {
@@ -170,6 +174,7 @@ impl<'a> BinaryReader<'a> {
             failed: false,
             mesh_ids: BTreeMap::new(),
             actor_records,
+            next_records: [0; 2],
         }
     }
 
@@ -312,7 +317,7 @@ impl<'a> BinaryReader<'a> {
                 r.failed = true;
             }
         });
-        link_actor(&mut actor, self.actor_records, &user_props);
+        link_actor(&mut actor, self.actor_records, &user_props, &mut self.next_records);
         self.out.actors.push(actor);
     }
 
@@ -350,6 +355,8 @@ impl<'a> BinaryReader<'a> {
             _ => {
                 let mesh_name = c.string();
                 shape.mesh = self.mesh_ids.get(mesh_name.as_ref()).copied().unwrap_or(-1);
+                // The shape's mesh flags, then its paging mode (`NxTriangleMeshShapeDesc::meshFlags`).
+                shape.double_sided = c.take_u32() & MESH_SHAPE_DOUBLE_SIDED != 0;
             }
         }
         self.failed |= c.failed;
@@ -366,8 +373,9 @@ impl<'a> BinaryReader<'a> {
         c.string_bytes(); // Shape user properties are unused.
         shape.name = c.string().into_owned();
         shape.local_pose = c.pose();
-        // A quaternion (0, 0, 0, 1) in every shape, the shape flags.
-        c.skip(16 + 4);
+        // A quaternion (0, 0, 0, 1) in every shape, then the shape flags.
+        c.skip(16);
+        shape.flags = c.take_u32();
         shape.group = c.take_u32();
         self.failed |= c.failed;
         self.visit_children(block.body, block.end, |r, child| {

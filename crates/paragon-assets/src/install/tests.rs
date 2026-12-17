@@ -848,3 +848,160 @@ fn missing_priority_does_not_mount_incomplete_addin() {
         assert!(!index.whole("dlc"));
     });
 }
+
+#[test]
+fn proof_addin_version_gates_resource_mounts() {
+    // LoadAddIns (0x005FA760) disables records that fail CheckGameVersion (0x005EDDE0)
+    // before MountResources (0x005EF460) can mount their module folders.
+    let root = temp_dir("version_gate");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let xml = br#"<AddInsList><AddInItem UID="future" Format="1" Priority="1" Enabled="1"
+        ExtendedModuleUID="Single Player"><Title DefaultText="Future"/><Type>2</Type>
+        <Version>1.0</Version><GameVersion>2.00</GameVersion></AddInItem></AddInsList>"#;
+    write(&docs.join("Settings/AddIns.xml"), xml);
+    write(&game.join("AddIns/future/module/data/quest.ncs"), b"future");
+    write(&game.join("modules/single player/data/quest.ncs"), b"base");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "base");
+}
+
+#[test]
+fn proof_core_texture_patch_precedes_campaign_patch() {
+    // EclipseGame::SetTextureQuality (0x00402E30) mounts patch_high at 50001, ahead of
+    // LoadModuleResources (0x005FCE80) campaign patch at 50002, behind campaign override at 50000.
+    let game = temp_dir("texture_patch");
+    write(&game.join("packages/core/textures/patch_high/robe.dds"), b"high");
+    write(&game.join("packages/core/textures/patch_medium/robe.dds"), b"medium");
+    write(&game.join("modules/single player/patch/robe.dds"), b"campaign");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read("robe.dds").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "high");
+}
+
+#[test]
+fn proof_documents_patch_locale_data_and_module_override_win() {
+    // ECResMan::SetUpSources (0x0040DFF0) mounts WRITE_PATCH, WRITE_LOCALE and WRITE_DATA at
+    // 20005..=20007. LoadModuleResources (0x005FCE80) mounts WRITE_MODULES override at 20000.
+    let root = temp_dir("writable_sources");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let probes = [
+        ("packages/core/patch", "patch.ncs"),
+        ("packages/core/locale/en-us", "loc.tlk"),
+        ("packages/core/data", "data.gda"),
+        ("modules/single player/override", "area.are"),
+    ];
+    for (folder, name) in probes {
+        write(&docs.join(folder).join(name), b"profile");
+        write(&game.join("modules/single player/data").join(name), b"game");
+    }
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    let found = probes.map(|(_, name)| String::from_utf8(index.read(name).unwrap()).unwrap());
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(found, ["profile"; 4]);
+}
+
+#[test]
+fn proof_registered_rim_is_not_yet_a_source() {
+    // DirectorySource::Scan (0x004CF690) registers a RIM (0x004C7B00). Only LoadRim (0x004C8550)
+    // opens its entries. This name is outside LoadCoreRimFiles (0x00402100).
+    let game = temp_dir("rim_registration");
+    let rim = make_erf(erf::Version::V20, 0, &[("probe.gda", b"inactive")]);
+    write(&game.join("packages/core/data/unused_area.rim"), &rim);
+    write(&game.join("packages/core/data/probe.gda"), b"active");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read("probe.gda").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "active");
+}
+
+#[test]
+fn proof_addin_subfolder_fallback_is_per_mount() {
+    // MountResources (0x005EF460) calls AddFolderSource (0x005ECB30) separately for each
+    // module folder. A profile override does not satisfy the request for module/data.
+    let root = temp_dir("addin_sources");
+    let game = root.join("game");
+    let docs = root.join("docs");
+    let xml = br#"<AddInsList><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
+        ExtendedModuleUID="Single Player"><Title DefaultText="Extra"/><Type>2</Type>
+        <Version>1.0</Version></AddInItem></AddInsList>"#;
+    write(&docs.join("Settings/AddIns.xml"), xml);
+    write(&docs.join("AddIns/extra/module/override/other.ncs"), b"profile");
+    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
+    write(&game.join("modules/single player/data/quest.ncs"), b"base");
+    let index = InstallIndex::build(&game, Some(&docs), None, None).unwrap();
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "extension");
+}
+
+#[test]
+fn proof_zero_length_override_is_listed_but_skipped_on_read() {
+    // ResourceSource::ListNames (0x004E6A90) lists empty entries, but Find (0x004E6880)
+    // returns null for them so ResMan::FindResource (0x004C5C80) continues the walk.
+    let game = temp_dir("zero_length");
+    write(&game.join("packages/core/override/quest.ncs"), b"");
+    write(&game.join("packages/core/data/quest.ncs"), b"base");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "base");
+}
+
+#[test]
+fn proof_loose_resource_name_validation_precedes_listing() {
+    // DirectorySource::Add (0x004D01E0) calls IsValidResourceName (0x004C55F0)
+    // before inserting anything. '+' is not an accepted character.
+    let game = temp_dir("loose_names");
+    write(&game.join("packages/core/override/abi_+old.gda"), b"backup");
+    write(&game.join("packages/core/data/abi_base.gda"), b"original");
+    let index = crate::Index::from_install(InstallIndex::build(&game, None, None, None).unwrap());
+    let parts = index.prefix_files("abi_").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(parts, ["abi_base.gda"]);
+}
+
+#[test]
+fn proof_override_source_names_are_compared_with_case() {
+    // ResourceSource::ComesBefore (0x004E6660) uses ECString::operator< (0x00414600)
+    // on source names. AddSource (0x004C7EA0) puts the later name first.
+    let game = temp_dir("source_case");
+    write(&game.join("packages/core/override/Zed/quest.ncs"), b"Zed");
+    write(&game.join("packages/core/override/alpha/quest.ncs"), b"alpha");
+    let index = InstallIndex::build(&game, None, None, None).unwrap();
+    let found = index.read("quest.ncs").unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(String::from_utf8(found).unwrap(), "alpha");
+}
+
+#[test]
+fn proof_tlk_misses_do_not_search_inactive_campaigns() {
+    // CClientExoApp::LoadModuleResources (0x005D5080) loads the current campaign stem.
+    // CTlkTable::GetString (0x004E4990) returns false after exhausting the loaded tables.
+    let game = temp_dir("inactive_tlk");
+    let other = paragon_formats::tlk::encode(&[(73, Some("Other campaign"))]);
+    write(&game.join("modules/other/data/other_en-us.tlk"), &other);
+    let index = crate::Index::from_install(InstallIndex::build(&game, None, None, None).unwrap());
+    let strings = crate::Strings::load(&index).unwrap();
+    fs::remove_dir_all(game).unwrap();
+    assert_eq!(strings.lookup(73), None);
+}
+
+#[test]
+fn proof_addins_requires_the_list_root() {
+    // AddInsManager::LoadAddIns (0x005FA760) returns false before processing
+    // AddInItem children if the document element is not AddInsList.
+    let game = temp_dir("wrong_root");
+    let xml = br#"<Other><AddInItem UID="extra" Format="1" Priority="1" Enabled="1"
+        ExtendedModuleUID="Single Player"><Type>2</Type></AddInItem></Other>"#;
+    write(&game.join("Settings/AddIns.xml"), xml);
+    write(&game.join("AddIns/extra/module/data/quest.ncs"), b"extension");
+    let index = InstallIndex::build(&game, Some(&game), None, None).unwrap();
+    let mounted = index.has("quest.ncs");
+    fs::remove_dir_all(game).unwrap();
+    assert!(!mounted, "quest.ncs mounted from a rejected list");
+}

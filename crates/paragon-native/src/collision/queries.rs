@@ -2,6 +2,7 @@
 
 use super::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, last_error, sys};
 use crate::Result;
+use paragon_formats::collision as formats;
 use std::mem::MaybeUninit;
 
 impl Collision {
@@ -52,10 +53,10 @@ impl Collision {
     /// takes the first its room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk. The SDK's report order is
     /// inferred nearest first.
     pub fn room_hits(&self, at: [f32; 3]) -> Vec<i32> {
-        let mut rooms = [0i32; 64];
-        let n = unsafe { sys::dl_collision_room_hits(self.0, at.as_ptr(), rooms.as_mut_ptr(), rooms.len() as u32) };
-        let count = (n as usize).min(rooms.len());
-        rooms[..count].to_vec()
+        // SAFETY: the point and room for `room` ids live through the call (`every`).
+        every(usize::MAX, |rooms, room| unsafe {
+            sys::dl_collision_room_hits(self.0, at.as_ptr(), rooms, room) as usize
+        })
     }
 
     /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20,
@@ -75,22 +76,24 @@ impl Collision {
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes
     /// `mask` meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, CPU PhysX): the explore camera's pick
-    /// of the hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it
-    /// touches nothing.
+    /// of the hits (`World::SweepCapsuleNearest` 0x006490B0, [`formats::picked_centre`]), the one nearest `from`, as its
+    /// point plus its normal times the radius; `from` where it starts touching; none where it touches nothing.
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
-        let mut centre = [0.0f32; 3];
-        let met = unsafe {
-            sys::dl_collision_sweep_capsule(
-                self.0,
-                from.as_ptr(),
-                to.as_ptr(),
-                radius,
-                height,
-                mask,
-                centre.as_mut_ptr(),
-            )
-        };
-        (met != 0).then_some(centre)
+        // SAFETY: the ends and room for `room` touches live through the call (`every`).
+        let report = every(usize::MAX, |hits: *mut sys::DlSweepHit, room| unsafe {
+            sys::dl_collision_sweep_capsule(self.0, from.as_ptr(), to.as_ptr(), radius, height, mask, hits, room)
+                as usize
+        });
+        let hits: Vec<formats::SweepHit> = report
+            .iter()
+            .map(|h| formats::SweepHit {
+                t: h.t,
+                point: h.point,
+                normal: h.normal,
+                starts_inside: h.starts_inside != 0,
+            })
+            .collect();
+        formats::picked_centre(&hits, from, radius, formats::Pick::Nearest)
     }
 
     /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres),
@@ -160,7 +163,12 @@ impl Collision {
         })
     }
 
-    /// The nearest shape the segment `from` to `to` meets under `mask`.
+    /// The nearest shape the segment `from` to `to` meets under `mask`, each shape answering as the game's PhysX 2.8.1
+    /// does (PhysXCore.dll 2.8.1.21, behind `PhysicsScene::RaycastClosestSegment` 0x0082DEB0): a mesh by its front
+    /// faces alone unless its shape is double-sided (`TriangleMeshShape::raycast` 0x100F7CF0); a box not at all where
+    /// the ray starts inside it (`BoxShape::raycast` 0x1003A060 over `NxRayAABBIntersect2` 0x1017A440); a sphere or a
+    /// capsule at the ray's start where that is inside it (`SphereShape::raycast` 0x100DE2E0, `CapsuleShape::raycast`
+    /// 0x1003ECB0). So the direction of a segment is part of the question.
     pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         let mut hit = MaybeUninit::<sys::DlCollisionHit>::uninit();
         let met = unsafe { sys::dl_collision_cast(self.0, from.as_ptr(), to.as_ptr(), mask, hit.as_mut_ptr()) };
@@ -168,45 +176,32 @@ impl Collision {
         (met != 0).then(|| unsafe { hit.assume_init() }.into())
     }
 
-    /// Every hit along the segment, nearest first, up to `capacity`.
+    /// Every hit along the segment, nearest first, up to `capacity` (`usize::MAX`: every one, as the engine's report
+    /// vector holds them): each shape as [`Collision::cast`] answers it (the all-shapes ray asks the same shapes,
+    /// `PhysicsScene::RaycastAllSegment` 0x0082E420), a mesh by each front face it crosses.
     pub fn cast_all(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
-        self.cast_all_with(from, to, mask, capacity, false)
+        // SAFETY: the endpoints and room for `room` hits live through the call (`every`).
+        every(capacity, |hits, room| unsafe {
+            sys::dl_collision_cast_all(self.0, from.as_ptr(), to.as_ptr(), mask, hits, room) as usize
+        })
+        .into_iter()
+        .map(Hit::from)
+        .collect()
     }
+}
 
-    /// [`Collision::cast_all`] without the hits on a triangle's back: a mesh shape is single-sided to a ray and a solid
-    /// is hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,
-    /// PhysX 2.8's NX_MESH_DOUBLE_SIDED off).
-    pub fn cast_all_front(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
-        self.cast_all_with(from, to, mask, capacity, true)
-    }
-
-    fn cast_all_with(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize, front: bool) -> Vec<Hit> {
-        const STACK_HITS: usize = 64;
-        if capacity == 0 {
-            return Vec::new();
+/// Every answer, up to `most`, of a native report that writes its first `room` answers and answers how many it has (the
+/// engine's report vectors are unbounded): asked again with room for them all.
+fn every<T>(most: usize, mut call: impl FnMut(*mut T, u32) -> usize) -> Vec<T> {
+    let mut out = Vec::with_capacity(most.min(64));
+    loop {
+        let room = out.capacity().min(most);
+        let n = call(out.as_mut_ptr(), u32::try_from(room).unwrap_or(u32::MAX));
+        if n <= room || room == most {
+            // SAFETY: the call initialized the first min(n, room) answers.
+            unsafe { out.set_len(n.min(room)) };
+            return out;
         }
-        let cast = if front {
-            sys::dl_collision_cast_all_front
-        } else {
-            sys::dl_collision_cast_all
-        };
-        let cap = u32::try_from(capacity).unwrap_or(u32::MAX);
-        let mut stack = [MaybeUninit::<sys::DlCollisionHit>::uninit(); STACK_HITS];
-        let mut heap;
-        let hits = if capacity <= STACK_HITS {
-            &mut stack[..capacity]
-        } else {
-            heap = Box::<[sys::DlCollisionHit]>::new_uninit_slice(capacity);
-            &mut heap[..]
-        };
-        // SAFETY: the endpoints and storage for at least cap hits live through the call.
-        // Both cast functions initialize exactly the returned prefix.
-        let n = unsafe { cast(self.0, from.as_ptr(), to.as_ptr(), mask, hits.as_mut_ptr().cast(), cap) };
-        let count = (n as usize).min(capacity);
-        hits[..count]
-            .iter()
-            // SAFETY: these slots are all in the initialized prefix and the backing storage is still live.
-            .map(|slot| Hit::from(unsafe { slot.assume_init() }))
-            .collect()
+        out.reserve_exact(n.min(most));
     }
 }

@@ -943,15 +943,15 @@ fn the_opened_doorways_wall_slides_aside_and_the_hero_walks_through() {
     let path: Vec<Vec2> = route.points[1..].iter().map(|p| p.xy().glam()).collect();
     let walk = |shift: f32| {
         let (ground, prop) = bdoor_ground(&install, &area.layout, placed, turn);
-        let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.key).collect();
-        assert_eq!(keys, ["plc_bdoor01_m"], "the wall's box is kinematic");
+        let keys: Vec<String> = ground.kinematic_nodes(prop).into_iter().map(|n| n.actor).collect();
+        assert_eq!(keys, ["PLC_BDoor01_M"], "the wall's box is kinematic");
         let mut slide = Slide(0.0);
         // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
         // in it, as the node's update does in the game, not a scene built again.
         step_feet(&ground, [from.x, from.y, 0.0], from, &mut slide);
         // The node slid along the placeable's x, as the Open idle holds it.
         let node = Transform::from_translation(Vec3::X * shift).mul_transform(rest);
-        ground.set_node_pose(prop, "plc_bdoor01_m", node.rotation, node.translation);
+        ground.set_node_pose(prop, "PLC_BDoor01_M", node.rotation, node.translation);
         run_along(&ground, [from.x, from.y, 0.0], &path, &mut slide, 600)
     };
     let through = walk(2.85);

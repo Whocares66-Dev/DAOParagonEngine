@@ -21,7 +21,7 @@ pub struct Ducking<K> {
     /// The mode `update_ducking` last ran with (+0x60, the manager's mode before this frame's: 0x005BD8C5); before any,
     /// the mode the mixer's own starts at.
     last_mode: GameMode,
-    /// The game's pause flag (`CClientExoApp` +0xD8) as [`Ducking::set_paused`] last saw it: the host's world keeps the
+    /// The game's pause flag (`CClientExoApp` +0xD8) as [`Ducking::pause_changed`] last saw it: the host's world keeps the
     /// flag itself, and its change is what the sounds are made at.
     game_paused: bool,
 }
@@ -96,7 +96,7 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     ///
     /// Left: the `UserPaused` attribute (+0xE8, set to byPlayer at 0x005D69FA), which only a binding reads, and the
     /// paused ticks (+0xF8 and +0xFC, 0x005D6A07 and 0x005D6A1D), which only the shutdown telemetry (0x005D5640) reads.
-    pub fn set_paused(&mut self, paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
+    pub fn pause_changed(&mut self, paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
         if self.game_paused == paused {
             return None;
         }

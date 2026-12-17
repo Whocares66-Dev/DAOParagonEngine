@@ -110,8 +110,8 @@ pub(super) enum PropShapeKind {
 
 /// One shape of a placeable's `.phy` as its actor holds it.
 pub(super) struct PropShape {
-    /// The model node it hangs under, lower case, where that node's actor is kinematic (a door's leaf) and follows it
-    /// ([`Ground::set_node_pose`]).
+    /// The model node it hangs under, as the file names it, where that node's actor is kinematic (a door's leaf) and
+    /// follows it ([`Ground::set_node_pose`]).
     pub(super) follows: Option<String>,
     /// Its node's pose in the model: the `.mmh`'s rest pose, or where a kinematic node now is.
     pub(super) node: Pose,
@@ -216,11 +216,10 @@ fn shape_world_aabb(kind: &PropShapeKind, pose: Pose) -> Aabb {
 
 /// A node a placeable's kinematic shapes hang under: its name as the `.phy` gives it, the actor's name
 /// `PhysicsObject::FindActorByLooseName` (0x008398F0) compares a model node's with, and the collision scene's key for
-/// it, lower case (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
+/// it (`Collision::prop_nodes`, [`Ground::set_node_pose`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KinematicNode {
     pub(crate) actor: String,
-    pub(crate) key: String,
 }
 
 /// Shared by native queries and the trigger report, cached per `(appearance, corpse_model)`.
@@ -278,7 +277,7 @@ impl ParsedModel {
                 },
                 Kind::Mesh | Kind::Convex | Kind::Unknown => continue,
             };
-            let follows = keys.iter().find(|key| key.eq_ignore_ascii_case(&s.node)).cloned();
+            let follows = keys.iter().find(|&key| *key == s.node).cloned();
             shapes.push(PropShape::new(
                 placed,
                 follows,
@@ -325,21 +324,9 @@ fn model_mask(nodes: &[paragon_formats::model::Node], actors: &[u32], at: usize)
         .or_else(|| (actors[at] != 0).then_some(actors[at]))
 }
 
-/// The kinematic nodes of a placeable's `.phy` for the collision scene's keys `keys` (lower case): each key with the
-/// node name the file gives the shapes under it, the first of the file's order; a key no shape's node gives is its own
-/// name.
-fn kinematic_nodes_of(shapes: &[Shape], keys: Vec<String>) -> Arc<[KinematicNode]> {
-    keys.into_iter()
-        .map(|key| KinematicNode {
-            actor: shapes
-                .iter()
-                .map(|s| &s.node)
-                .find(|name| name.eq_ignore_ascii_case(&key))
-                .cloned()
-                .unwrap_or_else(|| key.clone()),
-            key,
-        })
-        .collect()
+/// The kinematic nodes of a placeable for the collision scene's keys `keys`, the `.phy`'s own names.
+fn kinematic_nodes_of(keys: Vec<String>) -> Arc<[KinematicNode]> {
+    keys.into_iter().map(|actor| KinematicNode { actor }).collect()
 }
 
 impl Ground {
@@ -383,7 +370,7 @@ impl Ground {
             world_aabb: Aabb::EMPTY,
             written: None,
             on,
-            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(&parsed.shapes, keys)),
+            kinematic: (!keys.is_empty()).then(|| kinematic_nodes_of(keys)),
         };
         entry.refresh_bounds();
         if let Ok(mut props) = self.0.props.lock() {
@@ -410,8 +397,7 @@ impl Ground {
     fn write_prop_shapes(&self, prop: u32, in_scene: bool, written: Option<u32>) {
         if let Ok(mut c) = self.0.collision.write() {
             c.set_prop_enabled(prop, in_scene);
-            // The collision scene's 0 is "each shape its own".
-            c.set_prop_mask(prop, written.unwrap_or(0));
+            c.set_prop_mask(prop, written);
         }
         if let Ok(mut props) = self.0.props.lock()
             && let Some(p) = props.get_mut(&prop)
@@ -469,7 +455,7 @@ impl Ground {
             .unwrap_or_default()
     }
 
-    /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
+    /// A placeable's kinematic shapes under `node` put where the node now is in the model
     /// (`Collision::set_prop_node_pose`), its boxes' trigger twins with them: a twin is a shape of its box's actor
     /// (`CreateTriggerShapes` 0x00820120), which `PhysicsActor::SetGlobalPose` (0x0081E860) moves whole.
     pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
@@ -972,13 +958,13 @@ pub(crate) fn kinematic_shapes(
             let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
             if sent[actor].is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4) {
                 if moving[actor] {
-                    ground.clear_node_velocity(prop, &actors[actor].key);
+                    ground.clear_node_velocity(prop, &actors[actor].actor);
                     moving[actor] = false;
                 }
                 continue;
             }
             let step_dt = if sent[actor].is_some() { dt } else { 0.0 };
-            ground.set_node_pose_with_dt(prop, &actors[actor].key, turn, offset, step_dt);
+            ground.set_node_pose_with_dt(prop, &actors[actor].actor, turn, offset, step_dt);
             moving[actor] = step_dt > 0.0;
             sent[actor] = Some((turn, offset));
         }
@@ -988,8 +974,8 @@ pub(crate) fn kinematic_shapes(
 /// The scene key of the kinematic actor a drawn model node named `node` moves: the first of `actors` whose `.phy` name
 /// the node's answers to (`PhysicsObject::FindActorByLooseName` 0x008398F0,
 /// [`loose_name_match`](paragon_core::physics::physics_actor::loose_name_match)). Both names are the files' own, the
-/// `.mmh`'s node and the `.phy`'s, as the exe compares them: the scene's lower-case key is no name to compare (#580: no
-/// node with a capital, "DoorLow" among them, was bound by it, and no leaf moved).
+/// `.mmh`'s node and the `.phy`'s, as the exe compares them (#580: a lower-case key bound no node with a capital,
+/// "DoorLow" among them, and no leaf moved).
 fn actor_index(node: &str, actors: &[KinematicNode]) -> Option<usize> {
     actors
         .iter()
@@ -998,7 +984,7 @@ fn actor_index(node: &str, actors: &[KinematicNode]) -> Option<usize> {
 
 #[cfg(test)]
 pub(super) fn bound_actor<'a>(node: &str, actors: &'a [KinematicNode]) -> Option<&'a str> {
-    actor_index(node, actors).map(|i| actors[i].key.as_str())
+    actor_index(node, actors).map(|i| actors[i].actor.as_str())
 }
 
 /// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).

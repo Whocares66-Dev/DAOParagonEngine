@@ -143,7 +143,9 @@ pub trait CommandHost<N> {
     /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them; none where the creature has no clip
     /// for the row.
     fn fly_clip(&self, world: &World, row: i32) -> Option<FlyClip>;
-    /// `CCCreature::AnimationStepLength` (0x006957A0) of the row, seconds.
+    /// The row's step length in seconds, which the host answers with the one step length it times every step by
+    /// (`CCObject::AnimationStepLength` 0x006957A0: [`crate::animation::animation_step_length`] over the creature's
+    /// own rows, the engine's `stepping::rows_step_seconds`).
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
     /// The seconds of the clip of the creature's own node for the row (the entry `ModelAnimationTree::GetClipLength`
     /// 0x00813E60 reads over its trees, a Replacement's clip not counted); none where its trees have no such node.
@@ -180,7 +182,8 @@ pub trait CommandHost<N> {
 
     /// The pause played, looping, at the commands' blend.
     fn play_pause(&mut self, world: &mut World);
-    /// The movement controller goes idle (`EnterIdle` 0x00A6ABF0: the pause over the movement tree, 0x00A6AC81).
+    /// Part of `EnterIdle` (0x00A6ABF0) (the host's): the movement controller goes idle, the pause over the movement
+    /// tree (0x00A6AC81).
     fn enter_idle(&mut self, world: &mut World);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self, world: &mut World);
@@ -470,6 +473,11 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
     if let SubAction::Wait { ms } = entry.action {
         return wait::wait(cx, host, entry, ms);
     }
+    if let SubAction::Resume { kind } = entry.action
+        && !use_ability::resume(cx, host, entry, kind)
+    {
+        return Answer::Done;
+    }
     let dead = cx.game.world.creature_dead(cx.object);
     let spent_ms = entry.spent_ms;
     match &mut entry.action {
@@ -482,7 +490,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         _ if dead => Answer::GoingOn,
         SubAction::AttackPrepare(_) | SubAction::AttackTurn { .. } => attack::run(cx, host, entry),
         SubAction::Use(step) => use_ability::run(cx, host, step, &mut entry.length_ms),
-        SubAction::BeginAgain { .. } => use_ability::begin_again(cx, host),
+        SubAction::Resume { .. } => unreachable!("a resumed use's step is its use's step above"),
         SubAction::MoveToLocation(step) => move_to_location::run(cx, host, step),
         SubAction::ApproachRanged(step) => approach_ranged::run(cx, host, step),
         SubAction::ApproachMelee(step) => use_object::approach(cx, host, step),

@@ -1555,7 +1555,7 @@ fn reset_to_neutral_no_restart_0x006cab40_snaps_an_on_look_at_and_leaves_it_off(
     let mut p = parts([true, true, false]);
     run(&mut p, (0.6, 0.0), 1.0);
     automatic().reset_to_neutral_no_restart(&mut p);
-    p.start_part_clips();
+    p.start_clips();
     assert_eq!(
         p.head.pose().weights,
         [1.0, 0.0, 0.0],
@@ -3265,7 +3265,7 @@ fn start_clips_0x007f5a20_a_new_part_is_written_at_the_centre() {
     }
     let held = [parts.eyes.pose(), parts.head.pose(), parts.body.pose()];
     assert!(held.iter().all(|p| *p == c.pose()));
-    parts.start_part_clips();
+    parts.start_clips();
     for part in [&parts.eyes, &parts.head, &parts.body] {
         assert_ne!(part.pose().time, c.pose().time);
     }

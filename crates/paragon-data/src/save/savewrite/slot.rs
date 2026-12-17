@@ -180,13 +180,17 @@ fn reconcile_backup(saves: &Path, slot_name: &str, backup: &Path) {
 }
 
 /// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its
-/// folders' names).
-pub(super) fn next_slot(saves: &Path) -> String {
+/// folders' names): a folder counts only where it holds a save, the first of its `*.das` a file not empty
+/// (`SaveLoadProxy::GatherSaves` 0x006D0A50, 0x006D0D1B and 0x006D0D25; [`paragon_assets::save::slot_file`]), so an
+/// empty or interrupted slot's number is taken again. With `every_folder` each folder counts, a save or not: a
+/// collection Paragon only adds to (A34) has a new save's folder made, never one it finds there replaced.
+pub(super) fn next_slot(saves: &Path, every_folder: bool) -> String {
     paragon_core::gui::panels::saves::next_slot(
         std::fs::read_dir(saves)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
+            .filter(|e| every_folder || paragon_assets::save::slot_file(&e.path()).is_some())
             .map(|e| e.file_name().to_string_lossy().into_owned()),
     )
 }
@@ -516,9 +520,13 @@ fn execute_slot_write_with_base(prepared: PreparedSlotWrite, borrowed_base: Opti
     let _guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     recover_saves_dir_locked(&saves);
 
+    // A slot chosen in Paragon's own characters folder may be one whose folder holds no save, which the write then
+    // replaces through its backup like any replacement (A35); anywhere else only a folder not there is taken (A34).
+    let own = characters.is_some();
+    let allow_replace = allow_replace || (explicit_slot.is_none() && own);
     let slot = match explicit_slot {
         Some(s) => s,
-        None => next_slot(&saves),
+        None => next_slot(&saves, !own),
     };
     let folder = saves.join(&slot);
     let existing = find_existing_slot(&saves, &slot);

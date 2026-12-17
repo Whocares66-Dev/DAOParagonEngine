@@ -80,7 +80,11 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                     position: Some(position),
                     orientation: Some(orientation),
                     active: Some(is_active(world, id)),
-                    event_script: Some(state.script_set.then(|| state.script.clone()).unwrap_or_default()),
+                    event_script: Some(if state.script_set {
+                        state.script.clone()
+                    } else {
+                        String::new()
+                    }),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
                     geometry: shape.map_or_default(|s| s.geometry.clone()),
                     vars: script_variable_table_write_to_save(&state.locals),

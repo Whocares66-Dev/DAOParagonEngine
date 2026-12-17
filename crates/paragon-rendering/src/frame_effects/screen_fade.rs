@@ -141,9 +141,9 @@ impl FrameEffects {
         self.screen_fade.colour_value
     }
 
-    /// `GameModeExplore::Enter` (0x0070E820, 0x0070E8DF; combat's enter 0x0076E5B0 runs it): the mode's count of the
-    /// fade zeroed, its timer (+0xC0) and its flag (+0xC4), so a fade under way is held again from the enter's first
-    /// frame, from the value it then has.
+    /// Part of `GameModeExplore::Enter` (0x0070E820, 0x0070E8DF; combat's enter 0x0076E5B0 runs it): the mode's count
+    /// of the fade zeroed, its timer (+0xC0) and its flag (+0xC4), so a fade under way is held again from the enter's
+    /// first frame, from the value it then has.
     pub fn explore_enter_colour_fade(&mut self) {
         self.screen_fade.explore_fade = None;
     }

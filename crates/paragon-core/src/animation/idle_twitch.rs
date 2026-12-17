@@ -184,7 +184,7 @@ pub fn can_tick_countdown(
     orders: Option<&crate::game::commands::queue::Orders>,
     playing: Option<i32>,
 ) -> bool {
-    !creature.is_some_and(|c| c.combat.is_in_combat())
+    !creature.is_some_and(|c| c.combat.state().is_in_combat())
         && playing == Some(crate::game::performing::PAUSE_ROW)
         && orders.is_some_and(|q| q.current.is_none() && q.commands.is_empty())
 }

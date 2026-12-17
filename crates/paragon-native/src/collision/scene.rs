@@ -104,6 +104,9 @@ impl Collision {
                     height: shape.height,
                     rotation: pose.rotation,
                     translation: pose.translation,
+                    double_sided: i32::from(shape.double_sided),
+                    flags: shape.flags,
+                    recorded: i32::from(shape.record != -1),
                 });
             }
         }
@@ -258,10 +261,10 @@ impl Collision {
     }
 
     /// Writes `mask` over the groups mask of every one of a placeable's shapes (`PhysicsActor::SetGroupsMask`
-    /// 0x0081E5F0, as a door's `CCPlaceable::SetCollisionBlocking` 0x0074D350 writes its own or 1); 0 gives each shape
-    /// its own again.
-    pub fn set_prop_mask(&mut self, prop: u32, mask: u32) {
-        unsafe { sys::dl_collision_prop_set_mask(self.0, prop, mask) }
+    /// 0x0081E5F0, as a door's `CCPlaceable::SetCollisionBlocking` 0x0074D350 writes its own or 1), 0 as any other;
+    /// none gives each shape its own again.
+    pub fn set_prop_mask(&mut self, prop: u32, mask: Option<u32>) {
+        unsafe { sys::dl_collision_prop_set_mask(self.0, prop, mask.unwrap_or(0), i32::from(mask.is_some())) }
     }
 
     /// Gives each box of a placeable its trigger twin: the box at its own pose with every half extent grown by
@@ -270,8 +273,8 @@ impl Collision {
     /// `CCPlaceable::AddToScene` 0x0074F7A0 calls it with 0.2 for a type whose EnableCollisionEvent is set). The twin is
     /// a trigger shape of the placeable's own actor, and each query treats it as the game's SDK treats a trigger shape
     /// (PhysXCore.dll 2.8.1.21 and nxcharacter.dll, read query by query at the native scene's `triggerMargin`):
-    /// - the rays meet it ([`Self::cast`], [`Self::cast_all`], [`Self::cast_all_front`]), once, where they enter it,
-    ///   and not from inside it, as the SDK's box answers a ray; the hit is the placeable's (its prop, its mask);
+    /// - the rays meet it ([`Self::cast`], [`Self::cast_all`]) as any box, once, where they enter it, and not from
+    ///   inside it; the hit is the placeable's (its prop, its mask);
     /// - the overlaps count it ([`Self::overlaps_capsule`], [`Self::overlaps_sphere`]);
     /// - the sweeps pass through it ([`Self::sweep_capsule`], [`Self::sweep_first`]), and so does the controller
     ///   ([`Self::controller_move`]).
@@ -295,7 +298,8 @@ impl Collision {
     }
 
     /// The model nodes a placeable's kinematic shapes hang under (a cobj's `MMHNodeCollisionObjType` 1: a door's
-    /// leaf, a sliding wall), lower case, each once.
+    /// leaf, a sliding wall), each once, by the names the file gives them: actors are told apart as
+    /// `PhysicsObject::FindActorByLooseName` (0x008398F0) compares names, letter case and all.
     pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
         let n = unsafe { sys::dl_collision_prop_node_count(self.0, prop) };
         (0..n)
@@ -304,7 +308,7 @@ impl Collision {
             .collect()
     }
 
-    /// Puts a placeable's kinematic shapes under `node` (lower case) where the node now is, its pose in the model
+    /// Puts a placeable's kinematic shapes under `node` (as [`Self::prop_nodes`] names it) where the node now is, its pose in the model
     /// given as a quaternion `turn` (x, y, z, w) and a place `at`: a kinematic actor follows its node's world matrix
     /// on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
     /// 0x0081E860; DAOLib dev/COLLISION.md section 2).

@@ -65,9 +65,10 @@ pub(crate) fn quick_stall(world: &World, object: u32) -> bool {
     fighting(world, object) && world.slice().is_flagged(object)
 }
 
-/// `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`): the combat state equal to 1, not merely set. What
-/// `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part, `IsInCombat` at
-/// 0x006A2580) ask.
+/// Part of `CCCreature::IsInCombat` (0x006A2580, `[[creature+0xC60]] == 1`)
+/// ([`crate::game::combat::combat_data::CombatState::is_in_combat`] of a creature by its id): the combat state equal to
+/// 1, not merely set. What `GetMovementMode` (0x00745250) and the creatures-in-the-way tests (0x007A9130's walk part,
+/// `IsInCombat` at 0x006A2580) ask.
 pub fn is_in_combat(world: &World, object: u32) -> bool {
-    world.creature(object).is_some_and(|o| o.combat.is_in_combat())
+    world.creature(object).is_some_and(|o| o.combat.state().is_in_combat())
 }

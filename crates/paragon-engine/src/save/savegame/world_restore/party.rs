@@ -1,5 +1,5 @@
 use paragon_core::world::World;
-use paragon_data::save::savegame::world_restore::{restore_hero, restore_hero_inventory, restore_plots};
+use paragon_data::save::savegame::world_restore::{restore_hero, restore_inventory, restore_plots};
 use paragon_formats::save::Save;
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
@@ -41,14 +41,15 @@ pub fn import_hero(
         true
     };
     let load_party = |w: &mut World| {
-        let (Some(party_rec), Some(hero_rec)) = (&save.party, &save.hero) else {
+        let Some(party_rec) = &save.party else {
             return;
         };
         crate::scripting::install_data::with_install_data(w, install, |f| {
             restore_plots(f, party_rec);
         });
         crate::scripting::with_world_functions(w, install, &cache, Some(talks), |f| {
-            restore_hero_inventory(f, party_rec, hero_rec);
+            let party = f.game.world.party();
+            restore_inventory(f, party, party_rec);
         });
     };
     paragon_core::game_modes::chargen::cc_player::create_hero_from_chargen(

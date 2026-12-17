@@ -248,6 +248,7 @@ fn set_object_active_deactivation_visual_expires_over_clip_length() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, "c", Vec3::ZERO);
     w.clock_mut().now = 10.0;
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
 
     set_object_active(&mut w, c, false, WISPS, VFX);
@@ -255,9 +256,11 @@ fn set_object_active_deactivation_visual_expires_over_clip_length() {
     assert_eq!(w.visuals().shown(), [(c, id, VFX)]);
 
     // First update starts the visual effect; advancing by the clip's length (3.3 s >= 3299 ms) expires it.
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
     assert_eq!(effects_of(&w, c).len(), 1, "still active while clip plays");
     w.clock_mut().now = 13.3;
+    w.update_object_timer(c);
     crate::game::effects::age::age_effects(&mut functions(&mut w).game, c);
     assert!(effects_of(&w, c).is_empty(), "expired at clip end");
     assert!(w.visuals().stops().contains(&(c, id, false)));

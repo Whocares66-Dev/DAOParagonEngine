@@ -1706,7 +1706,7 @@ fn manager_pause_orders_hold_and_release_categories() {
                 app.world_mut()
                     .resource_mut::<Ducking>()
                     .0
-                    .set_paused(active, GameMode::Explore);
+                    .pause_changed(active, GameMode::Explore);
             } else {
                 app.world_mut().resource_mut::<Mixer>().mode =
                     if active { GameMode::Loading } else { GameMode::Explore };
@@ -1782,4 +1782,35 @@ fn ecs_proof_explore_pause_before_gui_keeps_speech_running() {
     app.update();
     let mixer = app.world().resource::<Mixer>();
     assert_eq!(mixer.paused_categories, Default::default());
+}
+
+/// FrameUpdate (0x005D7560) flushes UpdateSoundListener (0x005D6610) before
+/// GameModeController::Update (0x00641F90), including on a paused Explore frame.
+#[test]
+fn ecs_proof_client_pass_already_has_the_camera_listener() {
+    use crate::scripting::world_pass::{ClientPass, ClientProjectiles, FrameSwitched, world_frame};
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+    super::systems::register(&mut app);
+    let mut rules = paragon_core::world::World::default();
+    rules.set_paused(true);
+    crate::scripting::rules::rules_into(app.world_mut(), rules);
+    let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+    app.insert_resource(crate::world::level::Install(index.into()))
+        .init_resource::<Time<crate::frame::Frame>>()
+        .init_resource::<crate::scripting::ScriptCache>()
+        .insert_resource(bevy::prelude::State::new(GameMode::Explore))
+        .insert_resource(test_mixer())
+        .init_schedule(FrameSwitched)
+        .init_schedule(ClientProjectiles)
+        .add_systems(ClientPass, |listener: Res<Listener>| {
+            assert_eq!(listener.at, Vec3::X);
+        })
+        .add_systems(Update, world_frame.in_set(crate::frame::WorldPassSet));
+    app.world_mut().spawn((
+        crate::render::render_path::PathCamera,
+        GlobalTransform::from_translation(Vec3::X),
+    ));
+    app.world_mut().run_schedule(Update);
 }

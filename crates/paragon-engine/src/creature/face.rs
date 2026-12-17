@@ -151,14 +151,15 @@ fn instance_playing(creature: &EntityWorldMut) -> bool {
     creature.get::<FacePlay>().is_some_and(|p| p.instance.is_playing())
 }
 
-/// `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0) on a creature: the player stopped first (`StopAnimation(0, 1)`,
-/// which snapshots a face still playing and leaves a fade running), then `face` played at the player's bone level
-/// `level` (+0x80: `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second
-/// argument is set, so the voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at
-/// 0x0084EE21): a cut's face, or another slot's voice, played over a voice's face silences that voice. A face of the
-/// same slot was stopped by its new line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has
-/// no such animation: `PlayAnim` fails, 0x0084F02D, which leaves the instance in state 2) the stop and the level still
-/// stand, and the player's face is left stopped: so for a cut's face ([`named`]) and for a line's (`begin`).
+/// Part of `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0): the pose's half (core's `FacePose::play_animation`) on
+/// a creature, and the voice and face the host holds: the player stopped first (`StopAnimation(0, 1)`, which snapshots
+/// a face still playing and leaves a fade running), then `face` played at the player's bone level `level` (+0x80:
+/// `PlayVO` plays at 0, every bound bone; a cut's face at its `FaHeadMove` byte). The stop's second argument is set, so
+/// the voice attached to a face still playing (+0x10) is stopped (`SoundEventInstance::Stop` at 0x0084EE21): a cut's
+/// face, or another slot's voice, played over a voice's face silences that voice. A face of the same slot was stopped
+/// by its new line's `Speak` already ([`begin`]), its voice with it. With no `face` (its set has no such animation:
+/// `PlayAnim` fails, 0x0084F02D, which leaves the instance in state 2) the stop and the level still stand, and the
+/// player's face is left stopped: so for a cut's face ([`named`]) and for a line's (`begin`).
 ///
 /// Left: the empty names (0x0084EF2C, 0x0084EF39), which no caller passes (`PlayVoice` tests both at 0x00A5DC5B and
 /// 0x00A5DC69, `ActionAnimateFace::Update` at 0x007CE9E6 and 0x007CE9F0); a player with no actor instance (0x0084EF72),
@@ -183,10 +184,11 @@ pub fn play_animation(creature: &mut EntityWorldMut, face: Option<FacePlay>, lev
     }
 }
 
-/// `FacialAnimationPlayer::StopAnimation` (0x0084EC40) on a creature, `rest` its first argument (+0x7D), then
-/// `CancelFadeOut` (0x0084E790) where `cancel_fade`: a face still playing is snapshotted to ease out from the last
-/// update; one that has run its length keeps the fade it began. With `stop_voice` (its second argument) the voice of a
-/// face still playing is stopped (`SoundEventInstance::Stop` at 0x0084EE21). The face is taken away.
+/// Part of `FacialAnimationPlayer::StopAnimation` (0x0084EC40): the pose's stop (core's `FacePose::stop_animation`) on
+/// a creature, and the voice and instance the host holds; `rest` its first argument (+0x7D), then `CancelFadeOut`
+/// (0x0084E790) where `cancel_fade`: a face still playing is snapshotted to ease out from the last update; one that has
+/// run its length keeps the fade it began. With `stop_voice` (its second argument) the voice of a face still playing is
+/// stopped (`SoundEventInstance::Stop` at 0x0084EE21). The face is taken away.
 pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, stop_voice: bool, cancel_fade: bool) {
     let playing = instance_playing(creature);
     let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
@@ -205,7 +207,8 @@ pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, stop_voice: boo
     creature.remove::<FacePlay>();
 }
 
-/// `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410) on a creature's model: the FaceFX turn and move
+/// Part of `GraphicsStructures::Object::ResetHeadBaseNodeToRest` (0x00543410): the creature's figure's face rig handed
+/// to the pose's reset: the FaceFX turn and move
 /// of its `headBase` node and of every node under it made none (core's `FacePose::reset_head_base_node_to_rest`), so
 /// those bones are as their animation has them until a face is handed to them again. Nothing for a figure with no
 /// [`FaceRig`].

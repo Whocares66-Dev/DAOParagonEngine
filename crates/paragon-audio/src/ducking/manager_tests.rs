@@ -158,7 +158,7 @@ fn set_paused_0x005d6740_a_pause_in_the_ducking_modes_plays_on_game_pause() {
         GameMode::Cutscene,
     ] {
         let mut d: Ducking<Source> = Ducking::default();
-        assert_eq!(d.set_paused(true, mode), None, "{mode:?}");
+        assert_eq!(d.pause_changed(true, mode), None, "{mode:?}");
         assert_eq!(d.music.playing(), ["audio_categories/ducking/OnGamePause"], "{mode:?}");
     }
 }
@@ -167,7 +167,7 @@ fn set_paused_0x005d6740_a_pause_in_the_ducking_modes_plays_on_game_pause() {
 #[test]
 fn set_paused_0x005d6740_a_gui_pause_holds_the_speech_and_plays_no_duck() {
     let mut d: Ducking<Source> = Ducking::default();
-    assert_eq!(d.set_paused(true, GameMode::Gui), Some((&SPEECH[..], true)));
+    assert_eq!(d.pause_changed(true, GameMode::Gui), Some((&SPEECH[..], true)));
     assert!(d.music.playing().is_empty());
 }
 
@@ -185,9 +185,9 @@ fn set_paused_0x005d6740_a_pause_in_another_mode_does_nothing_to_the_sound() {
         GameMode::PartyPicker,
     ] {
         let mut d: Ducking<Source> = Ducking::default();
-        assert_eq!(d.set_paused(true, mode), None, "{mode:?}");
+        assert_eq!(d.pause_changed(true, mode), None, "{mode:?}");
         assert!(d.music.playing().is_empty(), "{mode:?}");
-        assert_eq!(d.set_paused(false, mode), Some((&SPEECH[..], false)), "{mode:?}");
+        assert_eq!(d.pause_changed(false, mode), Some((&SPEECH[..], false)), "{mode:?}");
     }
 }
 
@@ -203,8 +203,12 @@ fn set_paused_0x005d6740_every_unpause_stops_the_duck_and_releases_the_speech() 
         (GameMode::Loading, GameMode::Explore),
     ] {
         let mut d: Ducking<Source> = Ducking::default();
-        d.set_paused(true, from);
-        assert_eq!(d.set_paused(false, to), Some((&SPEECH[..], false)), "{from:?} {to:?}");
+        d.pause_changed(true, from);
+        assert_eq!(
+            d.pause_changed(false, to),
+            Some((&SPEECH[..], false)),
+            "{from:?} {to:?}"
+        );
         assert!(d.music.playing().is_empty(), "{from:?} {to:?}");
     }
 }
@@ -215,23 +219,23 @@ fn set_paused_0x005d6740_every_unpause_stops_the_duck_and_releases_the_speech() 
 #[test]
 fn set_paused_0x005d6740_the_duck_lasts_from_its_pause_to_the_unpause() {
     let mut d: Ducking<Source> = Ducking::default();
-    d.set_paused(true, GameMode::Explore);
+    d.pause_changed(true, GameMode::Explore);
     let instances = d.music.instances.clone();
     assert_eq!(
-        d.set_paused(true, GameMode::Gui),
+        d.pause_changed(true, GameMode::Gui),
         None,
         "the speech is not held: no change"
     );
     d.update_ducking(GameMode::Gui, None, 1.0);
-    assert_eq!(d.set_paused(true, GameMode::Explore), None);
+    assert_eq!(d.pause_changed(true, GameMode::Explore), None);
     d.update_ducking(GameMode::Explore, None, 1.0);
     assert_eq!(d.music.instances, instances);
-    d.set_paused(false, GameMode::Gui);
+    d.pause_changed(false, GameMode::Gui);
     assert!(d.music.playing().is_empty());
 
     let mut d: Ducking<Source> = Ducking::default();
-    d.set_paused(true, GameMode::Gui);
-    assert_eq!(d.set_paused(true, GameMode::Explore), None);
+    d.pause_changed(true, GameMode::Gui);
+    assert_eq!(d.pause_changed(true, GameMode::Explore), None);
     assert!(d.music.playing().is_empty());
 }
 
@@ -240,15 +244,15 @@ fn set_paused_0x005d6740_the_duck_lasts_from_its_pause_to_the_unpause() {
 #[test]
 fn set_paused_0x005d6740_no_change_touches_no_sound() {
     let mut d: Ducking<Source> = Ducking::default();
-    assert_eq!(d.set_paused(false, GameMode::Gui), None);
+    assert_eq!(d.pause_changed(false, GameMode::Gui), None);
     assert!(d.music.playing().is_empty());
-    d.set_paused(true, GameMode::Explore);
-    assert_eq!(d.set_paused(true, GameMode::Explore), None);
+    d.pause_changed(true, GameMode::Explore);
+    assert_eq!(d.pause_changed(true, GameMode::Explore), None);
     assert_eq!(d.music.playing().len(), 1);
 
     let mut d: Ducking<Source> = Ducking::default();
-    d.set_paused(true, GameMode::Gui);
-    assert_eq!(d.set_paused(true, GameMode::Gui), None);
+    d.pause_changed(true, GameMode::Gui);
+    assert_eq!(d.pause_changed(true, GameMode::Gui), None);
 }
 
 /// ForScript_PlaySound (0x005BC7F0, called at 0x005D683C) makes a new instance at each pause, with its own ducks:
@@ -256,10 +260,10 @@ fn set_paused_0x005d6740_no_change_touches_no_sound() {
 #[test]
 fn set_paused_0x005d6740_each_pause_plays_a_new_instance() {
     let mut d: Ducking<Source> = Ducking::default();
-    d.set_paused(true, GameMode::Combat);
+    d.pause_changed(true, GameMode::Combat);
     let first = d.music.instances.clone();
-    d.set_paused(false, GameMode::Combat);
-    d.set_paused(true, GameMode::Combat);
+    d.pause_changed(false, GameMode::Combat);
+    d.pause_changed(true, GameMode::Combat);
     assert_eq!(d.music.playing(), [ON_GAME_PAUSE]);
     assert_ne!(d.music.instances, first);
 }
@@ -269,11 +273,11 @@ fn set_paused_0x005d6740_each_pause_plays_a_new_instance() {
 #[test]
 fn set_paused_0x005d6740_the_unpause_stops_only_on_game_pause() {
     let mut d: Ducking<Source> = Ducking::default();
-    d.set_paused(true, GameMode::Explore);
+    d.pause_changed(true, GameMode::Explore);
     d.update_ducking(GameMode::Dead, None, 1.0);
     assert_eq!(d.music.playing(), [ON_GAME_PAUSE, ON_DEATH]);
     d.update_ducking(GameMode::Loading, None, 1.0);
     assert_eq!(d.music.playing(), [ON_GAME_PAUSE, ON_GAME_LOADING]);
-    d.set_paused(false, GameMode::Loading);
+    d.pause_changed(false, GameMode::Loading);
     assert_eq!(d.music.playing(), [ON_GAME_LOADING]);
 }

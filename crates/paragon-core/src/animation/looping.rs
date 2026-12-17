@@ -30,8 +30,8 @@ pub fn is_animation_looping(data: &dyn Data, row: i32, model: ClipNodeLoops) -> 
         && node.unwrap_or_else(type_loops)
 }
 
-/// `AnimBase::IsAnimationLooping` (0x00A5E940) of a body: [`is_animation_looping`] over what its current trees say of
-/// the row's clip (`FindTreeNameForClip` 0x00A5E730 walks the base's list, +0x64, in order: the set as the exe's
+/// Part of `AnimBase::IsAnimationLooping` (0x00A5E940): a body's [`is_animation_looping`] over what its current trees
+/// say of the row's clip (`FindTreeNameForClip` 0x00A5E730 walks the base's list, +0x64, in order: the set as the exe's
 /// functions composed it, [`trees::TreeSet`], the body's [`super::playing::PlayingRows::trees`]); with no model loaded
 /// (`None`), the table's `Type` bit alone (0x00A5E947). The two answers differ: of the 4,252 pairs of a creature tree's
 /// clip node (anims.erf with the patches over it, 1,113 trees) and the Animations row of its AnimName, 76 in 49 trees

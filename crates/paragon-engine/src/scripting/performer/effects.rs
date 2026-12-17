@@ -7,7 +7,7 @@ mod objects;
 mod playback;
 mod sync;
 
-pub(in crate::scripting) use clips::{ability_impacts_of, clip_event_times, clip_step_seconds, start_motion};
+pub(in crate::scripting) use clips::{ability_impacts_of, clip_event_times, start_motion};
 pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;
 pub(in crate::scripting) use playback::effect_poses;
@@ -24,7 +24,7 @@ use paragon_core::animation::trees::{NO_TREES, TreeSet};
 use paragon_core::game::effects::animation::PoseClip;
 use paragon_core::world::state::object::{Object, model_state::ModelState};
 use paragon_core::world::state::object_table::ObjectId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 type ReplayRows<'w, 's> = Query<'w, 's, Option<&'static PlayingRows>, (With<Object>, With<ModelState>)>;
 type PoseAccess<'w, 's> = ParamSet<
@@ -57,7 +57,6 @@ pub(in crate::scripting) struct PoseDrawings {
     bodied: HashSet<u32>,
     unbodied: Vec<(u32, Entity, bool)>,
     impacts: Vec<Option<i32>>,
-    lengths: HashMap<i32, i32>,
 }
 
 /// The bodies and clip assets used by the effect pose pass.

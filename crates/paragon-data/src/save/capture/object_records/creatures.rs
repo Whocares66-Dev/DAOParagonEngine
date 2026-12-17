@@ -97,7 +97,11 @@ pub(in crate::save::capture) fn creature_of(
         interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
-        event_script: Some(state.script_set.then(|| state.script.clone()).unwrap_or_default()),
+        event_script: Some(if state.script_set {
+            state.script.clone()
+        } else {
+            String::new()
+        }),
         name_strref: None,
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),

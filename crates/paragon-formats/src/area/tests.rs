@@ -342,3 +342,13 @@ fn geometry_proof_placed_script_uses_the_resref_buffer() {
     let area = read(&b.bytes()).unwrap();
     assert_eq!(area.creatures[0].placed.event_script.as_deref(), Some(name));
 }
+
+#[test]
+fn proof_area_event_script_requires_resref() {
+    // CCArea::ReadAreaFields (0x00682A70) uses ReadFieldCResRef (0x00A37130)
+    // with an empty default for ScriptResRefID, even if a String has the same label.
+    let mut b = Builder::new(*b"ARE ");
+    let root = b.add();
+    b.text(root, "ScriptResRefID", "unexpected");
+    assert_eq!(read(&b.bytes()).unwrap().script, "");
+}

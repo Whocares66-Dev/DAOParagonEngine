@@ -61,6 +61,35 @@ fn tick_until_stopped(total_ms: f64, slice_ms: f64, mut tick_and_check: impl FnM
     }
 }
 
+/// `GuiMovie::Step` (0x0051ADA0) of a movie that runs: its view advanced by the frame's `dt` times its time scale
+/// (`FMUL` of +0x30, 0x0051AE26; accelerated during `load_town`'s Outro fade, A40, and sliced so the outro stops on its
+/// final frame), then the `AdvanceFrame`s asked since its last step (`advances`, the view's `Advance` 0x0051CD11
+/// each by its own time; taking them empties the count the step sets to 0), then its observer batches
+/// (`Gui::process_observer_batches`).
+/// Not here: the record's active and gate tests (the caller's `runs_in_load`), and the outro's close by
+/// `_root.WaitingToBeStopped` (`advance_outro`).
+fn step(gui: &mut Gui, name: &str, outro_played: bool, time_scale: f32, dt: f32, advances: &mut Vec<f32>) {
+    let scaled = movie_step_dt(name, outro_played, dt, time_scale);
+    let total_ms = f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND);
+    if outro_played {
+        if !outro_waiting_to_be_stopped(gui, true) {
+            tick_until_stopped(total_ms, OUTRO_STEP_SLICE_MS, |slice_ms| {
+                gui.tick(slice_ms);
+                outro_waiting_to_be_stopped(gui, true)
+            });
+        }
+    } else {
+        gui.tick(total_ms);
+    }
+    for dt in advances.drain(..) {
+        if outro_waiting_to_be_stopped(gui, outro_played) {
+            continue;
+        }
+        gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
+    }
+    gui.process_observer_batches();
+}
+
 fn should_clear_conversation_line_outro(
     movie_name: &str,
     conversation: Option<&paragon_core::gui::views::ConversationView>,
@@ -572,29 +601,9 @@ fn drive_movies(
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));
             if runs {
                 let _span = bevy::log::info_span!("gui tick").entered();
-                // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30,
-                // 0x0051AE26), accelerated during `load_town`'s Outro fade.
-                let scaled = movie_step_dt(&movie.name, movie.outro_played, dt, *movie.time_scale.lock().unwrap());
-                let total_ms = f64::from(scaled) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND);
-                if movie.outro_played {
-                    if !outro_waiting_to_be_stopped(gui, true) {
-                        tick_until_stopped(total_ms, OUTRO_STEP_SLICE_MS, |slice_ms| {
-                            gui.tick(slice_ms);
-                            outro_waiting_to_be_stopped(gui, true)
-                        });
-                    }
-                } else {
-                    gui.tick(total_ms);
-                }
-                // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
+                let scale = *movie.time_scale.lock().unwrap();
                 std::mem::swap(&mut keep.advances, &mut *movie.advances.lock().unwrap());
-                for dt in keep.advances.drain(..) {
-                    if outro_waiting_to_be_stopped(gui, movie.outro_played) {
-                        continue;
-                    }
-                    gui.tick(f64::from(dt) * f64::from(paragon_core::ai::ai_slice::MS_PER_SECOND));
-                }
-                gui.process_observer_batches();
+                step(gui, &movie.name, movie.outro_played, scale, dt, &mut keep.advances);
             }
             if !gui.is_ready() {
                 continue;

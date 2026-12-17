@@ -1509,13 +1509,13 @@ fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
     let at = [0.0f32, 0.0, 0.0];
     let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let own = scene.prop_own_mask(prop);
-    scene.set_prop_mask(prop, 1);
+    scene.set_prop_mask(prop, Some(1));
     assert_eq!(scene.prop_own_mask(prop), own);
     assert!(
         !scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own & !1),
         "the written mask stands on every shape"
     );
-    scene.set_prop_mask(prop, own);
+    scene.set_prop_mask(prop, Some(own));
     assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own));
 }
 
@@ -1694,9 +1694,9 @@ fn physics_object_get_groups_mask_changes_nothing() {
     assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
     let after: Vec<u32> = paragon_assets::physics_shapes(&p.phy).iter().map(|s| s.mask).collect();
     assert_eq!(after, own, "{}: the shapes' own masks", p.name);
-    scene.set_prop_mask(prop, 1);
+    scene.set_prop_mask(prop, Some(1));
     assert_eq!(paragon_assets::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
-    scene.set_prop_mask(prop, mask);
+    scene.set_prop_mask(prop, Some(mask));
 }
 
 /// The scarecrow of the Harrowing (`plc_fadob04_0.phy`, solid shapes) and the shelf (`plc_shelf_01_0.phy`, a triangle
@@ -1755,8 +1755,8 @@ fn set_groups_mask_writes_every_shape_of_a_placeable() {
         s.scarecrow_meets(s.own) && s.shelf_meets(s.own),
         "their own masks first"
     );
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    s.scene.set_prop_mask(s.shelf, s.bit);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
+    s.scene.set_prop_mask(s.shelf, Some(s.bit));
     assert!(!s.scarecrow_meets(s.own), "the solids no longer have their own");
     assert!(!s.shelf_meets(s.own), "the mesh no longer has its own");
     assert!(s.scarecrow_meets(s.bit) && s.shelf_meets(s.bit));
@@ -1768,7 +1768,7 @@ fn set_groups_mask_writes_every_shape_of_a_placeable() {
 fn set_groups_mask_gives_the_mask_alone_not_combined_with_the_shapes_own() {
     let Some(mut s) = mask_scene() else { return };
     assert!(!s.scarecrow_meets(s.bit), "a bit the scarecrow's shapes lack");
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
     assert!(s.scarecrow_meets(s.bit));
     assert!(!s.scarecrow_meets(s.own & !s.bit), "none of its own bits kept");
 }
@@ -1779,12 +1779,12 @@ fn set_groups_mask_gives_the_mask_alone_not_combined_with_the_shapes_own() {
 fn set_groups_mask_last_write_wins_and_the_own_mask_is_written_back() {
     let Some(mut s) = mask_scene() else { return };
     let other = 1u32 << (!(s.own | s.bit)).trailing_zeros();
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
-    s.scene.set_prop_mask(s.scarecrow.0, other);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
+    s.scene.set_prop_mask(s.scarecrow.0, Some(other));
     assert!(!s.scarecrow_meets(s.bit), "the first write is gone");
     assert!(s.scarecrow_meets(other));
     let own = s.scene.prop_own_mask(s.scarecrow.0);
-    s.scene.set_prop_mask(s.scarecrow.0, own);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(own));
     assert!(s.scarecrow_meets(own) && !s.scarecrow_meets(other));
 }
 
@@ -1793,7 +1793,7 @@ fn set_groups_mask_last_write_wins_and_the_own_mask_is_written_back() {
 #[test]
 fn set_groups_mask_leaves_other_placeables_shapes_alone() {
     let Some(mut s) = mask_scene() else { return };
-    s.scene.set_prop_mask(s.scarecrow.0, s.bit);
+    s.scene.set_prop_mask(s.scarecrow.0, Some(s.bit));
     assert!(s.shelf_meets(s.own), "the shelf keeps its own");
     assert!(!s.shelf_meets(s.bit));
 }

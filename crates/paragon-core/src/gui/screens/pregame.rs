@@ -37,16 +37,15 @@ impl Tree {
         true
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: `ShowStartMenuContents` cleared (the
-    /// bool at +0x8C, slot 0x54 with 0 at 0x0064CB88) until the mode's update ([`Self::game_mode_pregame_update`]); the
-    /// scene the pregame data holds (+0x84) is pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene`
-    /// 0x00610CE0 at 0x0064CCD7), whichever it is, and taken, so the menu shown again pushes nothing. A tree no enter
-    /// was filed on holds none. The credits are shown with the file `ReturnToStartMenu` names
-    /// (0x005DD403 to 0x005DD4CF,
-    /// [`return_to_start_menu_credits_name`] over the module's name it kept, `pregame_credits_module`, the options'
-    /// `language` and the resource manager's `has_resource`): the base game's `dao` unless the module has its own.
-    /// Answers the theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the
-    /// host's music.
+    /// Part of `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: `ShowStartMenuContents` cleared
+    /// (the bool at +0x8C, slot 0x54 with 0 at 0x0064CB88) until the mode's update
+    /// ([`Self::game_mode_pregame_update`]); the scene the pregame data holds (+0x84) is pushed when it is not -1 (`CMP
+    /// -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), whichever it is, and taken, so the menu shown
+    /// again pushes nothing. A tree no enter was filed on holds none. The credits are shown with the file
+    /// `ReturnToStartMenu` names (0x005DD403 to 0x005DD4CF, [`return_to_start_menu_credits_name`] over the module's
+    /// name it kept, `pregame_credits_module`, the options' `language` and the resource manager's `has_resource`): the
+    /// base game's `dao` unless the module has its own. Answers the theme the enter sets, [`PREGAME_THEME`] (`SetTheme`
+    /// 0x005BB510 with false at 0x0064CC91), for the host's music.
     ///
     /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at
     /// 0x0064CCC4) and the cleared requests in `World::switch_taken`; the input group in

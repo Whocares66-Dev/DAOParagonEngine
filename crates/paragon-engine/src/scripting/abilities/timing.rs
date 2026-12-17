@@ -166,10 +166,10 @@ fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
     paragon_core::animation::rows::get_anim_name(data, row).is_some()
 }
 
-/// `CCCreature::AnimationLength` (0x00694E50) of a creature's row, in seconds (core's
-/// [`paragon_core::animation::animation_length`]): 0 for an object with no model (no clip tree: the animation object
-/// the exe tests at 0x00694E56); else the row's node over the creature's own trees, as [`cast_command_seconds_of`]
-/// reads them.
+/// Part of `CCObject::AnimationLength` (0x00694E50): a creature's clip tree and own node handed to core's
+/// [`paragon_core::animation::animation_length`] for its row, in seconds: 0 for an object with no model (no clip tree:
+/// the animation object the exe tests at 0x00694E56); else the row's node over the creature's own trees, as
+/// [`cast_command_seconds_of`] reads them.
 pub(super) fn animation_seconds_of(
     install: &paragon_assets::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,

@@ -109,8 +109,9 @@ impl<'a> XmlReader<'a> {
         for (id, mesh) in self.mesh_ids {
             self.out.meshes[mesh].id = id;
         }
+        let mut next = [0; 2];
         for (actor, props) in self.out.actors.iter_mut().zip(self.user_properties) {
-            link_actor(actor, &self.out.actor_records, &props);
+            link_actor(actor, &self.out.actor_records, &props, &mut next);
         }
     }
 
@@ -175,6 +176,23 @@ impl<'a> XmlReader<'a> {
             && element == "NxShapeDesc"
         {
             self.out.actors[a].shapes[s].name = tags::attribute(tag, "name").unwrap_or_default();
+        } else if let (Some(a), Some(s)) = (self.actor, self.shape)
+            && element == "NX_MESH_DOUBLE_SIDED"
+            && parent == "NxMeshShapeFlag"
+        {
+            self.out.actors[a].shapes[s].double_sided = self.text_after(tag).trim() == "true";
+        } else if let (Some(a), Some(s)) = (self.actor, self.shape)
+            && parent == "NxShapeFlag"
+            && self.text_after(tag).trim() == "true"
+        {
+            // The NxShapeFlag bits the scene's queries read: the triggers' and NX_SF_DISABLE_RAYCASTING.
+            const READ: [(&str, u32); 4] = [
+                ("NX_TRIGGER_ON_ENTER", 1),
+                ("NX_TRIGGER_ON_LEAVE", 2),
+                ("NX_TRIGGER_ON_STAY", 4),
+                ("NX_SF_DISABLE_RAYCASTING", 0x40),
+            ];
+            self.out.actors[a].shapes[s].flags |= READ.iter().find(|(name, _)| *name == element).map_or(0, |f| f.1);
         }
     }
 

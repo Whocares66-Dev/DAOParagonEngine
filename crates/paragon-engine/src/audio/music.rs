@@ -549,6 +549,46 @@ impl MusicHost for ThemePlayer<'_> {
 mod tests {
     use super::*;
 
+    /// CCParty::SetSelection (0x006368F0) enters and leaves the intermediate creature's
+    /// music volume (0x00799380, 0x00799A80) even between two sound updates.
+    #[test]
+    fn ecs_proof_intermediate_selection_leaves_its_music_volume() {
+        use paragon_core::game::party::selection::{SelectionSet, set_selection};
+        use paragon_core::math::Vec2;
+        use paragon_core::world::state::object::ObjectType;
+
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.init_resource::<Music>()
+            .insert_resource(crate::audio::mixer::tests::test_mixer())
+            .insert_resource(Listener {
+                placed: true,
+                ..default()
+            })
+            .insert_resource(State::new(paragon_core::gui::GameMode::Explore))
+            .init_resource::<Time<crate::frame::Frame>>()
+            .add_message::<SelectionSet>()
+            .add_message::<MusicCommand>()
+            .add_systems(Update, (commands, regions, update).chain());
+        app.world_mut().resource_mut::<Music>().regions = MusicRegions::new(vec![MusicRegion {
+            index: 0,
+            tag: "volume".into(),
+            outline: vec![Vec2::new(9., 9.), Vec2::new(11., 9.), Vec2::new(10., 11.)],
+            trigger: MusicVolumeTrigger::from_file(7, 3, 0, 0),
+        }]);
+        app.world_mut().write_message(MusicCommand::Theme("music/test".into()));
+        let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
+        let hero = w.hero();
+        let at = paragon_core::math::Vec3::new(10., 10., 0.);
+        let other = w.add(ObjectType::Creature, "inside", "", w.module(), at);
+        set_selection(w, hero, false);
+        assert!(set_selection(w, other, false));
+        assert!(set_selection(w, hero, false));
+        app.update();
+        let music = app.world().resource::<Music>();
+        assert_eq!(music.controller.theme().unwrap().music_state(), 3.0);
+    }
+
     #[test]
     fn missing_scripted_music_can_use_a_unique_track_in_the_same_project() {
         let cue = "music/Prelude_kwilds/flemmeth_conv";

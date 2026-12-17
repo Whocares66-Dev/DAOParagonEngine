@@ -493,7 +493,8 @@ fn use_ability_0x007f6690_stops_at_an_item_the_creature_cannot_use() {
     assert_eq!(w.orders(hero).unwrap().commands.back().unwrap().objects, [hero, chest]);
 }
 
-/// `GameModeExplore::UseAbility` (0x00711680) with the test's abi_base, the aim a plain value.
+/// `GameModeExplore::UseAbility` (0x00711680) with the test's abi_base, a script's aim up where `aim` is some (its
+/// value only says so), and the cursor its end set.
 fn explore_order(
     w: &mut World,
     aim: &mut Option<i32>,
@@ -503,9 +504,20 @@ fn explore_order(
     target: u32,
     point: Option<Vec3>,
 ) -> (AbilityOrder, &'static str) {
-    let mut f = crate::scripting::delivery::functions(w);
-    f.game.tables = &Orders;
-    game_mode_explore_use_ability(&mut f.game, aim, ability, creature, item, target, point)
+    w.input_mut().aim.end();
+    _ = w.input_mut().aim.take_ended_cursor();
+    if aim.is_some() {
+        w.input_mut()
+            .aim
+            .request_target(crate::gui::GameMode::Explore, 1, 4, 0.0, 1001, 2, String::new());
+    }
+    let order = {
+        let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = &Orders;
+        game_mode_explore_use_ability(&mut f.game, ability, creature, item, target, point)
+    };
+    *aim = w.input().aim.aim().map(|_| 1);
+    (order, w.input_mut().aim.take_ended_cursor().unwrap_or_default())
 }
 
 #[test]

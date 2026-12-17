@@ -223,25 +223,6 @@ pub fn check_targeting(game: &mut Game<'_>) {
     game.world.input_mut().aim.put_back(aim, ended);
 }
 
-/// Part of `GameModeExplore::UseAbility` (0x00711680): the order given on `target` or at `point` (`Orders::UseAbility`
-/// 0x007F6690), then the aim ended whatever the order did (core's
-/// [`crate::gui::explore_actions::game_mode_explore_use_ability`]).
-pub fn use_ability(
-    game: &mut Game<'_>,
-    ability: i32,
-    caster: u32,
-    item: u32,
-    target: u32,
-    point: Option<crate::math::Vec3>,
-) -> crate::gui::explore_actions::AbilityOrder {
-    let mut aim = game.world.input_mut().aim.take();
-    let (order, cursor) = crate::gui::explore_actions::game_mode_explore_use_ability(
-        game, &mut aim, ability, caster, item, target, point,
-    );
-    game.world.input_mut().aim.put_back(aim, Some(cursor));
-    order
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

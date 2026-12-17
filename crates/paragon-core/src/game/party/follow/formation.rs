@@ -140,8 +140,9 @@ const PAST_SLOTS_SAFE_REACH: f32 = 4.0;
 ///   together.
 /// - 0x0076090C, `Movement` of a null follower (an id naming no creature given to GetFollowerWouldBeLocation,
 ///   0x00632640 passing `GetCreatureById`'s answer on): the exe reads +0xA40 of a null pointer there.
-/// - `CCParty::CatchUpMembers` (0x006326C0, [`super::party_after_conversation`]) reaches this through 0x00632640 and keeps
-///   its own call of [`would_be`]: it asks for active members only, whose slots are of the table, and holds no host.
+/// - `CCParty::CatchUpMembers` (0x006326C0, [`super::party_after_conversation`]) reaches this through 0x00632640 and
+///   keeps its own call of [`would_be`]: it asks for active members only, whose slots are of the table, and holds no
+///   host.
 pub(crate) fn would_be_location(
     game: &mut Game<'_>,
     follower: u32,

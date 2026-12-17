@@ -19,7 +19,7 @@ use crate::world::game::Data;
 pub(crate) fn put_in(game: &mut Game<'_>, to: u32, item: u32) {
     // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
     if place_in(game.world, to, item) && game.world.pack_of(to) == game.world.party() {
-        item_abilities::on_item_added_in(game, item);
+        item_abilities::add_item_ability_to_members(game, item);
     }
 }
 

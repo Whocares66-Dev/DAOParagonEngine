@@ -99,7 +99,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
         flags: stats_flags(StatsFlagInputs {
             hostile: o.hostility.is_hostile,
             in_party,
-            in_combat: o.combat.is_in_combat(),
+            in_combat: o.combat.state().is_in_combat(),
             class_has_mana,
             dead: world.creature_dead(owner),
         }),

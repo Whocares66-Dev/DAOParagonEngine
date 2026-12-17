@@ -365,13 +365,13 @@ fn time_off_the_pass_is_handed_back_but_inactive_time_is_not() {
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     assert!(ids.iter().all(|i| w.update_ms(*i, 16.0) == 16.0));
     clear_ai_level(&mut w, away);
-    w.activity_mut(asleep).unwrap().active = false;
+    crate::world::state::object::set_object_active(&mut w, asleep, false);
     for _ in 0..3 {
         let ran = frame(&mut w, &clock, 16.0, &|_| 0);
         assert!(ran.is_empty() && w.update_skipped(away) && w.update_ms(asleep, 16.0) == 0.0);
     }
     store_ai_level(&mut w, away, 1);
-    w.activity_mut(asleep).unwrap().active = true;
+    crate::world::state::object::set_object_active(&mut w, asleep, true);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     assert_eq!(w.update_ms(away, 16.0), 64.0);
     assert_eq!(w.update_ms(asleep, 16.0), 16.0);
@@ -396,9 +396,9 @@ fn object_timer_update_0x006fa1d0_drops_whole_days() {
         &mut |_, _| {},
     );
     assert_eq!(w.update_ms(in_pass, 16.0), 250.0);
-    assert_eq!(w.object_timer_update(out_of_turn), 250.0);
+    assert_eq!(w.update_object_timer(out_of_turn), 250.0);
     assert_eq!(
-        w.object_timer_update(out_of_turn),
+        w.update_object_timer(out_of_turn),
         0.0,
         "set again: the next counts from here"
     );
@@ -435,7 +435,7 @@ fn a_held_world_updates_no_creature_and_keeps_the_time() {
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
     w.set_paused(true);
-    assert!(!begin_frame(&mut w, 16.0, false) && next_creature(&mut w).is_none());
+    assert!(!begin_frame(&mut w, false, false) && next_creature(&mut w).is_none());
     assert!(ids.iter().all(|i| w.update_skipped(*i)));
     w.set_paused(false);
     run_pass(&mut w, 16.0, false, &mut |_, _| {});
@@ -536,7 +536,7 @@ impl std::ops::DerefMut for FixtureSlice<'_> {
 
 impl FixtureSlice<'_> {
     pub(crate) fn object_timer_update(&mut self, id: u32) -> f32 {
-        self.0.object_timer_update(id)
+        self.0.update_object_timer(id)
     }
 }
 
@@ -544,47 +544,15 @@ impl FixtureSlice<'_> {
 fn placeable_timer_follows_rekey_but_never_a_reused_id() {
     let mut w = World::default();
     let id = w.add(ObjectType::Placeable, "", "", w.module(), Vec3::ZERO);
-    assert!(w.part::<ObjectSliceTimer>(id).is_none());
-    assert_eq!(w.object_timer_update(id), 0.0);
+    assert_eq!(w.update_object_timer(id), 0.0);
     let new = id + 100;
     w.rekey(id, new);
-    assert!(begin_frame(&mut w, 12.75, false));
-    assert_eq!(w.object_timer_update(new), 12.0);
-    assert!(begin_frame(&mut w, 3.5, false));
+    w.clock_mut().now += 0.01275;
+    assert_eq!(w.update_object_timer(new), 12.0);
     w.destroy(new).unwrap();
     assert_eq!(
         w.add_as(Some(new), ObjectType::Placeable, "", "", w.module(), Vec3::ZERO),
         new
     );
-    assert_eq!(w.object_timer_update(new), 0.0, "recreated before the next frame");
-}
-
-#[test]
-fn initialized_timers_and_clock_transfer_but_the_query_stays_local() {
-    fn incoming(ms: f32) -> World {
-        let mut w = World::default();
-        let id = w.hero();
-        assert!(begin_frame(&mut w, ms, false));
-        assert_eq!(w.object_timer_update(id), 0.0);
-        assert!(begin_frame(&mut w, 7.5, false));
-        w
-    }
-    let mut ecs = bevy_ecs::world::World::new();
-    World::install(&mut ecs);
-    let w = incoming(10.75).move_into(&mut ecs);
-    let id = w.hero();
-    assert_eq!(w.object_timer_update(id), 8.0);
-    assert!(begin_frame(w, 50.0, false));
-    w.unload_module(incoming(1.0));
-    assert!(begin_frame(w, 1.0, false));
-    assert_eq!(w.object_timer_update(id), 8.0);
-    let entity = w.entity_of(id).unwrap();
-    w.ecs_mut()
-        .entity_mut(entity)
-        .insert(bevy_ecs::entity_disabling::Disabled);
-    w.activity_mut(id).unwrap().active = false;
-    assert!(begin_frame(w, 42.0, false));
-    w.activity_mut(id).unwrap().active = true;
-    assert!(begin_frame(w, 3.0, false));
-    assert_eq!(w.object_timer_update(id), 3.0);
+    assert_eq!(w.update_object_timer(new), 0.0, "recreated before the next frame");
 }

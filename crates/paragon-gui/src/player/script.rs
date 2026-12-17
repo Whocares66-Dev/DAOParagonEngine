@@ -90,7 +90,7 @@ impl Gui {
         !matches!(self.get_variable(path), Value::Undefined | Value::Null)
     }
 
-    /// The observer batches of a movie's step (`GuiMovie::Step` 0x0051ADA0, which has no one port): after the advance,
+    /// Part of `GuiMovie::Step` (0x0051ADA0, the movie driver's `step`): after the advance,
     /// `ProcessRemoveTokenObserverBatch` 0x0051AC10 then `ProcessAddTokenObserverBatch` 0x0051A8B0 read
     /// `TokenManager.RemoveTokenObserverBatchData` (ids) and `AddTokenObserverBatchData` (triples of id, path, delay)
     /// and empty them; `AddTokenObserverWithID` 0x0051A4A0

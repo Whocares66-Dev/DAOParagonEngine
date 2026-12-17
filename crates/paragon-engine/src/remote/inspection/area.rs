@@ -175,7 +175,7 @@ pub(in crate::remote) fn area_objects(In(params): In<Option<Value>>, world: &Wor
                 row["name"] = json!(name(w, o));
                 row["hp"] = json!(w.property(id, 7, PropertyValue::Current));
                 row["max_hp"] = json!(w.property(id, 7, PropertyValue::Total));
-                row["in_combat"] = json!(c.is_some_and(|c| c.combat.is_in_combat()));
+                row["in_combat"] = json!(c.is_some_and(|c| c.combat.state().is_in_combat()));
                 if id == hero {
                     row["level"] = json!(w.property(id, 15, PropertyValue::Total));
                     row["xp"] = json!(w.property(id, 19, PropertyValue::Total));

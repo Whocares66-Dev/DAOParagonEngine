@@ -1,8 +1,8 @@
 //! Starting a newly dominant effect pose.
 
 use super::super::{
-    Pose, PoseAccess, clip_step_seconds,
-    clips::{load_chain_lengths, pose_clip},
+    Pose, PoseAccess,
+    clips::{load_chain, pose_clip},
     start_motion,
 };
 use crate::scripting::install_data::InstallData;
@@ -17,7 +17,6 @@ use paragon_core::world::game::Data;
 use paragon_core::world::state::effects_holder::Effects;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object::{Object, ObjectType};
-use std::collections::HashMap;
 use std::time::Duration;
 
 fn effects_flags_of(object: Option<&Object>, model: Option<&ModelState>, effects: &Effects, data: &InstallData) -> i32 {
@@ -56,7 +55,6 @@ pub(super) fn start_pose(
     playing_row: i32,
     replacing_paralysis: bool,
     top: (i32, i32, i32, u32, u32),
-    lengths: &mut HashMap<i32, i32>,
 ) -> Option<()> {
     let (kind, animation, ability, partner, creator) = top;
     // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's
@@ -158,25 +156,19 @@ pub(super) fn start_pose(
             else {
                 return Some(());
             };
-            load_chain_lengths(lengths, data, animation, |r| {
+            load_chain(data, animation, |r| {
                 // 0x007A4D5F
-                p.assets
-                    .load_row(install, graph, rest, *tree, &mut performer, r)
-                    .map(|c| c.1)
+                p.assets.load_row(install, graph, rest, *tree, &mut performer, r);
             });
-            let step_seconds = clip_step_seconds(
-                // 0x007A72E8
+            let trees = p.rows.of(entity).map_or(&*NO_TREES, PlayingRows::trees);
+            // 0x007A72E8
+            let step_seconds = crate::scripting::performer::stepping::rows_step_seconds(
                 install,
                 data,
-                *tree,
-                p.rows.of(entity).map_or(
-                    &paragon_core::animation::trees::NO_TREES,
-                    paragon_core::animation::playing::PlayingRows::trees,
-                ),
                 &performer,
-                killer,
                 animation,
-                lengths,
+                &|r| paragon_core::animation::body_animation_loops(data, Some(trees), r),
+                killer,
             );
             Some((node, length, step_seconds))
         }

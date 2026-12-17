@@ -23,8 +23,8 @@ impl Tree {
         self.set_selected_char(follower.or(redirect));
     }
 
-    /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not
-    /// it moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the
+    /// Part of `CCParty::OnSelectionChanged` (0x00637220): the screens' share, every change of the selection, whether
+    /// or not it moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the
     /// screens' creature is the controlled one again and a follower the arrows or an alert picked is dropped. The
     /// `SelectedChar` token it also sets (0x00637420) is the controlled creature, read live.
     pub fn on_selection_changed(&mut self, controlled: u32) {

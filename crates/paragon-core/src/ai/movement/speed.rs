@@ -220,8 +220,8 @@ pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
 /// (0x00A6349E).
 pub const SLOPE_CUT: f64 = 0.65;
 
-/// The factor `MovementController::SlopeFactor` (0x00A63450) finds in state 2 out of combat (0x00A63472..0x00A634E7;
-/// the controller's own part is
+/// Part of `MovementController::SlopeFactor` (0x00A63450): the factor it finds in state 2 out of combat
+/// (0x00A63472..0x00A634E7; the controller's own part is
 /// [`MovementController::slope_factor`](super::movement_controller::MovementController::slope_factor)): `d = -(normal .
 /// heading) * 0.65` ([`SLOPE_CUT`]), none cut where `d` is not above 0 (level ground, downhill, a NaN: `TEST AH,0x41`
 /// at 0x00A634B4), else `1 - d`, and 0 where that is not above 0 (0x00A634C6). The heading is taken as given, not
