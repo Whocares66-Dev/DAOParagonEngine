@@ -254,13 +254,13 @@ impl Plugin for ScriptPlugin {
                     .in_set(crate::frame::FrameStepSet)
                     .after(crate::frame::frame_step),
             )
-            // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip
-            // set weighs its clips. Object visibility (`show_active`) runs after `CameraSystems::Write` so the
-            // cutscene's `CutHidden` (written in `Update`) takes effect on Frame 0 before visibility propagation.
+            // Done can deactivate an actor. Apply that and Update's CutHidden before the pose gate
+            // reads visibility so a newly visible actor gets its bones back on the first frame.
             .configure_sets(
                 PostUpdate,
                 ShowActiveSet
-                    .after(crate::camera::CameraSystems::Write)
+                    .after(crate::creature::clipset::advance)
+                    .before(crate::creature::pose_gate::gate_poses)
                     .before(TransformSystems::Propagate)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             )

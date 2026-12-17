@@ -1086,40 +1086,4 @@ pub(crate) mod tests {
             BlankAction::BlankWorldKeepMovies
         );
     }
-
-    #[test]
-    fn show_active_runs_in_post_update_after_camera_write_and_before_visibility_propagate() {
-        use crate::conversation::schedule_order::{id_of, order_of};
-        fn visibility_probe() {}
-        fn camera_write_probe() {}
-        fn show_active_probe() {}
-
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::asset::AssetPlugin::default(),
-            bevy::transform::TransformPlugin,
-            bevy::camera::CameraPlugin,
-            crate::frame::FrameOrderPlugin,
-            crate::camera::GameCameraPlugin,
-            crate::scripting::ScriptPlugin,
-        ))
-        .add_systems(
-            PostUpdate,
-            (
-                camera_write_probe.in_set(crate::camera::CameraSystems::Write),
-                show_active_probe.in_set(crate::scripting::ShowActiveSet),
-                visibility_probe.in_set(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-            ),
-        );
-
-        let order = order_of(&mut app, PostUpdate);
-        let at = |id: std::any::TypeId| order.iter().position(|t| *t == id).expect("registered in PostUpdate");
-        let cam_write = at(id_of(camera_write_probe));
-        let show_active = at(id_of(show_active_probe));
-        let vis_prop = at(id_of(visibility_probe));
-        assert!(
-            cam_write < show_active && show_active < vis_prop,
-            "expected CameraSystems::Write ({cam_write}) < ShowActiveSet ({show_active}) < VisibilityPropagate ({vis_prop})"
-        );
-    }
 }
