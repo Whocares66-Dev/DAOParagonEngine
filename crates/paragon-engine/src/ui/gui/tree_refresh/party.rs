@@ -2,6 +2,7 @@ use super::text::{TalkStrings, replace_text};
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::portrait::PortraitNames;
 use bevy::prelude::*;
+use paragon_core::game::abilities::gate::{CURRENT_CLASS, uses_mana as class_uses_mana};
 use paragon_core::gui::tree::{Member, Tree, effect_icons};
 use paragon_data::item_views::{ItemCache, item_view};
 use paragon_data::tables::{Cell, Tables};
@@ -184,21 +185,14 @@ pub(super) fn refresh(
             tint
         });
         // CCCreatureStats::SetClassHasMana (0x0071A070) uses the base class; the displayed class name uses the total.
-        let base_class = w.property(id, 27, paragon_core::world::properties::PropertyValue::Base) as i32;
+        let base_class = w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Base) as i32;
         member.class_has_mana = *uses_mana
             .entry(base_class)
-            .or_insert_with(|| paragon_core::game::abilities::gate::uses_mana(&data, base_class));
+            .or_insert_with(|| class_uses_mana(&data, base_class));
         member.class_name.clone_from(
             class_names
-                .entry(w.property(id, 27, paragon_core::world::properties::PropertyValue::Total) as i32)
-                .or_insert_with_key(|class| {
-                    install
-                        .worksheet_cell(3, *class, "NameStrRef")
-                        .ok()
-                        .and_then(|c| c.number())
-                        .and_then(|n| talks.string(n as u32))
-                        .unwrap_or_default()
-                }),
+                .entry(w.property(id, CURRENT_CLASS, paragon_core::world::properties::PropertyValue::Total) as i32)
+                .or_insert_with_key(|class| paragon_core::tables::cla_data::display_name(&data, *class)),
         );
         Some(())
     };

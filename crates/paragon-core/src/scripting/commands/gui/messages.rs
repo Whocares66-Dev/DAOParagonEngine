@@ -18,9 +18,7 @@ impl Functions<'_> {
         let class = m.pop_int()?;
         let data = self.game.tables;
         // No NameStrRef, no text: the read's answer tested at 0x00628EE4.
-        let text = cla_data::name_str_ref(data, class)
-            .and_then(|r| data.string(r))
-            .unwrap_or_default();
+        let text = cla_data::display_name(data, class);
         let icon = cla_data::icon(data, class);
         let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
         self.game

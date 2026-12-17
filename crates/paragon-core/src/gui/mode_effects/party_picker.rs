@@ -93,9 +93,7 @@ impl PartyPickerPhase {
         use crate::world::properties::PropertyValue::Total;
         let level = world.property(creature, crate::game::creature_update::LEVEL, Total) as i32;
         let class = world.property(creature, crate::game::abilities::gate::CURRENT_CLASS, Total) as i32;
-        let class = crate::tables::cla_data::name_str_ref(data, class)
-            .and_then(|name| data.string(name))
-            .unwrap_or_default();
+        let class = crate::tables::cla_data::display_name(data, class);
         let label = data.string(PICKER_LEVEL_LABEL).unwrap_or_default();
         Self::mouse_over_description(&label, level, &class)
     }

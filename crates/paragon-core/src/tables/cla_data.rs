@@ -24,6 +24,15 @@ table! { cla_data = 3 {
     achievement: Text "Achievement" 0x1E6721D3, absent by reader;
 } }
 
+/// Resolve the class label through the same column used by CCCreatureStats::SetClassName
+/// (0x00719FC0) and ShowSpecUnlockedNotification (0x00628E10). Views start with empty
+/// text, so an unresolved class cannot inherit another party member's label.
+pub fn display_name(data: &dyn Data, class: i32) -> String {
+    name_str_ref(data, class)
+        .and_then(|id| data.string(id))
+        .unwrap_or_default()
+}
+
 /// The rows' ids in the table's order (`CCCreature::CanLevelUp` 0x006ACBC0 walks by row index); none where there is no
 /// such table.
 pub fn ids(tables: &dyn Data) -> Option<Vec<i32>> {

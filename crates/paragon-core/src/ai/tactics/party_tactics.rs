@@ -135,8 +135,8 @@ impl PartyTactics {
         &self.rows
     }
 
-    /// A row by the scripts' index, counted from 1 (`EntryOf` 0x007ADCF0 hands `GetEntryAt` 0x007ADA40 the index less
-    /// 1, unsigned: 0 and below are past the end).
+    /// A row by the script's one-based index. `EntryOf` (0x007ADCF0) passes the converted index
+    /// straight to `GetEntryAt` (0x007ADA40).
     pub fn row(&self, index: i32) -> Option<&TacticRow> {
         self.rows.get(row_at(index)?)
     }
@@ -408,8 +408,7 @@ impl PartyTactics {
     }
 }
 
-/// The list's place of the scripts' row index, counted from 1: the index less 1, unsigned (`EntryOf` 0x007ADCF0), so 0
-/// and below are past the end.
+/// Script commands subtract one before calling EntryOf (e.g. GETTACTICCOMMANDITEM at 0x006614F0).
 fn row_at(index: i32) -> Option<usize> {
     usize::try_from(index.wrapping_sub(1) as u32).ok()
 }
