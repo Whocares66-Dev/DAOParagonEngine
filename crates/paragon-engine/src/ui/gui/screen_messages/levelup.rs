@@ -1,7 +1,7 @@
 use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::{SharedTree, dispatch::Cx};
 use bevy::prelude::*;
-use paragon_core::game_modes::chargen::gui_char_gen_base::AssignAbility;
+use paragon_core::game_modes::chargen::gui_char_gen_base::{AssignAbility, AssignAttribute};
 use paragon_core::gui::{full_screen::Screen, system::levelup_target};
 
 pub(super) fn levelup_message(
@@ -14,6 +14,8 @@ pub(super) fn levelup_message(
     cache: &crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {
+    // The message's words as they are (+4, +8, +0xC); a missing number is 0.
+    let words: Vec<&str> = args.split_whitespace().collect();
     match name {
         // Spending the points (`GoToLevelUp <creature> <flag>`: the record's button 0, a level-up alert's 1). The
         // handler (0x0060C700) opens nothing: it runs PLAYERLEVELUP (0x18) at once on the module with object 0 the
@@ -45,9 +47,6 @@ pub(super) fn levelup_message(
         // (`GUICharGenBase::HandleMessage_CharGenEndMessage` 0x007FCA90): a level-up's end, CHARGEN_END with the
         // message's mode and exit point, and `CharGenCreature` cleared; the creation screen is not up, so no paperdoll.
         "GUILevelUp.CharGenEnd" => {
-            // The message's three words as they are (+4, +8, +0xC).
-            let mut words = args.split_whitespace();
-            let words = std::array::from_fn::<_, 3, _>(|_| words.next().unwrap_or_default());
             let end = paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEnd::parse(&words);
             let paperdoll = tree.lock().front_end == 1;
             // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never
@@ -93,12 +92,11 @@ pub(super) fn levelup_message(
                 "GUILevelUp.AutoLevelUp" => {
                     paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_auto_level_up_message(module, creature)
                 }
-                // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
+                // The base's handler, as creation's (0x007FCE60): with no module nothing is raised and the message is
+                // not handled.
                 "GUILevelUp.CharGenAssignAbility" => {
-                    let mut tokens = args.split_whitespace();
-                    let tokens = std::array::from_fn::<_, 3, _>(|_| tokens.next().unwrap_or_default());
-                    let Some(e) = AssignAbility::parse(&tokens).handle_message(world) else {
-                        return true;
+                    let Some(e) = AssignAbility::parse(&words).handle_message(world) else {
+                        return false;
                     };
                     e
                 }
@@ -111,21 +109,16 @@ pub(super) fn levelup_message(
             };
             run_event(world, install, cache, talks, event);
         }
-        "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility" if tree.lock().up(Screen::LevelUp) => {
-            let (Some(&creature), Some(&a), Some(&b)) = (n.first(), n.get(1), n.get(2)) else {
-                return true;
+        // The base's handlers with the level-up screen up (0x007FCD90, 0x007FCE60): the ability's raises nothing with no
+        // module, and the message is then not handled.
+        "GUICharGen.CharGenAssignAttribute" if tree.lock().up(Screen::LevelUp) => {
+            let event = AssignAttribute::parse(&words).handle_message(world.module());
+            run_event(world, install, cache, talks, event);
+        }
+        "GUICharGen.CharGenAssignAbility" if tree.lock().up(Screen::LevelUp) => {
+            let Some(event) = AssignAbility::parse(&words).handle_message(world) else {
+                return false;
             };
-            let kind = if name == "GUICharGen.CharGenAssignAttribute" {
-                paragon_core::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES
-            } else {
-                paragon_core::gui::levelup::CHARGEN_ASSIGN_ABILITIES
-            };
-            let module = world.module();
-            let mut event = paragon_core::scripting::events::EventData::new(kind);
-            event.creator = module;
-            event.target = module;
-            event.data.set_objects(vec![creature as u32]);
-            event.data.set_ints(vec![a, b]);
             run_event(world, install, cache, talks, event);
         }
 
@@ -185,5 +178,38 @@ pub(super) fn run_event(
             }
         }
         Err(e) => warn!("level-up: event {kind}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With no module the base's ability handler raises nothing and does not handle the message, whichever screen's
+    /// name it comes by. [CharGenAssignAbility 0x007FCE60: the jump at 0x007FCE99, `XOR AL,AL` at 0x007FCF44]
+    #[test]
+    fn an_ability_assigned_with_no_module_is_not_handled() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let tree = SharedTree::default();
+        tree.lock().full_screens.show_only(Screen::LevelUp);
+        let mut world = paragon_core::world::World::default();
+        let module = world.module();
+        world.destroy(module);
+        let cache = crate::scripting::ScriptCache::default();
+        for name in ["GUICharGen.CharGenAssignAbility", "GUILevelUp.CharGenAssignAbility"] {
+            let handled = levelup_message(
+                name,
+                "3 12 0",
+                &[3, 12, 0],
+                &tree,
+                &mut world,
+                &install,
+                &cache,
+                &Talks::default(),
+            );
+            assert!(!handled, "{name}");
+        }
     }
 }

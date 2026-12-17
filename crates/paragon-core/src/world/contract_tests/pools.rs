@@ -736,3 +736,17 @@ fn a_pooled_creatures_resref_is_its_pools_resource() {
     assert_eq!(get_resref(&mut w, plain, plain), text("hurlock"));
     assert_eq!(get_resref(&mut w, plain, member), text("hurlock.utc"));
 }
+
+/// ResetPooledCreature 0x006AB900 plays pause (0x006AA7E0). Starting a stationary pause
+/// (RootMotion::Start 0x00A65BD0) must release the previous incarnation's gob.
+#[test]
+fn clip_sites_pool_reset_releases_the_old_gob() {
+    let (mut w, _, [id, _]) = pooled();
+    w.made_part(id, crate::animation::playing::PlayingRows::default)
+        .unwrap()
+        .play(148, None);
+    w.creature_data_mut(id).root_motion = crate::ai::movement::root_motion::holding_a_clip().of_row(148);
+    reset_taken(&mut w, id);
+    assert_eq!(idle_plays(&w), [id]);
+    assert!(!w.creature_data(id).root_motion.is_root_motion_clip_held());
+}

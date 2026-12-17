@@ -193,11 +193,20 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         pause: !ambient,
         replay: animation::replay_effect_animation(game.world, game.tables, creature, play_pause),
     };
-    // The replay is `CCCreature::Play` (0x006AA7E0) with its fourth argument set (`PUSH 0x1` at 0x00696531 and
-    // 0x00696566): the play's own half, which begins the root motion anew and lets go of the pair; the clip is the
-    // host's.
+    // The pause made the current animation (`AnimBase::SetCurrentAnimation` at 0x007F29E0..0x007F2A10, the base's
+    // record, the clip the host's), then the replay, `CCCreature::Play` (0x006AA7E0) at the blend -1.0 with its fourth
+    // argument set (`PUSH 0x1` at 0x00696531 and 0x00696566).
+    if shown.pause
+        && let Some(e) = game.world.entity_of(creature)
+        && let Some(mut rows) = game
+            .world
+            .ecs_mut()
+            .get_mut::<crate::animation::playing::PlayingRows>(e)
+    {
+        rows.play(crate::animation::playing::PAUSE, Some(game.tables));
+    }
     if let Some(row) = shown.replay {
-        crate::animation::play::played(game.world, game.tables, creature, row, true);
+        crate::animation::play::played(game.world, game.tables, creature, row, -1.0, true);
     }
     game.world.tell(ReleasePlay {
         creature,

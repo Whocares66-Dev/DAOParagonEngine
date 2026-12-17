@@ -2,7 +2,6 @@ use super::capture;
 use crate::save::savegame;
 use crate::save::test_support::{add_area, through_das};
 use glam::Vec3;
-use paragon_core::game::party::membership;
 use paragon_core::game::party::selection;
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
@@ -34,7 +33,7 @@ fn a_loaded_save_is_captured_again() {
         2,
         paragon_core::math::Vec3::ZERO,
     );
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     // The load's later steps: the saved events taken back, the saved selection applied (core's `save::game_load`).
     world.place_party_after_load(area, |_| {});
     // The selection and the leader, as the host restores them (savegame.rs).
@@ -112,7 +111,7 @@ fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
         ("tst100ar".to_owned(), "al_tst".to_owned()),
         ("tst200ar".to_owned(), "al_tst".to_owned()),
     ]);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
     capture(&world, None, tree, &Default::default(), &|_, _| None)
         .expect("capture")
@@ -228,7 +227,7 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
 
     let mut world = World::default();
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
 
     let fresh = capture(
@@ -289,7 +288,7 @@ fn loaded_hero_portrait_camera_survives_capture_and_das_resave() {
 fn new_game_capture_without_base_writes_campaign_resource_and_area_list() {
     let mut world = World::default();
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.enter(area);
     world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
     world.module_lists_mut().current_list = Some("bhm01al_tower".into());

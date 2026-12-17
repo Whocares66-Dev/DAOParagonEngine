@@ -16,8 +16,8 @@ use paragon_core::world::state::timer::WorldClock;
 
 /// Part of `CCObject::PlayOverlayAnimation` (0x00696B50): the draw or sheathe row's clip put on the body's upper layer
 /// at a 3.0 blend, not forced, as the rule allows (`paragon_core::game::performing::play_overlay_animation`): played
-/// only where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer
-/// has no weight yet (0x00696B99; the other row's clip does not matter). Whether the clip was played.
+/// only where the weapons are not as asked, the creature has the clip, an override or additive one, and the clip has
+/// no weight (`GetWeightById` at 0x00696B99, whoever played it). Whether the clip was played.
 pub(in crate::scripting) fn play_overlay_animation(
     world: &paragon_core::world::World,
     performer: &mut Performer,
@@ -40,10 +40,10 @@ pub(in crate::scripting) fn play_overlay_for_weapons(
     now: f32,
 ) -> bool {
     let row = paragon_core::game::performing::overlay_row(drawn);
-    let blocked = paragon_core::game::performing::overlay_blocked(performer.drawing.map(|d| (d.1, now - d.0)), drawn);
     if was != drawn
         && let Some((node, seconds)) = performer.clips.get(&row).copied()
-        && paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), false, blocked)
+        && let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0)
+        && paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), false, weighted)
     {
         player.play(node).set_weight(0.0);
         performer.upper = Some((node, now, seconds));
@@ -352,6 +352,20 @@ mod figure_tests {
     use crate::scripting::performer::tests_support::{creature, hands};
 
     use super::*;
+
+    /// 0x00696B50 checks GetWeightById, even if the weight came from a different overlay caller.
+    #[test]
+    fn clip_sites_weapon_overlay_declines_a_weighted_node() {
+        let node = AnimationNodeIndex::new(2);
+        let mut performer = Performer::new(AnimationNodeIndex::new(1), default());
+        performer.clips.insert(108, (node, 1.0));
+        performer
+            .kinds
+            .insert(node, paragon_core::animation::clip_set::Sampling::Override);
+        let mut player = AnimationPlayer::default();
+        player.play(node).set_weight(0.5);
+        assert!(!play_overlay_for_weapons(&mut performer, &mut player, false, true, 0.5));
+    }
 
     /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90,
     /// called at 0x006AA92A) for every row: the equip overlay that has run out is stopped and its layer let go, whether

@@ -103,19 +103,27 @@ impl ObjectReactions {
             last_hostile_actor: placed.last_hostile_actor,
             group_overridden: placed.group_overridden.map(i32::from),
             group_force_hostile: placed.group_force_hostile.map(i32::from),
-            listeners: placed
-                .event_listeners
-                .into_iter()
-                .map(|l| (l.event_type, l.object_ids.into_iter().map(|id| id as u32).collect()))
-                .collect(),
             event_script: placed.event_script,
             is_destroyable: placed.is_destroyable,
             plot: placed.plot,
             immortal: placed.immortal,
-            enabled_events: placed.enabled_events,
             group_id: placed.group_id,
             ai_level: placed.ai_level,
             conversation: placed.conversation,
+            ..Self::of_events(placed.event_listeners, placed.enabled_events)
+        }
+    }
+
+    /// An EventScripts block's listeners and switched-off events alone: an area's (`CCArea::ReadFromSave` 0x006882C0
+    /// reads nothing else of the block's object fields).
+    pub(super) fn of_events(listeners: Vec<file::EventListener>, enabled_events: Vec<i32>) -> Self {
+        Self {
+            listeners: listeners
+                .into_iter()
+                .map(|l| (l.event_type, l.object_ids.into_iter().map(|id| id as u32).collect()))
+                .collect(),
+            enabled_events,
+            ..Self::default()
         }
     }
 }

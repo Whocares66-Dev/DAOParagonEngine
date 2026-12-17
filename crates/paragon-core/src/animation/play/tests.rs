@@ -55,8 +55,8 @@ fn play_on(
         rows,
         object,
         row,
-        1.0,
         blend,
+        false,
         &Animation {
             base: true,
             has,
@@ -156,7 +156,7 @@ fn ccobject_play_queues_a_request_by_the_trees_loop_flag() {
             has: &|_| true,
             step_ms: &|_| 1000,
         };
-        assert_eq!(play(&mut w, &data, c, LOOK_CENTER, 1.0, -1.0, &animation), None);
+        assert_eq!(play(&mut w, &data, c, LOOK_CENTER, -1.0, false, &animation), None);
         let r = w.animation_requests(c).unwrap();
         assert_eq!(
             (r.held.len(), r.once.len()),
@@ -426,8 +426,8 @@ fn play_row(w: &mut World, data: &crate::test_support::TableRows, object: u32, r
         data,
         object,
         row,
-        1.0,
         blend,
+        false,
         &Animation {
             base: true,
             has: &|r| r < 100,
@@ -488,8 +488,8 @@ fn ccobject_play_falls_back_to_a_creatures_replacement() {
             &rows,
             object,
             row,
-            1.0,
             -1.0,
+            false,
             &Animation {
                 base,
                 has: &|r| r < 100,

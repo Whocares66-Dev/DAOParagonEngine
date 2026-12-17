@@ -901,7 +901,7 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
         crate::game::items::inventory::put_in(&mut f.game, other, theirs);
     });
     for c in [hero, other] {
-        crate::world::creature::restore_state::restore_state(&mut b.w, c);
+        crate::world::creature::restore_state::restore_state(&mut b.w, &crate::test_support::Tables::NONE, c);
     }
     assert!(b.data(worn).droppable && b.data(packed).droppable);
     assert!(!b.data(theirs).droppable);

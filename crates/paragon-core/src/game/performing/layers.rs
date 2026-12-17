@@ -88,8 +88,7 @@ pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32
 }
 
 /// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the
-/// animation playing in the main node, or the draw or sheathe overlay that has run any time (it rises from 0, as
-/// `performing::overlay_blocked` has it). The row 0 is never active: `GetWeightById` gives 0 for it without looking
+/// animation playing in the main node, or the draw or sheathe overlay that has run any time (it rises from 0). The row 0 is never active: `GetWeightById` gives 0 for it without looking
 /// (0x00A5F817), though the movement controller records 0 as playing while it walks.
 pub fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
     row != 0 && (playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began))

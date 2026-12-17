@@ -75,6 +75,8 @@ fn turn_step(facing: f32, target: f32, rate: f32, dt: f32) -> (f32, bool) {
 ///   [`InView`](crate::world::rooms::RoomSeen::InView) where either is in view, else
 ///   [`SeenBefore`](crate::world::rooms::RoomSeen::SeenBefore) where either was seen before, else
 ///   [`NeverSeen`](crate::world::rooms::RoomSeen::NeverSeen) (0x0074D9A4-0x0074D9C2).
+/// - The collision event's byte (+0x6CD) cleared (0x0074D9D0), so it may be raised again
+///   ([`crate::game::traps::raise_placeable_collision_event`]).
 /// - +0x610 is `!door`: `InitFields` (0x0074EA90) sets it at 0x0074EC9A and `SetLocation` (0x00750B10) clears it at
 ///   0x00750C47, right after it registers the placeable as a door between its rooms (`RegisterDoorBetweenRooms`
 ///   0x0068C190, CALL at 0x00750C39); nothing else writes it but the copy (0x00752373). So `door` is whether the
@@ -92,7 +94,7 @@ fn turn_step(facing: f32, target: f32, rate: f32, dt: f32) -> (f32, bool) {
 /// ([`crate::world::rooms::LAYOUT_CHUNK`], whose +0x100 the host does not keep) is in view, as its darkness is 0.
 ///
 /// Done elsewhere: its animation events (`DispatchAnimationEvents` 0x0069A600, at 0x0074D8C9) are the app's clip
-/// readers; the repeat byte +0x6CD cleared (0x0074D9D0) is [`crate::game::traps::on_trigger`]'s once a step; the fade
+/// readers; the fade
 /// applied to a placeable shown (`ApplyFade` 0x00695080, at 0x0074D9FD) is the app's drawing of the stored fade; its
 /// turn (`UpdateTurn` 0x0074CE50, at 0x0074DA28) is [`placeable_update_turn`], run in the placeable's world update.
 ///
@@ -177,6 +179,7 @@ pub fn placeable_ai_update_parts(
         room_visibility::set_model_shown_in_room(model, shown);
     }
     if let Some(h) = placeable {
+        h.collision_event_raised = false; // 0x0074D9D0
         if let Some(d) = tint_alpha {
             h.room_darkness = d; // 0x0074D944
         }

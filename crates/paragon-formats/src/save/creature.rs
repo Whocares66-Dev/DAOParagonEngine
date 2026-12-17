@@ -306,6 +306,8 @@ pub struct SavedCreature {
     pub morph: Vec<u8>,
     /// SavegamePlayerSoundSet (16951).
     pub sound_set: Option<String>,
+    /// SavegameDefaultSoundSet (16952): the set a rebuilt appearance goes back to.
+    pub default_sound_set: Option<String>,
     /// Each class and its rank (16464: 16465, 16466).
     pub class_ranks: Option<Vec<(i32, i32)>>,
     pub commands: Vec<SavedCommand>,
@@ -420,6 +422,7 @@ impl SavedCreature {
             vars: variables::read(s),
             morph: fields::bytes(s, l::PLAYER_MORPH),
             sound_set: fields::text(s, l::PLAYER_SOUND_SET),
+            default_sound_set: fields::text(s, l::DEFAULT_SOUND_SET),
             class_ranks: s.has(l::CLASS_RANK_LIST).then(|| {
                 s.map_structs(l::CLASS_RANK_LIST, |r| {
                     (

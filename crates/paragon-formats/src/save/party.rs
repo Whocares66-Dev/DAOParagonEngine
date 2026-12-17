@@ -78,8 +78,8 @@ pub struct SavedParty {
     pub new_items: Vec<u32>,
     /// The plot manager's plots (16400's 16401).
     pub plots: Vec<SavedPlot>,
-    /// The conversation lines seen (16503).
-    pub seen_lines: Vec<u32>,
+    /// The conversation lines seen (16503), none where the save has not the list.
+    pub seen_lines: Option<Vec<u32>>,
     /// The journal's unread codex entries (16400's 16521).
     pub unread_codex: Vec<String>,
 }
@@ -128,7 +128,7 @@ impl SavedParty {
             }),
             new_items: s.map_structs(l::NEW_ITEMS, |n| fields::dword(n, l::NEW_ITEM_ID).unwrap_or(0)),
             plots,
-            seen_lines: s.numbers(l::SEEN_LINES),
+            seen_lines: s.has(l::SEEN_LINES).then(|| s.numbers(l::SEEN_LINES)),
             unread_codex,
         }
     }

@@ -24,11 +24,11 @@ use paragon_core::world::World;
 use performer::effects::effect_poses;
 use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::evade, level_of_detail::lod_bands,
-    level_of_detail::scene_fades, mode_trees::appear_clips, mode_trees::apply_mode_trees,
-    places::draw_pass_creature_place, places::draw_places, places::mark_named_nodes, places::places_to_world,
-    places::teleport_drawings, play_rows::animation_requests, play_rows::freeze_statues, play_rows::give_kept_rows,
-    play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations, play_rows::start_rows,
-    play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    level_of_detail::scene_fades, mode_trees::apply_mode_trees, places::draw_pass_creature_place, places::draw_places,
+    places::mark_named_nodes, places::places_to_world, places::teleport_drawings, play_rows::animation_requests,
+    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
+    play_rows::saved_animations, play_rows::show_played, play_rows::start_rows, play_rows::statues,
+    stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
 };
 
 /// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
@@ -75,10 +75,10 @@ impl Plugin for ScriptPlugin {
             .add_systems(First, crate::frame::follow_pause.before(bevy::time::TimeSystems))
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<crate::audio::creature_sound::StopAllSounds>()
-            // The rows played on the bodies, the rules' and the app's in the order of their calls, which `play_rows`
-            // reads; the appear clips and what a sync effect's removal left the body to do.
+            // The rows the app asks played on the bodies (`play_rows`), what every play handed the bodies' animation
+            // bases (`show_played`), and what a sync effect's removal left the body to do.
             .add_message::<paragon_core::animation::play::RowPlay>()
-            .add_message::<paragon_core::animation::play::AppearClip>()
+            .add_message::<paragon_core::animation::play::Played>()
             .add_message::<paragon_core::game::effects::sync_pair::Released>()
             // What the rules ask of a creature's walker, carried out after the deaths (`clear_paths`, `hard_stops`,
             // `setup_movement_paths`).
@@ -109,8 +109,8 @@ impl Plugin for ScriptPlugin {
                     log_notes,
                     evade,
                     effect_poses,
-                    appear_clips,
                     play_rows,
+                    show_played,
                     die.run_if(die_needed),
                     // The drawings put where the world's frame left their objects, those a script placed as a teleport,
                     // before the poses are read from them.
@@ -131,7 +131,7 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (
                     mark_named_nodes.before(places_to_world),
-                    start_rows.before(play_rows).after(appear_clips),
+                    start_rows.before(play_rows).after(effect_poses),
                     // A restored creature's saved looping row is its load's, before the world's frame resumes its
                     // commands; a row kept while a creature was not drawn is given to its drawing first.
                     (
@@ -141,7 +141,7 @@ impl Plugin for ScriptPlugin {
                         .chain()
                         .before(world_pass::world_frame),
                     statues.after(world_pass::world_frame).before(play_rows),
-                    freeze_statues.after(play_rows),
+                    freeze_statues.after(show_played),
                     // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and
                     // the physics let go. `death_hooks` runs before `die` so its `hard_stop` does not wipe the death
                     // clip's root motion queued by `start_death`.
@@ -253,12 +253,7 @@ impl Plugin for ScriptPlugin {
             )
             // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a
             // load's routine makes the next area's.
-            .add_systems(
-                Last,
-                objects::despawn_gone
-                    .in_set(crate::frame::LastPhase::Despawn)
-                    .before(crate::world::transition::update_loading_mode),
-            )
+            .add_systems(Last, objects::despawn_gone.in_set(crate::frame::LastPhase::Despawn))
             // `FrameStep` (0x004025C0): the animation manager's update after the frame clock's.
             .add_systems(
                 Update,

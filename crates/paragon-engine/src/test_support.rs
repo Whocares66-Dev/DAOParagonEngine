@@ -50,3 +50,6 @@ pub fn shared_ground(level: &str) -> Option<Ground> {
     grounds.insert(level.to_owned(), ground.clone());
     Some(ground)
 }
+
+#[path = "../../paragon-formats/tests/support/gff3.rs"]
+pub mod fixture;

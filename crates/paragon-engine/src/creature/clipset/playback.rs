@@ -15,9 +15,8 @@ impl ClipSet {
     }
 
     /// Plays the animation table's `row` as the main clip, `node` its clip, fading out the one before it over `blend`
-    /// (zero: at once), the row recorded in the body's `rows` by
-    /// [`set_current_animation`](Self::set_current_animation). It does not loop unless the caller asks; what was asked
-    /// of [`ClipSet::then`] for the clip before is let go.
+    /// (zero: at once), the row recorded in the body's `rows` (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, core's
+    /// [`PlayingRows::play`], which says whether the clip starts again) and shown ([`show`](Self::show)).
     pub fn play<'p>(
         &mut self,
         rows: &mut PlayingRows,
@@ -26,11 +25,27 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
+        let restart = rows.play(row, self.table_ref()); // PlayOnAnimBase's call at 0x00695932
+        self.show(player, row, node, blend, restart)
+    }
+
+    /// Part of `AnimBase::PlayCurrentAnimation` (0x00A5F9C0): the row recorded already shown as the main clip, `node`
+    /// its clip, the one before faded out over `blend`; a clip not started again (`restart` false: a looping row
+    /// that was already the current one in the same tree, the return at 0x00A5FA21) goes on as it was. It does not
+    /// loop unless the caller asks; what was asked of [`ClipSet::then`] for the clip before is let go.
+    pub fn show<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        row: i32,
+        node: AnimationNodeIndex,
+        blend: Duration,
+        restart: bool,
+    ) -> &'p mut ActiveAnimation {
         if row != MOVEMENT_ANIMATION {
             self.release_movement_leaves(player, node, blend);
         }
-        self.set_current_animation(rows, row); // PlayOnAnimBase's call at 0x00695932
-        self.play_node(player, node, blend)
+        self.next.clear();
+        self.play_node_leaving(player, node, blend, blend, restart)
     }
 
     /// The row a creature restored from a save was saved looping, `node` its clip, played as the main clip over `blend`
@@ -45,11 +60,8 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
-        if row != MOVEMENT_ANIMATION {
-            self.release_movement_leaves(player, node, blend);
-        }
-        rows.load_saved(row, self.table_ref());
-        self.play_node(player, node, blend)
+        let restart = rows.load_saved(row, self.table_ref());
+        self.show(player, row, node, blend, restart)
     }
 
     /// A clip the movement controller plays as its tree's own (a cycle): recorded as the movement tree,
@@ -91,8 +103,9 @@ impl ClipSet {
         let idle = paragon_core::ai::movement::transition::enter_idle(rows.current())?;
         // Movement's `EnterIdle` fades out only the main movement leaf here while `play_loops` stops any secondary
         // locomotion leaves together via `StopClipGroup` (`StopLeafClips` 0x00A69AA0).
-        self.set_current_animation(rows, idle.row);
-        let active = self.play_node(player, pause, blend);
+        let restart = rows.play(idle.row, self.table_ref());
+        self.next.clear();
+        let active = self.play_node_leaving(player, pause, blend, blend, restart);
         rows.set_next(idle.next);
         Some(active)
     }
@@ -142,7 +155,7 @@ impl ClipSet {
         let next_weight = next.map_or(0.0, |n| self.weight_of(player, n));
         let handover = play_transition(rows.current(), next_row, next_weight);
         for _ in 0..handover.records {
-            self.set_current_animation(rows, MOVEMENT_ANIMATION);
+            rows.play(MOVEMENT_ANIMATION, self.table_ref());
         }
         // The next animation to 0 over the tree's blend (0x00A6A6CE); the main clip's fade is the play's below.
         if let Some(next) = next.filter(|&n| Some(n) != self.main && n != node) {
@@ -154,7 +167,7 @@ impl ClipSet {
         };
         self.release_movement_leaves(player, node, left);
         self.next.clear();
-        self.play_node_leaving(player, node, blend, left)
+        self.play_node_leaving(player, node, blend, left, true)
     }
 
     /// A clip's weight as the animation base answers it (`AnimBase::GetWeight` 0x00A5EFA0): its tween's, 0 for a clip
@@ -165,33 +178,17 @@ impl ClipSet {
             .map_or(0.0, |a| self.tweens.get(&node).map_or(a.weight(), WeightTween::weight))
     }
 
-    /// The clip itself: the main one replaced, the one before faded out over `blend`.
-    fn play_node<'p>(
-        &mut self,
-        player: &'p mut AnimationPlayer,
-        node: AnimationNodeIndex,
-        blend: Duration,
-    ) -> &'p mut ActiveAnimation {
-        self.next.clear();
-        self.play_node_leaving(player, node, blend, blend)
-    }
-
-    /// [`play_node`](Self::play_node) with the clip before the main one faded out over `left`.
+    /// The clip itself: the main one replaced, the one before faded out over `left`, the new one taken up over `blend`;
+    /// the main clip not `restart`ed goes on as it was.
     fn play_node_leaving<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
         node: AnimationNodeIndex,
         blend: Duration,
         left: Duration,
+        restart: bool,
     ) -> &'p mut ActiveAnimation {
-        // A looping clip asked for again is not restarted nor blended again (AnimBase's switch 0x00A5F9C0, returning at
-        // 0x00A5FA21; the ids it compares are the same clip's here: DAOLib dev/ANIMATION.md). A one-shot always
-        // restarts.
-        let looping_again = self.main == Some(node)
-            && player
-                .animation(node)
-                .is_some_and(|a| !a.is_paused() && a.repeat_mode() == RepeatAnimation::Forever);
-        if looping_again {
+        if !restart && self.main == Some(node) && player.animation(node).is_some() {
             return player.animation_mut(node).expect("checked above");
         }
         // The clip before it is let go and this one taken up, both over the blend, from the weights they have
@@ -214,11 +211,22 @@ impl ClipSet {
         active
     }
 
-    /// A play recorded in the game's rows (`AnimBase::SetCurrentAnimation` 0x00A5FCC0, which every play of the exe goes
-    /// through, whether or not the clip is started again), the next row read from the set's table and the body's trees
-    /// (the rows' own, [`PlayingRows::trees`]).
-    fn set_current_animation(&self, rows: &mut PlayingRows, row: i32) {
-        rows.play(row, self.table_ref());
+    /// Part of `AnimBase::PlayAnimationById` (0x00A5E670) for a clip played beside the main one (an animation request,
+    /// `CCObject::UpdateMovement` 0x00697C90): started at weight 0, rising to 1 over `blend` (the node's
+    /// `WeightTween::SetLinear` 0x00815130 from a tween begun at 0).
+    pub fn play_beside<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        node: AnimationNodeIndex,
+        blend: Duration,
+    ) -> &'p mut ActiveAnimation {
+        self.releasing.retain(|&n| n != node);
+        let mut tween = WeightTween::at(0.0);
+        tween.set_linear(1.0, blend);
+        self.tweens.insert(node, tween);
+        let active = player.start(node);
+        active.set_weight(0.0);
+        active
     }
 
     /// The main clip at `node` reached its BlendStart mark (`CCObject::OnAnimEventBlendStart` 0x00696BD0 on a normal
@@ -286,18 +294,28 @@ impl ClipSet {
         self.next.push(next);
     }
 
-    /// Play Done's next clip without clearing the rest of its transition chain.
+    /// Done of a body that draws no object (`CCObject::OnAnimEventAnimationDone` 0x00696C50, its `Play` of
+    /// `GetNextAnimation` at 0x00696CEB): the body's next row as the clip ends played at the blend 3.0, its clip the
+    /// one [`then`](Self::then) or [`follow`](Self::follow) gave for that row; the rest of the chain kept for the clips
+    /// after it.
     pub(super) fn play_next(&mut self, rows: &mut PlayingRows, player: &mut AnimationPlayer) {
-        if !self.next.is_empty() && self.done(player) {
-            let next = self.next.remove(0);
-            if next.row != MOVEMENT_ANIMATION {
-                self.release_movement_leaves(player, next.node, DONE_BLEND);
-            }
-            self.set_current_animation(rows, next.row);
-            let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND);
-            if next.repeat {
-                active.repeat();
-            }
+        if self.next.is_empty() || !self.done(player) {
+            return;
+        }
+        let row = rows.next();
+        let restart = rows.play(row, self.table_ref());
+        let Some(at) = self.next.iter().position(|n| n.row == row) else {
+            self.next.clear();
+            return;
+        };
+        let next = self.next.remove(at);
+        self.next.drain(..at);
+        if next.row != MOVEMENT_ANIMATION {
+            self.release_movement_leaves(player, next.node, DONE_BLEND);
+        }
+        let active = self.play_node_leaving(player, next.node, DONE_BLEND, DONE_BLEND, restart);
+        if next.repeat {
+            active.repeat();
         }
     }
 

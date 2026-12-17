@@ -223,16 +223,6 @@ pub fn check_targeting(game: &mut Game<'_>) {
     game.world.input_mut().aim.put_back(aim, ended);
 }
 
-impl crate::input::InputState {
-    /// A script's `RequestTarget` (`Interface::request_target`, 0x00664840) begun as the aim (`BeginScriptTargeting`
-    /// 0x0070BB70): the request taken from the interface.
-    pub fn begin_requested_targeting(&mut self, interface: &mut crate::gui::Interface) {
-        if let Some(request) = interface.target_request.take() {
-            self.aim.begin_script_targeting(request);
-        }
-    }
-}
-
 /// `GameModeExplore::UseAbility` (0x00711680): the order given on `target` or at `point` (`Orders::UseAbility`
 /// 0x007F6690), then the aim ended whatever the order did (core's
 /// [`crate::gui::explore_actions::game_mode_explore_use_ability`]).

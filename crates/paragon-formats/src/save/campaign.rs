@@ -46,8 +46,8 @@ pub struct SavedCampaign {
     pub entry_area_list: String,
     pub entry_position: [f32; 3],
     pub entry_orientation: [f32; 3],
-    /// Group ids and the groups each is hostile to (16450: 16451, 16452).
-    pub groups: Vec<(i32, Vec<i32>)>,
+    /// Group ids and the groups each is hostile to (16450: 16451, 16452), none where the save has not the list.
+    pub groups: Option<Vec<(i32, Vec<i32>)>>,
     pub journal_active: Vec<SavedQuest>,
     pub journal_completed: Vec<SavedQuest>,
     /// The journal's orphans (16522).
@@ -103,16 +103,17 @@ impl SavedCampaign {
             entry_area_list: fields::text(s, l::ENTRY_AREA_LIST).unwrap_or_default(),
             entry_position: fields::vec3(s, l::ENTRY_POSITION).unwrap_or_default(),
             entry_orientation: fields::vec3(s, l::ENTRY_ORIENTATION).unwrap_or(DEFAULT_ENTRY_ORIENTATION),
-            groups: s
-                .structs(l::GROUP_LIST)
-                .iter()
-                .map(|g| {
-                    (
-                        fields::int(g, l::GROUP_ID).unwrap_or(0),
-                        fields::ints(g, l::GROUP_HOSTILES),
-                    )
-                })
-                .collect(),
+            groups: s.has(l::GROUP_LIST).then(|| {
+                s.structs(l::GROUP_LIST)
+                    .iter()
+                    .map(|g| {
+                        (
+                            fields::int(g, l::GROUP_ID).unwrap_or(0),
+                            fields::ints(g, l::GROUP_HOSTILES),
+                        )
+                    })
+                    .collect()
+            }),
             journal_active: journal.active,
             journal_completed: journal.completed,
             journal_bare: journal.orphans,

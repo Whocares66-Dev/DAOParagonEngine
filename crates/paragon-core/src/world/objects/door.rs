@@ -86,11 +86,12 @@ pub(crate) fn update_door_collision(game: &mut Game<'_>, o: u32, in_scene: bool)
     }
 }
 
-/// `GameModeController::ShowRoofsForScene(restore)` (0x006403F0), the doors' side: every placeable of the
-/// controlled creature's area has its door collision and fade written again, with `in_scene` set only when the
-/// scene ends (`restore`) while the mode is still a conversation or a cutscene: so a door is drawn opaque through a
-/// scene and by its state after it. The host calls this as a conversation or a cutscene begins (`restore` false)
-/// and ends (true).
+/// Part of `GameModeController::ShowRoofsForScene` (0x006403F0), the doors' side (the roofs' is
+/// [`crate::game_modes::roof_fade::RoofFade::show_roofs_for_scene`]): every placeable of the controlled creature's
+/// area has its door collision and fade written again, with `in_scene` set only when the scene ends (`restore`) while
+/// the mode is still a conversation or a cutscene: so a door is drawn opaque through a scene and by its state after
+/// it. The host runs this for each [`crate::game_modes::roof_fade::ShowRoofsForScene`] told, where the scene modes
+/// call it.
 pub fn show_doors_for_scene(game: &mut Game<'_>, restore: bool) {
     let scene_mode = is_scene_mode(game.world);
     let area = crate::game::party::player::controlled_area(game.world);

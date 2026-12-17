@@ -119,6 +119,16 @@ pub trait Data {
     ) -> Option<crate::ai::movement::root_motion::Clip> {
         None
     }
+    /// Part of `CCCreature::HasAnimation` (0x00694E70): the host's answer of `row` on the creature's body, as
+    /// [`crate::animation::play::played`] asks it; none where the host cannot say (no body drawn, no clips).
+    fn has_animation(&self, _world: &World, _object: u32, _row: i32) -> Option<bool> {
+        None
+    }
+    /// Part of `CCCreature::AnimationStepLength` (0x006957A0): [`crate::animation::animation_step_length`] of `row` on
+    /// the creature's body in ms, its clips' lengths and events the host's; 0 where it has none.
+    fn animation_step_length(&self, _world: &World, _object: u32, _row: i32) -> i32 {
+        0
+    }
     /// What a body's trees `trees` say of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
     /// [`crate::animation::is_animation_looping`]): none where the host has no trees' files or the set is empty (no
     /// model loaded), `Some(None)` where no tree of the set has the row's own clip (its Replacement is not followed),

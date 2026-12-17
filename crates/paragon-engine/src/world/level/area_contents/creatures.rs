@@ -84,12 +84,11 @@ pub(super) fn make_creatures(
         if let Some(t) = &template {
             paragon_core::world::creature::set_sound_set::load_sound_set(world, object, &t.sound_set);
         }
-        if let Some(s) = world.script_state_mut(object) {
-            if let Some(t) = template.as_mut() {
-                s.script = std::mem::take(&mut t.script);
-                s.locals = std::mem::take(&mut t.locals);
-            }
-            placed.set_vars(&mut s.locals);
+        if let Some(s) = world.script_state_mut(object)
+            && let Some(t) = template.as_mut()
+        {
+            s.script = std::mem::take(&mut t.script);
+            s.locals = std::mem::take(&mut t.locals);
         }
         if let Some(m) = world.model_state_mut(object) {
             m.appearance = appearance.unwrap_or(0);
@@ -238,7 +237,7 @@ pub(super) fn make_creatures(
                     // `LoadEquipItemList`), so before `RestoreState` and before its SPAWN is queued.
                     paragon_core::game::effects::death::spawn_dead(&mut f.game, object);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
-                    paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
+                    paragon_core::world::creature::restore_state::restore_state(f.game.world, f.game.tables, object);
                 });
                 worn = Some(crate::creature::character::worn_items(world, object));
             }

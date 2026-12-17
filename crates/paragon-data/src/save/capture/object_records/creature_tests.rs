@@ -324,3 +324,49 @@ fn save_to_struct_0x006b2470_writes_the_backpack_only_outside_the_pool() {
     let member = creature_of(&world, ids[0], false, &|_, _| None).expect("sten");
     assert!(member.backpack.as_deref().unwrap_or_default().is_empty());
 }
+
+#[test]
+fn audit_save_default_voice_survives_a_temporary_sound_set() {
+    // CCCreature::SaveToStruct 0x006B2470 and LoadFromStruct 0x006BE980 transfer
+    // SavegameDefaultSoundSet (16952) separately from SavegamePlayerSoundSet (16951).
+    use paragon_core::world::creature::set_sound_set::set_sound_set;
+    let (mut world, _) = party_area();
+    let hero = world.hero();
+    set_sound_set(&mut world, hero, "chosen", true);
+    set_sound_set(&mut world, hero, "temporary", false);
+    let record = creature_of(&world, hero, true, &|_, _| None).unwrap();
+    let (mut loaded, _) = party_area();
+    let id = loaded.hero();
+    set_sound_set(&mut loaded, id, "template", true);
+    savegame::saved_objects::apply_creature(&mut functions(&mut loaded), id, &record);
+    let voice = &loaded.creature(id).unwrap().voice;
+    assert_eq!(
+        (voice.sound_set.as_str(), voice.default_sound_set.as_str()),
+        ("temporary", "chosen")
+    );
+}
+
+#[test]
+fn audit_save_unchanged_template_script_is_not_an_override() {
+    // CCObject::ReadFields 0x0069AAD0 clears eventScriptSet for the UTC script.
+    // CCObject::SaveToStruct 0x00697EE0 emits the script only with that flag.
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let data = crate::install_data::InstallData::new(&install, None);
+    let (mut world, _) = party_area();
+    let hero = world.hero();
+    assert!(crate::save::campaign::hero_template_script(
+        &mut world,
+        &install,
+        hero,
+        "default_player",
+        &data
+    ));
+    let record = creature_of(&world, hero, true, &|_, _| None).unwrap();
+    assert!(
+        record.event_script.as_deref().unwrap_or_default().is_empty(),
+        "{:?}",
+        record.event_script
+    );
+}

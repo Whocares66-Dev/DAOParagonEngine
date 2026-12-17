@@ -586,3 +586,23 @@ fn keep_in_view_0x00770bb0_out_of_sight_the_grab_stays() {
     c.tactical_step(&mut rig_seeing(), &stage.frame(), &target, FRAME);
     assert_eq!((c.drag_anchor, c.drag), (Some(ANCHOR), drag));
 }
+
+/// PlayerPan 0x007703F0 subtracts the movement from the axis pair even at (-1, -1).
+#[test]
+fn proof_camera_drag_anchors_from_the_absent_cursor_axis_pair() {
+    let mut c = panning(Vec3::ZERO, Vec3::ZERO, None);
+    let stage = pan_stage(false, None);
+    c.player_pan(&rig_seeing(), &stage.frame(), &creature(), &dragged(-4.0, 2.0), FRAME);
+    assert_eq!(c.drag_anchor, Some([3, -3]));
+}
+
+/// PlayerPan 0x007703F0 starts both hits at zero. A parallel IntersectSegment (0x004D4300) leaves them there.
+#[test]
+fn proof_camera_parallel_drag_uses_zero_hits_instead_of_the_previous_offset() {
+    let mut c = panning(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Some([50, 50]));
+    let stage = pan_stage(false, Some([58, 50]));
+    let mut frame = stage.frame();
+    frame.ground_under = &|_, _| None;
+    c.player_pan(&rig_seeing(), &frame, &creature(), &dragged(-1.0, 0.0), FRAME);
+    assert_eq!(c.drag, Vec3::ZERO);
+}

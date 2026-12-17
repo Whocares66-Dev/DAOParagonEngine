@@ -1,7 +1,7 @@
 use bevy::animation::{AnimationPlayer, RepeatAnimation};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
+use paragon_core::animation::clip_end::{EndedClip, clip_done};
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::object_table::Objects;
@@ -50,8 +50,9 @@ fn ended_clip(
 /// are its performer's (the graph it plays); a player with none plays every clip as the normal tree's. A set whose body
 /// has no rows yet (put on its drawing in this frame's commands, not yet applied) waits a frame.
 ///
-/// A main clip's Done can deactivate its script object. Apply that rule before handing off to the next clip, in
-/// the order the sets raised Done and before Bevy advances the players.
+/// The hand-on of an object's body is core's Done (its next row played, or its deactivation, in the order the sets
+/// raised Done and before Bevy advances the players): what was asked of [`ClipSet::then`] is let go. A body that draws
+/// no object hands on through it ([`ClipSet::play_next`]).
 pub fn advance(
     mut commands: Commands,
     mut frame: super::Advancing,
@@ -71,13 +72,13 @@ pub fn advance(
             && let Some(object) = crate::scripting::objects::named_in(&frame.ids, naming)
         {
             set.done_raised = true;
+            set.next.clear();
             let ended = ended_clip(&set, rows, &player, kinds, install);
             commands.queue(move |world: &mut World| -> Result {
-                let done = match ended {
-                    Some((clip, playing)) => rules::with_tables(world, |game| clip_done(game, object, clip, playing)),
-                    None => AnimationDone::Handled,
-                };
-                world.run_system_cached_with(finish_done, (entity, done, dt))?;
+                if let Some((clip, playing)) = ended {
+                    rules::with_tables(world, |game| clip_done(game, object, clip, playing));
+                }
+                world.run_system_cached_with(finish_done, (entity, dt))?;
                 Ok(())
             });
             continue;
@@ -86,14 +87,10 @@ pub fn advance(
     }
 }
 
-fn finish_done(In((entity, done, dt)): In<(Entity, AnimationDone, f32)>, mut frame: super::Advancing) {
+fn finish_done(In((entity, dt)): In<(Entity, f32)>, mut frame: super::Advancing) {
     if let Ok((_, mut set, mut player, performer, _)) = frame.sets.get_mut(entity)
         && frame.rows.of(entity).is_some()
     {
-        if done == AnimationDone::Deactivated && !set.next.is_empty() {
-            // Deactivated in place of the next play (0x00696CC7).
-            set.next.clear();
-        }
         advance_set(
             entity,
             &mut set,

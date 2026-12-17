@@ -918,7 +918,7 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
     );
     assert_eq!(
         (c.creature_time_before_decay, c.groups.clone()),
-        (None, vec![(3, vec![4])])
+        (None, Some(vec![(3, vec![4])]))
     );
     let q = &c.journal_active[0];
     assert_eq!(

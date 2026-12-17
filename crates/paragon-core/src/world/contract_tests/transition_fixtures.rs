@@ -90,7 +90,6 @@ pub(super) fn turned(w: &mut World, id: u32, turn: crate::math::Quat) {
 pub(super) fn arrival_at(at: Vec3, facing: f32) -> crate::world::transition::Arrival {
     crate::world::transition::Arrival {
         at,
-        right: Vec3::new(1.0, 0.0, 0.0),
         ahead: Vec3::new(0.0, 1.0, 0.0),
         facing,
     }
@@ -121,8 +120,8 @@ pub(super) fn party_members(w: &World) -> Vec<u32> {
     crate::game::party::membership::members(w)
 }
 
-/// A party crossing from "old" to "new": the hero and an active ally, the ally still in "old" at (5, 5, 0), the hero
-/// already put into "new" by the transition: (world, hero, ally, new).
+/// A party crossing from "old" to "new": the hero and an active ally, both still in "old" (the ally at (5, 5, 0)), as
+/// the party is before its placement: (world, hero, ally, new).
 pub(super) fn party_crossing() -> (World, u32, u32, u32) {
     let mut w = bare_world();
     let hero = w.hero();
@@ -131,23 +130,25 @@ pub(super) fn party_crossing() -> (World, u32, u32, u32) {
     enter(&mut w, hero, old);
     let ally = object(&mut w, old, ObjectType::Creature, "ally", Vec3::new(5.0, 5.0, 0.0));
     follower_state(&mut w, ally, 1);
-    enter(&mut w, hero, new);
     (w, hero, ally, new)
 }
 
-/// `GameModeLoading::PlaceParty` (0x006C73C0) at `arrival`, `safe` standing for `CCArea::GetSafeLocation` (asked with
-/// the member and its spot): the creatures the pause row was played on, and the members asked of `safe` with their
-/// spots.
+/// `GameModeLoading::PlaceParty` (0x006C73C0) into `area` at `arrival`, `safe` standing for
+/// `CCArea::GetSafeLocation` (asked with the member and its spot): the creatures the pause row was played on, and the
+/// members asked of `safe` with their spots.
 pub(super) fn place_party(
     w: &mut World,
+    area: u32,
     arrival: crate::world::transition::Arrival,
     mut safe: impl FnMut(u32, Vec3) -> Option<Vec3>,
 ) -> (Vec<u32>, Vec<(u32, Vec3)>) {
     let mut asked = Vec::new();
-    let played = crate::world::transition::place_party(w, &crate::game::NoTables, arrival, |_, member, spot| {
+    let mut ask = |_: &World, member, spot| {
         asked.push((member, spot));
         safe(member, spot)
-    });
+    };
+    let placing = crate::world::transition::PartyPlacing::Arrival(arrival, &mut ask);
+    let played = crate::world::transition::place_party(w, area, placing);
     (played, asked)
 }
 
@@ -168,8 +169,8 @@ pub(super) fn spawns_queued(w: &mut World) -> Vec<u32> {
 pub(super) fn slot_spot(w: &World, member: u32, leader: u32) -> Vec3 {
     use crate::game::party::follow::{SLOTS, slot_of, slot_offset};
     let a = arrival();
-    let (x, y) = slot_offset(slot_of(w, member, leader).unwrap_or(SLOTS), true, false);
-    a.at + a.right * x + a.ahead * y
+    let offset = slot_offset(slot_of(w, member, leader).unwrap_or(SLOTS), true, false);
+    crate::game::party::follow::slot_offset_location(offset, a.at, a.ahead)
 }
 
 /// `id`'s facing in the game's degrees.
@@ -226,13 +227,6 @@ pub(super) fn stopped_and_cleared(w: &World, id: u32) -> (bool, bool) {
         w.told_iter::<crate::world::state::movement_controller::PathCleared>()
             .any(|c| c.creature == id),
     )
-}
-
-/// The hero put at `at` facing `facing` by a transition (`put_hero`), the host having filed the hero as placed before.
-pub(super) fn hero_put(w: &mut World, at: Vec3, facing: f32) {
-    let hero = w.hero();
-    w.mark_placed(hero);
-    crate::world::transition::put_hero(w, at, facing);
 }
 
 /// Whether the loading mode runs the LOD update (its gate +0x14B).

@@ -436,3 +436,14 @@ fn raycast_0x006497a0_a_record_carries_its_hits_kind_owner_and_walkable_byte() {
         ]
     );
 }
+
+/// CastCursorRay 0x0070B590 reuses its slots. World::Raycast 0x006497A0 writes the new point and walkability,
+/// but ClassifyHit 0x00648B70 leaves the old type intact for an ownerless object-group hit.
+#[test]
+fn proof_camera_unclassified_hit_keeps_the_previous_rays_ground_kind() {
+    let mut slot = [Hit::of(2.0, LEVEL, None, [0.0; 3])];
+    assert_eq!(seen(&slot), floor(true));
+    let at = [1.0, 2.0, 3.0];
+    slot[0] = Hit::of(1.0, BODY | NONWALKABLE, None, at);
+    assert_eq!(seen(&slot), Picked::Ground { walkable: false, at });
+}

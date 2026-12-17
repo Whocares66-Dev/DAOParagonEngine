@@ -53,7 +53,7 @@ impl HeroClips<'_, '_> {
 
 /// The walked creature's (the hero's) player, graph and what its clips are made by: its ClipRest and, as any placed
 /// creature's (`animate_creature`: apr_base's row, 1 when none), its ClipTree. The systems that load a row of its trees
-/// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `appear_clips`, and
+/// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `show_played`, and
 /// performer/effects.rs's `effect_poses`) take only creatures that have one: without it the hero's CommandDeathBlow was
 /// never carried out, begun again each frame with the hero immortal the while (IsImmortal answers true in a deathblow)
 /// and its target never killed (#223: Vaughan at 3.41 HP).

@@ -25,7 +25,7 @@ use paragon_core::input::contexts::{
 use paragon_core::input::modes::Slot;
 use paragon_core::input::tables::Group;
 use paragon_core::world::World as RulesWorld;
-use paragon_core::world::state::{object::Object, object_table::Objects};
+use paragon_core::world::state::object_table::Objects;
 use std::sync::{Arc, Mutex};
 
 /// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
@@ -144,11 +144,10 @@ pub fn cursor(
     mut commands: Commands,
     controller: Option<Res<GameModeController>>,
     object_table: Option<Res<Objects>>,
-    objects: Query<(), With<Object>>,
     scene: Option<CursorScene>,
     mut access: ParamSet<(&World, ResMut<InputState>)>,
 ) {
-    let (Some(controller), Some(table), Some(scene)) = (controller, object_table, scene) else {
+    let (Some(controller), Some(_), Some(scene)) = (controller, object_table, scene) else {
         return;
     };
     if !controller.mode().is_explore_or_combat() {
@@ -156,20 +155,14 @@ pub fn cursor(
         return;
     }
     let under = *scene.under;
-    let portrait = scene
-        .over
-        .targeted_player
-        .filter(|&id| table.entity(id).is_some_and(|entity| objects.contains(entity)));
     let (context, next, armed) = {
         let world = access.p0();
         let input = world.resource::<InputState>();
         let w = RulesWorld::from_ecs(world);
         let aim = input.aim.aim().map(|aim| {
             let record = paragon_core::gui::explore_targeting::aim_record_valid(
-                w,
                 aim.target_type,
                 crate::input::aim::pointed(&under),
-                portrait,
             );
             (record, aim.target_type)
         });
@@ -178,7 +171,7 @@ pub fn cursor(
             dragging: scene.drag.dragging(),
             over_gui: scene.over.over,
             object: under.object(),
-            walkable_ground: under.walkable_ground(),
+            walkable_ground: under.ground().is_some_and(|(_, can_move)| can_move),
             aim,
         };
         let next = explore_update_input_context(w, &context);

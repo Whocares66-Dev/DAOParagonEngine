@@ -4,7 +4,6 @@ use crate::scripting::ScriptTrace;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::looking::LookAtWrites;
-use paragon_core::animation::sync_align::{SyncAlign, SyncRequest};
 use paragon_core::game::combat::CreatureData;
 use paragon_core::game::commands::queue::Orders;
 use paragon_core::game::effects::animation::{effect_command_running, has_pose_effect};
@@ -22,7 +21,6 @@ pub(in crate::scripting) struct PoseObjects<'w, 's> {
     pub(super) creatures: Query<'w, 's, &'static mut CreatureData>,
     looks: Query<'w, 's, &'static mut LookAtWrites>,
     items: Query<'w, 's, &'static mut paragon_core::game::items::ItemData>,
-    pub(super) align: Query<'w, 's, &'static mut SyncAlign>,
     pub(super) sync: ResMut<'w, SyncRequests>,
     events: ResMut<'w, EventQueue>,
     pub(super) trace: Option<ResMut<'w, ScriptTrace>>,
@@ -92,32 +90,6 @@ impl PoseObjects<'_, '_> {
             if effect.took(Taken::Controller) {
                 effect.engine.set_flag(Taken::Controller as usize, 0);
             }
-        }
-    }
-
-    pub(super) fn stop_sync_pair(&mut self, table: &Objects, owner: u32, holder: Entity) {
-        self.stop_sync_rate(table, owner, holder);
-        if let Some(partner) = self.align.get(holder).ok().and_then(|align| align.partner)
-            && let Some(entity) = table.entity(partner)
-            && self.objects.get(entity).is_ok_and(|o| o.kind == ObjectType::Creature)
-            && self.align.get(entity).is_ok_and(|align| align.partner_bound_to(owner))
-        {
-            self.stop_sync_rate(table, partner, entity);
-        }
-    }
-
-    fn stop_sync_rate(&mut self, table: &Objects, owner: u32, entity: Entity) {
-        let Ok(mut align) = self.align.get_mut(entity) else {
-            return;
-        };
-        let effects = align.set_rate(0.0);
-        if let Some(partner) = effects.unlink.and_then(|id| table.entity(id))
-            && let Ok(mut partner) = self.align.get_mut(partner)
-        {
-            partner.partner = None;
-        }
-        if effects.clear_root_motion_flags {
-            self.sync.0.push(SyncRequest::ClearRootMotionFlags(owner));
         }
     }
 

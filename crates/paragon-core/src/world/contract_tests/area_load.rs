@@ -4,33 +4,31 @@
 use super::*;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, AREALOAD_SPECIAL, SAVED_LOAD_STEP};
-use crate::world::area_objects::ENTER;
+use crate::world::area_objects::{ENTER, EXIT};
 
-/// When an area loads, the area shall hear in this order: AREALOAD_SPECIAL at once, then from one drain ENTER and
-/// PRELOADEXIT, then POSTLOADEXIT, each from the controlled creature. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0,
-/// `CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0, the light loading's placement 0x006C8420, the loading mode's slot
-/// +0x48 at 0x005C5E80]
+/// When an area loads, the area shall hear in this order: AREALOAD_SPECIAL at once, then from step 4's drain the
+/// controlled creature's ENTER (queued by its placement) and PRELOADEXIT, each from the controlled creature; the
+/// POSTLOADEXIT is not made by then. [`GameModeLoading::AreaLoadSteps` 0x006C8EF0, `CCArea::RaiseAreaLoadSpecialEvent`
+/// 0x0067F1C0, `GameModeLoading::PlaceParty` 0x006C73C0 -> `CCArea::AddObject` 0x0068BF90; step 8 at 0x006C9250]
 #[test]
 fn an_areas_load_runs_its_special_at_once_then_enter_and_its_load_exits_from_the_drain() {
     for saved in [false, true] {
-        for load in 0..2 {
-            let (mut w, hero, a, _) = two_areas();
-            let mut heard: Vec<(i32, u32)> = Vec::new();
-            crate::world::area::arrive(&mut w, a);
-            crate::world::area::area_load_steps(&mut w, saved, &mut |_, area, e| {
-                assert_eq!(area, a);
-                heard.push((e.kind, e.creator));
-            });
-            heard.extend(due(&mut w).into_iter().filter(|e| e.0 == a).map(|e| (e.1, e.2)));
-            let step = SAVED_LOAD_STEP * i32::from(saved);
-            let want = [
-                (AREALOAD_SPECIAL + i32::from(saved), hero),
-                (ENTER, hero),
-                (AREALOAD_PRELOADEXIT + step, hero),
-                (AREALOAD_POSTLOADEXIT + step, hero),
-            ];
-            assert_eq!(heard, want, "saved {saved}, load {load}");
-        }
+        let (mut w, hero, a, _) = two_areas();
+        w.put_in_area(hero, OBJECT_INVALID);
+        let mut heard: Vec<(i32, u32)> = Vec::new();
+        crate::world::transition::place_party(&mut w, a, crate::world::transition::PartyPlacing::Loaded);
+        crate::world::area::area_load_steps(&mut w, saved, &mut |_, area, e| {
+            assert_eq!(area, a);
+            heard.push((e.kind, e.creator));
+        });
+        heard.extend(due(&mut w).into_iter().filter(|e| e.0 == a).map(|e| (e.1, e.2)));
+        let step = SAVED_LOAD_STEP * i32::from(saved);
+        let want = [
+            (AREALOAD_SPECIAL + i32::from(saved), hero),
+            (ENTER, hero),
+            (AREALOAD_PRELOADEXIT + step, hero),
+        ];
+        assert_eq!(heard, want, "saved {saved}");
     }
 }
 
@@ -41,23 +39,21 @@ fn an_areas_load_runs_its_special_at_once_then_enter_and_its_load_exits_from_the
 fn the_load_steps_raise_their_events_in_the_steps_order_once_each() {
     /// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
     const POST_TRANSITION: i32 = 103;
-    let (mut w, hero, _, area) = at_the_load_steps();
+    let (mut w, _, _, area) = at_the_load_steps();
+    with_script(&mut w, area, "rec");
     w.world_map_start_travelling("no_such_area", "start", None);
     w.world_map_pre_transition();
     w.take_raised_now();
     area_load_steps(&mut w, false);
     let module = w.module();
-    let mut given: Vec<(u32, i32, u32)> = w
-        .take_raised_now()
-        .into_iter()
-        .map(|(to, e)| (to, e.kind, e.creator))
-        .collect();
-    given.extend(due(&mut w));
+    let mut given: Vec<(u32, i32)> = w.take_raised_now().into_iter().map(|(to, e)| (to, e.kind)).collect();
+    let done = crate::test_support::load_frames(&mut w, &mut Every(returning("rec")), &crate::game::NO_TABLES);
+    given.extend(done.ran.iter().filter(|r| r.1 == area).map(|r| (r.1, r.2)));
     let want = [
-        (module, POST_TRANSITION, OBJECT_INVALID),
-        (area, AREALOAD_SPECIAL, hero),
-        (area, AREALOAD_PRELOADEXIT, hero),
-        (area, AREALOAD_POSTLOADEXIT, hero),
+        (module, POST_TRANSITION),
+        (area, AREALOAD_SPECIAL),
+        (area, AREALOAD_PRELOADEXIT),
+        (area, AREALOAD_POSTLOADEXIT),
     ];
     assert_eq!(given, want);
 }
@@ -74,10 +70,12 @@ fn a_new_lists_scripts_run_between_the_load_exits() {
     with_script(&mut w, area, "area_script");
     crate::game::party::membership::join_new_game(&mut w);
     crate::world::area::enter_area(&mut w, area);
-    area_load_steps(&mut w, false);
+    w.put_in_area(hero, area);
     let mut scripts = Every(returning("rec"));
-    let ran: Vec<(u32, i32)> = ran(&mut w, &mut scripts, Some(&OneListScript))
+    let ran: Vec<(u32, i32)> = crate::test_support::area_load(&mut w, false, &mut scripts, &OneListScript)
+        .ran
         .into_iter()
+        .map(|r| (r.1, r.2))
         .filter(|r| matches!(r.1, AREALOAD_PRELOADEXIT..=AREALOAD_SPECIAL | LIST_SCRIPT_EVENT))
         .collect();
     let want = [
@@ -98,7 +96,8 @@ struct Controlled {
 }
 
 /// When an area's load raises its load events, the area shall give each the controlled creature as its creator, no
-/// target field and no argument. [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0: `GetControlledCreature` 0x0069D2E0,
+/// target field and no argument. Step 8's POSTLOADEXIT, made frames later, is made by step 4's code
+/// (`queue_load_step_event`). [`CCArea::RaiseAreaLoadSpecialEvent` 0x0067F1C0: `GetControlledCreature` 0x0069D2E0,
 /// +0x24 at 0x0067F25F, the `JZ` at 0x0067F255; `AreaLoadSteps` 0x006C8EF0: 0x006C90DC, 0x006C92EB, 0x006C90F6,
 /// 0x006C931A; `CScriptEvent` 0x0069BB03]
 #[test]
@@ -129,11 +128,7 @@ fn the_load_events_come_from_the_controlled_creature() {
                 let args = q.event.data.ints().len() + q.event.data.strings().len() + q.event.data.objects().len();
                 events.push((to, q.event.kind, q.event.creator, q.event.target, args));
             }
-            let kinds = [
-                AREALOAD_SPECIAL + i32::from(saved),
-                AREALOAD_PRELOADEXIT + step,
-                AREALOAD_POSTLOADEXIT + step,
-            ];
+            let kinds = [AREALOAD_SPECIAL + i32::from(saved), AREALOAD_PRELOADEXIT + step];
             let raised = if row.creator.is_some() { &kinds[..] } else { &kinds[..1] };
             let want: Vec<_> = raised
                 .iter()
@@ -199,8 +194,8 @@ fn the_special_runs_the_areas_script_though_switched_off() {
 }
 
 /// When an area's object is made from its file and the party enters it, the area shall immediately hold the file's
-/// script and its declared variables, and the hero shall stand in it. [`CCArea::Load` 0x0068B1B0, `ReadFromSave`
-/// 0x006882C0]
+/// script and its declared variables, and the hero shall stand in it once the party is placed. [`CCArea::Load`
+/// 0x0068B1B0, `ReadFromSave` 0x006882C0, `GameModeLoading::PlaceParty` 0x006C73C0]
 #[test]
 fn the_area_object_keeps_what_the_file_declared() {
     let mut w = bare_world();
@@ -209,6 +204,7 @@ fn the_area_object_keeps_what_the_file_declared() {
     crate::world::area::enter_area(&mut w, id);
     assert_eq!(script_of(&w, id), "script");
     assert_eq!(w.declared_vars(id).unwrap().ints["X"], 7);
+    crate::world::transition::place_party(&mut w, id, crate::world::transition::PartyPlacing::Loaded);
     assert_eq!(area_of(&w, w.hero()), id);
 }
 
@@ -287,6 +283,11 @@ fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
     );
 }
 
+/// When the party travels within the list, its placement shall take the controlled companion out of the area left
+/// (its EXIT queued to it) and put it in the area entered (its ENTER queued there), out of every list of the first
+/// and into those of the second, nothing delivered before the load's steps. [`GameModeLoading::PlaceParty`
+/// 0x006C73C0, `CCCreature::SetLocation` 0x006B6BC0 -> `CCObject::SetLocation` 0x00696F90: `RemoveFromArea`
+/// 0x00697060, `CCArea::AddObject` 0x0068BF90; `UpdateLightLoading` 0x006C8420 has no `RemovePartyFromArea`]
 #[test]
 fn controlled_companion_leaves_old_indexes_on_same_list_travel() {
     let (mut w, a) = campaign();
@@ -301,21 +302,16 @@ fn controlled_companion_leaves_old_indexes_on_same_list_travel() {
     assert!(crate::world::transition::areas_to_let_go(&w, "b").is_empty());
     assert!(team_list(&w, a, 7).contains(&ally));
     due(&mut w);
-    let exit =
-        crate::scripting::events::controlled_exits_area(&mut w, &mut Every(returning("rec")), &crate::game::NO_TABLES);
-    assert_eq!(exit.ran.iter().filter(|r| r.1 == a && r.2 == 9).count(), 1);
-
     crate::world::area::enter_area(&mut w, b);
     w.place_party_after_load(b, |w| {
-        crate::world::area::arrive(w, b);
+        place_party(w, b, arrival(), |_, spot| Some(spot));
     });
-    place_party(&mut w, arrival(), |_, spot| Some(spot));
     assert_eq!(
         due(&mut w)
             .into_iter()
             .filter(|e| matches!(e.1, 8 | 9))
             .collect::<Vec<_>>(),
-        [(b, ENTER, ally)]
+        [(a, EXIT, ally), (b, ENTER, ally)]
     );
     for (id, count) in [(a, 0), (b, 1)] {
         for list in [
@@ -331,4 +327,37 @@ fn controlled_companion_leaves_old_indexes_on_same_list_travel() {
             );
         }
     }
+}
+
+/// When the party comes back within the list to an area holding a visual effect put at a place in it, the area's load
+/// shall end by applying the area's effects again with the events off: the visual the world's reset stopped as the
+/// party left is made again. [`GameModeLoading::ResetWorldForLoad` 0x006C5E40: `RemoveAllEffects` 0x007A1710;
+/// `AreaLoadSteps` 0x006C8EF0 step 8: `CCArea::ApplyEffectsAfterLoad` 0x0067AA80]
+#[test]
+fn an_areas_located_visual_stopped_by_the_reset_is_made_again_at_its_loads_end() {
+    /// A visual effect's row.
+    const ROW: i32 = 77;
+    let (mut w, _, _, area) = at_the_load_steps();
+    let mut vfx = crate::game::effects::EffectData {
+        id: 1,
+        kind: crate::game::effects::TYPE_VISUAL_EFFECT,
+        duration_type: crate::game::effects::DURATION_PERMANENT,
+        creator: area,
+        ..Default::default()
+    };
+    vfx.script.set_ints(vec![ROW]);
+    w.with_installed_tables(|f| crate::game::effects::life::hold_effect(f, area, vfx));
+    let shown = |w: &World| -> Vec<i32> {
+        w.effects(area)
+            .expect("the area")
+            .valid()
+            .filter_map(crate::game::effects::record::EffectData::shown_row)
+            .collect()
+    };
+    assert_eq!(shown(&w), [ROW], "fixture: shown");
+    w.with_installed_tables(crate::game_modes::game_mode_loading::reset_world_for_load);
+    assert!(shown(&w).is_empty(), "stopped by the reset");
+    area_load_steps(&mut w, false);
+    crate::test_support::load_frames(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
+    assert_eq!(shown(&w), [ROW], "made again at the load's end");
 }

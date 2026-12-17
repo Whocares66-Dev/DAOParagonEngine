@@ -1,5 +1,4 @@
 use crate::world::World;
-use crate::world::state::object_table::Objects;
 
 /// `GameModeExplore::s_targetRadius` (0x00C36000), initialised by 0x00AD1C60 from 0x00AE7534: 40.0 m. The farthest,
 /// from the camera, an object is offered by the three rules.
@@ -70,18 +69,11 @@ impl AreaObjectsIterator {
     /// vector, area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The
     /// vector is the area's list by ascending world x ([`crate::world::World::objects_by_x`]), walked from its start
     /// (0x007C5470..0x007C54D0), and that is the order the candidates reach the sort by screen x in, which shows where
-    /// two stand at one screen x. An object that carries the area's id and is in none of its lists (none is made so in
-    /// play) comes after the listed ones, by id.
+    /// two stand at one screen x. An object that carries the area's id but is in none of its lists is not one.
     pub fn collect_candidates(&self, world: &World) -> Vec<u32> {
         let Some(area) = self.area else { return Vec::new() };
         let mut ids = world.objects_by_x(area);
         ids.retain(|&id| id != area && world.get(id).is_some());
-        let listed = ids.len();
-        for (id, _) in world.ecs().resource::<Objects>().iter() {
-            if id != area && world.place(id).is_some_and(|o| o.area == area) && !ids[..listed].contains(&id) {
-                ids.push(id);
-            }
-        }
         ids
     }
 }

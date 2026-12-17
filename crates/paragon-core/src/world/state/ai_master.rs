@@ -477,10 +477,7 @@ impl World {
     /// ([`consume_one`](crate::game::items::inventory::consume_one)), and no-op saved plain events. The rest are the
     /// caller's to deliver.
     pub fn next_due_event(&mut self) -> Option<Due> {
-        let Some(at) = self.is_front_event_due() else {
-            self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
-            return None;
-        };
+        let at = self.is_front_event_due()?;
         let (to, queued, ..) = self.event_queue_mut().0.remove(at)?;
         Some(match queued.event.plain {
             // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
@@ -496,10 +493,7 @@ impl World {
                     Due::Handled
                 }
             }
-            Some(NAMED_SCRIPT_EVENT) | None => {
-                self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
-                Due::Script(to, queued)
-            }
+            Some(NAMED_SCRIPT_EVENT) | None => Due::Script(to, queued),
             // Restored plain events (0x10 item stack use and saved no-ops 6, 7, 12, 13, 27) are handled in queue order.
             Some(id) => {
                 if id == 0x10 && self.get(to).is_some_and(|o| o.kind == ObjectType::Item) {
@@ -513,20 +507,15 @@ impl World {
     /// `ClientAIMaster::IsFrontEventDue` (0x006499D0), the server's `AIMaster::EventPending` (0x0064A850) alike: the
     /// front event, where it is due by now (`CompareTimes` 0x00A35BE0 answering 0 or less, `SETLE` at 0x00649A0D), and
     /// none with the queue empty (0x006499D4). Only the front is looked at: a due event behind one not yet due waits
-    /// for it, as in a queue a save left out of order ([`World::queue_restored`]). The front is the first event this
-    /// drain hands on: while the world is held every event waits; and the world map's load step holds its kinds.
+    /// for it, as in a queue a save left out of order ([`World::queue_restored`]). While the world is held
+    /// every event waits.
     fn is_front_event_due(&self) -> Option<usize> {
         if self.world_held() {
             return None; // AIMaster::UpdateObjects returns at the stopped byte, 0x0064B01C
         }
-        let front = self
-            .event_queue()
-            .0
-            .iter()
-            .position(|(_, q, ..)| !self.world_map_holds(q.event.kind))?; // load step 7, 0x006C91F2
+        let front = self.event_queue().0.front()?;
         // A time whose milliseconds are outside a day compares -2, which is not above 0: due (`SETLE`, 0x0064A894).
-        (self.event_queue().0[front].3.is_some() || self.event_queue().0[front].1.at <= self.world_ms())
-            .then_some(front)
+        (front.3.is_some() || front.1.at <= self.world_ms()).then_some(0)
     }
 }
 

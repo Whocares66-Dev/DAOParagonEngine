@@ -145,10 +145,11 @@ impl SlotLooks {
         }
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890), its heraldry list (GFF4 0x3FC6, 0x0074AA06 to 0x0074AA74): with the
-    /// list in the save every slot is first given [`UNSET_HERALDRY`] (the stores at 0x0074AA19, 0x0074AA28 and
-    /// 0x0074AA32), then each of the seven slots its byte of the list through `SetSlotHeraldry` (0x00747D90), slot `i`
-    /// the list's element `i`. An empty `saved` is a save without the list: nothing is touched.
+    /// Part of `CAppearance::LoadFromStruct` (0x0074A890): its heraldry list (GFF4 0x3FC6, 0x0074AA06 to 0x0074AA74),
+    /// whose port is paragon-data's creature reader: with the list in the save every slot is first given
+    /// [`UNSET_HERALDRY`] (the stores at 0x0074AA19, 0x0074AA28 and 0x0074AA32), then each of the seven slots its byte of
+    /// the list through `SetSlotHeraldry` (0x00747D90), slot `i` the list's element `i`. An empty `saved` is a save
+    /// without the list: nothing is touched.
     pub fn load_from_struct(&mut self, saved: &[u8]) {
         if saved.is_empty() {
             return;

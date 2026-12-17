@@ -24,6 +24,10 @@ use std::sync::Arc;
 pub struct ScriptState {
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
+    /// Whether the script was set over its template's (`CCObject` +0x288, `eventScriptSet`): by SetEventScript (0x00658AA0)
+    /// or a save's script that differs (`CCObject::LoadFromStruct` 0x00698ED0); a template's read leaves it clear
+    /// (`CCObject::ReadFields` 0x0069AAD0). A save writes the script only where it is set (`SaveToStruct` 0x00697EE0).
+    pub script_set: bool,
     pub locals: Locals,
     /// The event types its script is not sent (EnablevEvent): `CCObject` +0x28C ([`World::set_event_enabled`]).
     pub disabled_events: HashSet<i32>,

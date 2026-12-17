@@ -8,12 +8,11 @@ use bevy::prelude::*;
 use bevy::tasks::Task;
 use paragon_core::game_modes::game_mode_controller::GameModeController;
 use paragon_core::game_modes::game_mode_loading::GameModeLoading;
-use paragon_core::gui::mode_effects::{LOAD_KIND_NO_ARRIVAL, LoadFailure, LoadKind};
+use paragon_core::gui::mode_effects::{LoadFailure, LoadKind};
 use paragon_core::gui::{GameMode, Interface};
 use paragon_core::save::marks::SaveMarks;
-use paragon_core::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, SAVED_LOAD_STEP};
 use paragon_core::world::area_list::ModuleLists;
-use paragon_core::world::resources::{AreaListIndex, EventQueue};
+use paragon_core::world::resources::AreaListIndex;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -76,7 +75,7 @@ pub(super) enum LoadStep {
 /// Multi-frame phased world load state machine.
 ///
 /// While this resource exists in the ECS world:
-/// - `update_loading_mode` will not leave `GameMode::Loading` early;
+/// - the area's load steps are not begun, so `GameMode::Loading` is not left early;
 /// - `WorldLiveSet` systems are paused at the schedule level;
 /// - `world_frame` skips world updates and script event draining (while still taking stacked requests when
 ///   `Interface::loading.interruptible` is set during `LoadPhase::NewSave`);
@@ -186,29 +185,6 @@ pub(super) fn prepare_load_screen(prep: ScreenPrep, screen: Option<ResMut<LoadSc
     screen.request_show();
 }
 
-/// The final area load step runs after the frame's event drains have delivered the load events.
-pub(crate) fn update_loading_mode(
-    active: Option<Res<ActiveLoad>>,
-    controller: Res<GameModeController>,
-    mut interface: ResMut<Interface>,
-    events: Res<EventQueue>,
-) {
-    if active.is_some()
-        || controller.mode() != GameMode::Loading
-        || interface.loading.is_finished()
-        || interface.loading_kind != LoadKind::AreaLoadSteps as i32
-        || events.0.iter().any(|(_, queued, ..)| {
-            let event = &queued.event;
-            event.plain.is_none()
-                && (AREALOAD_PRELOADEXIT..=AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP).contains(&event.kind)
-        })
-    {
-        return;
-    }
-    interface.loading_lod = true;
-    finish_load(&mut interface, LOAD_KIND_NO_ARRIVAL);
-}
-
 pub(super) fn should_run_world_load(
     active: Option<Res<ActiveLoad>>,
     controller: Option<Res<GameModeController>>,
@@ -253,46 +229,4 @@ pub(super) fn finish_load(interface: &mut Interface, kind: i32) {
     interface.loading_kind = kind;
     interface.loading.active = false;
     interface.loading.interruptible = false;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use paragon_core::game_modes::game_mode_controller::NoHost;
-    use paragon_core::scripting::events::{EventData, Queued};
-
-    #[test]
-    fn area_load_steps_wait_for_saved_load_events_and_ignore_plain_events() {
-        let mut rules = paragon_core::world::World::default();
-        rules.ask_new_game();
-        rules.update_game_mode(&mut NoHost);
-        rules.begin_area_load_steps();
-
-        let mut world = World::new();
-        rules.move_into(&mut world);
-        let final_step = AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP;
-        let mut queued = Queued {
-            at: 0,
-            event: EventData::new(final_step),
-            script: None,
-        };
-        world
-            .resource_mut::<EventQueue>()
-            .0
-            .push_back((0, queued.clone(), 0, None));
-
-        world.run_system_cached(update_loading_mode).unwrap();
-        let interface = world.resource::<Interface>();
-        assert_eq!(interface.loading_kind, LoadKind::AreaLoadSteps as i32);
-        assert!(interface.loading.active);
-        assert!(!interface.loading_lod);
-
-        queued.event.plain = Some(final_step);
-        world.resource_mut::<EventQueue>().0 = std::collections::VecDeque::from([(0, queued, 0, None)]);
-        world.run_system_cached(update_loading_mode).unwrap();
-        let interface = world.resource::<Interface>();
-        assert_eq!(interface.loading_kind, LOAD_KIND_NO_ARRIVAL);
-        assert!(interface.loading.is_finished());
-        assert!(interface.loading_lod);
-    }
 }

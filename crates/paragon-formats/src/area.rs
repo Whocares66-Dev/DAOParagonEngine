@@ -221,6 +221,10 @@ pub struct Area {
     pub music_preset: String,
     /// Its own VarTable: the variables the engine puts on the area object when it is first made.
     pub variables: Vec<Variable>,
+    /// Its EventScripts' EventListeners and EnabledEvents' EventIds (`CCArea::ReadFromSave` 0x006882C0), as an
+    /// object's ([`Placed`]).
+    pub event_listeners: Vec<EventListener>,
+    pub enabled_events: Vec<i32>,
     pub creatures: Vec<Creature>,
     pub placeables: Vec<Placeable>,
     pub triggers: Vec<Trigger>,

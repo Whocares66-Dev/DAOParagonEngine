@@ -22,7 +22,9 @@ fn placeable_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedPlace
         active: Some(true),
         ..saved
     };
-    apply_placeable(&mut functions(&mut world), id, &saved, None);
+    let mut f = functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    apply_placeable(&mut f, id, &saved, None);
     (world, id)
 }
 
@@ -408,4 +410,16 @@ fn a_loaded_placeables_body_bag_appearance_of_0_is_stored() {
         },
     );
     assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(0));
+}
+
+/// When a placeable's saved LootableObjectId is 0, the typed record shall hand the DWORD through as a raw struct does,
+/// and the container's object store shall read it as no object: `CCPlaceable::LoadFromStruct` (0x0074FE30) copies the
+/// DWORD, and no object of the game has the id 0 (`object_from_script`).
+#[test]
+fn a_lootable_zero_reads_as_no_object_through_either_struct() {
+    let (world, id) = placeable_loaded(SavedPlaceable {
+        lootable_object: Some(0),
+        ..Default::default()
+    });
+    assert_eq!(world.placeable(id).unwrap().container.lootable_object, None);
 }

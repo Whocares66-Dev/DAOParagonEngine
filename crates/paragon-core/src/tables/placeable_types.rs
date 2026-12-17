@@ -20,4 +20,7 @@ table! { placeable_types = 93 {
     /// Whether the placeable is removed when its health reaches 0; 0 where absent (`CCPlaceable::IsRemovedWhenDead`
     /// 0x0074D1B0).
     remove_when_dead: Int "RemoveWhenDead" 0x1DEAA1EA, absent 0;
+    /// The model of a placeable of this appearance; empty where absent, when none is loaded (`CCPlaceable::FinishLoad`
+    /// 0x007528D0, `CRules::GetString(0x5d, appearance, 0xFD8403D5)`).
+    model_name: Text "ModelName" 0xFD8403D5, absent "";
 } }

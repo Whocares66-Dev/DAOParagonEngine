@@ -108,7 +108,8 @@ pub fn set_active(held: Option<i64>, activated: bool, mode_shows: bool) -> Place
     }
 }
 
-/// `CCCreature::SetLocation` (0x006B6BC0, 0x006B6DE3): after a move it places the held row again (force 1).
+/// Part of `CCCreature::SetLocation` (0x006B6BC0), its `SetSelectionVfx(row, 1)` at 0x006B6DE3: after a move it places the
+/// held row again (force 1).
 pub fn set_location(held: Option<i64>) -> Placement {
     set_selection_vfx(held, held, true)
 }

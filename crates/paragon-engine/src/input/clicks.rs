@@ -113,10 +113,7 @@ fn apply_click(world: &mut World, message: KeyMessage, under: UnderCursor, portr
     match message {
         KeyMessage::PreMoveCharacterToLocation => RulesWorld::from_ecs_mut(world).pre_move_character_to_location(),
         KeyMessage::MoveCharacterToLocation => {
-            let record = match under {
-                UnderCursor::Ground { at, walkable } => Some((at.to_array(), walkable)),
-                _ => None,
-            };
+            let record = under.ground().map(|(at, can_move)| (at.to_array(), can_move));
             match RulesWorld::from_ecs_mut(world).move_character_to_location(record) {
                 MoveClick::Click => world.resource::<InterfaceSounds>().push(
                     paragon_core::game::party::follow::CLICK_SOUND_INDEX,

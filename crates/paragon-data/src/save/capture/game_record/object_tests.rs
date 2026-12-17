@@ -94,9 +94,11 @@ fn a_store_round_trips() {
         },
     );
     let mut f = functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
     for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
         let item = SavedItem {
             value: 70,
+            base_cost: Some(70),
             props: paragon_core::game::items::ItemProps {
                 infinite,
                 ..Default::default()
@@ -137,7 +139,9 @@ fn a_store_round_trips() {
         },
         items: Vec::new(),
     };
-    savegame::saved_objects::apply_store(&mut functions(&mut again), store2, Some(&template), &saved);
+    let mut f = functions(&mut again);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    savegame::saved_objects::apply_store(&mut f, store2, Some(&template), &saved);
     let d = again.store(store2).cloned().unwrap().fields();
     assert_eq!(
         (d.markup, d.markdown, d.money, d.max_buy_price),
@@ -378,6 +382,7 @@ fn an_items_effect_record_round_trips() {
     let (mut world, area) = party_area();
     let store = add_store(&mut world, area, Vec3::new(4.0, 5.0, 0.0), StoreFields::default());
     let mut f = functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
     let boots = saved_item(0, "gen_im_arm_boo", 1);
     let id = restore_item(&mut f.game, store, &boots, Holding::Pack).expect("item");
     let visual = paragon_core::game::effects::EffectData {
@@ -409,12 +414,9 @@ fn an_items_effect_record_round_trips() {
         area2,
         paragon_core::math::Vec3::from_array(saved.position.unwrap_or([0.0; 3])),
     );
-    savegame::saved_objects::apply_store(
-        &mut functions(&mut again),
-        store2,
-        Some(&StoreTemplate::default()),
-        &saved,
-    );
+    let mut f = functions(&mut again);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    savegame::saved_objects::apply_store(&mut f, store2, Some(&StoreTemplate::default()), &saved);
     let item = again
         .effects(saved.items[0].id.unwrap())
         .expect("the item under its id");
@@ -441,6 +443,7 @@ fn an_items_effect_record_round_trips() {
         ..boots
     };
     let mut f = functions(&mut again);
+    f.game.tables = &crate::save::test_support::AnyItem;
     let w = restore_item(&mut f.game, hero, &worn, Holding::Slot { slot: 6, set: 0 }).expect("worn");
     assert_eq!(
         visual_orders(&mut again),

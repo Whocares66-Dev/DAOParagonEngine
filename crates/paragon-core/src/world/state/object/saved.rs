@@ -120,6 +120,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
         && script != o.script
     {
         o.script = script; // 0x00699177, 0x0069919B
+        o.script_set = true;
     }
     if let Some(name) = NAME.read_save(s) {
         // The class's ForScript_SetLocName with the LocString read.
@@ -147,8 +148,7 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// `CCObject::SaveToStruct` (0x00697EE0, after `CGameObject::SaveToStruct` 0x00A582C0's id): the object's own fields
 /// set into a save's struct, each where the struct's template has it.
 ///
-/// Left: the looping animation (0x3F80), in no struct a placeable has; the event script's set byte (+0x288), which the
-/// exe tests before writing the script: Paragon keeps no such byte, and writes the script the object has.
+/// Left: the looping animation (0x3F80), in no struct a placeable has.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
     let (Some(o), Some(place), Some(standing)) = (world.get(id), world.place(id), world.standing(id)) else {
         return;
@@ -163,7 +163,8 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     record::write_save(&standing.protection, s); // Immortal's low byte and Plot
     TEMPLATE_RES_REF.write_save(s, &o.resref);
     lists.variables(world, id, s);
-    if let Some(state) = world.script_state(id) {
+    // The script only where it was set over the template's (+0x288 at 0x006980ED).
+    if let Some(state) = world.script_state(id).filter(|state| state.script_set) {
         EVENT_SCRIPT.write_save(s, &state.script);
     }
     NAME.write_save(s, &o.name);

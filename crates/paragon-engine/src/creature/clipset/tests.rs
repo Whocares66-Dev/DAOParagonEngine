@@ -595,13 +595,36 @@ fn shares_are_relative_to_the_main_clip() {
     assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
 }
 
+/// The animation table of the hand-on and loop tests: [`ROW_C`] loops, [`ROW_A`] hands to [`ROW_B`], which hands to
+/// the pause.
+struct HandsOn;
+
+impl Data for HandsOn {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+        match (table, column, row) {
+            (paragon_core::tables::TABLE_ANIMATIONS, "Type", ROW_C) => Some(paragon_core::animation::ANIM_TYPE_LOOPS),
+            (paragon_core::tables::TABLE_ANIMATIONS, "TransitionTo", ROW_A) => Some(ROW_B),
+            (paragon_core::tables::TABLE_ANIMATIONS, "TransitionTo", ROW_B) => Some(PAUSE_ROW),
+            _ => None,
+        }
+    }
+}
+
+/// A body whose plays read [`HandsOn`], and its player.
+fn handing_on() -> (Body, AnimationPlayer) {
+    (
+        Body::with_table(std::sync::Arc::new(HandsOn)),
+        AnimationPlayer::default(),
+    )
+}
+
 /// Done: a one-shot that is finished hands to what was asked, and what follows it queues behind; a looping clip is
 /// never done.
 #[test]
 fn done_hands_a_finished_one_shot_on() {
     let (a, b) = nodes();
     let c = AnimationNodeIndex::new(3);
-    let (mut set, mut player) = body();
+    let (mut set, mut player) = handing_on();
     set.play(&mut player, ROW_A, a, Duration::ZERO);
     set.then(Next::once(b, ROW_B));
     set.and_then(Next::looping(c, 1));
@@ -626,11 +649,11 @@ fn done_hands_a_finished_one_shot_on() {
 #[test]
 fn a_loop_asked_again_is_a_no_op() {
     let (a, b) = nodes();
-    let (mut set, mut player) = body();
-    set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+    let (mut set, mut player) = handing_on();
+    set.play(&mut player, ROW_C, a, Duration::ZERO).repeat();
     player.animation_mut(a).unwrap().set_seek_time(0.5);
     let at = player.animation(a).unwrap().seek_time();
-    set.play(&mut player, ROW_A, a, Duration::ZERO);
+    set.play(&mut player, ROW_C, a, Duration::ZERO);
     assert_eq!(player.animation(a).unwrap().seek_time(), at);
     assert!(set.releasing.is_empty());
     set.play(&mut player, ROW_B, b, Duration::ZERO);
@@ -645,14 +668,14 @@ fn a_loop_asked_again_is_a_no_op() {
 #[test]
 fn play_current_animation_0x00a5f9c0_a_loop_asked_again_returns_at_once() {
     let (a, b) = nodes();
-    let (mut set, mut player) = body();
+    let (mut set, mut player) = handing_on();
     set.play(&mut player, ROW_B, b, Duration::ZERO);
-    set.play(&mut player, ROW_A, a, Duration::from_secs(1)).repeat();
+    set.play(&mut player, ROW_C, a, Duration::from_secs(1)).repeat();
     set.advance(&mut player, 0.25);
     player.animation_mut(a).unwrap().set_seek_time(0.5);
     set.take_released();
     let tween = set.tweens[&a];
-    set.play(&mut player, ROW_A, a, BLEND_TWO_AND_A_HALF);
+    set.play(&mut player, ROW_C, a, BLEND_TWO_AND_A_HALF);
     assert_eq!(player.animation(a).unwrap().seek_time(), 0.5);
     assert_eq!(player.animation(a).unwrap().repeat_mode(), RepeatAnimation::Forever);
     assert_eq!(set.tweens[&a], tween, "the tween is not set again");
@@ -1191,4 +1214,84 @@ fn replacing_a_paused_main_clip_releases_and_expires_it() {
         "old paused clip must be expired and removed after blend completes"
     );
     assert!(player.is_playing_animation(b), "replacement clip must remain active");
+}
+
+/// Done's Play(1, 1, 3, 0) (0x00696C50) still resumes look-at and draws once (0x0069B3D0),
+/// rebases root motion (0x006958F0) and stops both rates because the row is 1 (0x006AA7E0).
+#[test]
+fn clip_sites_done_to_pause_runs_the_creature_play() {
+    use paragon_core::world::state::object::ObjectType;
+    let mut app = App::new();
+    app.init_resource::<Time>().add_systems(Update, advance);
+    let mut script = paragon_core::world::World::default();
+    let owner = script.add(ObjectType::Creature, "a", "", script.module(), CoreVec3::ZERO);
+    let partner = script.add(ObjectType::Creature, "b", "", script.module(), CoreVec3::Y);
+    for (a, b) in [(owner, partner), (partner, owner)] {
+        let align = script.sync_align_mut(a).unwrap();
+        align.partner = Some(b);
+        let record = align.record_mut();
+        record.creature = Some(b);
+        record.a = Some(3);
+        record.b = Some(0);
+        record.rate = 1.0;
+    }
+    script
+        .creature_mut(owner)
+        .unwrap()
+        .root_motion
+        .play(None, CoreVec3::Y, CoreVec3::Y, 1.0);
+    let mut expected = *script.random();
+    expected.crt_rand();
+    rules::rules_into(app.world_mut(), script);
+    let (gesture, pause) = nodes();
+    let (mut body, mut player) = body();
+    body.play(&mut player, ROW_A, gesture, Duration::ZERO);
+    assert_eq!(body.next_animation(), PAUSE_ROW);
+    body.then(Next::looping(pause, PAUSE_ROW));
+    body.set.end_at_blend_start(gesture, &body.rows);
+    crate::scripting::objects::spawn_drawing(app.world_mut(), owner, (body.set, body.rows, player));
+    app.update();
+    let w = rules::rules(app.world());
+    assert_eq!(w.playing(owner), Some(PAUSE_ROW));
+    let origin = w.creature(owner).unwrap().root_motion.origin();
+    let resumes = w
+        .look_at_written(owner)
+        .map_or(0, paragon_core::animation::looking::LookAtWrites::resumes);
+    assert_eq!(
+        (
+            origin,
+            w.sync_rate_runs(owner),
+            w.sync_rate_runs(partner),
+            resumes,
+            w.random() == &expected
+        ),
+        (CoreVec3::ZERO, false, false, 1, true)
+    );
+}
+
+/// Done 0x00696C50 reads GetNextAnimation at the event, after any intervening SetNextAnimation.
+#[test]
+fn clip_sites_done_reads_the_latest_next_row() {
+    let (mut body, mut player) = body();
+    let (gesture, stale) = nodes();
+    body.play(&mut player, ROW_A, gesture, Duration::ZERO);
+    body.rows.set_next(ROW_B);
+    body.then(Next::looping(stale, ROW_B));
+    body.rows.set_next(PAUSE_ROW);
+    body.set.end_at_blend_start(gesture, &body.rows);
+    body.set.play_next(&mut body.rows, &mut player);
+    assert_eq!(body.row(), PAUSE_ROW);
+}
+
+/// 0x00A5F9C0 tests the row ID even when two loop rows resolve to the same file.
+/// PlayNode 0x00813D70 sets both clocks to the supplied start time on the second play.
+#[test]
+fn clip_sites_two_rows_sharing_a_loop_restart_it() {
+    let (mut body, mut player) = body();
+    let (shared, _) = nodes();
+    body.play(&mut player, ROW_A, shared, Duration::ZERO)
+        .repeat()
+        .set_seek_time(0.5);
+    body.play(&mut player, ROW_B, shared, Duration::ZERO).repeat();
+    assert_eq!(player.animation(shared).unwrap().seek_time(), 0.0);
 }

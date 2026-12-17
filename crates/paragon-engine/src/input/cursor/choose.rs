@@ -38,7 +38,6 @@ pub(super) struct ChooseFrame<'w, 's> {
 struct PickInputs {
     under: UnderCursor,
     over_gui: bool,
-    portrait: Option<u32>,
     panning: Option<bool>,
     selecting: bool,
     pressed: bool,
@@ -49,10 +48,7 @@ struct PickInputs {
 enum CursorRequest {
     Name(&'static str),
     Object(u32),
-    Aim {
-        aim: paragon_core::input::aim::Aim,
-        portrait: Option<u32>,
-    },
+    Aim(paragon_core::input::aim::Aim),
 }
 
 struct CursorActionHost<'a> {
@@ -109,7 +105,6 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
     let inputs = PickInputs {
         under: *f.under,
         over_gui: f.over.over,
-        portrait: f.over.targeted_player,
         panning: panning(&f.inputs, f.camera.as_deref()),
         selecting: f.inputs.is_down(NumberedInput::PreSelection),
         pressed: f.inputs.is_down(NumberedInput::PrePerformAbility),
@@ -141,13 +136,12 @@ pub(super) fn choose(frame: Option<ChooseFrame>) {
                 let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
             });
         }
-        Some(CursorRequest::Aim { aim, portrait }) => {
+        Some(CursorRequest::Aim(aim)) => {
             f.window.commands.queue(move |world: &mut World| {
                 let name = crate::input::aim::cursor_name(
                     paragon_core::world::World::from_ecs(world),
                     &aim,
                     &inputs.under,
-                    portrait,
                     inputs.pressed,
                 );
                 let _ = world.run_system_cached_with(apply_resolved_cursor, (name, in_client, held));
@@ -171,15 +165,12 @@ fn pick_cursor(f: &ChooseFrame, inputs: &PickInputs, can_apply: bool) -> Option<
         Early::Interface => Some(CursorRequest::Name("")),
         Early::Pick => {
             if let Some(aim) = aim.filter(|_| !inputs.selecting) {
-                return can_apply.then(|| CursorRequest::Aim {
-                    aim: aim.clone(),
-                    portrait: inputs.portrait.filter(|id| object(*id).is_some()),
-                });
+                return can_apply.then(|| CursorRequest::Aim(aim.clone()));
             }
             match explore_pick(
                 inputs.selecting,
                 inputs.under.object().map(|id| (id, object(id).is_some())),
-                inputs.under.walkable_ground(),
+                inputs.under.ground().is_some_and(|(_, can_move)| can_move),
                 f.input.explore.move_armed(),
             ) {
                 Picked::Name(name) => Some(CursorRequest::Name(name)),

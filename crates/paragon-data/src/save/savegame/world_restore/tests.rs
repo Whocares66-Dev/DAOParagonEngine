@@ -458,3 +458,43 @@ fn audit_save_failed_pool_template_does_not_leave_a_follower() {
     );
     assert!(world.get(9001).is_none());
 }
+
+#[test]
+fn audit_save_seen_lines_are_installed_after_party_inventory() {
+    // CCParty::Load 0x00637D50 reads seenLines only after the pool, plots and Inventory::Load.
+    use paragon_core::conversation::state::ConversationState;
+    let root = std::env::temp_dir().join(format!("seen-lines-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("packages/core/data")).unwrap();
+    let install = std::sync::Arc::new(paragon_assets::Index::build(&root, None, None).unwrap());
+    let talks = crate::talk_tables::Talks::new(install.clone()).0;
+    let data = crate::install_data::InstallData::new(&install, None);
+    let mut save = crate::save::test_support::hero_save();
+    let (mut world, _) = crate::save::test_support::party_area();
+    save.party = Some(SavedParty {
+        id: world.party(),
+        seen_lines: Some(vec![99]),
+        ..Default::default()
+    });
+    let seen = |w: &World| w.ecs().resource::<ConversationState>().lines_spoken.contains(&99);
+    let mut before = Vec::new();
+    super::restore_world(&mut world, &install, &talks, &save, (0.0, None), &data, |w, call| {
+        before.push(seen(w));
+        call(&mut paragon_core::scripting::delivery::functions(w));
+    });
+    assert!(seen(&world));
+    assert_eq!(before, [false, false]);
+}
+
+#[test]
+fn audit_save_absent_group_list_preserves_the_module_masterlist() {
+    // CCModule::ReadFromSave 0x005FF8B0 -> GroupHostility::Load 0x0064C310
+    // clears hostility only for a present list block. An absent list decodes
+    // to the default campaign's empty vector in SavedCampaign::read.
+    struct Tables;
+    impl paragon_core::world::game::Data for Tables {}
+    let mut world = World::default();
+    let rows = [(12, vec![0])];
+    world.restore_hostility(&rows);
+    super::campaign::read_module_state(&mut world, &Tables, &empty_save());
+    assert_eq!(world.saved_hostility_rows(), rows);
+}

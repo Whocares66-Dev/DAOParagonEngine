@@ -21,7 +21,6 @@
 //! A creature's destruction runs the two leaving steps with their refusals skipped (`~CCCreature` 0x006BAFE0).
 
 use crate::ai::ai_level::update_ai_level;
-use crate::ai::ai_level::update_all_ai_levels;
 use crate::game::Game;
 use crate::game::combat::is_creature;
 use crate::game::combat::perception;
@@ -166,17 +165,6 @@ pub fn is_non_party_follower(world: &World, o: u32) -> bool {
 /// non-party byte 0x3F97, `IsNonPartyFollower` 0x00631870).
 pub fn travelling(world: &World) -> Vec<u32> {
     pool(world)
-}
-
-/// The party in the area entered: each member's area becomes it (each added to the area's object lists, the call at
-/// 0x00682483 of 0x00682420), and the AI levels are worked out again.
-pub fn adopt_party(world: &mut World, area: u32) {
-    // Placement updates area lists without changing membership, so each id can be read just before it moves.
-    for index in 0..world.party_state().membership.pool.len() {
-        let member = world.party_state().membership.pool[index];
-        world.put_in_area(member, area); // CALL 0x00682420 at 0x00682483
-    }
-    update_all_ai_levels(world);
 }
 
 /// `CameraControllerExplore::CollectActivePartyMembers` (0x00770E80): the active party (+0x234) in its order, each with

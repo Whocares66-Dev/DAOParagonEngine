@@ -12,7 +12,7 @@ pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;
 pub(in crate::scripting) use playback::effect_poses;
 
-use super::{Performer, play_rows::RowRules};
+use super::Performer;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
@@ -33,7 +33,7 @@ type PoseAccess<'w, 's> = ParamSet<
     (
         &'static World,
         Poses<'static, 'static>,
-        (RowRules<'static, 'static>, ReplayRows<'static, 'static>),
+        ReplayRows<'static, 'static>,
         PoseObjects<'static, 'static>,
     ),
 >;

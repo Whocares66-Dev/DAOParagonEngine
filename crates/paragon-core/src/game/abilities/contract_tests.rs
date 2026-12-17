@@ -991,7 +991,7 @@ pub(super) const PLAIN: i32 = 41;
 
 /// [`USE_ROWS`] as the tables a test hands the game.
 pub(super) fn use_rows() -> TableRows {
-    TableRows::default().with(&USE_ROWS)
+    TableRows::default().with(&USE_ROWS).item("gen_im_potion", 1)
 }
 
 /// A creature in `area`, alive (health 10).

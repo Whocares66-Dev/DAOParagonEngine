@@ -1,7 +1,6 @@
 use super::events_of;
 use crate::save::savegame;
 use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, through_das};
-use paragon_core::game::party::membership;
 use paragon_core::math::Vec3;
 use paragon_core::scripting::events::{EventData, Queued};
 use paragon_core::world::World;
@@ -22,7 +21,7 @@ fn timer_world(day: i32, ms: i32, run: f64) -> World {
     let mut world = world_at(day, ms, 0.0, 10.0);
     let area = add_area(&mut world);
     world.hero();
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     world.clock_mut().now = 10.0 + run;
     world
 }
@@ -87,7 +86,7 @@ fn commands_tactics_events_and_clocks_round_trip() {
     world.clock_mut().now = 50.0;
     let hero = world.hero();
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::new(1.0, 2.0, 0.0));
     for (o, seconds) in [(hero, 1.5), (hero, 2.0), (door, 0.5)] {
         world.add_command(
@@ -167,7 +166,7 @@ fn commands_tactics_events_and_clocks_round_trip() {
     again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
     let hero2 = again.hero();
     let area2 = add_area(&mut again);
-    membership::adopt_party(&mut again, area2);
+    crate::save::test_support::put_party(&mut again, area2);
     crate::save::savecommand::restore_commands(
         &mut again,
         hero2,
@@ -272,7 +271,7 @@ fn a_pending_destroy_survives_a_save() {
     world.set_clocks(450_280, 5_610_030, 10.0);
     world.clock_mut().now = 50.0;
     let area = add_area(&mut world);
-    membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::new(1.0, 2.0, 0.0));
     paragon_core::world::destroy::queue(&mut world, door, DESTROY_AFTER_MS);
     let first = captured(&world);
@@ -289,7 +288,7 @@ fn a_pending_destroy_survives_a_save() {
     // A world without the door yet, as a load is before its area's objects are placed.
     let mut again = world_at(first.world_timer.0, first.world_timer.1, 10.0, 900.0);
     let area = add_area(&mut again);
-    membership::adopt_party(&mut again, area);
+    crate::save::test_support::put_party(&mut again, area);
     savegame::world_restore::restore_events(&mut again, &first);
     let kept = captured(&again);
     assert!(
@@ -425,7 +424,7 @@ fn plain_events_of_every_type_survive_a_save() {
     let fixture = |now: f64| {
         let mut w = world_at(TIMER.0, TIMER.1, 10.0, now);
         let area = add_area(&mut w);
-        membership::adopt_party(&mut w, area);
+        crate::save::test_support::put_party(&mut w, area);
         w
     };
     let mut save = captured(&fixture(NOW));

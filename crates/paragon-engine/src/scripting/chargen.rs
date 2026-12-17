@@ -54,11 +54,7 @@ pub fn chargen_event_on(
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let module = world.module();
-    let mut e = paragon_core::scripting::events::EventData::new(kind);
-    e.creator = module;
-    e.target = module;
-    e.data.set_objects(vec![creature]);
-    e.data.set_ints(ints);
+    let mut e = paragon_core::scripting::event_types::module_event::module_event(module, kind, vec![creature], ints);
     e.data.set_strings(strings);
     event_now(world, install, cache, talks, module, e).map_err(|e| format!("event {kind}: {e}"))
 }
@@ -75,11 +71,7 @@ pub fn finish_character(
     let module = world.module();
     let hero = world.hero();
     let steps = c.finishing().into_iter().map(|(kind, ints, strings)| {
-        let mut e = paragon_core::scripting::events::EventData::new(kind);
-        e.creator = module;
-        e.target = module;
-        e.data.set_objects(vec![hero]);
-        e.data.set_ints(ints);
+        let mut e = paragon_core::scripting::event_types::module_event::module_event(module, kind, vec![hero], ints);
         e.data.set_strings(strings);
         e
     });

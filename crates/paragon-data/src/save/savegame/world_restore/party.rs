@@ -89,11 +89,15 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
                 paragon_core::world::area::load_template_dialog(&mut o, &template.dialog);
             }
         }
-        // Joining the pool first, so that its items go where a pool member's go.
-        // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
-        let fs = m.follower_state.unwrap_or(0);
-        let state = if fs == 0 { 2 } else { fs };
-        paragon_core::game::party::membership::set_follower_state(f.game.world, id, state);
+        // A record without a follower state is the camp's, AVAILABLE; a saved one is the creature read's
+        // (`apply_creature`, SetFollowerState at 0x006BEAA1), before its items, so that they go where a pool member's go.
+        if m.follower_state.unwrap_or(0) == 0 {
+            paragon_core::game::party::membership::set_follower_state(
+                f.game.world,
+                id,
+                paragon_core::game::party::membership::AVAILABLE,
+            );
+        }
         apply_creature(f, id, m);
         // The end of the member's `CCCreature::Load` (0x006ABDC0, from `CCParty::Load` at 0x00637E8E): `OnCreated`
         // (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built among the rest (#589).
@@ -117,6 +121,10 @@ pub(super) fn read_party(f: &mut Functions<'_>, install: &paragon_assets::Index,
     );
     restore_plots(f, saved_party);
     restore_hero_inventory(f, saved_party, h);
+    // The lines seen, after the inventory (`CCParty::Load` 0x00637D50): a list the save has replaces the party's.
+    if let Some(seen) = &saved_party.seen_lines {
+        f.game.world.conversation_state_mut().lines_spoken.clone_from(seen);
+    }
     // The quick bars, once the backpack their items are used from is back.
     for (id, c) in barred {
         restore_quickbars(f.game.world, id, c);
@@ -158,28 +166,24 @@ pub fn restore_plots(f: &mut Functions<'_>, party: &SavedParty) {
     load_plots_from_save(&mut f.game, &plots, &party.unread_codex);
 }
 
-/// The hero's saved creature laid over the hero: its follower state, its record, its event script.
+/// The hero's saved creature laid over the hero: its follower state and its record.
 pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
-    // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
-    // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
-    // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState`
-    // (0x006A8AC0) then joins ACTIVE.
-    let state = match h.follower_state.unwrap_or(0) {
-        0 => paragon_core::game::party::membership::ACTIVE,
-        saved => saved,
-    };
-    paragon_core::game::party::membership::set_follower_state(f.game.world, hero, state);
+    // A hero saved with no follower state is outside the pool, which its `RestoreState` (0x006A8AC0) joins ACTIVE; a
+    // saved one is the creature read's (`apply_creature`, SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of
+    // the active party, as Fort Drakon's rescue and the Fade leave it (#240).
+    if h.follower_state.unwrap_or(0) == 0 {
+        paragon_core::game::party::membership::set_follower_state(
+            f.game.world,
+            hero,
+            paragon_core::game::party::membership::ACTIVE,
+        );
+    }
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
     // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was
     // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
     // 0x006BEA6D).
     apply_creature(f, hero, h);
-    if let Some(script) = h.event_script.as_deref().filter(|s| !s.is_empty())
-        && let Some(o) = f.game.world.script_state_mut(hero)
-    {
-        o.script = script.to_owned();
-    }
     // The end of the hero's `CCCreature::Load` (0x006ABDC0, from `LoadCreatureFromTemplate` at 0x0069D834) over the
     // saved record: `OnCreated` (0x006C2010, slot 0x1D8 at 0x006AC060), its melee rings built for the appearance the
     // record gave it, its drawn weapons and statue byte given again, a dead hero's marker (#589).
@@ -189,8 +193,8 @@ pub fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
 /// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
 /// the backpack, the plot items, the purse and the recipes.
 pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) {
-    let backpack: Vec<_> = saved.backpack.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
-    let plot_items: Vec<_> = saved.plot_items.as_deref().unwrap_or(&[]).iter().map(item_of).collect();
+    let backpack: Option<Vec<_>> = saved.backpack.as_ref().map(|l| l.iter().map(item_of).collect());
+    let plot_items: Option<Vec<_>> = saved.plot_items.as_ref().map(|l| l.iter().map(item_of).collect());
     paragon_core::game::items::saved::inventory_load(
         &mut f.game,
         party,
@@ -198,8 +202,8 @@ pub fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &SavedParty) 
             money: saved.money.unwrap_or(0),
             max_items: saved.max_items,
             recipes: saved.recipes.as_deref(),
-            backpack: &backpack,
-            plot_items: &plot_items,
+            backpack: backpack.as_deref(),
+            plot_items: plot_items.as_deref(),
         },
     );
 }

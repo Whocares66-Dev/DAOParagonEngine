@@ -244,7 +244,7 @@ mod tests {
     fn new_game_das_passes_savegame_open_validation() {
         let mut world = paragon_core::world::World::default();
         let area = crate::save::test_support::add_area(&mut world);
-        paragon_core::game::party::membership::adopt_party(&mut world, area);
+        crate::save::test_support::put_party(&mut world, area);
         world.enter(area);
         world.module_lists_mut().module_name = crate::save::campaign::SINGLE_PLAYER_MODULE.into();
         world.module_lists_mut().current_list = Some("bhm01al_tower".into());

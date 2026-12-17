@@ -215,25 +215,6 @@ fn the_areas_objects_are_collected_in_its_list_order_by_world_x() {
     assert!(place(west) < place(east));
 }
 
-#[test]
-fn objects_missing_from_the_area_list_follow_it_in_id_order() {
-    let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
-    let hero = w.hero();
-    w.put_in_area(hero, area);
-    let east = w.add(ObjectType::Creature, "e", "e", 0, Vec3::new(9.0, 0.0, 0.0));
-    let west = w.add(ObjectType::Creature, "w", "w", 0, Vec3::new(-9.0, 0.0, 0.0));
-    // Set the area on the objects without updating its lists.
-    w.place_mut(east).unwrap().area = area;
-    w.place_mut(west).unwrap().area = area;
-    let listed = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(3.0, 0.0, 0.0));
-
-    assert_eq!(
-        AreaObjectsIterator::new(&w).collect_candidates(&w),
-        [hero, listed, east, west]
-    );
-}
-
 /// 0x007C5440: with nobody controlled nothing is collected, even with objects in areas.
 #[test]
 fn nothing_is_collected_with_nobody_controlled() {
@@ -978,4 +959,17 @@ fn a_placeable_with_no_action_has_no_primary_kind() {
     let mut c = usable_at(chest, 0);
     c.has_primary_action = kind != 0;
     assert!(!c.accepts(TargetRule::Hostile));
+}
+
+/// AreaObjectsIterator 0x007C5430 enumerates only the area's objectIds.
+#[test]
+fn proof_camera_cycle_excludes_creatures_missing_from_the_area_list() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+    let hero = w.hero();
+    w.put_in_area(hero, area);
+    let id = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    w.place_mut(id).unwrap().area = area;
+    assert!(!w.objects_by_x(area).contains(&id));
+    assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).contains(&id));
 }

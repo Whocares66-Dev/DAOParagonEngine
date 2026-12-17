@@ -1278,3 +1278,24 @@ fn save_game_read_0x00645650_takes_the_hero_folder_and_the_picture_after_the_cha
     assert_eq!(read.hero, "");
     assert_eq!(read.picture, copy(r"C:\Chars\\Saves\.jpg", r"C:\Chars\\.jpg"));
 }
+
+/// When every manual slot up to 500 is taken, the next manual save shall take slot 501, which a save and a load accept.
+/// Improvement over the exe (A33), whose `SaveLoadProxy::GatherSaves` 0x006D0A50 stops at 0x1F5 (0x006D0AB3) and whose
+/// save and load handlers (0x006D1C60, 0x006D1E60) refuse slot 501.
+#[test]
+fn manual_slots_go_past_500() {
+    use crate::save::ask::{LoadGameAsk, SaveKind, load_game_message};
+    let world = crate::world::World::default();
+    let load = load_game_message(&world, 0, 501, SaveKind::Manual.number());
+    assert_eq!(
+        (free_manual_slot(1..=500), SaveKind::Manual.slot(501, 1), load.ask),
+        (
+            501,
+            Some(501),
+            LoadGameAsk::Slot {
+                slot: 501,
+                kind: SaveKind::Manual
+            }
+        )
+    );
+}

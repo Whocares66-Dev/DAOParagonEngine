@@ -11,9 +11,9 @@
 //!    ([`AnimationDone::FadeOut`], the host's `FadeOutFinishedAnimation` 0x00694E90), whatever the body plays now.
 //! 3. A clip that is no longer the row playing ([`crate::animation::playing::PlayingRows`]) does nothing: the body has
 //!    moved on.
-//! 4. Else, if the body's deactivation is pending it is deactivated in place of the hand-on; if not, the host plays
-//!    the next row at speed 1 and the blend 3.0 ([`AnimationDone::PlayNext`]). Either way the root motion's end time
-//!    and its three flags are cleared after.
+//! 4. Else, if the body's deactivation is pending it is deactivated in place of the hand-on; if not, the next row the
+//!    body has as the clip ends is played at speed 1 and the blend 3.0 ([`AnimationDone::PlayNext`]). Either way the
+//!    root motion's end time and its three flags are cleared after.
 //!
 //! A BlendStart ([`blend_start`]; `CCObject::OnAnimEventBlendStart` 0x00696BD0) fades a clip played over the body down
 //! to a millionth at the blend 3.0, where it stays alive until its Done; on any other clip it is that clip's Done, so a
@@ -33,6 +33,9 @@ pub const EVENT_BLEND_START: i32 = 11;
 /// The weight a BlendStart sends a clip played over the body to (`SetWeightById(id, 1e-6, 3.0)` at 0x00696C22): a
 /// trace above 0, so the clip stays alive and its Done still comes.
 pub const BLEND_START_WEIGHT: f32 = 1e-6;
+
+/// The blend Done plays the next row at, the code 3.0: a third of a second (0x00696CEB).
+pub const DONE_BLEND: f32 = 3.0;
 
 /// The clip that ended, as the body knows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,16 +59,18 @@ pub enum AnimationDone {
     /// The body's pending deactivation carried out in place of the hand-on; the root motion's targets cleared (its end
     /// time and three flags, 0x00696CF3 to 0x00696D0B, as for [`Self::PlayNext`]).
     Deactivated,
-    /// The next row played at speed 1 and the blend 3.0 (`CCObject::Play`, slot 0xB0, at 0x00696CEB); the root
-    /// motion's targets cleared.
+    /// The next row played at speed 1 and the blend 3.0 (`CCObject::Play`, slot 0xB0, at 0x00696CEB, with its fourth
+    /// argument 0); the root motion's targets cleared.
     PlayNext,
 }
 
 /// The end of `object`'s clip `clip` while it plays `playing` (`CCObject::OnAnimEventAnimationDone` 0x00696C50), in the
 /// order the module's head gives. The deactivation is carried out here (slot 0x140 with 0: a creature's
 /// `CCCreature::SetActive` 0x006B5D90, which keeps an active party member active; its effects' visuals and sync effects
-/// taken off inside the call, with the game's tables), and the run-without-clip flag of the root motion's flags
-/// (`CreatureData::root_motion`) are cleared; the rest is the host's.
+/// taken off inside the call, with the game's tables), or the next row played (`GetNextAnimation` 0x00695700 as the
+/// clip ends, [`crate::animation::play::played`], the pause for an object with no body), then the run-without-clip
+/// flag of the root motion's flags (`CreatureData::root_motion`) is cleared; the fade of a clip played over the body is
+/// the host's.
 pub fn clip_done(game: &mut Game<'_>, object: u32, clip: EndedClip, playing: i32) -> AnimationDone {
     if clip.looping {
         return AnimationDone::Handled;
@@ -79,6 +84,12 @@ pub fn clip_done(game: &mut Game<'_>, object: u32, clip: EndedClip, playing: i32
     let pending = game.world.activity(object).is_some_and(|o| o.deactivating);
     if pending {
         crate::world::objects::script_commands::set_active(game, object, false);
+    } else {
+        let next = game
+            .world
+            .playing_rows(object)
+            .map_or(super::playing::PAUSE, super::playing::PlayingRows::next);
+        crate::animation::play::played(game.world, game.tables, object, next, DONE_BLEND, false);
     }
     if let Some(o) = game.world.creature_mut(object) {
         o.root_motion.clear_root_motion_flags();

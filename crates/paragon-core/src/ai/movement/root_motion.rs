@@ -122,18 +122,25 @@ impl<C: GobClip> RootMotion<C> {
     /// its end time, the three flags +0x68..+0x6A and the pause (+0x6C) stay: a lunge or an effect's placement outlives
     /// the play after it.
     pub fn play(&mut self, clip: Option<C>, place: Vec3, orientation: Vec3, rate: f32) {
-        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
         self.turns = clip.as_ref().is_some_and(has_gob_yaw);
         self.clip = clip;
         self.clip_row = None;
         self.time_ms = 0;
-        self.place = place;
-        self.base = base;
-        self.frame = base;
+        self.init(place, orientation);
         self.rate = rate;
         self.translation_scale = 1.0;
         self.yaw_scale = 1.0;
         self.turn = 0.0;
+    }
+
+    /// `RootMotion::Init` (0x00A65C80), which `CCObject::PlayOnAnimBase` (0x006958F0) runs after every play of its
+    /// row, the looping row the base kept included: the place the creature's, the base and the frame the yaw of its
+    /// orientation; the clip, its time and its rate stay.
+    pub fn init(&mut self, place: Vec3, orientation: Vec3) {
+        let base = Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0);
+        self.place = place;
+        self.base = base;
+        self.frame = base;
     }
 
     /// The controller's scales after a transition clip's play (`PlayTransition` 0x00A6A300: `SetTranslationScale`, then

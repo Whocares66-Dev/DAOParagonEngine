@@ -127,7 +127,7 @@ pub fn redraw_worn(
                     let heraldry = table
                         .entity(id)
                         .and_then(|entity| items.get(entity).ok())
-                        .and_then(|(_, item)| (!item.no_template && item.heraldry >= 0).then_some(item.heraldry as u8));
+                        .and_then(|(_, item)| (item.heraldry >= 0).then_some(item.heraldry as u8));
                     (slot, id, heraldry)
                 })
                 .collect();

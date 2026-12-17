@@ -164,7 +164,8 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     assert_eq!(w.place(c).unwrap().position, Vec3::new(5.0, 0.0, 0.0));
 }
 
-/// CreateObject's creature is snapped by AddToArea's CreatePhysicsController (0x006B1ED0), which calls SnapToGround(1)
+/// CreateObject's creature, one with an appearance, is snapped by its SetLocation's CreatePhysicsController (0x006B6BC0
+/// -> 0x006B1ED0), which calls SnapToGround(1)
 /// (0x006B1790) outside the loading mode: the overlap test is skipped and GetSafeLocation always asks. A spot that is
 /// safe (the walk grid's IsFree and the ray) is answered as it is, so a creature made at a clear spot stays; one inside
 /// a shape, and one in the void (no overlap, but no safe place) move to the nearest safe place; in the loading mode
@@ -206,7 +207,11 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
             }
         }
         fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
-            Some(Default::default())
+            // An appearance, without which `CCCreature::SetLocation` makes no controller (0x006B6DA9).
+            Some(crate::world::game::ObjectTemplate {
+                appearance: 1,
+                ..Default::default()
+            })
         }
     }
     let mut w = World::default();

@@ -145,7 +145,7 @@ fn restore_state_makes_the_heros_backpack_droppable() {
         let (mut w, _) = world();
         let hero = w.hero();
         let item = carried(&mut w, hero, c.plot);
-        crate::world::creature::restore_state::restore_state(&mut w, hero);
+        crate::world::creature::restore_state::restore_state(&mut w, &crate::test_support::Tables::NONE, hero);
         let droppable = w.item(item).unwrap().droppable;
         assert_eq!(droppable, c.droppable, "{}", c.name);
     }
@@ -173,7 +173,24 @@ fn restore_state_chooses_the_ai_level() {
         } else {
             template_creature(&mut w, area, 0, Vec3::ZERO)
         };
-        crate::world::creature::restore_state::restore_state(&mut w, it);
+        crate::world::creature::restore_state::restore_state(&mut w, &crate::test_support::Tables::NONE, it);
         assert_eq!(crate::ai::ai_level::ai_level(&w, it), c.level, "{}", c.name);
     }
+}
+
+/// RestoreState 0x006A8AC0 calls Play(GetNextAnimation(), 1, -2, 1) after UpdateAILevel.
+/// Even without a loaded model, CCCreature::Play 0x006AA7E0 sets the owner's rate to zero.
+#[test]
+fn clip_sites_restore_state_stops_alignment() {
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let partner = template_creature(&mut w, area, 0, Vec3::ZERO);
+    let record = w.sync_align_mut(hero).unwrap().record_mut();
+    record.creature = Some(partner);
+    record.a = Some(3);
+    record.b = Some(0);
+    record.rate = 1.0;
+    assert!(w.sync_rate_runs(hero));
+    crate::world::creature::restore_state::restore_state(&mut w, &crate::test_support::Tables::NONE, hero);
+    assert!(!w.sync_rate_runs(hero));
 }

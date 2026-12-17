@@ -16,7 +16,8 @@ pub fn player_entry(creature: u32) -> EventData {
     e
 }
 
-/// `CCArea::AddObject` (0x0068BF90) and `CCArea::RemoveObject` (0x0068B050): `kind` (`KIND` ENTER or `EXIT`) with
+/// Part of `CCArea::AddObject` (0x0068BF90) and `CCArea::RemoveObject` (0x0068B050), their event: `kind` (`KIND` ENTER or
+/// `EXIT`) with
 /// creator the entering or leaving object, no slot, and no target field (left invalid from `CScriptEvent`'s
 /// constructor).
 pub fn area_crossing(kind: i32, creature: u32) -> EventData {

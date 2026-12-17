@@ -1,21 +1,9 @@
 //! Animation plays requested of the host.
 
-/// A creature made active with an appear animation (`SetObjectActive` with nAnimation, 0x006618B0): the row it plays at
-/// once (slot 0xB0), told to the host ([`crate::world::World::tell`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
-pub struct AppearClip {
-    /// The creature made active.
-    pub creature: u32,
-    /// The animation table's row.
-    pub row: i32,
-}
-
-/// A row played on an object's body through its slot 0xB0 (`CCCreature::Play(row, 1.0, blend, ..)` 0x006AA7E0, over
-/// `CCObject::Play` 0x0069B3D0), at its call: told by the rules ([`crate::world::World::tell`]) or written by the host,
-/// one message for every such call so the host plays them in the order they were made, each in turn. The rules'
-/// calls: `ResetPooledCreature`'s idle row (`Play(1, 1.0, -1.0, 1)`, 0x006ABA30), `JumpToLocation`'s pause (`Play(1,
-/// 1.0, -2.0, 1)`, 0x007A41F5), `ReplayEffectAnimation`'s row (`vfunction45(row, 1.0, -1.0)`, 0x006964D0), a clip
-/// event's deathblow rows (`Play(row, 1.0, -1.0, 0)`, 0x006AABB0 and 0x006BFC80).
+/// A row the host asks played on an object's body through its slot 0xB0 (`CCCreature::Play(row, 1.0, blend, 1)`,
+/// core's [`super::played`]), at its call: the conversation's line and reply, the barks, `BeginConversation`,
+/// `PlaceParty`, `SetIsStatue`, `ApplyAnimationTree`, `SetCombatTrees` and `BuildModel`'s next row. The host plays them
+/// in the order they were made, each in turn.
 #[derive(Clone, Copy, Debug, PartialEq, bevy_ecs::message::Message)]
 pub struct RowPlay {
     /// The object that plays it.
@@ -55,12 +43,12 @@ pub(crate) fn additive_plays_told(world: &crate::world::World) -> Vec<(u32, i32,
         .collect()
 }
 
-/// The objects the host was told to play the pause on ([`RowPlay`] of row 1), kept, not taken, in order.
+/// The objects the host was told to show the pause on ([`super::Played`] of row 1), kept, not taken, in order.
 #[cfg(test)]
 pub(crate) fn pause_plays_told(world: &crate::world::World) -> Vec<u32> {
     world
-        .told_iter::<RowPlay>()
-        .filter(|p| p.row == super::PAUSE)
+        .told_iter::<super::Played>()
+        .filter(|p| p.row == 1)
         .map(|p| p.object)
         .collect()
 }

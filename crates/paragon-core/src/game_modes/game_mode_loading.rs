@@ -16,7 +16,7 @@
 //!    save's worker (`Worker` 0x006C6520, [`crate::save::worker`]), the transition (`UpdateAreaTransition` 0x006C7380,
 //!    then the light loading or the list swap); each ends in the area's load steps (kind 6, `AreaLoadSteps`
 //!    0x006C8EF0), whose first step asks for explore, forced, and whose last finishes the load once the area's
-//!    post-load event has been delivered ([`World::update_loading_mode`]).
+//!    post-load event has been delivered ([`crate::world::area::area_load_steps`]).
 //! 4. **Left** by the controller's next update: what was queued during the load first, else explore.
 //!
 //! A load that fails ([`World::fail_load`]) finishes the mode and asks for the front end with its box.
@@ -99,6 +99,8 @@ pub struct GameModeLoading {
     arrival: Option<ArrivalPoint>,
     save: Option<SaveWorker>,
     last_save: Option<SaveOutcome>,
+    /// Where the area's load steps are (the state's +0x74, [`crate::world::area::area_load_steps`]).
+    area_steps: crate::world::area::AreaLoadSteps,
 }
 
 impl GameModeLoading {
@@ -126,7 +128,7 @@ pub enum LoadRoutine {
     /// swap (`UpdateAreaListSwap` 0x006C8800): the area left, the area arrived in shown, the party placed.
     AreaTransition(ArrivalPoint),
     /// Kind 6, `AreaLoadSteps` (0x006C8EF0): the area's load events, then the load's end
-    /// ([`World::update_loading_mode`]).
+    /// ([`crate::world::area::area_load_steps`]).
     AreaLoadSteps,
 }
 
@@ -279,24 +281,14 @@ impl World {
         }
     }
 
-    /// The area load steps' end, the part of `AreaLoadSteps` (0x006C8EF0) the loading mode's update makes once the
-    /// host's drains have delivered the events the steps queued ([`crate::world::area::area_load_steps`]): with no
-    /// area-load event left on the queue (38 to 43: the area's PRELOADEXIT and POSTLOADEXIT of a load or a saved
-    /// game's), the LOD gate set (step 6, 0x006C9199) and the kind set to 1 through slot +0x38 (step 8, 0x006C9357),
-    /// which finishes the load: the controller's next update takes what was queued meanwhile, else the explore the
-    /// steps' first step asked for. Nothing in another kind or mode.
-    pub fn update_loading_mode(&mut self) {
-        if self.loading_routine() != Some(LoadRoutine::AreaLoadSteps) {
-            return;
-        }
-        if (crate::world::area::AREALOAD_PRELOADEXIT
-            ..=crate::world::area::AREALOAD_POSTLOADEXIT + crate::world::area::SAVED_LOAD_STEP)
-            .any(|kind| self.has_queued(kind))
-        {
-            return;
-        }
-        self.set_loading_lod(); // step 6, 0x006C9199
-        self.set_load_kind(crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL); // step 8, slot +0x38 at 0x006C9357
+    /// Where the area's load steps are ([`crate::world::area::AreaLoadSteps`]).
+    pub fn area_load_steps(&self) -> &crate::world::area::AreaLoadSteps {
+        &self.loading_mode().area_steps
+    }
+
+    /// [`Self::area_load_steps`], to change it.
+    pub(crate) fn area_load_steps_mut(&mut self) -> &mut crate::world::area::AreaLoadSteps {
+        &mut self.loading_mode_mut().area_steps
     }
 
     /// The load is over: the loading state's active byte cleared, so the mode's `IsFinished` (0x006C51E0) answers true
@@ -445,8 +437,8 @@ impl World {
         self.set_paused(true); // CALL 0x005D6740 at 0x006C8B15
     }
 
-    /// `GameModeLoading::UpdateAreaListSwap` (0x006C8800), steps 0xD and 0xE, once `PlaceParty` (0x006C73C0, the CALL
-    /// at 0x006C8E18) has placed the party: step 0xD goes straight on to 0xE (0x006C8E1D), so unlike the light loading
+    /// Part of `GameModeLoading::UpdateAreaListSwap` (0x006C8800), the end of [`Self::update_area_list_swap_begin`]'s
+    /// routine: steps 0xD and 0xE, once `PlaceParty` (0x006C73C0, the CALL at 0x006C8E18) has placed the party: step 0xD goes straight on to 0xE (0x006C8E1D), so unlike the light loading
     /// (0x006C8650) the swap leaves the loading mode's LOD gate as the mode's enter cleared it, until the area's load
     /// steps set it (0x006C9199); step 0xE unpauses the game (`SetPaused(0, 0)`, the CALL at 0x006C8E30), which a
     /// training mode refuses as it refuses every unpause ([`Self::set_paused`]). Answers whether the game is paused

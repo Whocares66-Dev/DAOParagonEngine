@@ -640,3 +640,37 @@ fn handle_message_camera_zoom_out_message_0x0070bd90_gives_way_to_the_zoom_in_ke
     assert_eq!(mixed(false), -1);
     assert_eq!(mixed(true), 0);
 }
+
+/// 0x00465BB0 scales in double before storing the float pixel. 0x00465700 truncates that float for 0x007C4D20.
+#[test]
+fn proof_camera_screen_margin_uses_the_once_rounded_viewport_pixel() {
+    let mut rig = CameraRig::default();
+    rig.fov = 90.000_07;
+    let stage = Stage {
+        client: [800.0, 800.0],
+        ..Stage::default()
+    };
+    // Square viewport, unit depth and unit half-angle tangent, so x is the normalized coordinate.
+    let x = 0.504_999_94_f32;
+    let pixel = ((f64::from(x) * 0.5 + 0.5) * 800.0) as f32;
+    assert_eq!(pixel, 602.0);
+    assert!(!on_screen(
+        &rig,
+        &stage.frame(),
+        Vec3::new(x, 1.0, 0.0),
+        [198.0, 0.0],
+    ));
+}
+
+/// EaseTacticalHeight 0x00770030 computes the drop from the game's pitch conversion and far radius.
+#[test]
+fn proof_camera_party_height_uses_the_exe_vertical_range() {
+    let party = [
+        fixture::member_at(Vec3::new(0.0, 0.0, -10.0), false),
+        fixture::member_at(Vec3::ZERO, false),
+    ];
+    let pitch = (45.0 * 0.017_453_279_346_227_646_f64) as f32;
+    let vertical = pitch.cos() * 20.0;
+    let drop = vertical - 0.75 * vertical;
+    assert_eq!(party_height(&party), Some(-drop));
+}

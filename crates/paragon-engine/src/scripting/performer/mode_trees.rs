@@ -4,7 +4,7 @@ use crate::creature::clipset::ClipSet;
 use crate::scripting::Draws;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::performer::Performer;
-use crate::scripting::performer::clips::{RowAssets, tree_file};
+use crate::scripting::performer::clips::tree_file;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use paragon_core::animation::play::RowPlay;
@@ -15,8 +15,7 @@ use paragon_core::game::items::{ItemData, list_item_location::Holdings};
 use paragon_core::world::properties::TreeOrder;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object_table::{ObjectId, Objects};
-use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::collections::HashSet;
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
 pub(super) fn tree_has(install: &paragon_assets::Index, tree: &str, row: i32) -> bool {
@@ -262,64 +261,49 @@ fn apply_tree(
     )
 }
 
-/// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
-/// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with
-/// an instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the
-/// creature for 80 % of the clip, and a Wait plays nothing over it. The clips are the
-/// [`AppearClip`](paragon_core::animation::play::AppearClip)s the rules told; of two for one creature the later is
-/// played.
-pub(in crate::scripting) fn appear_clips(
-    install: Res<crate::world::level::Install>,
-    mut told: MessageReader<paragon_core::animation::play::AppearClip>,
-    mut assets: RowAssets,
-    mut creatures: Query<(
-        Entity,
-        &Draws,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &crate::world::level::ClipTree,
-    )>,
-    ids: Query<&ObjectId>,
-    mut bodies: crate::creature::clipset::RowsMut,
-    mut asked: Local<HashMap<u32, i32>>,
-) {
-    if told.is_empty() {
-        return;
-    }
-    asked.clear();
-    asked.extend(told.read().map(|clip| (clip.creature, clip.row)));
-    for (entity, draws, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Ok(&ObjectId(object)) = ids.get(draws.0) else {
-            continue;
-        };
-        let Some(&row) = asked.get(&object) else {
-            continue;
-        };
-        if let Some((node, length)) = assets.load_row(&install.0, graph, rest, *tree, &mut performer, row)
-            && let Some(mut recorded) = bodies.of_mut(entity)
-        {
-            transitions.play(&mut recorded, &mut player, row, node, Duration::ZERO);
-            debug!("object {object} appears: row {row} ({length:.2} s)");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use paragon_core::math::Vec3 as CoreVec3;
     use paragon_core::world::state::object::ObjectType;
 
+    /// SETACTIVE 0x006618B0 calls Play with flag 1. Even without a clip, 0x006AA7E0 stops both rates.
+    #[test]
+    fn clip_sites_missing_appear_row_releases_both_rates() {
+        use crate::scripting::performer::play_rows::play_rows;
+        use crate::scripting::rules;
+        use paragon_core::animation::play::RowPlay;
+        let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
+        app.add_message::<RowPlay>().add_systems(Update, play_rows);
+        let w = rules::rules_mut(app.world_mut());
+        let partner = w.add(ObjectType::Creature, "b", "", w.module(), CoreVec3::Y);
+        for (a, b) in [(creature, partner), (partner, creature)] {
+            let align = w.sync_align_mut(a).unwrap();
+            align.partner = Some(b);
+            let record = align.record_mut();
+            record.creature = Some(b);
+            record.a = Some(3);
+            record.b = Some(0);
+            record.rate = 1.0;
+        }
+        app.world_mut().write_message(RowPlay {
+            object: creature,
+            row: 999,
+            blend: -1.0,
+        });
+        app.update();
+        let w = rules::rules(app.world());
+        assert_eq!((w.sync_rate_runs(creature), w.sync_rate_runs(partner)), (false, false));
+    }
+
     #[test]
     fn row_assets_only_dirty_clip_stores_when_making_a_clip() {
         use crate::audio::creature_sound::ClipNames;
         use crate::creature::anim::ClipCache;
-        use paragon_core::animation::play::AppearClip;
+        use crate::scripting::performer::play_rows::show_played;
+        use paragon_core::animation::play::Played;
         let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
-        app.add_message::<AppearClip>().add_systems(Update, appear_clips);
+        app.add_message::<Played>().add_systems(Update, show_played);
         let ticks = |app: &App| {
             let world = app.world();
             (
@@ -341,7 +325,13 @@ mod tests {
         app.update();
         assert_eq!(ticks(&app), before);
         for (row, created) in [(999, false), (152, true), (152, false)] {
-            app.world_mut().write_message(AppearClip { creature, row });
+            app.world_mut().write_message(Played {
+                object: creature,
+                row,
+                speed: 1.0,
+                blend: -1.0,
+                restart: true,
+            });
             app.update();
             let after = ticks(&app);
             assert_ne!(after.0, before.0);

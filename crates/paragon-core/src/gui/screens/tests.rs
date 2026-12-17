@@ -1310,3 +1310,32 @@ fn handle_message_hide_full_screen_gui_message_0x0060b2e0_without_the_folder_onl
     world.tick(0.0);
     assert_eq!(world.game_mode_controller().mode(), GameMode::CharGen);
 }
+
+/// 0x0064CB50 clears ShowStartMenuContents. Only Update 0x0064CD20 can publish readiness.
+#[test]
+fn proof_camera_pregame_hides_contents_until_ready_update() {
+    let mut t = Tree::default();
+    t.game_mode_pregame_enter("en-us", |_| false);
+    assert_eq!(t.get("GameMode.ShowStartMenuContents").as_deref(), Some("0"));
+}
+
+/// GameModePregame::Enter 0x0064CB50 pushes any supplied scene id other than -1 at 0x0064CCD7.
+#[test]
+fn proof_camera_pregame_pushes_a_noncredits_initial_scene() {
+    let mut t = Tree {
+        pregame_scene: Screen::Skills.id(),
+        ..Tree::default()
+    };
+    t.game_mode_pregame_enter("en-us", |_| false);
+    assert!(t.up(Screen::Skills));
+}
+
+/// GameModeGUI::Enter 0x007187D0 clears CloseSceneCompletely until SetFinished 0x00717BA0.
+#[test]
+fn proof_camera_gui_scene_is_open_until_finished() {
+    let t = Tree {
+        game_mode: GameMode::Gui,
+        ..Tree::default()
+    };
+    assert_eq!(t.get("GameMode.CloseSceneCompletely").as_deref(), Some("0"));
+}

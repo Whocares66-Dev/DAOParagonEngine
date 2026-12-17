@@ -9,7 +9,8 @@ pub const KIND: i32 = 77;
 /// The creature that collided with the placeable (`SetObject(0, ..)`).
 pub const CREATURE: Object = Object::at(0);
 
-/// `RaisePlaceableCollisionEvent` (0x0074DAA0): creator and target the placeable, object 0 the creature.
+/// Part of `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): creator and target the placeable, object 0 the
+/// creature.
 pub fn collision(placeable: u32, creature: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.target = placeable;

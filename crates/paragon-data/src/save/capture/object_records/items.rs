@@ -109,7 +109,12 @@ pub(in crate::save::capture) fn store_of(world: &World, id: u32, o: &Object, pla
         template: Some(o.resref.clone()),
         tag: Some(o.tag.clone()),
         position: Some(place.position.to_array()),
-        event_script: Some(world.script_state(id).map_or_default(|s| s.script.clone())),
+        event_script: Some(
+            world
+                .script_state(id)
+                .filter(|s| s.script_set)
+                .map_or_default(|s| s.script.clone()),
+        ),
         markup: d.markup,
         markdown: d.markdown,
         gold: d.money,

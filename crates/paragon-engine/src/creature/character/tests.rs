@@ -57,27 +57,6 @@ fn worn_items_are_the_item_objects() {
     );
 }
 
-/// An add-in's item whose template was not read (issue #421: the hero's helmet, chest and boots of the promotional
-/// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare
-/// body.
-#[test]
-fn an_item_without_a_template_is_not_worn() {
-    let worn = [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)].map(|(slot, resref, no_template)| {
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: 27,
-            ..ItemTemplate::default()
-        });
-        data.no_template = no_template;
-        (slot, resref, data)
-    });
-    let (world, creature) = wearing(worn);
-    let worn = worn_items(&world, creature);
-    assert_eq!(
-        worn.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
-        ["gen_im_sword"]
-    );
-}
-
 /// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him
 /// with an offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his
 /// bow (#423).

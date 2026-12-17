@@ -50,7 +50,7 @@ use crate::scripting::delivery;
 pub use eligibility::reset_catch_up;
 pub(crate) use eligibility::{leader_perceives, set_catch_up, should_move};
 pub use formation::{
-    arrival_reach, forward, get_follower_would_be_location, jump_spot, place_in_party_formation,
+    arrival_slot_location, forward, get_follower_would_be_location, jump_spot, place_in_party_formation,
     place_near_controlled_in_formation, slot_of, slot_offset,
 };
 pub(crate) use formation::{slot_length, slot_offset_location, slot_raw, would_be, would_be_location};

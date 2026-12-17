@@ -126,21 +126,6 @@ fn set_combat_trees_asks_the_body_overlay_again_0x006a7f97() {
     assert_eq!(slot1_weight(true, true, true, 0.2), 0.0);
 }
 
-/// `PlayOverlayAnimation` (0x00696B50, force 0): declined only while its own row's layer has weight (0x00696B99),
-/// whatever the other row does; a clip that has not run yet has none.
-#[test]
-fn play_overlay_animation_0x00696b99_declines_only_its_own_row_with_weight() {
-    use crate::game::performing::overlay_blocked;
-    // Drawing: the draw's clip (108) under way and run a while declines a second draw.
-    assert!(overlay_blocked(Some((108, 0.1)), true));
-    // The sheathe's clip under way does not stop a draw, nor the draw's a sheathe.
-    assert!(!overlay_blocked(Some((109, 0.1)), true));
-    assert!(!overlay_blocked(Some((108, 0.1)), false));
-    // Its layer starts at weight 0, and none under way is none.
-    assert!(!overlay_blocked(Some((108, 0.0)), true));
-    assert!(!overlay_blocked(None, true));
-}
-
 /// 0x006A7FCA: the LookAt's bytes: the body (+0xA) stored 0 whatever it was (0x006A7FC7), the eyes and head (+8,
 /// +9) 0 in combat and 1 out of it.
 #[test]

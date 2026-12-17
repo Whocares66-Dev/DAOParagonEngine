@@ -1,6 +1,6 @@
 //! An item as a save keeps it (issue #20), and an item restored from a save.
 
-use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set};
+use super::{ItemData, ItemProps, WEAPON_SLOTS, active_set};
 use crate::game::Game;
 use crate::game::crafting;
 use crate::game::effects::visuals;
@@ -88,66 +88,53 @@ fn merge_vars<T: Clone>(dst: &mut Vars<T>, src: &Vars<T>) {
 }
 
 /// An item as a save's load puts it back (the item-list loader `ItemLocation::LoadItemList` 0x007626C0 with the global
-/// flags' 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): under
-/// its saved id, with its saved values over its template's, in its owner's slot or backpack (a stackable pack item
-/// merged onto a stack of the list that takes it whole). Left: the loader's reuse of an item that already has the saved
-/// id (`GetItemById` at the head of 0x007626C0, the struct then loaded over it): a load's world holds no item before
-/// its lists are read, and `World::add_as` gives such an item another id. A pack item raises no event; a worn item of
-/// the active set raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to
-/// its wearer's modifiers: the save's properties already hold them; they are only kept to be taken off again.
+/// flags' 0x40, which keeps the newly-acquired mark off, and the item's own `CCItem::LoadFromStruct` 0x00758340): an item
+/// that already has the saved id is loaded over (`GetItemById` at the head of 0x007626C0), any other made from its
+/// template under that id; then its saved values over what it holds, in its owner's slot or backpack (a stackable pack
+/// item merged onto a stack of the list that takes it whole). A pack item raises no event; a worn item of the active set
+/// raises EQUIP as the Equipment loader's add does (below). An equipped item's stats are not added to its wearer's
+/// modifiers: the save's properties already hold them; they are only kept to be taken off again.
+///
+/// An item whose template of the exact saved name cannot be read (`CCItem::LoadTemplate` 0x00755820 failing, the
+/// cross-campaign lookup of the tables included) is deleted and nothing takes its place (0x007626C0); an empty name
+/// makes nothing. Left: the import-item-issues flag the exe raises then in character creation
+/// (`SaveLoadProxy::SetFlag_0x170` 0x006CBA90), which no import of Paragon's sets yet.
 pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
     let base_resref = saved.resref.to_ascii_lowercase();
-    let mut resref = base_resref.clone();
-    // The game makes some items from a base template and a material, naming them for both
-    // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
-    // base's is the template, the saved material the rest.
-    let template = loop {
-        if let Some(t) = game.tables.item_template(&resref) {
-            break Some(t);
-        }
-        match resref.rfind('_') {
-            Some(at) if at > 0 => resref.truncate(at),
-            _ => break None,
-        }
-    };
-    // An item whose template cannot be read (an add-in's, enciphered) is kept all the same, as the save has it: the
-    // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
-    let no_template = template.is_none();
-    let t = template.unwrap_or_else(|| {
-        game.note(format!("restore: no template for item {}", saved.resref));
-        resref.clone_from(&base_resref);
-        ItemTemplate {
-            stack: saved.stack,
-            cost: saved.value,
-            ..ItemTemplate::default()
-        }
-    });
-    let tag = if !saved.tag.is_empty() {
-        saved.tag.clone()
-    } else if t.tag.is_empty() {
-        resref.clone()
+    // `CCObject::LoadFromStruct` (0x00698ED0): the saved tag, the saved TemplateResRef where it is empty.
+    let tag = if saved.tag.is_empty() {
+        base_resref.clone()
     } else {
-        t.tag.clone()
+        saved.tag.clone()
     };
-    let id = game.world.add_as(
-        (saved.id != 0).then_some(saved.id),
-        ObjectType::Item,
-        &tag,
-        &base_resref,
-        OBJECT_INVALID,
-        Vec3::ZERO,
-    );
-    // The item list's load (`ItemLocation::LoadItemList` 0x007626C0) reads the template (`CCItem::LoadTemplate`
-    // 0x00755820, its `ReadFields` 0x007572D0) before the save's struct: the name and CCObject's fields are the
-    // template's ([`inventory::read_fields`]), as a made item's.
-    if !no_template {
+    let (id, script, mut locals) = if saved.id != 0 && game.world.item(saved.id).is_some() {
+        game.world.retag(saved.id, &tag);
+        let s = game.world.script_state(saved.id)?;
+        (saved.id, s.script.clone(), s.locals.clone())
+    } else {
+        let Some(t) = game.tables.item_template(&base_resref) else {
+            game.note(format!("restore: no template for item {}", saved.resref));
+            return None;
+        };
+        let id = game.world.add_as(
+            (saved.id != 0).then_some(saved.id),
+            ObjectType::Item,
+            &tag,
+            &base_resref,
+            OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        // The item list's load (`ItemLocation::LoadItemList` 0x007626C0) reads the template (`CCItem::LoadTemplate`
+        // 0x00755820, its `ReadFields` 0x007572D0) before the save's struct: the name and CCObject's fields are the
+        // template's ([`inventory::read_fields`]), as a made item's.
         let d = game.tables;
-        d.with_template_fields(&format!("{resref}.uti"), &mut |s| {
+        d.with_template_fields(&format!("{base_resref}.uti"), &mut |s| {
             inventory::read_fields(game.world, id, s);
         });
-    }
-    let mut data = ItemData::of(&t);
-    data.no_template = no_template;
+        game.world.insert_part(id, ItemData::of(&t))?;
+        (id, t.script, t.locals)
+    };
+    let data = game.world.item_mut(id)?;
     // The stack size is set as read, neither raised to 1 nor clamped (`SetStackSize` with the raw dword of
     // ItemStackSize).
     data.stack = saved.stack;
@@ -216,18 +203,16 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     if !matches!(holding, Holding::Pack) {
         data.props.stacking_group = 0.0;
     }
-    let mut locals = t.locals;
     merge_vars(&mut locals.ints, &saved.locals.ints);
     merge_vars(&mut locals.floats, &saved.locals.floats);
     merge_vars(&mut locals.strings, &saved.locals.strings);
     merge_vars(&mut locals.resources, &saved.locals.resources);
     merge_vars(&mut locals.objects, &saved.locals.objects);
-    game.world.insert_part(id, data)?;
     if let Some(damage) = saved.damaged {
         inventory::set_damaged(game, id, i32::from(damage));
     }
     let s = game.world.script_state_mut(id)?;
-    s.script = t.script;
+    s.script = script;
     s.locals = locals;
     let effects = game.world.effects_mut(id)?;
     *effects = saved.effects.clone().into();
@@ -237,11 +222,8 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     // `SetMaterialType` ends by counting the Cost again (`RecalculateCost` 0x00755430, called at 0x007566DC), after the
     // loader has read the saved ItemCost and before it makes the runes (`CreateItemFromTemplate` at 0x007588E8): the
     // saved cost is counted over from the base cost, the material and the properties, with no rune yet in a slot, so an
-    // item saved with runes is put back without their worth. A save without the material field keeps the saved cost. An
-    // item whose template cannot be read and whose save holds no BaseCost has no base cost to count from: its saved
-    // cost is all that is known of it, and is kept.
-    let countable = !no_template || saved.base_cost.is_some();
-    if saved.material.is_some() && countable {
+    // item saved with runes is put back without their worth. A save without the material field keeps the saved cost.
+    if saved.material.is_some() {
         worth::recalculate_cost(game.world, game.tables, id);
     }
     runes::restore_runes(game, id, &saved.subitems);
@@ -308,15 +290,15 @@ pub struct SavedInventory<'a> {
     pub max_items: Option<i32>,
     /// SavegameCraftingRecipeList (0x3F63, 16227), none where the save has not the field.
     pub recipes: Option<&'a [i32]>,
-    /// The backpack's list (the location at Inventory +0x8).
-    pub backpack: &'a [SavedItem],
-    /// The plot items' list (the location at Inventory +0x18).
-    pub plot_items: &'a [SavedItem],
+    /// The backpack's list (the location at Inventory +0x8), none where the save has not the list.
+    pub backpack: Option<&'a [SavedItem]>,
+    /// The plot items' list (the location at Inventory +0x18), none where the save has not the list.
+    pub plot_items: Option<&'a [SavedItem]>,
 }
 
 /// `Inventory::Load` (0x00740790): the party's inventory from its save. The backpack's list, then the plot items' (each
-/// location's load through slot 0x70, 0x007407CC and 0x007407DE: every item, in its list's order, into the party's
-/// pack), then the purse (slot 0x1C, 0x007407F0), then the recipes: where the save has the list (`HasField` 0x3F63 at
+/// location's load through slot 0x70, 0x007407CC and 0x007407DE: a present list replaces the location's items with
+/// its own, in its order, in the party's pack), then the purse (slot 0x1C, 0x007407F0), then the recipes: where the save has the list (`HasField` 0x3F63 at
 /// 0x007407F9) the known ones are cleared (0x0074082C) and each saved id appended unless it is there already (`IndexOf`
 /// 0x0074086D, `push_back` 0x0074087E only on -1); without it they are left as they are.
 ///
@@ -331,8 +313,20 @@ pub fn inventory_load(game: &mut Game<'_>, party: u32, saved: &SavedInventory<'_
     if let Some(slots) = saved.max_items {
         game.world.set_max_slots(party, slots);
     }
-    for item in saved.backpack.iter().chain(saved.plot_items) {
-        restore_item(game, party, item, Holding::Pack);
+    for (list, items) in [
+        (inventory::InventoryList::Backpack, saved.backpack),
+        (inventory::InventoryList::PlotItems, saved.plot_items),
+    ] {
+        // A list the save has empties its location first (`DestroyAllItems` 0x00761720 at 0x0076272D: each item
+        // removed and deleted); an absent one leaves it as it is (0x007626C0).
+        let Some(items) = items else { continue };
+        for old in game.world.inventory_list(party, list).collect::<Vec<_>>() {
+            inventory::take_item(game, old); // `Remove(item, -1)`
+            game.world.destroy(old); // its `delete`, at once
+        }
+        for item in items {
+            restore_item(game, party, item, Holding::Pack);
+        }
     }
     if let Some(p) = game.world.holdings_mut(party) {
         p.purse.money = saved.money;

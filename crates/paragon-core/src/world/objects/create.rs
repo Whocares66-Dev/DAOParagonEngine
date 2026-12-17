@@ -9,7 +9,6 @@ use crate::game::commands::Location;
 use crate::game::items::inventory;
 use crate::game::party::selection;
 use crate::game::performing::PAUSE_ROW;
-use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::creature::life;
 use crate::world::creature::restore_state;
@@ -96,7 +95,17 @@ pub(crate) fn create_in_area(
     make_object(game, kind, template, Location { area, ..l }, script, active)
 }
 
-/// A new object from its template (`CCArea::CreateObjectFromTemplate` 0x006861F0).
+/// `CCArea::CreateObjectFromTemplate` (0x006861F0): a creature (type 6) or a placeable (10) made from its template,
+/// nothing for another type or a template that does not load; its `RestoreState` (slot 0x158); then its class's
+/// SetLocation, slot +0xF8, with the area, the location's x and y on the ground (`GroundHeight` 0x00685430) and mode 0
+/// ([`class_set_location`](crate::game::commands::script_commands::class_set_location)): its SPAWN, its entry into the
+/// area's lists, team and scene, its effects applied, and for a creature its own tail, the physics controller with
+/// its forced snap outside the loading mode among it. Until then the object is in no area, as the exe's is.
+///
+/// The script handler's steps after it (`CREATEOBJECT` 0x00669550: `SetOrientation`, `SetActive(active)`, the event
+/// script) are made here too, the orientation, the activity and the script before the placement: a creature asked
+/// for inactive has no controller when it is placed, so is not snapped then, where the exe's, made active, is snapped
+/// and then deactivated; its activation snaps it either way.
 fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, script: &str, active: bool) -> u32 {
     let name = template.strip_suffix(".utc").or_else(|| template.strip_suffix(".utp"));
     let name = name.unwrap_or(template).to_ascii_lowercase();
@@ -124,7 +133,7 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if let Some(z) = game.tables.ground_height(position) {
                 position.z = z;
             }
-            let id = game.world.add(k, tag, &name, l.area, position);
+            let id = game.world.add(k, tag, &name, OBJECT_INVALID, position);
             // The template load's sound set (0x006C06F0): its default and its set.
             if k == ObjectType::Creature {
                 set_sound_set::load_sound_set(game.world, id, &t.sound_set);
@@ -202,9 +211,13 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             }
             // Template items (`LoadItemsFromTemplate` 0x00761EC0): creatures from `.utc` (`Equip_ItemList` + `ItemList`),
             // placeables from `.utp` (`ItemList`, matching `CCPlaceable::ReadFields` 0x00750370 / 0x007503A0).
+            // A placeable's template load ends in `FinishLoad` (`InitFromTemplate` 0x0074BB30), before it has an area.
             match k {
                 ObjectType::Creature => inventory::load_items_from_template(game, id, &name, true),
-                ObjectType::Placeable => crate::game::items::give_placeable_items(game, id, &name),
+                ObjectType::Placeable => {
+                    crate::game::items::give_placeable_items(game, id, &name);
+                    crate::world::objects::placeables::finish_load(game, id);
+                }
                 _ => {}
             }
             // The loaded object's slot 0x158, `RestoreState`, runs before SetLocation (0x00686320): a creature's is
@@ -214,31 +227,19 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             // 0x00A46E60 finds no grid): nothing to do here ([`crate::world::World::for_script_set_trap_detected`]
             // finds no grid either).
             if k == ObjectType::Creature {
-                restore_state::restore_state(game.world, id);
+                restore_state::restore_state(game.world, game.tables, id);
                 // Finish the template load just as for area creatures. In particular, OnModelLoaded
                 // builds the melee rings even for parked pool members, which get no SPAWN on loan.
                 crate::world::creature::model_loaded::on_created(game, id);
             }
-            // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
-            // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
-            // nearest safe place (GetSafeLocation within 10 m) always asked for, so a spot that is not safe (in
-            // the void, beyond a wall) moves the creature to one that is. Read 2026-11-04; Eluvian's spawns agree.
-            if k == ObjectType::Creature && game.world.game_mode_controller().mode() != GameMode::Loading {
-                let landed = placement::snap_placement_forced(game.world, game.tables, id, position);
-                if let Some(o) = game.world.place_mut(id) {
-                    o.position = landed;
-                }
-            }
-            // Added to the area (0x006861F0 → the class's add-to-area / SetLocation): queues a creature's or a
-            // placeable's SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"), registers
-            // its template TeamId in the area's team map, and for placeables registers door sight and stamps an active
-            // walk patch onto the area grid.
-            game.world.add_to_area(id);
-            game.world.add_to_team(id);
-            if k == ObjectType::Placeable {
-                game.world.register_placeable_door(l.area, id, game.tables);
-                game.world.placeable_entered(id);
-            }
+            // The class's SetLocation (CALL of slot 0xF8 in 0x006861F0).
+            crate::game::commands::script_commands::class_set_location(
+                game,
+                id,
+                l.area,
+                position,
+                crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
+            );
             if made_active {
                 scene::active_changed(game, id, true);
             }
@@ -332,21 +333,15 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
             .map_or(crate::world::area_objects::NO_TEAM, |o| o.allegiance.original_team);
         game.world.change_team(id, original);
     }
-    // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once, which the
-    // host plays (a `RowPlay` told).
-    game.world.tell(crate::animation::play::RowPlay {
-        object: id,
-        row: PAUSE_ROW,
-        blend: crate::animation::play::BLEND_AT_ONCE,
-    });
-    // The play's own half (`CCCreature::Play` 0x006AA7E0, [`crate::animation::play::played`]): the creature's root
+    // 0x006ABA30: slot 0xB0, `Play(1, 1.0, -1.0, 1)`, after the reset whatever it did: the idle row at once
+    // (`CCCreature::Play` 0x006AA7E0, [`crate::animation::play::played`]), the host showing it; the creature's root
     // motion begun anew at the place it has as each reset runs (the pool's first, before `CCArea::CreateObject` moves
     // it, 0x00687830; the handler's second, where it was put, 0x00669550) and its pair let go. A clip the record held
     // is let go with it. A pooled creature the script's team call made active at the parking spot can hold one: a
     // creature out of the scene has no movement update (`ClientAIMaster::Update` 0x0064A2D0 walks its list alone), so
     // a clip begun there (a knockback's) is never stepped to its end; left held, it would carry the creature taken
     // back to where that clip began once it is shown.
-    crate::animation::play::played(game.world, game.tables, id, PAUSE_ROW, true);
+    crate::animation::play::played(game.world, game.tables, id, PAUSE_ROW, -1.0, true);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each

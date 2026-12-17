@@ -54,6 +54,9 @@ pub struct Placeable {
     action_in_use: i32,
     /// A transition that does not loop is playing (+0x6CC): while it plays the placeable cannot be used.
     transition_playing: bool,
+    /// Its collision event is raised (+0x6CD): set by `RaisePlaceableCollisionEvent` (0x0074DAA0), cleared by each
+    /// `AIUpdate` (0x0074D8C0 at 0x0074D9D0), so the placeable raises once between two of its updates.
+    pub(crate) collision_event_raised: bool,
     /// A door's state change is under way (+0x6B0, a dword): set by `ForScript_SetPlaceableState` (0x0074F9D0) for a
     /// placeable whose BaseType is a door's (`CMP byte [ESI+0x638], 1` at 0x0074F9FD, the store at 0x0074FA06),
     /// whatever the change plays and at once or not, and cleared where its animation ends (`OnAnimationEvent`

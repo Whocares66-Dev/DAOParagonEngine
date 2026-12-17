@@ -342,8 +342,13 @@ impl World {
 
     /// `CCObject::RemoveFromArea` (0x00697060): an object in an area is in none after (its area id -1 at 0x00697079),
     /// out of its team and the area's lists (`RemoveObjectFromTeam`, `CCArea::RemoveObject` 0x0068B050:
-    /// [`Self::area_hears_exit`]), and its AI level asked again (slot 0x154, 0x006970B0). An object in no area is left
-    /// as it is. Whether EXIT was queued.
+    /// [`Self::area_hears_exit`]), its effects' visuals stopped, the effects kept (`ResetVisualState` 0x00696F50, whose
+    /// lock (`visualStateLocked`) no code sets: `RemoveVisualEffects` 0x006978C0, `StopAllEffectVisuals` 0x007A0750; the placement
+    /// that follows makes them again, `ApplyAllEffects(0)` at 0x00697057), and its AI level asked again (slot 0x154,
+    /// 0x006970B0). An object in no area is left as it is. Whether EXIT was queued.
+    ///
+    /// Left: `ResetVisualState`'s `AnimBase::RemoveFromScene` and `UpdateRoom`, the host's, which draws an object in
+    /// the area shown alone.
     pub fn remove_object(&mut self, object: u32) -> bool {
         let Some(area) = self.area(object) else {
             return false;
@@ -358,6 +363,7 @@ impl World {
             o.area = OBJECT_INVALID;
         }
         let queued = self.area_hears_exit(object, area);
+        crate::game::effects::stop_all_effect_visuals(self, object); // `ResetVisualState` 0x00696F50
         ai_level::request_ai_level_update(self, object);
         queued
     }
@@ -510,15 +516,22 @@ impl World {
         id
     }
 
-    /// The waiting objects of `areas` entered, each area in the order given (the list's: `IsAnyObjectLoading`
-    /// 0x006C6EE0 calls `CCArea::AddWaitingObjects` 0x0067F420 for each area of the list): in each, its placeables in
-    /// the order read, then its creatures, each by its class's add-to-area (slot +0xF8): its SPAWN where it is new
-    /// ([`World::add_to_area`]; none for one restored, already marked), then its `SetLocation`'s entry into the area's
-    /// lists and team (0x00696F90), a creature into the area's scene with its AI level reconsidered. One destroyed
-    /// meanwhile is passed over. A placeable's `SetLocation` (`CCPlaceable::SetLocation` 0x00750B10) registers it as a
-    /// door between its two rooms where its state table makes it one ([`World::register_placeable_door`], which `data`
-    /// answers).
+    /// `CCArea::AddWaitingObjects` (0x0067F420) for each of `areas` in the order given (the list's: `IsAnyObjectLoading`
+    /// 0x006C6EE0 calls it for each area of the list): the area's waiting placeables in the order read, then its
+    /// waiting creatures, each put in the area at the place it was made with by its class's SetLocation, slot +0xF8,
+    /// with mode 0 ([`class_set_location`](crate::game::commands::script_commands::class_set_location)): its SPAWN
+    /// where it is new (none for one restored, already marked), a placeable's door, its entry into the area's lists,
+    /// team and scene, its AI level, its effects applied again (a restored object's, as its save listed them), and a
+    /// creature's own tail. One destroyed meanwhile is passed over. `data` answers the tables the placement reads.
+    ///
+    /// A waiting object is in no area until then, as the exe's is (its area id the constructor's none): the area its
+    /// place names while it waits ([`Self::add_waiting`]) is where it will enter.
+    ///
+    /// Left: the wait for each object's models (`UpdateModelLoads`, the placeable's `loadFinished` and the creature's
+    /// `pendingAppearance`, which keep an object on its list for a later call): the host has the models in before it
+    /// calls this.
     pub fn enter_waiting_objects(&mut self, areas: &[u32], data: &dyn Data) {
+        use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
         for &area in areas {
             let Some(a) = self.area_objects_mut().0.get_mut(&area) else {
                 continue;
@@ -526,19 +539,14 @@ impl World {
             let placeables = std::mem::take(&mut a.waiting_placeables);
             let creatures = std::mem::take(&mut a.waiting_creatures);
             for object in placeables.into_iter().chain(creatures) {
-                let Some(kind) = self.get(object).map(|o| o.kind) else {
+                let Some(at) = self.place_mut(object).map(|o| {
+                    o.area = OBJECT_INVALID;
+                    o.position
+                }) else {
                     continue;
                 };
-                self.add_to_area(object);
-                if kind == ObjectType::Placeable {
-                    self.register_placeable_door(area, object, data);
-                }
-                self.join_lists(object, area);
-                self.add_to_team(object);
-                if kind == ObjectType::Creature {
-                    self.scene_creatures_mut().join(area, object);
-                    ai_level::update_ai_level(self, object);
-                }
+                let mut game = crate::game::Game::new(self, data, None);
+                class_set_location(&mut game, object, area, at, SET_LOCATION_MODE_MOVE);
             }
         }
     }

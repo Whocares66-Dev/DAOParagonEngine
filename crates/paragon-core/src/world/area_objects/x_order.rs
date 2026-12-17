@@ -148,7 +148,6 @@ mod tests {
             true,
             None,
             |_| {},
-            |_| {},
         );
         assert!(missing.is_none());
         assert!(world.tagged("missing_store").is_empty());

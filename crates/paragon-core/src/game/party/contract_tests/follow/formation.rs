@@ -417,3 +417,19 @@ fn an_arrival_spot_is_moved_to_free_ground_and_a_straight_walk() {
         }
     }
 }
+
+/// When a creature is placed in the party's formation, `SlotLocation` with its arrival flag shall make the follower's
+/// path target the leader before its straight-walk test, even where the walk is clear. [`PlaceInPartyFormation`
+/// 0x006AA440 -> `PartyFollow::SlotLocation` 0x007605B0: `targetId` at 0x0076074F, `Direct(1, 1)` at 0x00760766]
+#[test]
+fn an_arrival_slot_makes_the_leader_the_followers_path_target() {
+    let (mut w, f) = party(1, BEHIND);
+    let hero = w.hero();
+    party_byte(&mut w, f[0]);
+    let grid = SlotGrid::new(None, true, SafeSearch::Nothing);
+    let mut fns = functions(&mut w);
+    fns.game.tables = &grid;
+    place_in_party_formation(&mut fns.game, f[0], hero).unwrap();
+    assert!(grid.walked.get().is_some());
+    assert_eq!(fns.game.world.path_target(f[0]), Some(hero));
+}

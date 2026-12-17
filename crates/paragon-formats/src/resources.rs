@@ -486,4 +486,5 @@ mod tests {
         assert_eq!(type_of("ab"), "ab");
         assert_eq!(type_of(""), "");
     }
+
 }

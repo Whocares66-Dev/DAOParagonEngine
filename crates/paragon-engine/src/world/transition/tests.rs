@@ -274,46 +274,6 @@ fn headless_without_load_screen_skips_screen_wait() {
     );
 }
 
-/// While `ActiveLoad` is in progress (even if `loading_kind` is already `AreaLoadSteps` with an
-/// empty event queue), `update_loading_mode` must NOT exit `GameMode::Loading` early.
-#[test]
-fn active_load_blocks_update_loading_mode_from_ending_early() {
-    let mut world = World::new();
-    let mut rules_world = paragon_core::world::World::default();
-    rules_world.ask_new_game();
-    rules_world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-    rules_world.begin_area_load_steps();
-    rules_world.move_into(&mut world);
-    world
-        .resource_mut::<paragon_core::world::resources::EventQueue>()
-        .0
-        .clear();
-
-    insert_active_load(
-        &mut world,
-        LoadJob::AreaTransition {
-            tag: "next_area".into(),
-            waypoint: "wp".into(),
-            same_list: true,
-            started: Instant::now(),
-        },
-        LoadStep::WaitForScreen { rendered_frames: 0 },
-    );
-
-    world.run_system_cached(update_loading_mode).unwrap();
-    let ui = world.resource::<Interface>();
-    assert!(ui.loading.active, "ActiveLoad keeps loading active");
-    assert_eq!(ui.loading_kind, LoadKind::AreaLoadSteps as i32);
-
-    // Once ActiveLoad finishes and is removed, update_loading_mode ends the load normally.
-    let active = world.remove_resource::<ActiveLoad>().unwrap();
-    loading::finish_active_load(active, &mut world);
-    world.run_system_cached(update_loading_mode).unwrap();
-    let ui = world.resource::<Interface>();
-    assert!(ui.loading.is_finished());
-    assert_eq!(ui.loading_kind, paragon_core::gui::mode_effects::LOAD_KIND_NO_ARRIVAL);
-}
-
 /// `BackgroundPrep` polling does not block the main thread while incomplete, and cleanly fails to
 /// `Pregame` while releasing `ActiveLoad` when background prep returns an error.
 #[test]
@@ -793,7 +753,8 @@ fn special_observes_arrival_and_keeps_script_move() {
         (w.place(marker).unwrap().position, w.place(w.hero()).unwrap().position),
         (Point::new(10., 10., 0.), Point::new(12., 10., 0.))
     );
-    assert_eq!(queued_area_events(world, dest), [8, 38, 39]);
+    // ENTER and PRELOADEXIT; POSTLOADEXIT is made by core's frame after the load's world update (step 8).
+    assert_eq!(queued_area_events(world, dest), [8, 38]);
 }
 
 #[test]
@@ -864,5 +825,6 @@ fn rebuilt_new_game_arrives_in_live_stage() {
         Point::new(12., 10., 0.),
         "synchronous SPECIAL"
     );
-    assert_eq!(queued_area_events(world, stage), [8, 38, 39]);
+    // ENTER and PRELOADEXIT; POSTLOADEXIT is made by core's frame after the load's world update (step 8).
+    assert_eq!(queued_area_events(world, stage), [8, 38]);
 }

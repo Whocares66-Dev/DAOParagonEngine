@@ -68,7 +68,7 @@ pub fn load_template_dialog(o: &mut crate::world::state::object::Object, dialog:
 /// What `CCObject::ReadFields` (0x0069AAD0) reads of an `.are` instance besides its template's fields: none where the
 /// instance lacks the field, which then keeps the object's own value (each is read with the current value as the
 /// default).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InstanceReactions {
     /// LastHostileActor (+0x3B4).
     pub last_hostile_actor: Option<u32>,
@@ -94,6 +94,10 @@ pub struct InstanceReactions {
     pub ai_level: Option<i32>,
     /// Conversation.
     pub conversation: Option<String>,
+    /// The VarTable's ints, floats, and strings and resources (with their Type), in the file's order.
+    pub ints: Vec<(String, i64)>,
+    pub floats: Vec<(String, f32)>,
+    pub texts: Vec<(String, u8, String)>,
 }
 
 impl World {
@@ -113,18 +117,20 @@ impl World {
     /// - AILevel, only where written: the object's slot 0x150 (`CCObject::SetAILevel` 0x00699FC0, CALL at 0x0069B18B),
     ///   which stores the value as given in +0x2B0 and does not go through `AIMaster::SetAILevel`'s range check or
     ///   level lists, then the lock (+0x2B4 = 1 at 0x0069B18D) against later changes;
-    /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog.
+    /// - Conversation, lowered (`CResRef::CopyLowered`, CALL 0x00A2A090 at 0x0069B21F): the object's dialog;
+    /// - the VarTable over the object's variables (`ScriptVariableTable::ReadFromGff3` 0x00704240, each with its changed
+    ///   byte: [`super::set_vars`] with [`super::INSTANCE_VARS_CHANGED`]), whatever the object's class: a waypoint's
+    ///   (`CCWayPoint::Load` 0x007C4520 calls this block with flags 2) as a creature's.
     ///
     /// TeamId and InteractRadius, read between them, are a creature's `instance_state`'s and a placeable's class's
-    /// reader's.
+    /// reader's. An object with no standing (a waypoint, a trigger, a store, an area) takes the rest all the same.
+    ///
+    /// An area takes its file's EventScripts block by this too (`CCArea::ReadFromSave` 0x006882C0 reads its
+    /// EnabledEvents and EventListeners as this block does, nothing else of it).
     pub fn read_instance_reactions(&mut self, object: u32, r: &InstanceReactions) {
         let Some(entity) = self.entity_of(object) else {
             return;
         };
-        let has_standing = self
-            .ecs()
-            .get::<crate::world::state::standing::Standing>(entity)
-            .is_some();
         let Some(mut s) = self
             .ecs_mut()
             .get_mut::<crate::world::state::script_variables::ScriptState>(entity)
@@ -135,12 +141,14 @@ impl World {
             s.script.clear();
             s.script.push_str(script);
         }
-        if !has_standing {
-            return;
-        }
-        if !r.enabled_events.is_empty() {
-            s.disabled_events.extend(r.enabled_events.iter().copied());
-        }
+        super::set_vars(
+            &mut s.locals,
+            &r.ints,
+            &r.floats,
+            &r.texts,
+            super::INSTANCE_VARS_CHANGED,
+        );
+        s.disabled_events.extend(r.enabled_events.iter().copied());
         if let Some(mut o) = self
             .ecs_mut()
             .get_mut::<crate::world::state::standing::Standing>(entity)

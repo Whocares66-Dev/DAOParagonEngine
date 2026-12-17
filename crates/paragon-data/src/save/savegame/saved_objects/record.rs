@@ -31,8 +31,11 @@ pub fn set_vars(over: &mut Locals, vars: &[Var]) {
 pub fn apply_script_state(world: &mut World, id: u32, vars: &[Var], event_script: &str) {
     if let Some(s) = world.script_state_mut(id) {
         set_vars(&mut s.locals, vars);
-        if !event_script.is_empty() {
+        // A script that differs from the one it has is set over it (`CCObject::LoadFromStruct` 0x00698ED0, 0x00699177 and
+        // 0x0069919B).
+        if !event_script.is_empty() && event_script != s.script {
             event_script.clone_into(&mut s.script);
+            s.script_set = true;
         }
     }
 }
@@ -62,12 +65,11 @@ pub fn item_of(i: &SavedItem) -> saved::SavedItem {
         indestructible: i.indestructible.unwrap_or(false),
         stealable: i.stealable.unwrap_or(false),
         plot: i.plot.unwrap_or(false),
-        // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is
-        // there in every item a save holds; an absent one defaults to 0.
-        material: Some(i.material.unwrap_or(0)),
+        // Each as the save has it, absent apart from 0 (`CCItem::LoadFromStruct` 0x00758340 tests the fields' presence).
+        material: i.material,
         ability: i.ability.unwrap_or(0),
         value: i.cost.unwrap_or(0),
-        base_cost: i.base_cost.filter(|&c| c != 0),
+        base_cost: i.base_cost,
         subitems: i.subitems.clone(),
         locals,
         props: paragon_core::game::items::ItemProps {

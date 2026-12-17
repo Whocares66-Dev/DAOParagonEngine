@@ -1,5 +1,5 @@
 use super::ScriptTarget;
-use crate::gui::{GameMode, Interface};
+use crate::gui::GameMode;
 use crate::world::state::object::ObjectType;
 use crate::{math::Vec3, world::World};
 
@@ -15,8 +15,8 @@ pub(super) fn with_placeable() -> (World, u32) {
 
 /// A script's request of `radius`, as `request_target` records it.
 pub(super) fn request_of(radius: f32) -> ScriptTarget {
-    let mut interface = Interface::default();
-    assert!(interface.request_target(
+    let mut aim = crate::input::aim::CursorTarget::default();
+    assert!(aim.request_target(
         GameMode::Explore,
         1,
         crate::game::combat::ability::TARGET_GROUND,
@@ -25,7 +25,7 @@ pub(super) fn request_of(radius: f32) -> ScriptTarget {
         2,
         String::new()
     ));
-    interface.target_request.unwrap()
+    aim.aim().and_then(|a| a.script.clone()).unwrap()
 }
 
 /// A world with an area and the controlled creature in it, far from the aims below.

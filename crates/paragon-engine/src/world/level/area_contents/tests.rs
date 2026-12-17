@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::fixture::{F, gff3};
 use paragon_core::world::state::object::ObjectType;
 
 /// The estate of #580, whose kitchen door (`genip_door_fer_lrg2`, a `genip_door_fer_lrg` of appearance 7) a
@@ -336,4 +337,137 @@ fn a_creature_the_save_tree_restores_gives_its_figure_what_it_was_restored_in() 
         "her gown, as saved"
     );
     assert_eq!(worn, crate::creature::character::worn_items(&world, SAVED_ANORA_ID));
+}
+
+/// When an area's placeable has no model, its load shall make it all the same: it is in the area under its tag, its
+/// state applied at once (its state's idle asked), and it hears SPAWN at its first entry. [CCPlaceable::LoadFromAreaInstance
+/// 0x0074EFE0; CCPlaceable::FinishLoad 0x007528D0: `ForScript_SetPlaceableState(state, 1)` where no model is loading;
+/// CCArea::ReadPlaceableList]
+#[test]
+fn an_areas_placeable_with_no_model_is_made_and_takes_its_state_at_once() {
+    use paragon_core::world::objects::placeable::Look;
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let mut gate = Area::read(&install, ESTATE)
+        .unwrap()
+        .placeables
+        .into_iter()
+        .find(|p| p.tag == KITCHEN_DOOR)
+        .unwrap();
+    // The body bag's template, whose appearance names no model.
+    gate.template = "gen_ip_bodybag".into();
+    gate.tag = "gate".into();
+    let mut world = RulesWorld::default();
+    let area_object = make_area_object(
+        &mut world,
+        &Area {
+            tag: "yard".into(),
+            ..default()
+        },
+    );
+    let cache = ScriptCache::default();
+    let env = ContentsEnv {
+        install: &install,
+        script_cache: &cache,
+        area_object,
+    };
+    let models = placeable_models(
+        &install,
+        &Area {
+            placeables: vec![gate.clone()],
+            ..default()
+        },
+    );
+    assert_eq!(models, [None]);
+    placeables::make_placeables(&mut world, &env, &[gate], &models, None, None, &mut Vec::new());
+    world.enter_waiting_objects(&[area_object], &InstallData::new(&install, None));
+    let gate = world.by_tag("gate", 0).expect("the placeable is made");
+    let placeable = world.placeable(gate).unwrap();
+    assert!(placeable.no_model);
+    assert!(
+        matches!(placeable.look(), Some((_, Look::Idle { .. }))),
+        "{:?}",
+        placeable.look()
+    );
+    let spawn = paragon_core::scripting::event_types::spawn::KIND;
+    assert!(std::iter::from_fn(|| world.next_due_to()).any(|(to, q)| to == gate && q.event.kind == spawn));
+}
+
+/// An area of the fixtures' own install: its `.are` of `fields` (its Layout and Tag added) and the files given.
+fn fixture_area(files: Vec<(&str, Vec<u8>)>, mut fields: Vec<(&'static str, F)>) -> (Arc<Index>, Area) {
+    let dir = std::env::temp_dir().join(format!("paragon-area-fixtures-{}", std::process::id()));
+    let install = Arc::new(Index::build(&dir, None, None).unwrap());
+    fields.extend([("Layout", F::ResRef("yard")), ("Tag", F::Str("yard"))]);
+    install.add_virtual_file("fixtures", "yard.are", gff3(*b"ARE ", fields));
+    for (name, bytes) in files {
+        install.add_virtual_file("fixtures", name, bytes);
+    }
+    let area = Area::read(&install, "yard").unwrap();
+    (install, area)
+}
+
+/// When an area is made, fresh or from a save's struct, its object shall take its file's EventScripts: each
+/// EnabledEvents' EventId switched off on it, each EventListeners' record listening to it. [CCArea::ReadFromSave
+/// 0x006882C0: EnabledEvents into the switched-off set, EventListeners pushed, before ReadWaypointList]
+#[test]
+fn an_area_takes_its_files_switched_off_events_and_listeners() {
+    const ENTER: i32 = 8;
+    const HEARD: i32 = 9;
+    const LISTENER: u32 = 77;
+    let listener = vec![
+        ("EventType", F::Int(HEARD)),
+        ("OjbectList", F::List(vec![vec![("ObjectId", F::Int(LISTENER as i32))]])),
+    ];
+    let scripts = F::Struct(vec![
+        ("EnabledEvents", F::List(vec![vec![("EventId", F::Int(ENTER))]])),
+        ("EventListeners", F::List(vec![listener])),
+    ]);
+    let (_, mut area) = fixture_area(Vec::new(), vec![("EventScripts", scripts)]);
+    for saved in [None, Some(0x0007_0004)] {
+        area.saved_id = saved;
+        let mut world = RulesWorld::default();
+        let id = make_area_object(&mut world, &area);
+        assert!(
+            world.script_state(id).unwrap().disabled_events.contains(&ENTER),
+            "{saved:?}"
+        );
+        assert_eq!(world.listeners_of(id, HEARD), [LISTENER], "{saved:?}");
+    }
+}
+
+/// When an area's waypoint is made, its instance's VarTable shall be set over its variables, as any object's.
+/// [CCWayPoint::Load 0x007C4520: `CCObject::ReadFields` 0x0069AAD0 with flags 2, `ScriptVariableTable::ReadFromGff3`
+/// 0x00704240]
+#[test]
+fn a_waypoint_takes_its_instances_variables() {
+    let route = vec![("Name", F::Str("ROUTE")), ("Type", F::Byte(1)), ("Value", F::Int(7))];
+    let waypoint = vec![
+        ("Tag", F::Str("fork")),
+        ("XPosition", F::Float(1.0)),
+        ("VarTable", F::List(vec![route])),
+    ];
+    let (install, area) = fixture_area(Vec::new(), vec![("WaypointList", F::List(vec![waypoint]))]);
+    let world = area_world(&install, &area);
+    let fork = world.by_tag("fork", 0).expect("the waypoint is made");
+    assert_eq!(world.script_state(fork).unwrap().locals.ints.get("ROUTE"), Some(&7));
+}
+
+/// When an area's trigger has a Type and a template, it shall be made of its Type's class and take its template's
+/// script. [CCTrigger::Create 0x0067A690: case 2 a CCTriggerTrap; CCTrigger::Load 0x0079A1D0: the TemplateResRef
+/// loaded whatever the class]
+#[test]
+fn a_typed_trigger_is_its_types_class_and_takes_its_template() {
+    const TRAP: i32 = 2;
+    let template = gff3(*b"UTT ", vec![("EventScript", F::ResRef("alarm"))]);
+    let wire = vec![
+        ("Type", F::Int(TRAP)),
+        ("Tag", F::Str("tripwire")),
+        ("TemplateResRef", F::ResRef("wire")),
+    ];
+    let (install, area) = fixture_area(vec![("wire.utt", template)], vec![("TriggerList", F::List(vec![wire]))]);
+    let world = area_world(&install, &area);
+    let id = world.by_tag("tripwire", 0).expect("the trigger is made");
+    assert_eq!(world.trigger(id).unwrap().class.kind(), TRAP);
+    assert_eq!(world.script_state(id).unwrap().script, "alarm");
 }

@@ -67,13 +67,16 @@ pub(super) fn placeable_looks(
         if let (Some(mut shown), Some(mut player)) = (shown, player)
             && shown.asked == asked
         {
-            if let (Some(transition), Some(idle)) = (shown.transition, shown.idle)
+            // A transition with no idle after it (`SetNextAnimation` not called for a state with no animation) holds
+            // its last frame, and ends all the same.
+            if let Some(transition) = shown.transition
                 && player
                     .animation(transition)
                     .is_none_or(bevy::animation::ActiveAnimation::is_finished)
             {
-                player.stop(transition);
-                player.play(idle).repeat();
+                if let Some(idle) = shown.idle {
+                    player.stop(transition).play(idle).repeat();
+                }
                 shown.transition = None;
                 ended.push(object);
             }
@@ -192,4 +195,69 @@ pub(super) struct Looks<'w, 's> {
         ),
     >,
     kinds: Local<'s, HashMap<i32, Option<(String, Option<String>)>>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::scripting::machine::{Machine, Op, Script};
+    use paragon_core::scripting::value::Value;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// When a placeable's transition that does not loop has played out and its new state has no idle to follow it, the
+    /// transition shall end all the same: the placeable is usable again. [CCPlaceable::ForScript_SetPlaceableState
+    /// 0x0074F9D0: +0x6CC set for a transition that does not loop, `SetNextAnimation` only for a state animation;
+    /// CCPlaceable::OnAnimEventAnimationDone 0x0074D200: +0x6CC cleared]
+    #[test]
+    fn a_transition_with_no_idle_after_it_ends() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = App::new();
+        let rules = paragon_core::world::World::install(app.world_mut());
+        let door = rules.add(ObjectType::Placeable, "gate", "", rules.module(), default());
+        // A door of appearance 7 (StateCnt_Door: row 0 closed, row 2 open), closed.
+        rules.model_state_mut(door).unwrap().appearance = 7;
+        crate::scripting::install_data::with_install_data(rules, &install, |f| {
+            let open = [
+                Op::Const(Value::Int(2)),
+                Op::Const(Value::Object(door)),
+                Op::Action {
+                    command: paragon_core::scripting::commands::names::SET_PLACEABLE_STATE,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            Machine::default()
+                .run(&Arc::new(Script::assemble("open", open.into())), f)
+                .unwrap();
+        });
+        let placeable = rules.placeable(door).unwrap();
+        assert!(
+            placeable.transition_playing(),
+            "the transition is under way: {placeable:?}"
+        );
+        let shown = Shown {
+            asked: placeable.look().unwrap().0,
+            idle: None,
+            transition: Some(AnimationGraph::new().root),
+        };
+        let object = rules.entity_of(door).unwrap();
+        let drawing = app
+            .world_mut()
+            .spawn((
+                Draws(object),
+                PlaceableRest(default()),
+                shown,
+                AnimationPlayer::default(),
+            ))
+            .id();
+        app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<Assets<AnimationClip>>()
+            .init_resource::<Assets<AnimationGraph>>()
+            .add_systems(Update, placeable_looks);
+        app.update();
+        assert!(!app.world().get::<Placeable>(object).unwrap().transition_playing());
+        assert!(app.world().get::<Shown>(drawing).unwrap().transition.is_none());
+    }
 }

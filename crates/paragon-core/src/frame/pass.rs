@@ -106,6 +106,6 @@ pub fn update_creatures(
     }
     // The module's area step follows the levels' walk (`CCModule::UpdateAreaList`, its CALL of UpdateStep at
     // 0x005FE20D).
-    update_step(game); // CALL 0x005FE20D
+    update_step(game, &mut done); // CALL 0x005FE20D
     done
 }

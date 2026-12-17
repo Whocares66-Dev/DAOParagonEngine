@@ -1,14 +1,9 @@
 use super::{Dispatched, Scripts, deliver, frame_drains};
 use crate::game::combat::aoe;
-use crate::game::party::selection;
 use crate::gui::GameMode;
-use crate::scripting::list_scripts;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::objects::create;
 use crate::world::state::ai_master::Due;
-use crate::world::state::object::ObjectType;
 
 /// `AIMaster::UpdateState::s_unboundedQueueLength` (0x00C0137C): above this many queued events the drain takes them
 /// all.
@@ -118,38 +113,6 @@ fn dispatch_within(
             }
             Some(Due::Script(target, queued)) => (target, queued),
         };
-        let kind = queued.event.kind;
-        // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
-        // scripts run there (list_scripts.rs, 0x006C915E). Armed as PRELOADEXIT is taken, run before POSTLOADEXIT or,
-        // with that held (the world map's wait in step 7, which follows step 5), at the end of this dispatch. The
-        // POSTLOADEXIT goes back behind what they queued: step 5's world update delivers that (0x006C9170) before
-        // step 8 queues the event.
-        if matches!(kind, 39 | 43) && world.module_lists().list_scripts.due() {
-            list_scripts::run_due(world, scripts, data, done);
-            let mut queued = queued;
-            queued.at = queued.at.max(world.world_ms());
-            world.queue_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
-            continue;
-        }
-        // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world
-        // update and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their
-        // creatures.
-        if matches!(kind, 39 | 43) && std::mem::take(&mut world.creature_pools_mut().due) {
-            let controlled = selection::controlled(world.party_state());
-            let area = world
-                .object(controlled)
-                .and(world.place(controlled))
-                .map_or(OBJECT_INVALID, |c| c.area);
-            let mut functions = crate::scripting::delivery::functions(world);
-            functions.game.tables = data;
-            create::create_pool_creatures(&mut functions.game, area);
-            done.log.append(&mut functions.game.take_printed());
-        }
-        if matches!(kind, 38 | 42) && world.get(target).is_some_and(|o| o.kind == ObjectType::Area) {
-            world.module_lists_mut().list_scripts.preload_ran();
-            world.creature_pools_mut().due = true;
-        }
         deliver(world, scripts, data, done, target, queued);
     }
-    list_scripts::run_due(world, scripts, data, done);
 }

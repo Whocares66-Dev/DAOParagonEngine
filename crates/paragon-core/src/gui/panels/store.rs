@@ -77,7 +77,8 @@ impl Tree {
     /// `GUI::GUIStore::HandleMessage_SetBackpackSortMessage` 0x00729A70: the message's sort (+4) is the party's
     /// backpack sort (`CCParty::SetBackpackSort` 0x00630380), and the backpack's view is rebuilt in it (`Refresh`
     /// 0x007FB570; the tree's sort is what the list is built by). The store's own view is not touched. Always handled
-    /// (AL = 1 at 0x00729AB9).
+    /// (AL = 1 at 0x00729AB9). `GUIInventory`'s handler (0x00731D60) is the same code over the inventory's backpack
+    /// view, and comes here too.
     pub fn handle_message_set_backpack_sort_message(&mut self, world: &mut World, sort: i32) -> bool {
         world.party_state_mut().backpack_sort = sort;
         self.sort = sort;

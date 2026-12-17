@@ -49,11 +49,17 @@ pub(super) fn read_counters(world: &mut World, save: &Save) {
 }
 
 /// Step 8, `CCModule::Load` (0x00605430) through `CCModule::ReadFromSave` (0x005FF8B0): the module's variables, the
-/// journal, the world map, the corpses' decay, the plot actions and the groups' hostility.
+/// groups' hostility, the journal, the world map, the corpses' decay and the plot actions.
 pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::world::game::Data, save: &Save) {
     let module = world.module();
     if let Some(m) = world.script_state_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
+    }
+    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310), read after the variables and before the
+    // journal (`CCModule::ReadFromSave` 0x005FF8B0): the table is cleared and made of the saved rows only where the
+    // save has the list (`GetStructListField` 0x4042 gives a block); a save without it keeps the module's own rows.
+    if let Some(groups) = &save.campaign.groups {
+        world.restore_hostility(groups);
     }
     // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its
     // Updated false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read
@@ -115,9 +121,4 @@ pub(super) fn read_module_state(world: &mut World, data: &dyn paragon_core::worl
         save.campaign.plot_actions_enabled,
         save.campaign.plot_actions_set,
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
-    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the
-    // save has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows.
-    // Left: the record gives an absent list and an empty one alike (an empty vector), so the table is made of the saved
-    // rows in both cases; every save of the game's own writer has the list.
-    world.restore_hostility(&save.campaign.groups);
 }

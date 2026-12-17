@@ -496,7 +496,7 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
     };
     world.enter_mode(GameMode::Explore);
     run(&mut world, ops());
-    let asked = world.interface_mut().target_request.take().expect("a request");
+    let asked = world.input().aim.aim().and_then(|a| a.script.clone()).expect("a request");
     assert_eq!(
         (
             asked.target_type,
@@ -507,7 +507,53 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
         ),
         (4, 6.0, 1001, receiver, "tag")
     );
+    world.input_mut().aim.end();
     world.game_mode_controller_mut().set_mode_for_test(GameMode::Dialog);
     run(&mut world, ops());
-    assert!(world.interface().target_request.is_none());
+    assert!(!world.input().aim.is_in_targeting_mode());
+}
+
+/// RequestTarget 0x00664840 calls BeginScriptTargeting 0x0070BB70 before returning to the VM.
+#[test]
+fn proof_camera_script_target_mask_is_live_when_request_target_returns() {
+    let mut world = World::default();
+    world.enter_mode(GameMode::Explore);
+    let receiver = world.module();
+    run(
+        &mut world,
+        vec![
+            s("tag"),
+            Op::Const(Value::Object(receiver)),
+            int(1001),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(6.0)),
+            int(4),
+            action(REQUEST_TARGET, 6),
+            Op::Retn,
+        ],
+    );
+    assert_eq!(world.input().aim.aim_target_type(), 4);
+}
+
+/// 0x00664840 begins targeting immediately. Explore::Leave 0x00711480 ends it on entry to GUI.
+#[test]
+fn proof_camera_leaving_explore_before_the_host_update_cancels_a_script_aim() {
+    let mut world = World::default();
+    world.enter_mode(GameMode::Explore);
+    let receiver = world.module();
+    run(
+        &mut world,
+        vec![
+            s("tag"),
+            Op::Const(Value::Object(receiver)),
+            int(1001),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Float(6.0)),
+            int(4),
+            action(REQUEST_TARGET, 6),
+            Op::Retn,
+        ],
+    );
+    world.enter_mode(GameMode::Gui);
+    assert!(!world.input().aim.is_in_targeting_mode());
 }

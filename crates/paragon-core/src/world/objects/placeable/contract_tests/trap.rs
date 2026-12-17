@@ -9,6 +9,7 @@ use crate::game::traps::{
     on_trigger, raise_placeable_collision_event, raise_trap_triggered_event, still_door, trap_on_use,
 };
 use crate::scripting::commands::names::SET_TRAP_DETECTED;
+use crate::world::objects::placeables::placeable_ai_update;
 use std::collections::HashSet;
 
 /// A placeable as made in no area, and the hero: (world, placeable, hero).
@@ -135,6 +136,7 @@ fn the_controlled_creatures_enter_into_a_twin_raises_the_collision_once() {
         let before = w.queue_len();
         let reports = report.step(&pairs.iter().copied().collect());
         on_trigger(w, &DOORS, &reports);
+        placeable_ai_update(w, &Default::default(), p, false, None);
         w.queue_len() - before
     };
     #[rustfmt::skip]
@@ -164,6 +166,8 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
         .unwrap()
         .disabled_events
         .insert(PLACEABLE_COLLISION);
+    crate::game::party::selection::set_selection(&mut w, hero, false);
+    w.set_moving(hero, true);
     raise_placeable_collision_event(&mut w, p, hero);
     assert_eq!(w.queue_len(), 1);
     let queued = w
@@ -286,4 +290,30 @@ fn a_door_counts_as_still_until_its_state_changes_and_again_when_its_animation_e
     assert!(!still_door(&w, &DOORS, chest), "no door");
     set_state(&mut w, chest, OPENED);
     assert!(!still_door(&w, &DOORS, chest));
+}
+
+/// When the controlled creature, moving, enters one of a placeable's twins and then another before the placeable's
+/// next update, the second enter shall raise no PLACEABLE_COLLISION; after the update an enter shall raise it again.
+/// [RaisePlaceableCollisionEvent 0x0074DAA0: the byte +0x6CD tested and set; AIUpdate 0x0074D8C0: cleared at
+/// 0x0074D9D0]
+#[test]
+fn a_placeable_raises_its_collision_once_between_two_of_its_updates() {
+    use PlaceableShape::Twin;
+    let (mut w, p, hero) = trap_and_hero();
+    crate::game::party::selection::set_selection(&mut w, hero, false);
+    w.set_moving(hero, true);
+    let mut report = TriggerReport::default();
+    let mut step = |w: &mut World, pairs: &[ShapePair]| {
+        let before = w.queue_len();
+        on_trigger(w, &DOORS, &report.step(&pairs.iter().copied().collect()));
+        w.queue_len() - before
+    };
+    assert_eq!(step(&mut w, &[(hero, p, Twin(0))]), 1, "the first twin");
+    assert_eq!(
+        step(&mut w, &[(hero, p, Twin(1))]),
+        0,
+        "the second twin, no update between"
+    );
+    placeable_ai_update(&mut w, &Default::default(), p, false, None);
+    assert_eq!(step(&mut w, &[(hero, p, Twin(0))]), 1, "after the update");
 }

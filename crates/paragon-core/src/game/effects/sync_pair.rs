@@ -378,7 +378,11 @@ pub(super) fn release(world: &mut World, data: &dyn Data, holder: u32, e: &mut E
         e.give_back(Taken::Clip);
         released.pause = true;
         // The play's own half (`Play(1, 1.0, -2.0, 1)`, 0x006B944C): the root motion begun anew, the pair let go.
-        crate::animation::play::played(world, data, holder, crate::game::performing::PAUSE_ROW, true);
+        let (pause, fifth) = (
+            crate::game::performing::PAUSE_ROW,
+            crate::game::performing::BLEND_CODE_FIFTH,
+        );
+        crate::animation::play::played(world, data, holder, pause, fifth, true);
     }
     if released.tree.is_some() || released.pause {
         world.tell(released);

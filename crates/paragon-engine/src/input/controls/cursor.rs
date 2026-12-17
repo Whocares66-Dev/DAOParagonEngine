@@ -11,8 +11,9 @@ use paragon_core::input::pick::Picked;
 use paragon_core::world::state::object::{ObjectType, model_state::ModelState};
 
 /// What is under the cursor this frame (`GameModeExplore::UpdateCursor` 0x0070F270, ID 16280, each frame from the
-/// mode's update 0x00712F90 at 0x0071306A): the cursor object (explore +0xCC), else the ground met (+0xD0) and whether
-/// `GameModeExplore::CanMoveTo` (0x0070C840) lets it be walked to (+0xD4). The attribute `GUITargetedPlayer`
+/// mode's update 0x00712F90 at 0x0071306A): the cursor object (explore +0xCC), with no record, else the ground record
+/// (+0xD0) with its own walkable byte (+0x18) and whether `GameModeExplore::CanMoveTo` (0x0070C840) lets it be walked
+/// to (+0xD4). The attribute `GUITargetedPlayer`
 /// (0x00C35FF0), a portrait's rollover, stands for the object when neither 0 nor -1 (0x0070F2A2-0x0070F2C0). The pick
 /// answers nothing over the interface (0x0070EAAC). Read by the act button's release, the cursor's shape (cursor.rs)
 /// and the hover's glow (glow.rs).
@@ -21,10 +22,11 @@ pub enum UnderCursor {
     #[default]
     Nothing,
     Object(u32),
-    /// The ground met, in the game's axes, and whether it is walkable.
+    /// The ground met, in the game's axes, the record's walkable byte, and `CanMoveTo`'s answer for it.
     Ground {
         at: Vec3,
         walkable: bool,
+        can_move: bool,
     },
 }
 
@@ -37,9 +39,12 @@ impl UnderCursor {
         }
     }
 
-    /// Ground met that can be walked to.
-    pub fn walkable_ground(self) -> bool {
-        matches!(self, Self::Ground { walkable: true, .. })
+    /// The ground record's point and the ground's walkable flag (+0xD4, `CanMoveTo`'s answer).
+    pub fn ground(self) -> Option<(Vec3, bool)> {
+        match self {
+            Self::Ground { at, can_move, .. } => Some((at, can_move)),
+            _ => None,
+        }
     }
 }
 
@@ -79,7 +84,8 @@ pub struct CursorWrites<'w, 's> {
     models: Query<'w, 's, &'static mut ModelState>,
 }
 
-/// The pick (`UpdateCursor` 0x0070F270; [`UnderCursor`]). At most 15 times a second, as the mode's update's countdown
+/// Part of `GameModeExplore::UpdateCursor` (0x0070F270): the host's ray cast and pick, then core's `update_cursor`
+/// ([`UnderCursor`]). At most 15 times a second, as the mode's update's countdown
 /// lets it ([`paragon_core::input::cursor::PickCountdowns`]: +0x6E4, 0x0071302D..0x007130A6, the explore and combat
 /// modes' each their own), by the mode's seconds, which run while the game is paused (the frame clock,
 /// [`crate::frame::Frame`]: a paused move order needs the pick, #519), at every frame while an ability is aimed, and on
@@ -158,18 +164,21 @@ pub fn update_cursor(
         // (0x0070F2C0).
         let mover = w.get(controlled).is_some();
         let grid = crate::movement::walk::shown_grid_in(world);
-        let found = match paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
-            if !byte || !mover {
-                return false;
-            }
-            let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
-            let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
-            can_move_to(byte, mover, at, &probe, grid)
-        }) {
+        let (picked, can_move) =
+            paragon_core::input::pick::update_cursor(f.over.targeted_player, picked, |at, byte| {
+                if !byte || !mover {
+                    return false;
+                }
+                let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
+                let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
+                can_move_to(byte, mover, at, &probe, grid)
+            });
+        let found = match picked {
             Picked::Object(target) => UnderCursor::Object(target),
             Picked::Ground { walkable, at } => UnderCursor::Ground {
                 at: Vec3::from(at),
                 walkable,
+                can_move,
             },
             Picked::Nothing => UnderCursor::Nothing,
         };

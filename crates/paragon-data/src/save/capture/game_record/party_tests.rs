@@ -135,6 +135,7 @@ fn the_partys_settings_round_trip() {
     let pack = |world: &mut World| {
         let party = world.party();
         let mut f = functions(world);
+        f.game.tables = &crate::save::test_support::AnyItem;
         let new = restore_item(&mut f.game, party, &saved_item(0, "gen_im_new", 1), Holding::Pack);
         let old = restore_item(&mut f.game, party, &saved_item(0, "gen_im_old", 1), Holding::Pack);
         (new.unwrap(), old.unwrap())
@@ -171,6 +172,7 @@ fn the_partys_settings_round_trip() {
     let party = again.party();
     {
         let mut f = functions(&mut again);
+        f.game.tables = &crate::save::test_support::AnyItem;
         for (id, resref) in [(new, "gen_im_new"), (old, "gen_im_old")] {
             restore_item(&mut f.game, party, &saved_item(id, resref, 1), Holding::Pack);
         }
@@ -275,6 +277,7 @@ fn new_items_are_the_backpacks_then_the_plot_items() {
     let party = world.party();
     let [plot, pack, old] = {
         let mut f = functions(&mut world);
+        f.game.tables = &crate::save::test_support::AnyItem;
         ["gen_im_plot", "gen_im_new", "gen_im_old"]
             .map(|r| restore_item(&mut f.game, party, &saved_item(0, r, 1), Holding::Pack).unwrap())
     };

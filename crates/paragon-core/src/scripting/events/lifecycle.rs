@@ -1,8 +1,6 @@
 use super::{Dispatched, Scripts, dispatch};
 use crate::game::commands::script_commands;
-use crate::game::effects::suspend;
 use crate::game::party::membership;
-use crate::game::party::selection;
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -31,27 +29,18 @@ pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
     }
 }
 
-/// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area
-/// left, the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s,
-/// 0x0069D2E0 at 0x0068B0F7..0x0068B115: the field `GetControlledCreatureId` 0x005D5CA0 reads, `party::controlled`; not
-/// the hero, party+0x1F8), through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`). Both kinds of
-/// transition reach it:
-/// - to another area list: the swap's first step (`GameModeLoading` state 4's 0x006C8800, state 1) takes each creature
-///   of the party out of its area (0x006C8720, slot 0xFC), and its `AIMaster::Update` delivers the EXIT before the area
-///   is saved;
-/// - within the list (state 5's 0x006C8420, step 0xD): the arrival (0x006C73C0) adds each party creature to the new
-///   area through slot 0xF8 (`CCCreature` 0x006B6BC0 -> `CCObject::SetLocation` 0x00696F90), which, the creature's area
-///   being another, first takes it out of it through slot 0xFC (`CCCreature::RemoveFromArea` 0x006B6E60 ->
-///   `CCObject::RemoveFromArea` 0x00697060 -> 0x0068B050), and then adds it (`CCArea::AddObject` 0x0068BF90, which
-///   queues ENTER (8) to the new area the same way): EXIT then ENTER.
+/// The area list swap's first step (`GameModeLoading::UpdateAreaListSwap` 0x006C8800, its `ListSwapPrepare`): the party
+/// is taken out of its area (`RemovePartyFromArea` 0x006C8720, [`party_leaves_area`]) and the AI events are drained at
+/// once (`AIMaster::Update(0)`, the call after it), so the area left hears the controlled creature's EXIT before it is
+/// written to the save and let go. The camp's script (`cam000ar_all_camps`) clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP`
+/// on it, the flag its ENTER set (#292).
 ///
-/// Paragon lets the area left go as it writes it (`savegame::leave_areas`), where the engine keeps an area of the list
-/// in memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`)
-/// clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of
-/// nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
+/// Only the swap calls it. A transition within the list (`UpdateLightLoading` 0x006C8420) has no such step: there the
+/// party leaves inside its placement (`PlaceParty` 0x006C73C0, each creature's `SetLocation` taking it out of the area
+/// it is in first, [`crate::world::transition::place_party`]), after the world's reset, and nothing is drained until
+/// the area's load steps.
 pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: &dyn Data) -> Dispatched {
-    let cleared = party_leaves_area(world);
-    if !queue_controlled_exit(world) && !cleared {
+    if !party_leaves_area(world) {
         return Dispatched::default();
     }
     dispatch(world, scripts, data)
@@ -59,38 +48,21 @@ pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data:
 
 /// `GameModeLoading::RemovePartyFromArea` (0x006C8720): each creature of the party pool (party+0x244, walked in its
 /// order at 0x006C8794; the hero, always in it, and the members not in the active party too: `PlaceParty` 0x006C73C0
-/// walks the same list on the other path) taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, at
-/// 0x006C87CD): for one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a
-/// transition's use, or any order under way, ends with the area left (#299: the use of the fort's stairs stood as the
-/// hero's command on the floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at
-/// 0x006C8752). Whether anything was cleared.
+/// walks the same list on the other path) taken out of its area by its slot 0xFC (`CCCreature::RemoveFromArea`
+/// 0x006B6E60, at 0x006C87CD; [`script_commands::creature_remove_from_area`]): for one in an area,
+/// `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a transition's use, or any order under way, ends
+/// with the area left (#299: the use of the fort's stairs stood as the hero's command on the floor above); the
+/// controlled creature's EXIT queued to the area (`CCArea::RemoveObject` 0x0068B050, for it alone: its id against
+/// `GetControlledCreature`'s, 0x0068B115; through the area's disabled-set gate); each in no area after. Nothing where
+/// the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was cleared or queued.
 fn party_leaves_area(world: &mut World) -> bool {
     if membership::get_party(world).is_none() {
         return false;
     }
+    let before = world.queue_len();
     let mut cleared = false;
     for o in membership::pool(world) {
-        cleared |= world.with_installed_tables(|f| {
-            // `CCCreature::RemoveFromArea` (0x006B6E60, slot 0xFC, from 0x006C8720) up to the items' effects: the
-            // barks, the path, the commands, the areas of effect.
-            let cleared = script_commands::remove_from_area(f, o);
-            // Then the equipped items' effects taken off inside the same call, whether or not it was in an area
-            // (`SetEquippedItemsEffectsActive(false)`, the CALL at 0x006B6F44, after the physics controller's
-            // destruction).
-            suspend::set_equipped_items_effects_active(f, o, false);
-            cleared
-        });
+        cleared |= world.with_installed_tables(|f| script_commands::creature_remove_from_area(f, o));
     }
-    cleared
-}
-
-/// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false
-/// where nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests
-/// `CCObject::Area` first).
-pub(super) fn queue_controlled_exit(world: &mut World) -> bool {
-    let controlled = selection::controlled(world.party_state());
-    let Some(area) = world.place(controlled).map(|c| c.area) else {
-        return false;
-    };
-    world.area_hears_exit(controlled, area)
+    cleared || world.queue_len() != before
 }

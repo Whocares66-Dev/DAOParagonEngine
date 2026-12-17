@@ -96,6 +96,7 @@ fn bench() -> Bench {
         },
     );
     b.data.items.insert("bare".into(), template(LONGSWORD, 0, 1, "bare"));
+    b.data.items.insert("gen_im_potion".into(), template(0, 0, 1, ""));
     b.data
         .ints
         .insert((MATERIAL_TYPES, "material".into(), PLAIN_MATERIAL), PLAIN_RULE);

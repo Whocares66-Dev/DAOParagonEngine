@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::party::selection::controlled;
 use crate::gui::game_mode::GameMode;
 use crate::gui::tree::Tree;
 use crate::math::Vec3;
@@ -493,7 +494,7 @@ fn game_mode_char_gen_enter_0x00719540_selects_the_controlled_creature() {
     for level_up in [false, true] {
         let (mut w, mut tree, hero) = char_gen_world(level_up);
         enter_char_gen(&mut w);
-        game_mode_char_gen_entered(&w, &mut tree);
+        game_mode_char_gen_entered(controlled(w.party_state()), &w.interface().chargen, &mut tree);
         assert_eq!(tree.selected_char, Some(hero));
     }
 }
@@ -503,7 +504,7 @@ fn game_mode_char_gen_enter_0x00719540_selects_the_controlled_creature() {
 fn game_mode_char_gen_enter_0x00719540_the_level_up_shows_its_screen_and_keeps_animations_paused() {
     let (mut w, mut tree, _) = char_gen_world(true);
     enter_char_gen(&mut w);
-    let enter = game_mode_char_gen_entered(&w, &mut tree);
+    let enter = game_mode_char_gen_entered(controlled(w.party_state()), &w.interface().chargen, &mut tree);
     assert_eq!(enter.screen, 0x2E);
     assert!(!enter.unpause_animations);
     assert!(w.clock().animation_pause.paused());
@@ -515,7 +516,7 @@ fn game_mode_char_gen_enter_0x00719540_the_level_up_shows_its_screen_and_keeps_a
 fn game_mode_char_gen_enter_0x00719540_creation_shows_its_screen_and_unpauses_animations() {
     let (mut w, mut tree, _) = char_gen_world(false);
     enter_char_gen(&mut w);
-    let enter = game_mode_char_gen_entered(&w, &mut tree);
+    let enter = game_mode_char_gen_entered(controlled(w.party_state()), &w.interface().chargen, &mut tree);
     assert_eq!(enter.screen, 1);
     assert!(enter.unpause_animations);
     assert!(!w.clock().animation_pause.paused());

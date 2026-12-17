@@ -7,57 +7,6 @@ use paragon_core::math::Vec3;
 use paragon_core::world::creature::setters::set_is_statue;
 use paragon_core::world::state::object::ObjectType;
 
-struct RowData;
-
-impl paragon_core::world::game::Data for RowData {
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-        (table == paragon_core::tables::anim_base::ID && column == "Type" && row == 50).then_some(2)
-    }
-}
-
-/// Multiple plays before a deferred flush must keep every request and resume, and draw the pause speed exactly
-/// as core does, including when the components do not exist at the beginning of the system.
-#[test]
-fn direct_row_rules_match_core_plays() {
-    use bevy::ecs::system::RunSystemOnce;
-    let make = || {
-        let mut world = paragon_core::world::World::default();
-        let object = world.add(ObjectType::Creature, "c", "", world.module(), Vec3::ZERO);
-        (world, object)
-    };
-    let (mut expected, object) = make();
-    let (made, actual_object) = make();
-    assert_eq!(object, actual_object);
-    let animation = || paragon_core::animation::play::Animation {
-        base: true,
-        has: &|_| true,
-        step_ms: &|_| 1000,
-    };
-    let rows = [1, 50, 1, 50, 5];
-    let wanted: Vec<_> = rows
-        .into_iter()
-        .map(|row| paragon_core::animation::play::play(&mut expected, &RowData, object, row, 1.0, -2.0, &animation()))
-        .collect();
-    let mut app = App::new();
-    rules::rules_into(app.world_mut(), made);
-    let actual = app
-        .world_mut()
-        .run_system_once(move |mut rules: RowRules, mut commands: Commands| {
-            rows.into_iter()
-                .map(|row| rules.play(&mut commands, &RowData, None, object, row, 1.0, -2.0, &animation()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap();
-    assert_eq!(actual, wanted);
-    let actual = rules::rules(app.world());
-    assert_eq!(actual.animation_requests(object), expected.animation_requests(object));
-    assert_eq!(
-        actual.look_at_written(object).unwrap().resumes(),
-        expected.look_at_written(object).unwrap().resumes()
-    );
-    assert_eq!(actual.random(), expected.random());
-}
-
 /// When a creature's command ends, its next twitch pass (`UpdateIdleTwitch` 0x006AB6E0, at its turn) shall take the
 /// roll of its countdown that the end owes it (`EndShared` 0x00746900 calls `ResetTwitchCountdown` 0x006A59D0),
 /// once: the pass after it owes none.
@@ -381,4 +330,107 @@ fn consecutive_plays_record_each_row_in_call_order() {
     app.update();
     let rows = rules::rules(app.world()).playing_rows(object).unwrap();
     assert_eq!((rows.plays(), rows.previous(), rows.current()), (3, 152, 1));
+}
+
+/// A repeated one-shot must restart (0x00A5F9C0) and each PlayOnAnimBase must Init (0x006958F0).
+#[test]
+fn clip_sites_repeated_line_restarts_and_rebases_a_gesture() {
+    use crate::scripting::performer::Performer;
+    let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
+    app.add_message::<paragon_core::animation::play::RowPlay>()
+        .add_message::<paragon_core::animation::play::Played>()
+        .add_systems(Update, (play_rows, show_played).chain());
+    let node = AnimationNodeIndex::new(2);
+    let row = 148;
+    app.world_mut()
+        .get_mut::<Performer>(drawing)
+        .unwrap()
+        .clips
+        .insert(row, (node, 1.0));
+    app.world_mut().write_message(paragon_core::animation::play::RowPlay {
+        object,
+        row,
+        blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+    });
+    app.update();
+    let mut player = app.world_mut().get_mut::<AnimationPlayer>(drawing).unwrap();
+    player.animation_mut(node).unwrap().seek_to(0.5);
+    rules::rules_mut(app.world_mut())
+        .creature_mut(object)
+        .unwrap()
+        .root_motion
+        .play(None, Vec3::Y, Vec3::Y, 1.0);
+    app.world_mut().write_message(paragon_core::animation::play::RowPlay {
+        object,
+        row,
+        blend: paragon_core::game::performing::BLEND_CODE_FIFTH,
+    });
+    app.update();
+    let time = app
+        .world()
+        .get::<AnimationPlayer>(drawing)
+        .unwrap()
+        .animation(node)
+        .unwrap()
+        .seek_time();
+    let origin = rules::rules(app.world()).creature(object).unwrap().root_motion.origin();
+    assert_eq!((time, origin), (0.0, Vec3::ZERO));
+}
+
+/// UpdateMovement 0x00697C90 starts the request at blend rate 1 (0x00A5E670), not full weight at time zero.
+#[test]
+fn clip_sites_request_rises_over_one_second() {
+    use crate::scripting::performer::Performer;
+    use paragon_core::animation::play::Requests;
+    use paragon_core::animation::playing::PlayingRows;
+    let (mut app, drawing, object) = crate::scripting::performer::tests_support::pose_app();
+    app.init_resource::<Time>().add_systems(Update, animation_requests);
+    let node = AnimationNodeIndex::new(2);
+    app.world_mut()
+        .get_mut::<Performer>(drawing)
+        .unwrap()
+        .clips
+        .insert(4, (node, 1.0));
+    let holder = app.world().get::<crate::scripting::Draws>(drawing).unwrap().0;
+    app.world_mut().get_mut::<PlayingRows>(holder).unwrap().play(1, None);
+    let mut requests = Requests::default();
+    requests.queue_play_request(4, true, 1.0);
+    app.world_mut().entity_mut(holder).insert(requests);
+    rules::rules_mut(app.world_mut()).activity_mut(object).unwrap().active = true;
+    app.update();
+    let active = app
+        .world()
+        .get::<AnimationPlayer>(drawing)
+        .unwrap()
+        .animation(node)
+        .unwrap();
+    assert!(active.weight() < 0.01, "weight at start = {}", active.weight());
+}
+
+/// The idle sent by ResetPooledCreature 0x006AB900 must leave the root at the creature,
+/// even on an unchanged looping row (PlayOnAnimBase 0x006958F0 calls Init 0x00A65C80).
+#[test]
+fn clip_sites_pooled_idle_rebases_an_unchanged_pause() {
+    let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
+    let reset = move |world: &mut World| {
+        rules::with_tables(world, |game| {
+            paragon_core::animation::play::played(game.world, game.tables, creature, 1, -1.0, true);
+        });
+    };
+    app.add_message::<paragon_core::animation::play::Played>();
+    reset(app.world_mut());
+    app.update();
+    assert_eq!(rules::rules(app.world()).playing(creature), Some(1));
+    rules::rules_mut(app.world_mut())
+        .creature_mut(creature)
+        .unwrap()
+        .root_motion
+        .play(None, Vec3::Y, Vec3::Y, 1.0);
+    reset(app.world_mut());
+    let origin = rules::rules(app.world())
+        .creature(creature)
+        .unwrap()
+        .root_motion
+        .origin();
+    assert_eq!(origin, Vec3::ZERO);
 }

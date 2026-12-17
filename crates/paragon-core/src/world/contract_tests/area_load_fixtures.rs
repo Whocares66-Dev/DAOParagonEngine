@@ -37,6 +37,7 @@ pub(super) fn due_with_targets(w: &mut World) -> Vec<(u32, i32, u32, u32)> {
 /// The controlled creature's area's load come to its steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0), the events
 /// each step raises queued to the area as the queue hands them on, the world map's POSTTRANSITION delivered at once.
 pub(super) fn area_load_steps(w: &mut World, saved: bool) {
+    w.begin_area_load_steps();
     crate::world::area::area_load_steps(w, saved, &mut crate::world::World::add_event_now);
 }
 

@@ -490,7 +490,6 @@ mod tests {
                 reactions: &reactions,
             },
             |_| {},
-            |_| {},
         );
         assert!(w.trigger(t).unwrap().lifecycle.spawned);
         let due: Vec<(u32, i32)> = w.take_due_for_test().into_iter().map(|(id, e)| (id, e.kind)).collect();

@@ -273,6 +273,56 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::scripting::performer::clips::row_root_clip(self.install, *tree, performer, row)
     }
 
+    fn has_animation(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> Option<bool> {
+        // The creature's body as it is drawn: its pause, the clips its performer holds and the files its trees name.
+        let drawing = crate::scripting::objects::drawing_in(world.ecs(), creature)?;
+        let performer = world.ecs().get::<crate::scripting::performer::Performer>(drawing)?;
+        let tree = world.ecs().get::<crate::world::level::ClipTree>(drawing)?;
+        Some(
+            row == paragon_core::game::performing::PAUSE_ROW
+                || performer.clips.contains_key(&row)
+                || crate::scripting::performer::clips::row_file(self.install, *tree, performer, row).is_some(),
+        )
+    }
+
+    fn animation_step_length(&self, world: &paragon_core::world::World, creature: u32, row: i32) -> i32 {
+        use crate::scripting::performer::clips::{clip_event_ms, row_file};
+        let Some(drawing) = crate::scripting::objects::drawing_in(world.ecs(), creature) else {
+            return 0;
+        };
+        let (Some(performer), Some(tree)) = (
+            world.ecs().get::<crate::scripting::performer::Performer>(drawing),
+            world.ecs().get::<crate::world::level::ClipTree>(drawing),
+        ) else {
+            return 0;
+        };
+        let file = |r: i32| row_file(self.install, *tree, performer, r).map(|(file, _)| file);
+        let length = |r: i32| {
+            let held = performer.clips.get(&r).map(|c| c.1);
+            held.or_else(|| {
+                let clip = paragon_data::animation_clips::read_clip(self.install, &file(r)?).ok()?;
+                Some(clip.length)
+            })
+        };
+        let lengths = paragon_core::game::performing::death_chain_lengths(self, row, length);
+        let trees = world
+            .playing_rows(creature)
+            .map(paragon_core::animation::playing::PlayingRows::trees);
+        // The clip events `AnimationStepLength` asks (0x1F, 0x20: the killer's rows' lengths added).
+        let events = |r: i32, id: i32| clip_event_ms(self.install, &file(r)?, id as u32);
+        paragon_core::animation::animation_step_length(
+            &paragon_core::animation::StepRows {
+                length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
+                has_node: &|r| lengths.contains_key(&r),
+                loops: &|r| paragon_core::animation::body_animation_loops(self, trees, r),
+                transition_to: &|r| paragon_core::game::performing::row_transition(self, r),
+                event_ms: &events,
+                killer: paragon_core::game::effects::death::killer_rows(world, creature),
+            },
+            row,
+        )
+    }
+
     fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {
         crate::movement::ground::walk_scene().map(|g| g.views(world, a, b))
     }

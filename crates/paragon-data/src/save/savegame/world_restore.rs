@@ -9,7 +9,6 @@ mod tests;
 use crate::talk_tables::Talks;
 use campaign::{prepare_module, read_counters, read_module_state};
 use paragon_assets::Index;
-use paragon_core::conversation::state::ConversationState;
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::{World, game::Data};
 use paragon_formats::save::{Save, SavedCreature, SavedParty};
@@ -50,12 +49,7 @@ pub fn restore_world(
     run(world, &mut |f| restore_hero(f, hero, hero_rec));
     restore_map_settings(world.interface_mut(), save);
 
-    // Step 0x10: the party's lines seen, then the pool, plots, backpack, and settings.
-    world
-        .ecs_mut()
-        .resource_mut::<ConversationState>()
-        .lines_spoken
-        .extend(party_rec.seen_lines.iter().copied());
+    // Step 0x10: the party's pool, plots, backpack, lines seen and settings.
     run(world, &mut |f| read_party(f, install, save));
     // What the load's later steps apply, held until them: the saved events (step 0x12) and the selection (step 0x15).
     let selected = match party_rec.selected {

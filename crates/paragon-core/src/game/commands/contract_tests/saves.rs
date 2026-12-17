@@ -1050,9 +1050,9 @@ fn restored_attack_binds_area_enemy_after_spawn() {
                 enemy
             );
         }
-        loaded
-            .w
-            .place_party_after_load(area, |w| membership::adopt_party(w, area));
+        loaded.w.place_party_after_load(area, |w| {
+            crate::world::transition::place_party(w, area, crate::world::transition::PartyPlacing::Loaded);
+        });
         assert_eq!(loaded.w.saved_commands(hero, &|_, _| None), before);
         let expected = present.then_some(enemy);
         assert_eq!(loaded.w.creature(hero).unwrap().combat.attack_target(), expected);

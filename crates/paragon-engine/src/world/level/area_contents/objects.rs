@@ -46,6 +46,8 @@ pub(super) fn make_area_object(world: &mut paragon_core::world::World, area: &Ar
     {
         o.name.text = Some(text.clone());
     }
+    // Its file's EventScripts, fresh or restored (`CCArea::ReadFromSave` 0x006882C0, before its waypoints).
+    world.read_instance_reactions(id, &area.reactions);
     // Built from a struct of the save tree under its saved id: its triggers and areas of effect raise no ENTER or EXIT
     // until the party is placed (`CCArea::Load` 0x0068B1B0, the word set at 0x0068B36D).
     // The rooms the party had seen in it (field 0x3E92, read by `CCArea::Load` 0x0068B1B0).
@@ -224,7 +226,10 @@ fn make_triggers(
 ) {
     let install = env.install;
     for t in triggers {
-        let utt = (t.kind < 0).then(|| format!("{}.utt", t.placed.template));
+        // Its template where it names one, whatever its class (`CCTrigger::Load` 0x0079A1D0 loads the TemplateResRef
+        // read); a region names none in the files (paragon-formats' area survey), so it is looked for in no other.
+        let region = (core_area::REVERB_REGION..=core_area::MUSIC_REGION).contains(&t.kind);
+        let utt = (!region).then(|| format!("{}.utt", t.placed.template));
         let id = core_area::add_trigger(
             world,
             env.area_object,
@@ -239,7 +244,6 @@ fn make_triggers(
                 region_script: &t.script,
                 reactions: &t.placed.instance_reactions(),
             },
-            |locals| t.placed.set_vars(locals),
             // `CCTrigger::ReadFields` (0x007993C0) over its template, which a scripted trigger has.
             |read| {
                 if let Some(u) = &utt {
@@ -305,7 +309,6 @@ fn make_stores(world: &mut paragon_core::world::World, env: &ContentsEnv<'_>, ar
             st.at.core(),
             st.active,
             template_locals(install, &utm),
-            |locals| st.set_vars(locals),
             |read| {
                 paragon_data::fields::with_template_fields(install, &utm, read);
             },

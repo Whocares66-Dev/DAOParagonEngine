@@ -39,14 +39,11 @@ pub fn trigger_kind(saved_type: Option<i32>) -> i32 {
         .unwrap_or(-1)
 }
 
-/// The class a trigger of a kind is saved as (16112): a reverb, sounds or music region its own (3, 4, 5); one made from
-/// a template the plain trigger's (0: the .are has no Type for it, which reads 0).
+/// The class a trigger of a kind is made by and saved as (16112), as `CCTrigger::Create` (0x0067A690) makes it from the
+/// .are's Type: a plain trigger, a transition, a trap, a reverb, sounds or music region its own (0 to 5); one with no
+/// Type (-1, which reads 0) or past 5 the plain trigger's.
 pub fn trigger_type_of(kind: i32) -> i32 {
-    if (REVERB_REGION..=MUSIC_REGION).contains(&kind) {
-        kind
-    } else {
-        0
-    }
+    if (0..=MUSIC_REGION).contains(&kind) { kind } else { 0 }
 }
 
 /// A trigger's struct label in a save, by its class (16112; DAOLib dev/SAVE_WRITER.md, "The trigger base"): the plain
@@ -103,7 +100,7 @@ pub fn add_area_object(
 /// A trigger an area places (any kind: one from a template, or a region), as an object of the area: with no SPAWN if a
 /// save restored it (`World::mark_spawned`; `CCTrigger::LoadFromStruct` 0x0079A7E0 sets its first-entry flag +0x500),
 /// its script and locals from its template (a `.utt`) where it has one, else its region's script, and its own VarTable
-/// over them (`vars`). It takes a new id, a restored one too: `CCArea::ReadTriggerList` (0x00687AC0) reads no ObjectID
+/// over them (its instance block's). It takes a new id, a restored one too: `CCArea::ReadTriggerList` (0x00687AC0) reads no ObjectID
 /// for a trigger (its save branch 0x00687B16-0x00687D15 reads the class, `PUSH 0x3ef0` at 0x00687C26, and no field
 /// 0x17, where the waypoints' reader pushes 0x17 at 0x0067DF13 and the creatures' at 0x006839E0).
 pub struct TriggerObject<'a> {
@@ -132,7 +129,6 @@ pub fn add_trigger(
     world: &mut World,
     area_object: u32,
     t: TriggerObject,
-    vars: impl FnOnce(&mut Locals),
     template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
 ) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
@@ -155,7 +151,6 @@ pub fn add_trigger(
             }
             None => s.script = t.region_script.to_owned(),
         }
-        vars(&mut s.locals);
     }
     world.read_instance_reactions(id, t.reactions);
     // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
@@ -248,7 +243,6 @@ pub fn add_store(
     at: Vec3,
     active: bool,
     template_locals: Option<TemplateLocals>,
-    vars: impl FnOnce(&mut Locals),
     template_fields: impl FnOnce(&mut dyn FnMut(&dyn Source)),
 ) -> Option<u32> {
     let id = world.add_as(None, ObjectType::Store, tag, template, OBJECT_INVALID, at);
@@ -264,6 +258,5 @@ pub fn add_store(
     let s = world.script_state_mut(id)?;
     s.script = tt.script;
     s.locals = tt.locals;
-    vars(&mut s.locals);
     Some(id)
 }

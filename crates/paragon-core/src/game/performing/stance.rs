@@ -112,15 +112,6 @@ pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { EQUIP_ROW } else { UNEQUIP_ROW }
 }
 
-/// Whether the draw or sheathe row's own layer has weight, the `weighted` an overlay's play asks
-/// ([`crate::game::performing::play_overlay_animation`], which declines such a clip unless forced, whatever the other
-/// row does): `drawing` is the draw or sheathe clip under way (its row and the seconds it has run). The layer starts
-/// at weight 0 and rises, so a clip that has run any time has weight.
-pub fn overlay_blocked(drawing: Option<(i32, f32)>, drawn: bool) -> bool {
-    let row = overlay_row(drawn);
-    drawing.is_some_and(|(r, seen)| r == row && seen > 0.0)
-}
-
 /// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired`
 /// already raised (the events are in time order).
 pub fn events_due(events: &[(f32, i32)], fired: usize, seen: f32) -> &[(f32, i32)] {

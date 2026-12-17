@@ -125,15 +125,6 @@ fn set_weapon_state_overlay_path_plays_108_or_109_and_the_trees_follow() {
     }
 }
 
-/// 0x007A5013 not forced: a draw's overlay already weighted is declined, the sheathe's row weighting does not
-/// decline it.
-#[test]
-fn set_weapon_state_overlay_declined_only_by_its_own_row() {
-    assert!(overlay_blocked(Some((OVERLAY_DRAW, 0.1)), true));
-    assert!(!overlay_blocked(Some((OVERLAY_SHEATHE, 0.1)), true));
-    assert!(!overlay_blocked(None, false));
-}
-
 /// `CCObject::FadeOutFinishedAnimation` (0x00694E90): the finished row's weight is the 0.0 handed to
 /// `SetWeightById` (the `FLDZ` at 0x00694EB4), whatever weight the row had; and the answer is always true (`MOV AL,
 /// 1` at 0x00694ECE), whatever `SetWeightById` answered: a row already at weight 0 is handled as one with weight

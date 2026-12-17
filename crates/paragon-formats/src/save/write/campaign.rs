@@ -42,8 +42,9 @@ fn write_travel_path(b: &mut Builder, n: Node, label: u32, points: &[(f32, f32)]
 pub(super) fn write_campaign(b: &mut Builder, n: Node, c: &SavedCampaign) {
     b.put_u32(n, l::OBJECT_ID, c.id);
     b.put_str(n, l::CAMPAIGN_RESOURCE, &c.resource);
-    let grp_nodes = b.alloc_struct_list(n, l::GROUP_LIST, c.groups.len());
-    for (node, (id, hostiles)) in grp_nodes.zip(&c.groups) {
+    let groups = c.groups.as_deref().unwrap_or_default();
+    let grp_nodes = b.alloc_struct_list(n, l::GROUP_LIST, groups.len());
+    for (node, (id, hostiles)) in grp_nodes.zip(groups) {
         b.put_i32(node, l::GROUP_ID, *id);
         b.put_i32_list(node, l::GROUP_HOSTILES, hostiles);
     }

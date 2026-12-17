@@ -1,6 +1,6 @@
 use super::AimShape;
 use crate::{
-    gui::{GameMode, Interface},
+    gui::GameMode,
     math::Vec3,
     scripting::events::EventData,
     world::World,
@@ -37,7 +37,8 @@ impl ScriptTarget {
         crate::scripting::event_types::script_target::pick(self.event, creator, self.receiver, target, point)
     }
 
-    /// `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request begins.
+    /// Part of `GameModeExplore::BeginScriptTargeting` (0x0070BB70): the shape, size and length of the aim the request
+    /// begins.
     /// The size is the radius (0x00C35F78, 0x0070BBEF) and the length 0 (0x00C35F7C, 0x0070BBF7); the shape is a circle
     /// (0x00C35F74 = 1, 0x0070BC06) unless the radius compares equal to 0 (the `JNP` at 0x0070BC04 skips the store on
     /// equal alone, so a NaN is a circle too), where it stays the creature's that `ResetAbilityTargeting` (0x0070AB60,
@@ -59,9 +60,9 @@ impl ScriptTarget {
     }
 }
 
-impl Interface {
-    /// `ScriptCommand::REQUESTTARGET`'s call of `BeginScriptTargeting` (0x00664840): the request is taken only in the
-    /// explore and combat modes (the command's own test, 0x00664933); the host begins the aim from it.
+impl crate::input::aim::CursorTarget {
+    /// `ScriptCommand::REQUESTTARGET`'s call of `BeginScriptTargeting` (0x00664840): in the explore and combat modes
+    /// alone (the command's own test, 0x00664933) the aim is begun before the command returns to the machine.
     pub fn request_target(
         &mut self,
         mode: GameMode,
@@ -75,7 +76,7 @@ impl Interface {
         if !mode.is_explore_or_combat() {
             return false;
         }
-        self.target_request = Some(ScriptTarget {
+        self.begin_script_targeting(ScriptTarget {
             target_type,
             event,
             caller,

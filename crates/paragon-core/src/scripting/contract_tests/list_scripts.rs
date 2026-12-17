@@ -150,13 +150,12 @@ fn bare(names: &[&str]) -> Book {
     names.iter().fold(Book::default(), |b, n| b.with(n, vec![Op::Retn]))
 }
 
-/// Enters `area` and delivers its load events: what ran, in order.
+/// Enters `area` with the controlled creature in it and runs its load's steps: what ran, in order.
 fn load_area(w: &mut World, area: u32, book: &mut Book, table: &PrcTable) -> Vec<(String, u32, i32)> {
     w.enter(area);
-    for kind in LOAD_EVENTS {
-        queue(w, area, 0, EventData::new(kind));
-    }
-    let done = drain_with(w, book, table);
+    let controlled = crate::game::party::selection::controlled(w.party_state());
+    w.put_in_area(controlled, area);
+    let done = crate::test_support::area_load(w, false, book, table);
     assert!(done.ran.iter().all(|r| r.3.is_ok()));
     ran(&done)
         .into_iter()

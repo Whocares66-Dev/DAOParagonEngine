@@ -9,10 +9,7 @@ use paragon_core::game::party::membership;
 use paragon_core::math::{Vec2, Vec3};
 use paragon_core::scripting::commands::Functions;
 use paragon_core::world::World;
-use paragon_formats::save::{SavedCreature, Stat};
-
-const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
-const NO_TEAM: i32 = -1;
+use paragon_formats::save::{SavedAppearance, SavedCreature, Stat};
 
 /// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
 /// (`paragon_core::world::state::object::place::Place::loaded_facing`, degrees), made radians for Bevy's rotation.
@@ -58,8 +55,8 @@ pub fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 ///
 /// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry
 /// them: the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the
-/// treasure group (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238);
-/// the template's stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list.
+/// treasure group (0x3F7E) and the minimized skill and talent headers (0x4057, 0x4058); the template's stand. The
+/// importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list.
 ///
 /// The heartbeat interval (0x405B, +0xC98) is read (0x006BF4E5 to 0x006BF508) unless a hero is being imported: the two
 /// bytes tested before it (0x006BF4D3, 0x006BF4DC) are the save proxy's +0x180 and +0x181, which only
@@ -110,6 +107,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         effects: _,
         vars: _,
         sound_set: _,
+        default_sound_set: _,
         commands: _,
         current_command: _,
         current_subactions: _,
@@ -117,7 +115,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         id: _,               // the caller keys the object
         template: _,         // the caller makes the object from it
         tag: _,              // the caller names the object
-        follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
+        follower_state: _,   // through SetFollowerState below (0x006BEAA1), a state 0 left to the caller
         name_strref: _,      // not restored: the name is the template's unless the save has a text
         importance: _,       // the caller's spawn keeps it (the Placed's importance, `Profile::importance`)
         no_perm_death: _,    // with the states below (0x006BF699)
@@ -165,38 +163,37 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     for &(class, rank) in class_ranks.as_deref().unwrap_or(&[]) {
         paragon_core::world::creature::setters::set_class_rank(f.game.world, id, class, rank); // CALL 0x006BEF48
     }
-    // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from
-    // CCCreature::LoadFromStruct 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the
-    // exe refuses it.
-    if non_party.unwrap_or(false) {
-        paragon_core::game::party::membership::add_non_party_follower(&mut f.game, id); // CALL 0x006BEB09 in 0x006BE980
-    }
     restore_fields(&mut f.game, id, c);
+    // After the object's base read (`CCCreature::LoadFromStruct` 0x006BE980): a nonzero saved follower state
+    // (SavegamePartyMembers 16203) through SetFollowerState (CALL 0x006BEAA1), then the saved non-party byte (0x3F97)
+    // through AddNonPartyFollower (0x006342E0, CALL 0x006BEB09), which refuses a pool member.
+    if let Some(state) = c.follower_state.filter(|&s| s != 0) {
+        membership::set_follower_state(f.game.world, id, state);
+    }
+    if non_party.unwrap_or(false) {
+        membership::add_non_party_follower(&mut f.game, id);
+    }
     apply_script_state(f.game.world, id, &c.vars, c.event_script.as_deref().unwrap_or(""));
     apply_effects(f.game.world, id, &c.effects, true);
-    // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's
-    // restored state gave it a follower-map entry.
-    paragon_core::game::party::follower_info::for_script_set_follower_sub_state(
+    // Where the save has SavegameFollowerSubState (0x3F98): it through `ForScript_SetFollowerSubState` (CALL 0x00632880
+    // at 0x006BEC1B), SavegameFollowerLocked (0x3F99, default 0) through `ForScript_SetFollowerLocked` (CALL 0x00632950)
+    // and SavegameFollowerFollow (default 1) through `ForScript_SetFollowPartyLeader` (CALL 0x00632A20), each byte made
+    // a bool.
+    if let Some(sub_state) = c.follower_substate {
+        use paragon_core::game::party::follower_info as info;
+        info::for_script_set_follower_sub_state(f.game.world, id, sub_state);
+        info::for_script_set_follower_locked(f.game.world, id, c.follower_locked.unwrap_or(false));
+        info::for_script_set_follow_party_leader(f.game.world, id, c.follower_follow.unwrap_or(true));
+    }
+    // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), called whether the save has
+    // the field or not, the creature's own value its default: one saved uncontrollable is deselected as a script's call
+    // leaves it.
+    let current = f.game.world.creature(id).is_some_and(|c| c.control.controllable);
+    paragon_core::game::party::selection::for_script_set_controllable(
         f.game.world,
         id,
-        c.follower_substate.unwrap_or(0),
-    ); // CALL 0x00632880 at 0x006BEC1B
-    // SavegameFollowerLocked (0x3F99), its byte made a bool (`SETNZ` at 0x006BEC47), through
-    // `ForScript_SetFollowerLocked`.
-    paragon_core::game::party::follower_info::for_script_set_follower_locked(
-        f.game.world,
-        id,
-        c.follower_locked.unwrap_or(false),
-    ); // CALL 0x00632950 at 0x006BEC55
-    // SavegameFollowerFollow, its byte made a bool (`SETNZ` at 0x006BEC7B), through `ForScript_SetFollowPartyLeader`.
-    paragon_core::game::party::follower_info::for_script_set_follow_party_leader(
-        f.game.world,
-        id,
-        c.follower_follow.unwrap_or(false),
-    ); // CALL 0x00632A20 at 0x006BEC89
-    // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has
-    // the field or not: one saved uncontrollable is deselected as a script's call leaves it.
-    paragon_core::game::party::selection::for_script_set_controllable(f.game.world, id, controllable.unwrap_or(false)); // CALL 0x006BEEA1
+        controllable.unwrap_or(current),
+    ); // CALL 0x006BEEA1
     // The stats' abilities and modes (`CCCreatureStats::LoadFromStruct` 0x0071EDC0): the save's load fills the list
     // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's
     // call at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects
@@ -210,12 +207,18 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         &c.skills,
         &c.modal_abilities,
     );
-    paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, c.immortal.unwrap_or(false).into());
-    // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
-    // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's
-    // record: the default stays the template's.
-    let sound_set = c.sound_set.as_deref().unwrap_or("");
-    if !sound_set.is_empty() {
+    // Immortal under `HasField` (`CCObject::LoadFromStruct` 0x00698ED0).
+    if let Some(immortal) = c.immortal {
+        paragon_core::world::creature::immortal::restore_immortal(f.game.world, id, immortal.into());
+    }
+    // SavegameDefaultSoundSet (16952) into the default (+0x988), then SavegamePlayerSoundSet (16951) through SetSoundSet
+    // without the default (the save load 0x006BE980, 0x006BF04A to 0x006BF0A9), each where the record has it.
+    if let Some(default) = &c.default_sound_set
+        && let Some(cd) = f.game.world.creature_mut(id)
+    {
+        default.clone_into(&mut cd.voice.default_sound_set);
+    }
+    if let Some(sound_set) = &c.sound_set {
         paragon_core::world::creature::set_sound_set::set_sound_set(f.game.world, id, sound_set, false);
     }
     restore_properties(f.game.world, id, c);
@@ -236,7 +239,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     // `RestoreState` (0x006A8AC0, from `CCArea::RestoreStateOnObjects`): the player's character's items droppable, and
     // the creature's IsHostile cached (`OnGroupChanged` 0x006B8250).
-    paragon_core::world::creature::restore_state::restore_state(f.game.world, id);
+    paragon_core::world::creature::restore_state::restore_state(f.game.world, f.game.tables, id);
     f.game.world.truncate_queue(queued);
 }
 
@@ -250,27 +253,37 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             c.follower_state.unwrap_or(0),
         ),
     );
+    // Each field read over the value the creature has, an absent one leaving it (`CCObject::LoadFromStruct` 0x00698ED0:
+    // the position's default is the current one, the orientation and Plot under `HasField`, TeamID's default the
+    // current; `CCCreature::LoadFromStruct` 0x006BE980: the group, plot giver, trackable, stealth and rank read with the
+    // current value as the default, the race and interactive byte under `HasField`).
     if let Some(at) = game.world.place_mut(id) {
-        at.position = Vec3::from_array(c.position.unwrap_or_default());
-        at.load_rotation(paragon_core::math::Quat::from_array(c.orientation.unwrap_or(IDENTITY)));
+        if let Some(position) = c.position {
+            at.position = Vec3::from_array(position);
+        }
+        if let Some(q) = c.orientation {
+            at.load_rotation(paragon_core::math::Quat::from_array(q));
+        }
         if let Some(radius) = c.interaction_radius {
             at.interaction_radius = radius;
         }
     }
     for (key, value) in [
-        ("allegiance.group", c.group.unwrap_or(0)),
-        ("allegiance.team", c.team.unwrap_or(NO_TEAM)),
-        ("creature.profile.rank", c.rank.unwrap_or(0)),
-        ("creature.identity.race", c.race.unwrap_or(0)),
-        ("protection.plot", c.plot.unwrap_or(false).into()),
-        ("map_marker.plot_giver", c.plot_giver.unwrap_or(false).into()),
-        ("interaction.interactive", c.interactive.unwrap_or(false).into()),
-        ("creature.concealment.trackable", c.trackable.unwrap_or(false).into()),
-        ("creature.concealment.stealth_mode", c.stealth.unwrap_or(0)),
-        ("creature.gear.active_weapon_set", c.equipment_set.unwrap_or(0)),
+        ("allegiance.group", c.group),
+        ("allegiance.team", c.team),
+        ("creature.profile.rank", c.rank),
+        ("creature.identity.race", c.race),
+        ("protection.plot", c.plot.map(i32::from)),
+        ("map_marker.plot_giver", c.plot_giver.map(i32::from)),
+        ("interaction.interactive", c.interactive.map(i32::from)),
+        ("creature.concealment.trackable", c.trackable.map(i32::from)),
+        ("creature.concealment.stealth_mode", c.stealth),
+        ("creature.gear.active_weapon_set", c.equipment_set),
     ] {
-        game.world
-            .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
+        if let Some(value) = value {
+            game.world
+                .set_object_field(id, key, paragon_core::world::state::record::Value::Int(value));
+        }
     }
     // The template's read before the record (`CCCreature::Load` 0x006ABDC0: `LoadTemplate`, then `LoadFromStruct`) made
     // the animation base for the template's row (`CCCreature::ReadFields` 0x006C06F0, `CreateAnimBase` at 0x006C0738).
@@ -279,19 +292,6 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
     {
         paragon_core::world::creature::appearance::create_anim_base(game.world, id, t.appearance);
     }
-    // The appearance's row (`CAppearance::LoadFromStruct` 0x0074A890, the type 0x3FC1) and its gore:
-    // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1: the FCOM against 1.0
-    // is unordered, so the JP at 0x00747C4D is taken.
-    if let Some(kind) = c.appearance.kind
-        && let Some(m) = game.world.model_state_mut(id)
-    {
-        m.appearance = kind;
-        // Sized before the saved gender is set (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7, `SetGender` at 0x0074A99A
-        // below): the height is the gender's the creature had before the load, its template's.
-        let data = game.tables;
-        paragon_core::world::creature::appearance::size_from_apr_base(game.world, data, id);
-    }
-    game.world.set_gore(id, c.appearance.gore.unwrap_or(0.0)); // CALL 0x0074A9D1
     if game.world.get(id).is_some() {
         // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only
         // where the save's struct has the field (`HasField` and not `IsFieldUnset`, CCCreature.cpp:13541), else the
@@ -325,50 +325,25 @@ fn restore_fields(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
             if let Some(time_since_death) = c.time_since_death {
                 cd.decay.dead_ms = f64::from(time_since_death);
             }
-            // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
-            cd.items_scaled = c.items_scaled.unwrap_or(false);
-            // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
-            if let Some(gender) = c.appearance.gender {
-                cd.identity.gender = paragon_core::world::creature::appearance::set_gender(gender); // CALL 0x0074A99A
-            }
-            if let Some(kind) = c.appearance.kind {
-                // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races
-                // table (table 5) at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL
-                // 0x0074A8F7..0x0074A931). A saved original type (below) replaces it. +0x54 is the creature's race:
-                // `CCCreature::SetRacialType` (0x006A7D50) writes the stats' race and `SetUnk54` together, every writer of
-                // the race goes through it (the template's Race, the save's 0x404C above, SetCreatureRace), and the save's
-                // race is set before the appearance is loaded (CCCreature.cpp:13432-13436 before :13485).
-                let from_race = data
-                    .m2da_int(RACES_TABLE, "Appearance", cd.identity.race, "")
-                    .filter(|&t| t != 0);
-                cd.original_appearance = Some(from_race.unwrap_or(kind));
-            }
-            // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
-            // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
-            // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
-            // A saved 0 is not stored (`JZ` at 0x0074A965).
-            if let Some(original) = c.appearance.original.filter(|&t| t != 0) {
-                cd.original_appearance = Some(original);
-            }
-            // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
-            cd.decapitated = c.appearance.decapitated.unwrap_or(false);
-            // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the
-            // appearance's, through `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test
-            // at 0x0074AAC8).
-            if let Some(morph_name) = c.appearance.morph_name.as_deref().filter(|m| !m.is_empty()) {
-                cd.morph_name = paragon_core::animation::character::set_morph_name(morph_name).to_owned();
+            // ItemsScaled (+0xCC4), read where the save has it (0x006BEDE5; DAOLib dev/ITEMS.md).
+            if let Some(scaled) = c.items_scaled {
+                cd.items_scaled = scaled;
             }
             // The heartbeat's interval (+0xC98), kept where the struct lacks the field (0x006BF4F3). Its running sum
             // (+0xC9C) is neither saved nor touched here.
             if let Some(interval) = c.heartbeat_interval {
                 cd.heartbeat = Some(interval);
             }
-            let roam_radius = c.roam_radius.unwrap_or(0.0);
-            cd.roam_radius = roam_radius;
-            if roam_radius > 0.0 {
+            // The roam centre and radius, each read where the save has it set (0x006BF530 to 0x006BF5D0).
+            if let Some(radius) = c.roam_radius {
+                cd.roam_radius = radius;
+            }
+            if let Some(center) = c.roam_center
+                && cd.roam_radius > 0.0
+            {
                 cd.roam = Some(paragon_core::game::commands::Location {
                     area: 0,
-                    position: Vec3::from_array(c.roam_center.unwrap_or_default()),
+                    position: Vec3::from_array(center),
                     facing: 0.0,
                     orientation: None,
                 });
@@ -423,19 +398,6 @@ fn restore_inventory(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
     }
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_core::game::items::make_ammo(game, id);
-    // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the
-    // saved heraldry list (0x3FC6) over what the equips wrote.
-    if let Some(cd) = game.world.creature_mut(id) {
-        let heraldry: Vec<u8> = c
-            .appearance
-            .heraldry
-            .as_deref()
-            .unwrap_or(&[])
-            .iter()
-            .map(|&h| h as u8)
-            .collect(); // GetListElementByte: one byte
-        cd.slot_looks.load_from_struct(&heraldry);
-    }
     if !membership::in_pool(game.world, id) && id != game.world.hero() {
         if let Some(held) = game.world.holdings_mut(id) {
             held.purse.money = c.money.unwrap_or(0);
@@ -449,5 +411,61 @@ fn restore_inventory(game: &mut Game<'_>, id: u32, c: &SavedCreature) {
         {
             restore_item(game, id, item, Holding::Pack);
         }
+    }
+    load_appearance(game, id, &c.appearance);
+}
+
+/// `CAppearance::LoadFromStruct` (0x0074A890), reached after the equipment's and the inventory's loads (0x006BF007 in
+/// `CCCreature::LoadFromStruct` 0x006BE980): each field read only where the save has it.
+fn load_appearance(game: &mut Game<'_>, id: u32, a: &SavedAppearance) {
+    let data = game.tables;
+    if let Some(kind) = a.kind {
+        if let Some(m) = game.world.model_state_mut(id) {
+            m.appearance = kind;
+        }
+        // Sized before the saved gender is set (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7, `SetGender` at 0x0074A99A
+        // below): the height is the gender's the creature had before the load, its template's.
+        paragon_core::world::creature::appearance::size_from_apr_base(game.world, data, id);
+        // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table
+        // (table 5) at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL
+        // 0x0074A8F7..0x0074A931). +0x54 is the creature's race: `CCCreature::SetRacialType` (0x006A7D50) writes the
+        // stats' race and `SetUnk54` together, and the save's race is read before the appearance (CCCreature.cpp:13432
+        // to 13436 before :13485).
+        if let Some(cd) = game.world.creature_mut(id) {
+            let from_race = data
+                .m2da_int(RACES_TABLE, "Appearance", cd.identity.race, "")
+                .filter(|&t| t != 0);
+            cd.original_appearance = Some(from_race.unwrap_or(kind));
+        }
+    }
+    // `CAppearance::SetGore` (0x00747C40) keeps the gore between 0 and 1, and not a number is 1.
+    if let Some(gore) = a.gore {
+        game.world.set_gore(id, gore); // CALL 0x0074A9D1
+    }
+    let Some(cd) = game.world.creature_mut(id) else {
+        return;
+    };
+    // SavegameAppearanceOriginalType (16327, the appearance's +0x5A): what SetAppearanceType(-1) goes back to, so a
+    // creature saved shapechanged turns back into itself when the shape's effect is removed after a load. A saved 0 is
+    // not stored (`JZ` at 0x0074A965).
+    if let Some(original) = a.original.filter(|&t| t != 0) {
+        cd.original_appearance = Some(original);
+    }
+    // `CAppearance::SetGender` (CALL 0x0074A99A): 1 to 3 are kept, any other gender is 1.
+    if let Some(gender) = a.gender {
+        cd.identity.gender = paragon_core::world::creature::appearance::set_gender(gender);
+    }
+    if let Some(decapitated) = a.decapitated {
+        cd.decapitated = decapitated;
+    }
+    // The heraldry list (0x3FC6) over what the equips wrote, one byte each (`GetListElementByte`).
+    if let Some(heraldry) = &a.heraldry {
+        let heraldry: Vec<u8> = heraldry.iter().map(|&h| h as u8).collect();
+        cd.slot_looks.load_from_struct(&heraldry);
+    }
+    // A head-morph name the save holds (0x3FC8) through `SetMorphName` (0x0074AAF6); an empty one leaves the name it has
+    // (the length test at 0x0074AAC8).
+    if let Some(morph_name) = a.morph_name.as_deref().filter(|m| !m.is_empty()) {
+        cd.morph_name = paragon_core::animation::character::set_morph_name(morph_name).to_owned();
     }
 }

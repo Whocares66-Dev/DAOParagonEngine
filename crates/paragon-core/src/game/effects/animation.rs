@@ -573,14 +573,8 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
 }
 
 /// The restore `Play(row, 1.0, 2.5, false)` of `CSSubActionHandler::ExecuteEffect` (0x007AAC10: on a broken pair's
-/// partner, and on the holder of a paralysis; `Game/CSSubActionHandler.cpp:3931`, `:3982`): the body's row told to the
-/// host, the play's own half the rules' ([`crate::animation::play::played`], its fourth argument 0: the pair is let go
-/// by the caller).
+/// partner, and on the holder of a paralysis; `Game/CSSubActionHandler.cpp:3931`, `:3982`):
+/// [`crate::animation::play::played`], its fourth argument 0 (the pair is let go by the caller).
 fn restore_pose(game: &mut Game<'_>, object: u32, row: i32) {
-    game.world.tell(crate::animation::play::RowPlay {
-        object,
-        row,
-        blend: RESTORE_BLEND,
-    });
-    crate::animation::play::played(game.world, game.tables, object, row, false);
+    crate::animation::play::played(game.world, game.tables, object, row, RESTORE_BLEND, false);
 }

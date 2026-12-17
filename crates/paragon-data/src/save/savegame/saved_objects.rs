@@ -46,14 +46,8 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject, raw: Opt
                 {
                     trigger.class = paragon_core::world::objects::trigger::TriggerClass::made(2);
                 }
-                if let paragon_core::world::objects::trigger::TriggerClass::Trap(trap) = &mut trigger.class {
-                    if let Some(detect) = t.detect_check {
-                        trap.checks.detection = detect;
-                    }
-                    if let Some(disarm) = t.disarm_check {
-                        trap.checks.disarm = disarm;
-                    }
-                }
+                // The trap's saved difficulties (16105, 16106) are not read back: `CCTriggerTrap::LoadFromStruct`
+                // (0x0079A9B0) reads only the base trigger's struct (0x0079A7E0).
             }
             // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0
             // reads 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP +

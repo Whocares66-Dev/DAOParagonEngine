@@ -39,7 +39,7 @@ pub(in crate::save::capture) fn placeable_of(
         plot: Some(standing.protection.plot),
         health: Some(h.durability.health),
         max_health: Some(h.durability.max_health),
-        event_script: Some(state.map_or_default(|s| s.script.clone())),
+        event_script: Some(state.filter(|s| s.script_set).map_or_default(|s| s.script.clone())),
         items: inventory_items_of(world, id),
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: Some(h.container.treasure_category),

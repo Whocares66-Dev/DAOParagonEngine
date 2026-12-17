@@ -65,7 +65,7 @@ pub(super) fn end_pose(
         return None;
     }
     let end = {
-        let (_, rows) = access.p2();
+        let rows = access.p2();
         let trees = rows
             .get(holder)
             .ok()

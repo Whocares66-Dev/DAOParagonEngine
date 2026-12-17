@@ -32,7 +32,13 @@ impl FromWorld for SliceTimers {
 /// `ObjectTimer::Update` on each change of the byte, so the timer's next reading counts from the reactivation: its
 /// inactive time is never handed out (at the frame's grain: the reactivation's frame is given whole).
 pub fn begin_frame(world: &mut World, frame_ms: f32, loading: bool) -> bool {
-    let runs = world.world_runs();
+    // The loading mode does not run the world; its one pass is the area load's (`AIMaster::UpdateObjects` 0x0064B010
+    // called at 0x006C915E), which asks the stopped byte alone (0x0064B01C).
+    let runs = if loading {
+        !world.world_clocks_stopped()
+    } else {
+        world.world_runs()
+    };
     let state = world.scheduler_mut();
     state.dt_ms.clear();
     state.order.clear();

@@ -66,9 +66,9 @@ pub(super) fn visuals_stopped(w: &mut World) -> Vec<(u32, bool)> {
 
 /// The clips the host was handed to play for an activation, since the last look, taken: (object, animation).
 pub(super) fn activation_clips(w: &mut World) -> Vec<(u32, i32)> {
-    w.take_told::<crate::animation::play::AppearClip>()
+    w.take_told::<crate::animation::play::Played>()
         .into_iter()
-        .map(|c| (c.creature, c.row))
+        .map(|c| (c.object, c.row))
         .collect()
 }
 

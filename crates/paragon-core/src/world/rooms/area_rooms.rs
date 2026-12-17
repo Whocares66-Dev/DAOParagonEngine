@@ -109,7 +109,7 @@ impl World {
         }
     }
 
-    /// `CCPlaceable::SetLocation` (0x00750B10)'s registration: a placeable entering `area` whose state table has a
+    /// Part of `CCPlaceable::SetLocation` (0x00750B10), its registration: a placeable entering `area` whose state table has a
     /// state with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not
     /// equal (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state
     /// table.

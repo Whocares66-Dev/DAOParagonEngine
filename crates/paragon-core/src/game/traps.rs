@@ -6,7 +6,7 @@
 //! 0x00838EB0 with the trigger shape's groups mask, the other shape's and the status: enter 1, stay 2, leave 4,
 //! `FromNxTriggerFlags`) has two halves, and the exe's shapes reach both:
 //! - **The placeable's twin as the trigger, a controller the other** (masks 0x04 and 0x10, on enter; the tests at
-//!   0x007E97CC to 0x007E97DA): event 77 ([`raise_placeable_collision`]). The twins are in shape group 3
+//!   0x007E97CC to 0x007E97DA): event 77 ([`raise_placeable_collision_event`]). The twins are in shape group 3
 //!   (`PhysicsActor::CreateTriggerShapes` 0x00820120).
 //! - **A controller as the trigger, a placeable's shape the other** (masks 0x10 and 0x04; 0x007E96B4, 0x007E96C3): on
 //!   enter event 16 ([`controller_entered`]), on stay a still door's put-back of the creature ([`controller_stays`]),
@@ -172,38 +172,13 @@ impl TriggerReport {
     }
 }
 
-/// Inline buffer for placeables that raised a collision event during a single step, avoiding heap allocations for the
-/// typical case of a few overlapped placeables per substep.
-#[derive(Default)]
-struct RaisedPlaceables {
-    inline: [u32; 8],
-    inline_len: usize,
-    overflow: Vec<u32>,
-}
-
-impl RaisedPlaceables {
-    fn contains(&self, id: u32) -> bool {
-        self.inline[..self.inline_len].contains(&id) || self.overflow.contains(&id)
-    }
-
-    fn push(&mut self, id: u32) {
-        if self.inline_len < self.inline.len() {
-            self.inline[self.inline_len] = id;
-            self.inline_len += 1;
-        } else {
-            self.overflow.push(id);
-        }
-    }
-}
-
 /// `CPhysicsTriggerReport::OnTrigger` (0x007E96B0) for one step's reports, the entered before the stayed:
 /// - a box entered (the controller the trigger, 0x007E96B4, 0x007E96C3): its placeable's trap ([`controller_entered`]);
 /// - a box stayed in: a still door's put-back of the creature ([`controller_stays`]);
 /// - a twin entered (0x007E97CC to 0x007E97DA): the placeable's collision event, as `RaisePlaceableCollisionEvent`
-///   (0x0074DAA0) lets it through ([`raise_placeable_collision`]);
+///   (0x0074DAA0) lets it through ([`raise_placeable_collision_event`]);
 /// - a twin stayed in, and any leave: nothing.
 pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports) {
-    let mut raised = RaisedPlaceables::default();
     for &(creature, placeable, shape) in &reports.entered {
         match shape {
             PlaceableShape::Own(_) => {
@@ -214,7 +189,7 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
                     .unwrap_or(Vec3::ZERO);
                 _ = controller_entered(world, creature, placeable, velocity);
             }
-            PlaceableShape::Twin(_) => raise_placeable_collision(world, placeable, creature, &mut raised),
+            PlaceableShape::Twin(_) => raise_placeable_collision_event(world, placeable, creature),
         }
     }
     for &(creature, placeable, shape) in &reports.staying {
@@ -222,21 +197,6 @@ pub fn on_trigger(world: &mut World, tables: &dyn Data, reports: &TriggerReports
             controller_stays(world, tables, creature, placeable);
         }
     }
-}
-
-/// `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): the event is raised for the controlled creature alone
-/// (`GetControlledCreatureId`), only while the placeable's repeat byte (+0x6CD) is clear and only while the creature's
-/// movement controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20); the raise sets
-/// the byte ([`raise_placeable_collision_event`]). `CCPlaceable::AIUpdate` (0x0074D8C0) clears the byte each unpaused
-/// frame (`ClientAIMaster::Update` 0x0064A2D0), so within one step's reports a placeable raises once though two of its
-/// twins are entered together: `raised` holds the placeables whose byte this step set.
-fn raise_placeable_collision(world: &mut World, placeable: u32, creature: u32, raised: &mut RaisedPlaceables) {
-    let controlled = crate::game::party::selection::controlled(world.party_state());
-    if creature != controlled || raised.contains(placeable) || !world.moving(creature) {
-        return;
-    }
-    raised.push(placeable);
-    raise_placeable_collision_event(world, placeable, creature);
 }
 
 /// The report's enter (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, status bit 1 at 0x007E96D0): where the other
@@ -317,10 +277,22 @@ pub fn controller_stays(world: &mut World, tables: &dyn Data, creature: u32, pla
     true
 }
 
-/// `RaisePlaceableCollisionEvent` (0x0074DAA0): the event, queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10,
-/// ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the placeable its creator and target, the creature
-/// object 0, no ints and no vector.
+/// `CCPlaceable::RaisePlaceableCollisionEvent` (0x0074DAA0): raised for the controlled creature alone
+/// (`GetControlledCreatureId`), only while the placeable's byte +0x6CD is clear and only while the creature's movement
+/// controller's state is not 0 (walking, running, stopping, turning in place: creature +0xB20). The raise sets the byte,
+/// which `CCPlaceable::AIUpdate` (0x0074D8C0) clears each unpaused frame, so a placeable raises once between two of its
+/// updates though the controlled creature enters several of its twins. The event is queued as
+/// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0) does, to wait for the next drain: type 77, the
+/// placeable its creator and target, the creature object 0, no ints and no vector.
 pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creature: u32) {
+    let controlled = crate::game::party::selection::controlled(world.party_state());
+    if creature != controlled || !world.moving(creature) {
+        return;
+    }
+    let Some(p) = world.placeable_mut(placeable).filter(|p| !p.collision_event_raised) else {
+        return;
+    };
+    p.collision_event_raised = true;
     let e = placeable_collision::collision(placeable, creature);
     world.add_event_now(e.target, e);
 }
@@ -373,16 +345,5 @@ mod tests {
         let r5 = report.step(&HashSet::from([b]));
         assert_eq!(r5.entered, vec![b]);
         assert!(r5.staying.is_empty());
-    }
-
-    #[test]
-    fn raised_placeables_handles_inline_and_overflow_entries() {
-        let mut raised = RaisedPlaceables::default();
-        for id in 0..12 {
-            assert!(!raised.contains(id));
-            raised.push(id);
-            assert!(raised.contains(id));
-        }
-        assert!(!raised.contains(99));
     }
 }

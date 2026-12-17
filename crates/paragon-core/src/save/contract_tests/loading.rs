@@ -179,7 +179,8 @@ fn a_loaded_items_material_recounts_its_cost_from_base_and_properties() {
     use crate::game::items::saved::{Holding, SavedItem, restore_item};
     let data = crate::test_support::TableRows::default()
         .float(crate::tables::materialrules::ID, "CostMultiplier", 1, 2.0)
-        .int(crate::tables::itemprps::ID, "BaseCost", 9, 7);
+        .int(crate::tables::itemprps::ID, "BaseCost", 9, 7)
+        .item("missing_template", 1);
     for (material, expected) in [(Some(0), 221), (None, 999)] {
         let mut w = world();
         let owner = w.hero();

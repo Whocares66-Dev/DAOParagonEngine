@@ -10,20 +10,21 @@ use crate::world::state::object::ObjectType;
 /// - 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is
 ///   not asked; with no portrait, the object the pick took is the cursor object (0x0070F2B7-0x0070F2C0), unasked
 ///   too.
-/// - 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is
-///   given the point and the record's own byte: a walkable record CanMoveTo refuses is not walkable.
+/// - 0x0070F2C8-0x0070F2DB: the pick's ground is kept as the record, its own walkable byte as it is, and the ground's
+///   walkable flag is CanMoveTo's answer, which is given the point and the record's own byte: a walkable record
+///   CanMoveTo refuses stays a walkable record with the flag clear. With no ground record the flag is clear.
 #[test]
 fn update_cursor_0x0070f270_answers_the_portrait_the_object_or_the_judged_ground() {
     let at = [1.0, 2.0, 3.0];
     let ground = |walkable| Picked::Ground { walkable, at };
     for (portrait, picked, can_move, want, asked) in [
-        (None, Picked::Nothing, true, Picked::Nothing, false),
-        (Some(9), ground(true), true, Picked::Object(9), false),
-        (Some(9), Picked::Object(7), true, Picked::Object(9), false),
-        (Some(9), Picked::Nothing, true, Picked::Object(9), false),
-        (None, Picked::Object(7), false, Picked::Object(7), false),
-        (None, ground(true), false, ground(false), true),
-        (None, ground(true), true, ground(true), true),
+        (None, Picked::Nothing, true, (Picked::Nothing, false), false),
+        (Some(9), ground(true), true, (Picked::Object(9), false), false),
+        (Some(9), Picked::Object(7), true, (Picked::Object(9), false), false),
+        (Some(9), Picked::Nothing, true, (Picked::Object(9), false), false),
+        (None, Picked::Object(7), true, (Picked::Object(7), false), false),
+        (None, ground(true), false, (ground(true), false), true),
+        (None, ground(true), true, (ground(true), true), true),
     ] {
         let mut seen = None;
         let got = update_cursor(portrait, picked, |p, byte| {
@@ -36,7 +37,10 @@ fn update_cursor_0x0070f270_answers_the_portrait_the_object_or_the_judged_ground
             assert_eq!(seen, (at, true));
         }
     }
-    assert_eq!(update_cursor(None, ground(false), |_, byte| byte), ground(false));
+    assert_eq!(
+        update_cursor(None, ground(false), |_, byte| byte),
+        (ground(false), false)
+    );
 }
 
 /// 0x0070F2C0: the attribute's value is stored as the cursor object without being looked up: the rule is given no
@@ -48,16 +52,19 @@ fn update_cursor_0x0070f270_stores_the_attributes_id_unexamined() {
     let portrait = crate::gui::system::targeted_player(i64::from(id));
     assert_eq!(portrait, Some(id));
     assert_eq!(
-        update_cursor(portrait, Picked::Nothing, |_, _| false),
+        update_cursor(portrait, Picked::Nothing, |_, _| false).0,
         Picked::Object(id)
     );
     for value in [0, -1] {
         let portrait = crate::gui::system::targeted_player(value);
         assert_eq!(
-            update_cursor(portrait, Picked::Object(7), |_, _| false),
+            update_cursor(portrait, Picked::Object(7), |_, _| false).0,
             Picked::Object(7)
         );
-        assert_eq!(update_cursor(portrait, Picked::Nothing, |_, _| false), Picked::Nothing);
+        assert_eq!(
+            update_cursor(portrait, Picked::Nothing, |_, _| false).0,
+            Picked::Nothing
+        );
     }
 }
 
@@ -73,7 +80,7 @@ fn update_cursor_0x0070f270_picks_before_the_portrait_stands_in() {
     let mut last = None;
     let picked = pick(&hits, false, &mut last, |_| false, |_| Verdict::Take, |_| true);
     assert_eq!(picked, Picked::Object(7));
-    assert_eq!(update_cursor(Some(9), picked, |_, _| false), Picked::Object(9));
+    assert_eq!(update_cursor(Some(9), picked, |_, _| false).0, Picked::Object(9));
     assert_eq!(last, Some(7));
 }
 

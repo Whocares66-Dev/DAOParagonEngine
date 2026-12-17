@@ -234,7 +234,7 @@ pub(crate) fn dress_as_default_player(
     crate::scripting::install_data::with_install_data(world, install, |f| {
         paragon_core::game::items::inventory::load_items_from_template(&mut f.game, hero, "default_player", true);
         // `CCPlayer::LoadCreatureFromTemplate` ends in `RestoreState` (0x006A8AC0).
-        paragon_core::world::creature::restore_state::restore_state(f.game.world, hero);
+        paragon_core::world::creature::restore_state::restore_state(f.game.world, f.game.tables, hero);
     });
     crate::scripting::lay_template_looks(world, install, hero, "default_player");
     if let (Some(m), Some(held)) = (world.model_state(hero), world.holdings(hero)) {

@@ -2,7 +2,6 @@
 // plot action's event, left here for the world's areas, the party and the plot actions; the queue's and the delivery's
 // requirements are scripting/contract_tests.
 
-use super::lifecycle::queue_controlled_exit;
 use super::*;
 use crate::game::commands::{CommandData, WAIT};
 use crate::game::party::membership::{self, ACTIVE, AVAILABLE};
@@ -400,46 +399,25 @@ fn taking_the_party_out_leaves_a_follower_its_orders() {
     assert_eq!(world.place(dog).unwrap().area, area);
 }
 
-/// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading
-/// mode get their creatures after the area's PRELOADEXIT and before its POSTLOADEXIT is delivered, in the
-/// controlled creature's area.
-#[test]
-fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
-    let (mut world, area, hero) = hero_in_area();
-    selection::set_selection(&mut world, hero, false);
-    world
-        .game_mode_controller_mut()
-        .set_mode_for_test(crate::gui::GameMode::Loading);
-    assert!(world.create_pool(area, "arl101cr_undead.utc", 4));
-    for kind in [38, 39] {
-        let mut e = EventData::new(kind);
-        e.target = area;
-        world.add_event_now(e.target, e);
-    }
-    dispatch(&mut world, &mut rec(), &crate::test_support::EveryTemplate);
-    let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();
-    assert_eq!(slots.len(), 4);
-    assert!(slots.iter().all(|&s| world.activity(s).is_some_and(|o| !o.active)));
-    assert!(world.first_available_pooled(area, "arl101cr_undead.utc").is_some());
-}
-
 /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero:
 /// with a follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no
 /// EXIT. The event's own target is left unset (`CCArea::RemoveObject` writes its type and creator alone).
 #[test]
 fn the_exit_is_the_controlled_creatures_not_the_heros() {
-    let (mut world, area, _) = hero_in_area();
+    let (mut world, area, hero) = hero_in_area();
     let follower = world.add(ObjectType::Creature, "f", "f", 0, Vec3::ZERO);
     world.put_in_area(follower, area);
     selection::set_selection(&mut world, follower, false);
-    assert!(queue_controlled_exit(&mut world));
+    assert!(!world.remove_object(hero), "the hero's leaving tells the area nothing");
+    assert!(world.remove_object(follower));
     let queued = world.next_due().expect("an EXIT");
     assert_eq!(
         (queued.event.kind, queued.event.creator, queued.event.target),
         (EXIT, follower, OBJECT_INVALID)
     );
+    world.put_in_area(follower, area);
     world.party_state_mut().selection.put(&[]);
-    assert!(!queue_controlled_exit(&mut world));
+    assert!(!world.remove_object(follower));
     assert_eq!(world.queue_len(), 0);
 }
 

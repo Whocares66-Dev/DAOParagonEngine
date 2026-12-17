@@ -11,7 +11,6 @@ use crate::scripting::commands::names::{
     SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
     WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
 };
-use crate::scripting::events::EventData;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
@@ -383,15 +382,29 @@ fn the_loading_screen_is_the_world_map_only_on_a_journey() {
     assert!(!w.loading_screen_is_world_map(), "a game's load");
 }
 
-/// An area load come to its step 7 (its POSTLOADEXIT queued, nothing before it) with the world map its screen, a leg
-/// under way, and the movie's last answers (none: no movie). Runs the poll once and gives whether the load then holds
-/// its POSTLOADEXIT, and whether the movie was told the area is loaded.
+/// A world whose area load has come to its step 7 (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, +0x74 at 7): the
+/// loading mode entered, its routine the area's load steps, the world map the load's screen.
+fn at_step_7() -> World {
+    let mut w = World::default();
+    w.ask_game_load();
+    w.update_game_mode(&mut crate::game_modes::game_mode_controller::NoHost);
+    assert!(w.begin_area_load_steps(), "the loading mode");
+    w.area_load_steps_mut().step = crate::world::area::AreaLoadStep::WaitForTravel;
+    w.set_world_map_load_screen(true);
+    w
+}
+
+/// Step 7 of the area load as the frame runs it ([`crate::world::area::area_load_finish`]), with no scripts.
+fn run_step_7(w: &mut World) {
+    let mut f = crate::scripting::delivery::functions(w);
+    crate::world::area::area_load_finish(&mut f.game, &mut Default::default());
+}
+
+/// An area load come to its step 7 with the world map its screen, a leg under way, and the movie's last answers (none:
+/// no movie). Runs the poll once and gives whether step 7 then holds the load, and whether the movie was told the
+/// area is loaded.
 fn poll_at_step_7(motion: Option<(bool, bool)>) -> (bool, bool) {
-    let mut world = World::default();
-    let mut e = EventData::new(39);
-    e.target = world.module();
-    world.add_event_now(e.target, e);
-    world.set_world_map_load_screen(true);
+    let mut world = at_step_7();
     let mut t = Tree {
         map_movie: motion.is_some(),
         map_leg: Leg::Sent,
@@ -403,7 +416,7 @@ fn poll_at_step_7(motion: Option<(bool, bool)>) -> (bool, bool) {
         .invokes
         .iter()
         .any(|c| c.movie == "worldmap" && c.object == "WorldMap" && c.method == "AreaLoadedNotify");
-    (world.next_given().is_none(), notified)
+    (world.world_map_holds_load(), notified)
 }
 
 /// The load waits on the movie (`GUIWorldMap::PollTravelDone` 0x0072EDC0): no movie or one not travelling is done;
@@ -422,24 +435,22 @@ fn the_load_waits_on_the_movies_route() {
     }
 }
 
-/// While an area load waits at step 7 on the world map's travelling movie, the game shall be paused from the drain that
-/// takes nothing; as the drain takes the area's POSTLOADEXIT it shall be unpaused, whoever paused it; another event
-/// changes nothing. [AreaLoadSteps 0x006C8EF0: `SetPaused(1, 0)` at 0x006C922E, `SetPaused(0, 0)` at 0x006C9242]
+/// While an area load waits at step 7 on the world map's travelling movie, the game shall be paused and the load held
+/// before its POSTLOADEXIT; once the movie no longer travels the step shall unpause the game, whoever paused it, and
+/// go on to step 8, which ends the steps. [AreaLoadSteps 0x006C8EF0: `SetPaused(1, 0)` at 0x006C922E, `SetPaused(0,
+/// 0)` at 0x006C9242, step 8 at 0x006C9250]
 #[test]
 fn the_held_load_pauses_and_its_release_unpauses() {
-    let mut w = World::default();
-    let mut e = EventData::new(39);
-    e.target = w.module();
-    w.add_event_now(e.target, e);
-    w.set_world_map_load_screen(true);
+    use crate::world::area::AreaLoadStep;
+    let mut w = at_step_7();
     w.set_world_map_movie_travelling(true);
-    w.load_step_pause(None);
+    run_step_7(&mut w);
     assert!(w.paused(), "held on the movie");
-    w.load_step_pause(Some(40));
-    assert!(w.paused(), "another event");
-    w.load_step_pause(Some(39));
-    assert!(!w.paused(), "POSTLOADEXIT taken");
-    assert!(w.world_map_holds(39) && w.world_map_holds(43) && !w.world_map_holds(38));
+    assert_eq!(w.area_load_steps().step, AreaLoadStep::WaitForTravel, "held");
+    w.set_world_map_movie_travelling(false);
+    run_step_7(&mut w);
+    assert!(!w.paused(), "let go");
+    assert_eq!(w.area_load_steps().step, AreaLoadStep::Idle, "the steps ended");
 }
 
 /// The loading mode's leave closes the map it kept as its screen once the load is over, and only that (0x006C5A00).

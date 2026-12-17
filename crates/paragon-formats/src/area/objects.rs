@@ -5,9 +5,29 @@ use crate::gff3;
 /// The w of a turn the struct lacks: no turn.
 const NO_TURN_W: f32 = 1.0;
 
+/// A struct's EventScripts block: its EventListeners and its EnabledEvents' EventIds (0 for one without), empty where
+/// it has none.
+pub(super) fn event_scripts(s: &gff3::Struct<'_>) -> (Vec<EventListener>, Vec<i32>) {
+    let Some(scripts) = s.child("EventScripts") else {
+        return Default::default();
+    };
+    let listeners = scripts
+        .map_list("EventListeners", |listener| EventListener {
+            event_type: listener.i32("EventType").unwrap_or(0),
+            object_ids: listener
+                .map_list("OjbectList", |object| object.i32("ObjectId").unwrap_or(0))
+                .collect(),
+        })
+        .collect();
+    let enabled = scripts
+        .map_list("EnabledEvents", |event| event.i32("EventId").unwrap_or(0))
+        .collect();
+    (listeners, enabled)
+}
+
 pub(super) fn placed(s: &gff3::Struct<'_>) -> Placed {
     let float = |label| s.f32(label).unwrap_or(0.0);
-    let scripts = s.child("EventScripts");
+    let (event_listeners, enabled_events) = event_scripts(s);
     Placed {
         tag: text(s, "Tag"),
         template_res_ref: text(s, "TemplateResRef"),
@@ -24,25 +44,12 @@ pub(super) fn placed(s: &gff3::Struct<'_>) -> Placed {
         last_hostile_actor: s.u32("LastHostileActor"),
         group_overridden: s.u8("GroupOverridden"),
         group_force_hostile: s.u8("GroupForceHsti"),
-        event_listeners: scripts.as_ref().map_or_else(Vec::new, |scripts| {
-            scripts
-                .map_list("EventListeners", |listener| EventListener {
-                    event_type: listener.i32("EventType").unwrap_or(0),
-                    object_ids: listener
-                        .map_list("OjbectList", |object| object.i32("ObjectId").unwrap_or(0))
-                        .collect(),
-                })
-                .collect()
-        }),
+        event_listeners,
         event_script: resref(s, "EventScript").filter(|script| !script.is_empty()),
         is_destroyable: flag(s, "IsDestroyable"),
         plot: flag(s, "Plot"),
         immortal: s.u8("Immortal"),
-        enabled_events: scripts.as_ref().map_or_else(Vec::new, |scripts| {
-            scripts
-                .map_list("EnabledEvents", |event| event.i32("EventId").unwrap_or(0))
-                .collect()
-        }),
+        enabled_events,
         group_id: s.u32("GroupId"),
         ai_level: s.i32("AILevel"),
         conversation: resref(s, "Conversation"),

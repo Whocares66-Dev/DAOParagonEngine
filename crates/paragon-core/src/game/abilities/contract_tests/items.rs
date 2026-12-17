@@ -17,7 +17,7 @@ use crate::scripting::commands::names::UNEQUIP_ITEM;
 
 /// [`ITEM_ROWS`] as the tables a test hands the game.
 fn item_rows() -> TableRows {
-    TableRows::default().with(&ITEM_ROWS)
+    TableRows::default().with(&ITEM_ROWS).item("gen_im_qck_health_101", 3)
 }
 
 /// The poultice's pending step by `hero` from `item`, its script keeping the event and answering 1 where `allow`, else

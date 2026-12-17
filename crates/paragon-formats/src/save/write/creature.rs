@@ -284,6 +284,10 @@ pub(super) fn write_creature(b: &mut Builder, n: Node, c: &SavedCreature) {
         b.put_bool(n, l::TACTICS_HAS_TABLE, false);
     }
     b.put_u8_list(n, l::PLAYER_MORPH, &c.morph);
+    // The default before the current (`CCCreature::SaveToStruct` 0x006B2470).
+    if let Some(v) = &c.default_sound_set {
+        b.put_str(n, l::DEFAULT_SOUND_SET, v);
+    }
     if let Some(v) = &c.sound_set {
         b.put_str(n, l::PLAYER_SOUND_SET, v);
     }

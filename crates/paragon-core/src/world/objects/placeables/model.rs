@@ -9,6 +9,43 @@ use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::script_commands;
 
+/// `CCPlaceable::FinishLoad` (0x007528D0), the end of every load of a placeable (its template's,
+/// `InitFromTemplate` 0x0074BB30; an area instance's or a save's, `LoadFromAreaInstance` 0x0074EFE0): its action
+/// labels made again (`RefreshActionLabels(true)` at 0x0075298B, [`refresh_action_labels`]), then its model asked
+/// for. A placeable that is a body bag (+0x600) asks for none; one holding a corpse's loot (+0x664 not -1) asks for
+/// the corpse's (`GetBodyBagModelName` 0x0074CB80, never empty); any other for its appearance's `ModelName`
+/// (placeable_types, hash 0xFD8403D5). Where no model is loading (none asked for, an empty name), what its model's
+/// readiness would do is done at once ([`on_model_ready`]'s first acts): the state applied at once
+/// (`ForScript_SetPlaceableState(state, 1)`) and the activity set to what `IsActive` answers (`SetActive`).
+///
+/// INFERRED (#169): a model named is loaded (`LoadModel` failing, which also takes the at-once branch, is not
+/// modelled). Done elsewhere: the occlusion factor (placeable_types `OcclusionFactor`) and the name copied to the
+/// placeable's name attribute are the host's drawing and labels; the tag's named slot (`SetNamedSlot`) is the
+/// module's tag lookup; the top height (+0x6C8) is [`super::super::get_height`]'s, answered from the model; the
+/// interactive effect is asked of [`super::placeable_should_show_interactive_effect`] where it is drawn.
+pub fn finish_load(game: &mut Game<'_>, o: u32) {
+    super::refresh_action_labels(game, o, true);
+    let Some(p) = game.world.placeable(o) else {
+        return;
+    };
+    let appearance = game.world.model_state(o).map_or(0, |m| m.appearance);
+    let loading = p.container.is_body_bag == 0
+        && (p.container.lootable_object.is_some()
+            || !crate::tables::placeable_types::model_name(game.tables, appearance).is_empty());
+    if loading {
+        return;
+    }
+    let state = p.state();
+    for_script_set_placeable_state(game, o, state, true);
+    if let Some(active) = game
+        .world
+        .activity(o)
+        .map(crate::world::state::activity::Activity::is_active)
+    {
+        script_commands::set_active(game, o, active);
+    }
+}
+
 /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0)
 /// with whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120,
 /// 0x00752007) and turned by its loaded quaternion (+0x140, 0x00752015,

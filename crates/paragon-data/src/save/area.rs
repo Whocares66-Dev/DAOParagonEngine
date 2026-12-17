@@ -69,21 +69,13 @@ fn instance_state_of(
 }
 
 impl Placed {
-    /// Its reaction block as core's rule takes it.
+    /// Its reaction block and VarTable as core's rule takes them.
     pub fn instance_reactions(&self) -> paragon_core::world::area::InstanceReactions {
         paragon_core::world::area::InstanceReactions {
-            last_hostile_actor: self.reactions.last_hostile_actor,
-            group_overridden: self.reactions.group_overridden,
-            group_force_hostile: self.reactions.group_force_hostile,
-            listeners: self.reactions.listeners.clone(),
-            event_script: self.reactions.event_script.clone(),
-            is_destroyable: self.reactions.is_destroyable,
-            plot: self.reactions.plot,
-            immortal: self.reactions.immortal,
-            enabled_events: self.reactions.enabled_events.clone(),
-            group_id: self.reactions.group_id,
-            ai_level: self.reactions.ai_level,
-            conversation: self.reactions.conversation.clone(),
+            ints: self.vars.clone(),
+            floats: self.floats.clone(),
+            texts: self.texts.clone(),
+            ..core_reactions(&self.reactions)
         }
     }
 
@@ -91,13 +83,6 @@ impl Placed {
     /// `paragon_core::world::area::instance_state`); none for a placeable, whose class reads its instance.
     pub fn instance_state(&self, kind: paragon_core::world::state::object::ObjectType) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields, kind)
-    }
-
-    /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed
-    /// byte set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
-    pub fn set_vars(&self, locals: &mut paragon_core::world::state::script_variables::Locals) {
-        use paragon_core::world::area::INSTANCE_VARS_CHANGED;
-        paragon_core::world::area::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
     }
 }
 
@@ -121,6 +106,9 @@ pub struct Area {
     pub area_id: Option<i32>,
     /// The area's own VarTable, which its object takes at its first entry (level.rs spawn_area).
     pub variables: paragon_assets::AreaVars,
+    /// Its EventScripts' listeners and switched-off events, which its object takes as it is made, a restored one too
+    /// (`CCArea::ReadFromSave` 0x006882C0 reads them from the area's file before its waypoints).
+    pub reactions: paragon_core::world::area::InstanceReactions,
     /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
     /// SoundList.
     pub music_preset: String,
@@ -197,6 +185,25 @@ impl Trigger {
             trigger_type: self.class,
             geometry: self.geometry.clone(),
         }
+    }
+}
+
+/// A reaction block as core's rule takes it, with no VarTable.
+fn core_reactions(r: &paragon_assets::ObjectReactions) -> paragon_core::world::area::InstanceReactions {
+    paragon_core::world::area::InstanceReactions {
+        last_hostile_actor: r.last_hostile_actor,
+        group_overridden: r.group_overridden,
+        group_force_hostile: r.group_force_hostile,
+        listeners: r.listeners.clone(),
+        event_script: r.event_script.clone(),
+        is_destroyable: r.is_destroyable,
+        plot: r.plot,
+        immortal: r.immortal,
+        enabled_events: r.enabled_events.clone(),
+        group_id: r.group_id,
+        ai_level: r.ai_level,
+        conversation: r.conversation.clone(),
+        ..Default::default()
     }
 }
 
@@ -313,6 +320,7 @@ impl Area {
                 .collect(),
             area_id: area.area_id,
             variables: area.variables.clone(),
+            reactions: core_reactions(&area.reactions),
             music_preset: area.music_preset,
             reverb_preset: area.reverb_preset,
             sounds: area.sounds,

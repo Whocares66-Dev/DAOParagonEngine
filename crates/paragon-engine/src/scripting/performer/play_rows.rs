@@ -11,7 +11,7 @@ mod tests;
 use bevy::prelude::*;
 
 pub(in crate::scripting) use idle_twitch::idle_twitch;
-pub(in crate::scripting) use playback::{RowRules, play_rows};
+pub(in crate::scripting) use playback::{play_rows, show_played};
 pub(in crate::scripting) use requests::animation_requests;
 pub(crate) use saved::keep_drawn_rows;
 pub use saved::{LoopingRows, StartRow};

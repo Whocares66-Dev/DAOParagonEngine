@@ -79,14 +79,10 @@ pub(super) fn inventory_message(
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.lock().category = n.first().copied().unwrap_or(0),
-        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60): `CCParty::SetBackpackSort` (0x00630380) sets
-        // the backpack location's sort, the party's (saved as 16299), then the views are refreshed.
+        // `SetBackpackSortMessage` (GUIInventory's handler 0x00731D60), the store's code.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);
-            if world.party_state().backpack_sort != sort {
-                world.party_state_mut().backpack_sort = sort;
-            }
-            tree.lock().sort = sort;
+            tree.lock().handle_message_set_backpack_sort_message(world, sort);
         }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {

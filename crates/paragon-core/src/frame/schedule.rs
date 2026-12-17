@@ -35,6 +35,8 @@ pub enum Step {
     Objects,
     /// The area list's step ([`update_step`]), where the objects' update ran.
     AreaStep,
+    /// The area load's steps past its world update ([`crate::world::area::area_load_steps`]), in the loading mode.
+    AreaLoad,
     /// Core's part of the mode's update ([`mode_update`]).
     ModeUpdate,
 }
@@ -48,7 +50,7 @@ pub struct Declared {
 
 /// The frame's steps after its head (the clock and the switch, [`FrameRun::begin`]), in the exe's order: the module's
 /// head says each one's address and requirement.
-pub const FRAME: [Declared; 8] = [
+pub const FRAME: [Declared; 9] = [
     Declared {
         step: Step::Switched,
         gate: Gate::Always,
@@ -78,6 +80,11 @@ pub const FRAME: [Declared; 8] = [
     Declared {
         step: Step::AreaStep,
         gate: Gate::Mode,
+    },
+    // The loading mode's own routine: it asks whether the area's load steps are under way.
+    Declared {
+        step: Step::AreaLoad,
+        gate: Gate::Own,
     },
     Declared {
         step: Step::ModeUpdate,
@@ -130,6 +137,9 @@ pub struct FrameRun {
     pass: Option<Pass>,
     /// Whether the objects' update ran: World_Update did not return at its head (0x0064B027).
     updated: bool,
+    /// Whether this frame's world update is step 5 of an area's load (`AIMaster::UpdateObjects` at 0x006C915E), which
+    /// the loading mode, a mode that does not run the world, runs once.
+    load_update: bool,
     /// The switch the frame's head made, if any ([`World::update_game_mode`]).
     switched: Option<crate::game_modes::game_mode_controller::Switch>,
 }
@@ -154,6 +164,7 @@ impl FrameRun {
             seconds,
             pass: None,
             updated: false,
+            load_update: false,
             switched,
         }
     }
@@ -176,7 +187,8 @@ impl FrameRun {
             }
             let declared = FRAME.get(self.at)?;
             self.at += 1;
-            if declared.gate == Gate::Mode && !self.runs_world {
+            let world_update = matches!(declared.step, Step::Objects | Step::AreaStep) && self.load_update;
+            if declared.gate == Gate::Mode && !self.runs_world && !world_update {
                 continue;
             }
             match declared.step {
@@ -184,7 +196,10 @@ impl FrameRun {
                 Step::Client => return Some(HostPart::Client),
                 Step::Projectiles => return Some(HostPart::Projectiles),
                 Step::ClientParts => client_parts(f, self.seconds),
-                Step::Drain => drain(f, done),
+                Step::Drain => {
+                    drain(f, done);
+                    self.load_update = crate::world::area::area_load_drained(f.world);
+                }
                 Step::Objects => {
                     let mode = f.world.game_mode_controller().mode();
                     let ms = self.seconds * crate::ai::ai_slice::MS_PER_SECOND;
@@ -197,9 +212,10 @@ impl FrameRun {
                 }
                 Step::AreaStep => {
                     if self.updated {
-                        update_step(f); // CALL 0x005FE20D
+                        update_step(f, done); // CALL 0x005FE20D
                     }
                 }
+                Step::AreaLoad => crate::world::area::area_load_finish(f, done),
                 Step::ModeUpdate => mode_update(f, self.seconds),
             }
         }

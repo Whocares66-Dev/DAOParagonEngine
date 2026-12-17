@@ -70,7 +70,7 @@ pub(crate) struct SelectionRing {
     located: bool,
 }
 
-/// `CCCreature::SetLocation` (0x006B6BC0) told on a creature ([`Located`]): the rings of its drawings marked for
+/// Part of `CCCreature::SetLocation` (0x006B6BC0), told on a creature ([`Located`]): the rings of its drawings marked for
 /// [`selection_rings`] to place the held row again (0x006B6DE3) at the rings' point of the frame. A drawing with no
 /// ring state yet is passed over, as the rings pass over a creature they meet first.
 pub(crate) fn ring_located(located: On<Located>, objects: Query<&Drawings>, mut rings: Query<&mut SelectionRing>) {

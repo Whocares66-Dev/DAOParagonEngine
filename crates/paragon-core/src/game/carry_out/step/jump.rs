@@ -91,20 +91,15 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
             return Answer::GoingOn;
         }
         // Past its refusals the jump plays the pause (slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` at 0x007A41F5),
-        // before the safe spot is asked, so a jump that finds none stands in it too; the host plays it (a `RowPlay`
-        // told).
-        cx.game.world.tell(crate::animation::play::RowPlay {
-            object,
-            row: crate::game::performing::PAUSE_ROW,
-            blend: crate::game::performing::BLEND_CODE_FIFTH,
-        });
-        // The play's own half ([`crate::animation::play::played`]): the creature's root motion begun anew, the place
+        // before the safe spot is asked, so a jump that finds none stands in it too ([`crate::animation::play::played`],
+        // the host showing it): the creature's root motion begun anew, the place
         // and facing the creature's as the call is made, before the jump moves it (SetPosition at 0x007A4319), and
         // its pair let go (the fourth argument, 0x006AA83B). A clip held before it (a walk's stop, a turn) is let go:
         // left running, its place from before the jump would carry the creature back toward where it jumped from
         // (#604).
         let pause = crate::game::performing::PAUSE_ROW;
-        crate::animation::play::played(cx.game.world, cx.game.tables, object, pause, true);
+        let fifth = crate::game::performing::BLEND_CODE_FIFTH;
+        crate::animation::play::played(cx.game.world, cx.game.tables, object, pause, fifth, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;

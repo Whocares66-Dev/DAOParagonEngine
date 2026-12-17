@@ -190,7 +190,8 @@ impl Tree {
 
 /// `FinishFullScreenGUIForMode` (0x0060B200): in the GUI mode, its finish (`GameModeGUI::SetFinished`); in character
 /// creation, its finish once the character's folder is made (`SaveGame::CreateCharacterFolder`, `character_folder` its
-/// answer; `GameModeCharGen::SetFinished`); in any other mode nothing.
+/// answer; `GameModeCharGen::SetFinished`, [`World::finish_chargen`], which says what of that branch is not ported); in
+/// any other mode nothing.
 fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool) {
     if !world.finish_gui_mode() {
         world.finish_chargen(character_folder);

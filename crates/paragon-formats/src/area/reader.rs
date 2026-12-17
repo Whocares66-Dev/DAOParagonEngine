@@ -1,6 +1,6 @@
 use super::Area;
 use super::fields::{flag, loc_text, strref, text, variables};
-use super::objects::{creature, placeable, placed, sound, trigger, waypoint};
+use super::objects::{creature, event_scripts, placeable, placed, sound, trigger, waypoint};
 use crate::bytes::ReadError;
 use crate::gff3;
 
@@ -17,6 +17,7 @@ pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
         });
     }
     let root = file.root();
+    let (event_listeners, enabled_events) = event_scripts(&root);
     Ok(Area {
         name: strref(&root, "Name"),
         name_text: loc_text(&root, "Name"),
@@ -31,6 +32,8 @@ pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
         reverb_preset: text(&root, "ReverbPreset"),
         music_preset: text(&root, "MusicPreset"),
         variables: variables(&root),
+        event_listeners,
+        enabled_events,
         creatures: root.map_list("CreatureList", |entry| creature(&entry)).collect(),
         placeables: root.map_list("PlaceableList", |entry| placeable(&entry)).collect(),
         triggers: root.map_list("TriggerList", |entry| trigger(&entry)).collect(),

@@ -29,9 +29,10 @@ use crate::world::state::record::{self, Handle, Sink, Source, Width};
 /// The save's struct template of a placeable.
 pub const SAVE: &str = "PLC1";
 
-/// Its state (16100, +0x658), a row of its state controller: read with the current state as the default before the base
-/// (`GetUInt16` at 0x0074FE5A) and stored with no transition; written always (`SetUInt16`).
-pub const STATE: Handle<i32> = Handle::saved(labels::AREA_PLACEABLE_STATE, Width::U16);
+/// Its state (16100, +0x658), a row of its state controller: the template's and the instance's InitialState
+/// (`ReadFieldINT` at 0x007506B4), the save's read with the current state as the default before the base (`GetUInt16`
+/// at 0x0074FE5A), each stored with no transition; written always (`SetUInt16`).
+pub const STATE: Handle<i32> = Handle::both("InitialState", Width::I32, labels::AREA_PLACEABLE_STATE, Width::U16);
 /// Useable, its interactive byte (+0x42C): the template's and the instance's `ReadFieldBYTE` (0x007506D4), the save's
 /// 16102 (`GetUInt8` at 0x0074FEDD), each handed to `SetObjectInteractive` as `!= 0`; written always.
 pub const USEABLE: Handle<bool> = Handle::both("Useable", Width::U8, labels::AREA_PLACEABLE_USEABLE, Width::U8);
@@ -150,9 +151,9 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 /// - Static of exactly 1 makes it plot, over the Plot the base read.
 /// - DieWhenEmpty is stored, and one set also sets the not-to-be-added-to flag (+0x618, 0x0075081B).
 ///
+/// - IsBodyBag through `SetIsBodyBag` (0x0074BD70), which hides a bag at once, and InitialState stored as read.
+///
 /// Left, each the host's or not held:
-/// - `SetIsBodyBag`'s hiding of a placeable whose template says IsBodyBag: the flag alone is kept, since the making's
-///   `SetActive` then decides what is shown, which is not ported with it.
 /// - The marker `SetObjectInteractive` gives a usable placeable at this read: Useable is stored, and the marker comes
 ///   with the placeable's first state change or item; giving it here takes an effect id at every placeable's making, a
 ///   change of its own to compare with the game first.
@@ -160,9 +161,8 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
 ///   (0x0074EF1D), and every object of the world has an id.
 /// - TrapDisarmable, TrapDetectable, TrapOneShot, TrapType, TrapCreator, ArtMode, Static's own word and GroundPile's:
 ///   nothing ported reads them.
-/// - InitialState, which the host stores from the instance (no `.utp` has one); Appearance and the `placeable_types`
-///   cells by it (BaseType, the turn rate, the state controller), the walk patches and the template's items: the
-///   host's, which needs the install's files.
+/// - Appearance and the `placeable_types` cells by it (BaseType, the turn rate, the state controller), the walk patches
+///   and the template's items: the host's, which needs the install's files.
 pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     if game.world.get(id).is_none_or(|o| o.kind != ObjectType::Placeable) {
         return;
@@ -184,9 +184,15 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     p.durability.max_health = Durability::MAX_HEALTH
         .read_template(s)
         .unwrap_or(p.durability.max_health);
-    p.container.is_body_bag = Container::IS_BODY_BAG
+    let bag = Container::IS_BODY_BAG
         .read_template(s)
         .unwrap_or(p.container.is_body_bag);
+    crate::world::objects::placeables::set_is_body_bag(game.world, id, bag); // CALL 0x0074BD70 at 0x00750696
+    let Some(p) = game.world.placeable_mut(id) else {
+        return;
+    };
+    // InitialState stored as read, with the current state as its default (0x007506B4).
+    p.state = STATE.read_template(s).unwrap_or(p.state());
     if let Some(die) = Container::DIE_WHEN_EMPTY.read_template(s) {
         p.container.die_when_empty = die;
         if die {

@@ -83,12 +83,9 @@ pub(in crate::scripting) fn effect_poses(
             && release_pose(
                 &mut access,
                 &mut commands,
-                &table,
-                install,
                 &data,
                 entity,
                 object,
-                holder,
                 first_unread.clone().read(&removed),
             )
             .is_none()

@@ -66,13 +66,14 @@ impl World {
         true
     }
 
-    /// `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200), character creation's branch, which the full
-    /// screen's hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run:
+    /// Part of `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200): character creation's branch, which the
+    /// full screen's hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run:
     /// in mode 11 (the test at 0x0060B214), with the save-game object and the hero's folder made
     /// (`SaveGame::CreateCharacterFolder` 0x00645FC0, the JZ at 0x0060B235: `character_folder`), the mode is finished
     /// (`MOV byte ptr [ECX + 0x86], 1` at 0x00719290, the JMP at 0x0060B241), so the controller's next update takes the
-    /// queue first, else the base request (`TakeRequest` 0x00640C60). The paperdoll's portrait made again before it
-    /// (`GameModeCharGen::RefreshPaperdoll` 0x00719490) is the host's. A no-op in any other mode, or where the folder
+    /// queue first, else the base request (`TakeRequest` 0x00640C60). Not ported: the paperdoll's portrait made again
+    /// before it where the creation screen is shown (`GameModeCharGen::RefreshPaperdoll` 0x00719490); creation's
+    /// `CharGenEnd`, which the movie sends as the screen finishes, asks for the same portrait. A no-op in any other mode, or where the folder
     /// was not made. Answers whether the mode was finished.
     pub fn finish_chargen(&mut self, character_folder: bool) -> bool {
         if self.game_mode_controller().current != GameMode::CharGen || !character_folder {

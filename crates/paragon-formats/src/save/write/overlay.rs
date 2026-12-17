@@ -385,6 +385,11 @@ fn overlay_creature(
         vars: c.vars.clone(),
         morph: c.morph.clone(),
         sound_set: overlay_str(hb, base.and_then(|b| b.sound_set.as_ref()), c.sound_set.as_ref()),
+        default_sound_set: overlay_str(
+            hb,
+            base.and_then(|b| b.default_sound_set.as_ref()),
+            c.default_sound_set.as_ref(),
+        ),
         class_ranks: overlay_opt_vec(hb, base.and_then(|b| b.class_ranks.as_ref()), c.class_ranks.as_ref()),
         commands: c.commands.clone(),
         current_command: c.current_command.clone(),

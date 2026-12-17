@@ -104,8 +104,9 @@ impl PickerPose {
         let Some(&(node, len, repeat)) = self.clips.get(&animation) else {
             return;
         };
-        // The same clip asked again neither restarts nor blends (0x00A5FA21).
-        if self.layers.iter().any(|l| l.node == node && l.to == 1.0) {
+        // A looping clip asked again neither restarts nor blends (`PlayCurrentAnimation` 0x00A5F9C0's return at
+        // 0x00A5FA21, for a looping row only); a one-shot starts again.
+        if repeat && self.layers.iter().any(|l| l.node == node && l.to == 1.0) {
             return;
         }
         let seconds = match blend {
@@ -623,6 +624,34 @@ mod tests {
     use super::*;
     use crate::audio::creature_sound::{ClipSound, ClipSounds};
     use bevy::animation::graph::AnimationNodeIndex;
+
+    /// AnimBase::PlayCurrentAnimation 0x00A5F9C0 returns early only for a loop.
+    #[test]
+    fn clip_sites_picker_restarts_the_same_one_shot() {
+        let node = AnimationNodeIndex::new(1);
+        let mut pose = PickerPose {
+            id: 1,
+            state: 1,
+            row: Row::default(),
+            clips: [(673, (node, 1.0, false))].into_iter().collect(),
+            layers: Vec::new(),
+            then: None,
+            crust_events: default(),
+            sound_events: default(),
+            crust_flag: false,
+            effect: None,
+            crust_picked: None,
+        };
+        pose.play(673, Blend::Fifth);
+        pose.tick(
+            0.5,
+            Entity::PLACEHOLDER,
+            &mut AnimationPlayer::default(),
+            &mut Vec::new(),
+        );
+        pose.play(673, Blend::Fifth);
+        assert_eq!(pose.layers[0].t, 0.0);
+    }
 
     #[test]
     fn picker_pose_tick_emits_clip_sounds_on_cross_without_double_firing_at_end() {

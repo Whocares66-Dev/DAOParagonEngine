@@ -92,10 +92,15 @@ pub(crate) fn settle(
                     None => performer.clips.get(&row).map(|c| c.0),
                 }
                 .or((row == PAUSE_ROW).then_some(performer.pause));
+                // A release's rows are core's record already (the pause made current, the replay played,
+                // `release_look_at`): the clips are shown. A cut's actor let go plays its pause.
                 if let Some(node) = node {
-                    transitions
-                        .play(&mut recorded, &mut player, row, node, std::time::Duration::ZERO)
-                        .repeat();
+                    let blend = std::time::Duration::ZERO;
+                    match release {
+                        Some(_) => transitions.show(&mut player, row, node, blend, true),
+                        None => transitions.play(&mut recorded, &mut player, row, node, blend),
+                    }
+                    .repeat();
                 }
             }
         }

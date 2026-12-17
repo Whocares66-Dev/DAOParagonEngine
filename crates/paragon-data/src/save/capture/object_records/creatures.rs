@@ -97,7 +97,7 @@ pub(in crate::save::capture) fn creature_of(
         interaction_radius: Some(place.interaction_radius),
         active: Some(is_active(world, id)),
         follower_state: Some(membership::follower_state(world, id)),
-        event_script: Some(state.script.clone()),
+        event_script: Some(state.script_set.then(|| state.script.clone()).unwrap_or_default()),
         name_strref: None,
         name: o.name.text.clone(),
         immortal: Some(standing.protection.immortal != 0),
@@ -186,6 +186,7 @@ pub(in crate::save::capture) fn creature_of(
         morph: Vec::new(),
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
         sound_set: Some(paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned()),
+        default_sound_set: world.creature(id).map(|c| c.voice.default_sound_set.clone()),
         // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank
         // (`SaveSchema::AddCreatureCommonFields` 0x006B7A30).
         class_ranks: Some(c.class_ranks.clone()),

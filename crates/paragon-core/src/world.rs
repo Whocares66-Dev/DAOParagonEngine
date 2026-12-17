@@ -811,7 +811,6 @@ mod tests {
         ecs.resource_mut::<BarkClears>()
             .0
             .push(crate::conversation::ambient::BarkClear::of(marker, true));
-        ecs.resource_mut::<CreaturePools>().due = true;
         ecs.resource_mut::<AreaListIndex>()
             .0
             .insert("area".to_owned(), marker.to_string());
@@ -902,7 +901,6 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         let pools = ecs.resource::<CreaturePools>();
-        assert_eq!(pools.due, seeded);
         assert_eq!(pools.pools.len(), marks.len());
         if let Some(id) = marker {
             assert_eq!(world.pool(id, "creature").map(<[_]>::len), Some(1));

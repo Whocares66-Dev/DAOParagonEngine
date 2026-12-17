@@ -42,7 +42,6 @@ fn trigger_with(w: &mut World, reactions: &InstanceReactions) -> u32 {
             reactions,
         },
         |_| {},
-        |_| {},
     )
 }
 
@@ -513,7 +512,6 @@ fn read_store_list_0x0067ac00_a_loaded_store_joins_the_area_with_the_areas_field
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "area", 0, Vec3::ZERO);
         let at = Vec3::new(3.0, 4.0, 1.0);
-        let area_vars = |l: &mut Locals| _ = l.ints.insert("AREA_VAR".into(), 2);
         let id = add_store(
             &mut world,
             area,
@@ -522,10 +520,14 @@ fn read_store_list_0x0067ac00_a_loaded_store_joins_the_area_with_the_areas_field
             at,
             active,
             Some(loads()),
-            area_vars,
             |_| {},
         )
         .expect("a store whose template loads is placed");
+        let area_vars = InstanceReactions {
+            ints: vec![("AREA_VAR".into(), 2)],
+            ..Default::default()
+        };
+        world.read_instance_reactions(id, &area_vars);
         let o = world.get(id).expect("the store is in the world");
         assert_eq!(o.kind, ObjectType::Store);
         assert_eq!((o.tag.as_str(), o.resref.as_str()), ("store_x", "store_tpl"));
@@ -547,37 +549,9 @@ fn read_store_list_0x0067ac00_a_loaded_store_joins_the_area_with_the_areas_field
 #[test]
 fn read_store_list_0x0067ac00_stores_take_ids_in_list_order_past_a_failed_one() {
     let mut world = World::default();
-    let first = add_store(
-        &mut world,
-        0,
-        "s1",
-        "s1",
-        Vec3::ZERO,
-        true,
-        Some(loads()),
-        |_| {},
-        |_| {},
-    )
-    .unwrap();
-    let mut read = false;
-    let area_vars = |_: &mut Locals| read = true;
-    let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, area_vars, |_| {});
-    assert!(
-        !read,
-        "the area's fields (+0x5C) are skipped when the template fails (JZ at 0x007EB941)"
-    );
-    let third = add_store(
-        &mut world,
-        0,
-        "s3",
-        "s3",
-        Vec3::ZERO,
-        true,
-        Some(loads()),
-        |_| {},
-        |_| {},
-    )
-    .unwrap();
+    let first = add_store(&mut world, 0, "s1", "s1", Vec3::ZERO, true, Some(loads()), |_| {}).unwrap();
+    let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, |_| {});
+    let third = add_store(&mut world, 0, "s3", "s3", Vec3::ZERO, true, Some(loads()), |_| {}).unwrap();
     assert_eq!(failed, None);
     assert_eq!(third, first + 2);
     assert!(world.get(first + 1).is_none());

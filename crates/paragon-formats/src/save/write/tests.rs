@@ -263,6 +263,7 @@ fn full_save_round_trips() {
         vars: sample_vars.clone(),
         morph: vec![0x47, 0x46, 0x46, 0x20],
         sound_set: Some("ss_pc_m_suave".to_owned()),
+        default_sound_set: Some("ss_pc_m_wise".to_owned()),
         class_ranks: Some(vec![(1, 3)]),
         commands: vec![SavedCommand {
             kind: 4,
@@ -326,7 +327,7 @@ fn full_save_round_trips() {
             entry_area_list: "bhn100al_castle_cousland".to_owned(),
             entry_position: [1.0, 2.0, 3.0],
             entry_orientation: [0.0, 1.0, 0.0],
-            groups: vec![(1, vec![2, 3])],
+            groups: Some(vec![(1, vec![2, 3])]),
             journal_active: vec![SavedQuest {
                 resref: "bhn100pt_main".to_owned(),
                 parent: String::new(),
@@ -406,7 +407,7 @@ fn full_save_round_trips() {
                 guid: "0123456789abcdef0123456789abcdef".to_owned(),
                 words: [1, 2, 3, 4],
             }],
-            seen_lines: vec![10, 20, 30],
+            seen_lines: Some(vec![10, 20, 30]),
             unread_codex: vec!["cod_01".to_owned()],
         }),
         areas: vec![SavedArea {

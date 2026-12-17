@@ -45,7 +45,7 @@ fn play_on(w: &mut crate::world::World, c: u32, row: i32, blend: f32) -> Option<
         has: &has,
         step_ms: &|_| 1000,
     };
-    play(w, &ROWS, c, row, 1.0, blend, &animation)
+    play(w, &ROWS, c, row, blend, false, &animation)
 }
 
 /// Property 1 (`GetPlayingAnimation` 0x006956B0, `AnimBase::SetCurrentAnimation` 0x00A5FCC0, `WeightTween::SetLinear`

@@ -33,6 +33,8 @@ pub struct Area {
     pub name_text: Option<String>,
     /// Its `North` (0 to 3): the quarter turns its map is laid at (`CCArea::ReadAreaFields` 0x00682A70, `Area.North`).
     pub north: i32,
+    /// Its EventScripts' listeners and switched-off events (`CCArea::ReadFromSave` 0x006882C0), the rest none.
+    pub reactions: ObjectReactions,
     pub creatures: Vec<AreaObject>,
     pub placeables: Vec<AreaObject>,
     pub waypoints: Vec<AreaObject>,
@@ -95,6 +97,7 @@ impl Area {
             name: Some(area.name).filter(|n| *n != u32::MAX),
             name_text: area.name_text,
             north: area.north,
+            reactions: ObjectReactions::of_events(area.event_listeners, area.enabled_events),
             creatures,
             placeables,
             waypoints,

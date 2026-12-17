@@ -55,6 +55,9 @@ pub struct PlayingRows {
     /// The base's trees, in their order (`AnimBase` +0x64): what the body's clips are found in, and what
     /// `IsAnimationLooping` (0x00A5E940) asks of a row before the table.
     trees: TreeSet,
+    /// The arrangement of the trees the current row was played in ([`TreeSet::stamp`]), standing for its root tree
+    /// (+0x150, `FindTreeNameForClip` 0x00A5E730 at the play).
+    root: u64,
 }
 
 impl Default for PlayingRows {
@@ -65,6 +68,7 @@ impl Default for PlayingRows {
             next: PAUSE,
             plays: 0,
             trees: TreeSet::default(),
+            root: 0,
         }
     }
 }
@@ -112,19 +116,28 @@ impl PlayingRows {
     /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
     /// Animations table in `data` and the body's trees (`IsAnimationLooping` 0x00A5E940 asks them before the table:
     /// [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it was.
-    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) {
+    /// Whether the row's clip is started again (`AnimBase::PlayCurrentAnimation` 0x00A5F9C0): always, but for a looping
+    /// row that was already the current one in the same root tree (the return at 0x00A5FA21), which goes on as it was;
+    /// a row with no table to read is taken as a one-shot.
+    ///
+    /// Not ported: the root tree's own name (+0x150, compared without case at 0x00A5F9F6). It is taken as the same
+    /// where the trees' arrangement is ([`TreeSet::stamp`]), so a looping row played again after a change of the trees
+    /// that leaves the row in the same tree is started again here.
+    pub fn play(&mut self, row: i32, data: Option<&dyn Data>) -> bool {
         let loops = data.map(|data| body_animation_loops(data, Some(&self.trees), row));
-        self.record(row, data, loops);
+        self.record(row, data, loops)
     }
 
-    /// The play recorded, `loops` whether the row loops where there is a table to read.
-    fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) {
+    /// The play recorded, `loops` whether the row loops where there is a table to read; whether its clip starts again.
+    fn record(&mut self, row: i32, data: Option<&dyn Data>, loops: Option<bool>) -> bool {
         self.previous = self.current;
         self.current = row;
         self.plays = self.plays.wrapping_add(1);
         if let (Some(data), Some(loops)) = (data, loops) {
             self.next = next_after(self.next, row, loops, data);
         }
+        let root = std::mem::replace(&mut self.root, self.trees.stamp());
+        !(loops == Some(true) && self.previous == row && root == self.root)
     }
 
     /// The next row set outright, as the movement controller sets the pause when it comes to rest
@@ -143,10 +156,10 @@ impl PlayingRows {
     /// 0x006ABDC0 holds the build off around its `LoadFromStruct`: +0x7B4 cleared at 0x006ABE2B, given back at
     /// 0x006AC03B), and a base with no model loaded answers `IsAnimationLooping` (0x00A5E940) by the `Type` bit
     /// (0x00A5E947).
-    pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) {
+    pub fn load_saved(&mut self, row: i32, data: Option<&dyn Data>) -> bool {
         self.set_next(row);
         let loops = data.map(|data| body_animation_loops(data, None, row));
-        self.record(row, data, loops);
+        self.record(row, data, loops)
     }
 }
 

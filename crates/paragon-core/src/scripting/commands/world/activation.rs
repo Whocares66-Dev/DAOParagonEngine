@@ -1,6 +1,5 @@
 //! SetObjectActive's handler, a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::animation::play::AppearClip;
 use crate::game::commands::queue;
 use crate::game::effects::engine_adds;
 use crate::game::effects::shimmer;
@@ -86,7 +85,7 @@ impl Functions<'_> {
             }
             // slot 0x140(1), with the tables: a creature's activation snaps it
             script_commands::set_active(&mut self.game, o, true);
-            // The clip is for the host to play at once (an `AppearClip` told, slot 0xB0), and a STATIC Wait of the
+            // The clip is played at once (slot 0xB0, the host showing it), and a STATIC Wait of the
             // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
             // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
             // "Activating with an animation queues a Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.333 s,
@@ -96,13 +95,9 @@ impl Functions<'_> {
             // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
             // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
             if animated && kind == ObjectType::Creature {
-                self.game.world.tell(AppearClip {
-                    creature: o,
-                    row: animation,
-                });
-                // `Play(animation, 1.0, -1.0, 1)` (0x006618B0): the play's own half.
+                // `Play(animation, 1.0, -1.0, 1)` (0x006618B0), the host showing it.
                 let tables = self.game.tables;
-                crate::animation::play::played(self.game.world, tables, o, animation, true);
+                crate::animation::play::played(self.game.world, tables, o, animation, -1.0, true);
                 if let Some(ms) = length_ms {
                     // SUB EDI, EAX at 0x00661A28
                     let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH);

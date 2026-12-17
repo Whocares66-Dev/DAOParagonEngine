@@ -110,7 +110,7 @@ pub enum LastPhase {
     Despawn,
     /// Save/load job dispatch and in-progress save advancement.
     Jobs,
-    /// Multi-frame world loading (`update_loading_mode`, `run_world_load`).
+    /// Multi-frame world loading (`run_world_load`).
     WorldLoad,
     /// End-of-frame presentation gate (`sync_blank_frame`), strictly after all world swaps and load state mutations.
     PresentGate,

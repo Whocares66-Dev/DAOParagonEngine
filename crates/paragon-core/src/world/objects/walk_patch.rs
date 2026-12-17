@@ -99,7 +99,7 @@ impl World {
         self.apply_current_walk_patch(placeable, PatchWrite::for_activity(active));
     }
 
-    /// `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its state's
+    /// Part of `CCPlaceable::SetLocation` (0x00750B10), after its `CCObject::SetLocation`: an active placeable stamps its state's
     /// patch on the grid of the area it is now in.
     pub(crate) fn placeable_entered(&mut self, placeable: u32) {
         if self

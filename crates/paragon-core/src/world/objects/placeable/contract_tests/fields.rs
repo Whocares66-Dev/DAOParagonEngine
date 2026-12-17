@@ -463,3 +463,17 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
     }
     assert_eq!(w.health_of(p), 90);
 }
+
+#[test]
+fn audit_save_template_state_and_body_bag_visibility_are_applied_together() {
+    // CCPlaceable::ReadFields 0x00750370 calls SetIsBodyBag 0x0074BD70
+    // and reads InitialState before Useable, including on the instance pass.
+    let (world, id) = read(&[("IsBodyBag", 1), ("InitialState", 3)]);
+    assert_eq!(
+        (
+            stored(&world, id),
+            crate::world::objects::scene::scene_alpha(&world, id)
+        ),
+        (3, 0.0)
+    );
+}

@@ -105,24 +105,19 @@ fn game_mode_explore_mark_aimed_area_0x00710b90_is_good_by_the_cursor_object_or_
     let (w, p) = with_placeable();
     let ground = Pointed::Ground { walkable: true };
     assert!(
-        aim_good(&w, TARGET_PLACEABLE, Some(p), Pointed::Nothing, None),
+        aim_good(&w, TARGET_PLACEABLE, Some(p), Pointed::Nothing),
         "the object alone"
     );
     assert!(
-        aim_good(&w, TARGET_PLACEABLE, None, Pointed::Object(p), None),
-        "the record's object alone"
-    );
-    assert!(
-        aim_good(&w, crate::game::combat::ability::TARGET_GROUND, Some(p), ground, None),
+        aim_good(&w, crate::game::combat::ability::TARGET_GROUND, Some(p), ground),
         "the record's ground alone"
     );
-    assert!(!aim_good(&w, TARGET_HOSTILE, Some(p), Pointed::Object(p), None));
+    assert!(!aim_good(&w, TARGET_HOSTILE, Some(p), Pointed::Object(p)));
     assert!(!aim_good(
         &w,
         TARGET_PLACEABLE,
         None,
-        Pointed::Ground { walkable: false },
-        None
+        Pointed::Ground { walkable: false }
     ));
 }
 
@@ -358,4 +353,14 @@ fn game_mode_explore_update_aim_0x00710f80_a_cone_aimed_at_the_caster_points_alo
     assert_eq!(on_me.direction, Some(Vec3::X));
     let near = update_aim(true, AimShape::Cone, Vec3::new(2.0005, 3.0, 0.0), me, None).unwrap();
     assert_eq!(near.direction, Some(Vec3::X));
+}
+
+/// MarkAimedArea 0x00710B90 visits noncreatures through the area's objectIds.
+#[test]
+fn proof_camera_area_aim_excludes_unlisted_placeables() {
+    let (mut w, area, _) = aimed_world();
+    let id = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    w.place_mut(id).unwrap().area = area;
+    assert!(!w.objects_by_x(area).contains(&id));
+    assert!(!marked(&w, true, &circle(), None, 0.5).contains(&id));
 }

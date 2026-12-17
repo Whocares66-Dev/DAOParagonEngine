@@ -362,6 +362,62 @@ fn create_object_placeable_loads_template_item_list() {
     assert_eq!(items, vec!["gen_im_arm_bot_lgt_df1"]);
 }
 
+/// When a placeable is made from its template, the end of its load shall apply its state at once where its appearance
+/// names no model (the state's idle asked of its drawing as it is made), and shall leave the state to its model's
+/// readiness where one is named. [CCPlaceable::InitFromTemplate 0x0074BB30; CCPlaceable::FinishLoad 0x007528D0: the
+/// ModelName read (hash 0xFD8403D5), `ForScript_SetPlaceableState(state, 1)` where no model is loading]
+#[test]
+fn a_placeable_made_with_no_model_takes_its_state_at_once() {
+    const PLACEABLE_TYPE: i32 = 512;
+    const BARE: i32 = 7;
+    const MODELLED: i32 = 8;
+
+    struct Kinds;
+    impl crate::world::game::Data for Kinds {
+        fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+            let appearance = match resref {
+                "bare.utp" => BARE,
+                "modelled.utp" => MODELLED,
+                _ => return None,
+            };
+            Some(crate::world::game::ObjectTemplate {
+                appearance,
+                ..Default::default()
+            })
+        }
+
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([0; 7])
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 93 && column == "ModelName" && row == MODELLED).then(|| "plc_chest".to_owned())
+        }
+    }
+
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut f = crate::scripting::delivery::functions(&mut world);
+    f.game.tables = &Kinds;
+    let [bare, modelled] = ["bare.utp", "modelled.utp"].map(|template| {
+        crate::world::objects::create::create_object(
+            &mut f.game,
+            PLACEABLE_TYPE,
+            template,
+            here(area),
+            "",
+            true,
+            NO_PERM_DEATH_CLEAR,
+        )
+    });
+    let look = |id| world.placeable(id).unwrap().look().map(|(_, look)| look);
+    assert_eq!(
+        look(bare),
+        Some(crate::world::objects::placeable::Look::Idle { state: 0 })
+    );
+    assert_eq!(look(modelled), None);
+}
+
 /// `CreateObject` (`make_object`) registers any template `TeamId` in the area's team map once template fields are
 /// loaded, so dynamically spawned reinforcements are found by `GetTeam` / `Area::team`.
 #[test]

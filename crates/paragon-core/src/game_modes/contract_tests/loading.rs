@@ -594,7 +594,7 @@ fn an_arrivals_area_sees_its_load_event_then_the_pools_creatures_then_its_post_l
         let last = w.add(ObjectType::Waypoint, "last", "", area, crate::math::Vec3::ZERO);
         let pooled = last + 1;
         area_load_steps(&mut w, saved, &mut crate::world::World::add_event_now);
-        let done = dispatch_budgeted(&mut w, &mut AreaScript::watching(pooled), &PoolTemplate);
+        let done = crate::test_support::load_frames(&mut w, &mut AreaScript::watching(pooled), &PoolTemplate);
         assert_eq!(w.pool(area, POOL_TEMPLATE), Some(&[pooled][..]), "the pool's creature");
         let step = SAVED_LOAD_STEP * i32::from(saved);
         let loading = (GameMode::Loading as i32).to_string();
@@ -636,10 +636,7 @@ fn after_the_post_load_event_the_next_update_enters_what_was_queued_else_explore
         }
         update(&mut w, 1.0);
         assert_eq!(mode(&w), GameMode::Loading, "not before the post-load event");
-        w.update_loading_mode();
-        assert_eq!(mode(&w), GameMode::Loading, "the steps' events still queued");
-        dispatch_budgeted(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
-        w.update_loading_mode();
+        crate::test_support::load_frames(&mut w, &mut NoScripts, &crate::game::NO_TABLES);
         update(&mut w, 2.0);
         assert_eq!(mode(&w), queued.unwrap_or(GameMode::Explore), "{queued:?}");
     }

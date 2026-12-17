@@ -8,6 +8,19 @@ use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{DataArrays, Save, SavedArea, SavedCreature, SavedEffect};
 
+/// Tables with an item template, of stack 1 and nothing else, for every resref: a saved item's load makes no item whose
+/// template it cannot read (`ItemLocation::LoadItemList` 0x007626C0).
+pub(crate) struct AnyItem;
+
+impl paragon_core::world::game::Data for AnyItem {
+    fn item_template(&self, _: &str) -> Option<paragon_core::game::items::ItemTemplate> {
+        Some(paragon_core::game::items::ItemTemplate {
+            stack: 1,
+            ..Default::default()
+        })
+    }
+}
+
 /// The area the party stands in in [`party_area`].
 pub(super) const PARTY_AREA: &str = "tst100ar";
 
@@ -22,11 +35,19 @@ pub(super) fn add_area(world: &mut World) -> u32 {
     )
 }
 
-/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
+/// Each creature of the party pool put in `area` silently, its lists and team only (no events, no effects): the party
+/// as a capture reads it.
+pub(super) fn put_party(world: &mut World, area: u32) {
+    for member in paragon_core::game::party::membership::pool(world) {
+        world.put_in_area(member, area);
+    }
+}
+
+/// A world with the party put in the area [`PARTY_AREA`]: (world, area).
 pub(super) fn party_area() -> (World, u32) {
     let mut world = World::default();
     let area = add_area(&mut world);
-    paragon_core::game::party::membership::adopt_party(&mut world, area);
+    crate::save::test_support::put_party(&mut world, area);
     (world, area)
 }
 

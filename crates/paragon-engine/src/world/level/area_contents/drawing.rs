@@ -169,8 +169,8 @@ pub(super) fn attach(
     pen.turn(params, &install.0, false, |d| finish_area(d, area, drawn, finished));
 }
 
-/// The area shown drawn, in its load's order: its placeables by their models (one with none that a save kept as an
-/// entity with no mesh; one with none the area alone places is not placed), then its creatures not made already.
+/// The area shown drawn, in its load's order: its placeables by their models (one with none as an entity with no mesh),
+/// then its creatures not made already.
 fn draw_area(
     d: &mut Drawing,
     area: &Area,
@@ -188,8 +188,7 @@ fn draw_area(
                 drawn += count;
                 Some(entity)
             }
-            None if placed.saved.is_some() => Some(d.place(format!("placeable {}", placed.template), placed)),
-            None => None,
+            None => Some(d.place(format!("placeable {}", placed.template), placed)),
         });
     }
     let mut creatures = Vec::with_capacity(area.creatures.len());

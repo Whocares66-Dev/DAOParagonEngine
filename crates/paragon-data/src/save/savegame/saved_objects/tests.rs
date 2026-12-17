@@ -535,7 +535,9 @@ fn creature_alone() -> (World, u32) {
 /// A creature made in an empty world and given `saved` by `apply_creature`.
 fn appearance_loaded(saved: &SavedCreature) -> (World, u32) {
     let (mut world, id) = creature_alone();
-    apply_creature(&mut functions(&mut world), id, saved);
+    let mut f = functions(&mut world);
+    f.game.tables = &crate::save::test_support::AnyItem;
+    apply_creature(&mut f, id, saved);
     (world, id)
 }
 
@@ -993,3 +995,122 @@ fn legacy_zero_object_links_heal_on_load_and_allow_body_bag_spawning() {
 
 #[path = "round_trip_tests.rs"]
 mod round_trip_tests;
+
+#[test]
+fn audit_save_sparse_appearance_keeps_gore_and_decapitation() {
+    // CAppearance::LoadFromStruct 0x0074A890 tests HasField separately for each value.
+    let (world, id) = creature_loaded_over(
+        |world, id| {
+            world.set_gore(id, 0.75);
+            world.creature_mut(id).unwrap().decapitated = true;
+        },
+        SavedCreature {
+            appearance: SavedAppearance {
+                kind: Some(3),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        (
+            world.model_state(id).unwrap().gore,
+            world.creature(id).unwrap().decapitated
+        ),
+        (0.75, true)
+    );
+}
+
+#[test]
+fn audit_save_missing_creature_fields_keep_template_values() {
+    // CCCreature::LoadFromStruct 0x006BE980 reads race, items scaled, interactive and roam radius
+    // only if present. CCObject::LoadFromStruct 0x00698ED0 similarly guards Plot.
+    let (world, id) = creature_loaded_over(
+        |world, id| {
+            let c = world.creature_mut(id).unwrap();
+            c.identity.race = 3;
+            c.items_scaled = true;
+            c.roam_radius = 4.0;
+            let standing = world.standing_mut(id).unwrap();
+            standing.interaction.interactive = true;
+            standing.protection.plot = true;
+        },
+        SavedCreature::default(),
+    );
+    let c = world.creature(id).unwrap();
+    let standing = world.standing(id).unwrap();
+    assert_eq!(
+        (
+            c.identity.race,
+            c.items_scaled,
+            c.roam_radius,
+            standing.interaction.interactive,
+            standing.protection.plot
+        ),
+        (3, true, 4.0, true, true)
+    );
+}
+
+#[test]
+fn audit_save_follower_state_precedes_nonparty_registration() {
+    // CCCreature::LoadFromStruct 0x006BE980 sets a nonzero saved follower state itself
+    // before trying AddNonPartyFollower. An area creature need not already be in the pool.
+    let (mut world, area) = crate::save::test_support::party_area();
+    let id = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
+    let saved = SavedCreature {
+        follower_state: Some(membership::ACTIVE),
+        non_party: Some(true),
+        ..Default::default()
+    };
+    apply_creature(&mut functions(&mut world), id, &saved);
+    assert_eq!(
+        (
+            membership::follower_state(&world, id),
+            membership::is_non_party_follower(&world, id)
+        ),
+        (membership::ACTIVE, false)
+    );
+}
+
+/// When a trap trigger is loaded, its saved detection and disarm difficulties shall not replace the ones it has.
+/// [`CCTriggerTrap::LoadFromStruct` 0x0079A9B0 reads only the base trigger's struct (0x0079A7E0)]
+#[test]
+fn a_trap_load_leaves_its_difficulties() {
+    use paragon_core::world::objects::trigger::TriggerClass;
+    let (mut world, _, area) = creature_in_area();
+    let id = world.add(ObjectType::Trigger, "t", "t", area, paragon_core::math::Vec3::ZERO);
+    let mut class = TriggerClass::made(2);
+    let TriggerClass::Trap(trap) = &mut class else {
+        unreachable!()
+    };
+    trap.checks.detection = 12;
+    trap.checks.disarm = 18;
+    world.trigger_mut(id).unwrap().class = class;
+    let record = paragon_formats::save::SavedTrigger {
+        trigger_type: Some(2),
+        detect_check: Some(30),
+        disarm_check: Some(45),
+        ..Default::default()
+    };
+    apply_saved(
+        &mut functions(&mut world),
+        id,
+        &SavedObject::Trigger(Box::new(record)),
+        None,
+    );
+    let TriggerClass::Trap(trap) = &world.trigger(id).unwrap().class else {
+        unreachable!()
+    };
+    assert_eq!((trap.checks.detection, trap.checks.disarm), (12, 18));
+}
+
+#[test]
+fn audit_save_item_adapter_distinguishes_absent_material_and_zero_cost() {
+    // CCItem::LoadFromStruct 0x00758340 guards material and base cost by presence, not value.
+    let saved = item_of(&SavedItem {
+        base_cost: Some(0),
+        material: None,
+        ..Default::default()
+    });
+    assert_eq!((saved.material, saved.base_cost), (None, Some(0)));
+}

@@ -61,7 +61,7 @@ pub(super) fn campaign_of(
             let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;
             [t.x, t.y, t.z]
         },
-        groups: world.saved_hostility_rows(),
+        groups: Some(world.saved_hostility_rows()),
         journal_active,
         journal_completed,
         journal_bare,
@@ -157,6 +157,6 @@ pub(super) fn party_of(world: &World, hero: u32, live: Live<'_>) -> SavedParty {
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
         unread_codex: plots.journal.codex.get_unread_codex_entry_names(),
-        seen_lines: written.seen_lines,
+        seen_lines: Some(written.seen_lines),
     }
 }

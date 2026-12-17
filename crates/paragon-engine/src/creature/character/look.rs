@@ -28,11 +28,6 @@ pub fn worn_items_from_parts<'a>(
     let mut equipment = Vec::with_capacity(o.equipped.len());
     equipment.extend(o.equipped.iter().filter_map(|(&slot, &id)| {
         let (object, item) = item_of(id)?;
-        // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
-        // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
-        if item.no_template {
-            return None;
-        }
         Some(LookItem {
             slot,
             template: object.resref.clone(),

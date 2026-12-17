@@ -12,7 +12,7 @@ fn the_aims_cursor_is_its_shapes_by_the_record_under_it() {
     let w = World::default();
     let ground = crate::game::combat::ability::TARGET_GROUND;
     let over = |walkable| Pointed::Ground { walkable };
-    let name = |shape, target_type, pointed, pressed| aim_cursor_name(&w, shape, target_type, pointed, None, pressed);
+    let name = |shape, target_type, pointed, pressed| aim_cursor_name(&w, shape, target_type, pointed, pressed);
     assert_eq!(name(AimShape::Circle, ground, over(true), false), "target_circle");
     assert_eq!(
         name(AimShape::Circle, ground, over(true), true),
@@ -38,39 +38,37 @@ fn the_aims_cursor_is_its_shapes_by_the_record_under_it() {
     );
 }
 
-/// 0x0070F814-0x0070FA9E: with a good record a creature's shape is "target_creature", a circle's "target_circle", a
-/// cone's "target_creature" over a cursor object and "target_cone" over the ground; "_pressed" with input 0x4A
-/// down.
+/// 0x0070F814-0x0070FA9E: with a good record (walkable ground, the ground bit) a creature's shape is
+/// "target_creature", a circle's "target_circle", a cone's "target_cone"; "_pressed" with input 0x4A down. An object is
+/// no record (`UpdateCursor` 0x0070F270 returns at 0x0070F2C0 with +0xD0 null), so over one it is the lock or the
+/// invalid cursor, never the shape's own.
 #[test]
 fn update_cursor_shape_0x0070f600_a_good_record_shows_the_shapes_own() {
     let (w, p) = with_placeable();
-    let on = Pointed::Object(p);
     let ground = Pointed::Ground { walkable: true };
     let g = crate::game::combat::ability::TARGET_GROUND;
-    let name = |shape, t, pointed, pressed| aim_cursor_name(&w, shape, t, pointed, None, pressed);
-    assert_eq!(name(AimShape::Creature, TARGET_PLACEABLE, on, false), "target_creature");
+    let name = |shape, t, pointed, pressed| aim_cursor_name(&w, shape, t, pointed, pressed);
+    assert_eq!(name(AimShape::Creature, g, ground, false), "target_creature");
     assert_eq!(name(AimShape::Creature, g, ground, true), "target_creature_pressed");
-    assert_eq!(name(AimShape::Circle, TARGET_PLACEABLE, on, false), "target_circle");
-    assert_eq!(
-        name(AimShape::Circle, TARGET_PLACEABLE, on, true),
-        "target_circle_pressed"
-    );
-    assert_eq!(name(AimShape::Cone, TARGET_PLACEABLE, on, false), "target_creature");
-    assert_eq!(
-        name(AimShape::Cone, TARGET_PLACEABLE, on, true),
-        "target_creature_pressed"
-    );
+    assert_eq!(name(AimShape::Circle, g, ground, false), "target_circle");
+    assert_eq!(name(AimShape::Circle, g, ground, true), "target_circle_pressed");
     assert_eq!(name(AimShape::Cone, g, ground, false), "target_cone");
     assert_eq!(name(AimShape::Cone, g, ground, true), "target_cone_pressed");
+    for shape in [AimShape::Creature, AimShape::Circle, AimShape::Cone] {
+        assert_eq!(
+            name(shape, TARGET_PLACEABLE | g, Pointed::Object(p), false),
+            "target_creatureLock"
+        );
+    }
 }
 
-/// 0x0070FAB1-0x0070FCAC: the record bad but the cursor object valid (here a portrait's, which is no record) is
+/// 0x0070FAB1-0x0070FCAC: the record bad but the cursor object valid (an object, a portrait's among them, is no record) is
 /// "target_creatureLock" for every shape, "_pressed" with input 0x4A down.
 #[test]
 fn update_cursor_shape_0x0070f600_a_valid_object_alone_is_the_lock() {
     let (w, p) = with_placeable();
     for shape in [AimShape::Creature, AimShape::Circle, AimShape::Cone] {
-        let name = |pressed| aim_cursor_name(&w, shape, TARGET_PLACEABLE, Pointed::Object(p), Some(p), pressed);
+        let name = |pressed| aim_cursor_name(&w, shape, TARGET_PLACEABLE, Pointed::Object(p), pressed);
         assert_eq!(name(false), "target_creatureLock", "{shape:?}");
         assert_eq!(name(true), "target_creatureLock_pressed", "{shape:?}");
     }
@@ -91,12 +89,9 @@ fn update_cursor_shape_0x0070f600_neither_good_is_the_shapes_invalid() {
             Pointed::Nothing,
             Pointed::Ground { walkable: false },
         ] {
+            assert_eq!(aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, false), invalid);
             assert_eq!(
-                aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, None, false),
-                invalid
-            );
-            assert_eq!(
-                aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, None, true),
+                aim_cursor_name(&w, shape, TARGET_HOSTILE, pointed, true),
                 format!("{invalid}_pressed")
             );
         }
@@ -110,53 +105,26 @@ const WALKABLE: Pointed = Pointed::Ground { walkable: true };
 /// (+0x18 clear) falls to the type-2 test and is bad, ground bit or not.
 #[test]
 fn aim_record_valid_walkable_ground_is_good_by_the_ground_bit_alone() {
-    let w = World::default();
     let ground = crate::game::combat::ability::TARGET_GROUND;
-    assert!(aim_record_valid(&w, ground, WALKABLE, None));
-    assert!(aim_record_valid(&w, ground | TARGET_HOSTILE, WALKABLE, None));
-    assert!(!aim_record_valid(&w, 0, WALKABLE, None));
-    assert!(!aim_record_valid(&w, !ground, WALKABLE, None));
+    assert!(aim_record_valid(ground, WALKABLE));
+    assert!(aim_record_valid(ground | TARGET_HOSTILE, WALKABLE));
+    assert!(!aim_record_valid(0, WALKABLE));
+    assert!(!aim_record_valid(!ground, WALKABLE));
     let unwalkable = Pointed::Ground { walkable: false };
-    assert!(!aim_record_valid(&w, ground, unwalkable, None));
-    assert!(!aim_record_valid(&w, -1, unwalkable, None));
+    assert!(!aim_record_valid(ground, unwalkable));
+    assert!(!aim_record_valid(-1, unwalkable));
 }
 
-/// 0x0070F05F-0x0070F076: an object record is good exactly when `ValidTarget` takes it for the target type.
+/// 0x0070F039: no record is bad whatever the target type. 0x0070F2B7-0x0070F2C0: an object, a portrait's creature
+/// among them, is the cursor object with no record, so it is never the record's object, whatever `ValidTarget` says.
 #[test]
-fn aim_record_valid_an_object_is_good_as_valid_target_takes_it() {
-    let (w, p) = with_placeable();
-    assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), None));
-    assert!(!aim_record_valid(&w, TARGET_HOSTILE, Pointed::Object(p), None));
-    for t in [0, TARGET_PLACEABLE, TARGET_HOSTILE, TARGET_FRIENDLY | TARGET_PLACEABLE] {
-        assert_eq!(
-            aim_record_valid(&w, t, Pointed::Object(p), None),
-            valid_target(&w, p, t),
-            "{t:#x}"
-        );
+fn aim_record_valid_an_object_or_no_record_is_bad() {
+    let (_, p) = with_placeable();
+    for t in [-1, 0, TARGET_PLACEABLE, crate::game::combat::ability::TARGET_GROUND] {
+        assert!(!aim_record_valid(t, Pointed::Object(p)), "{t:#x}");
+        assert!(!aim_record_valid(t, Pointed::Object(OBJECT_INVALID)), "{t:#x}");
+        assert!(!aim_record_valid(t, Pointed::Nothing), "{t:#x}");
     }
-}
-
-/// 0x0070F05A: an object record goes to `ValidTarget` alone; the ground bit does not make a refused object good.
-/// 0x0070F069: an object record whose id finds no object (`GetObjectById` none) is refused by `ValidTarget`.
-/// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target
-/// type.
-#[test]
-fn aim_record_valid_a_refused_object_or_no_record_is_bad() {
-    let (w, p) = with_placeable();
-    let ground = crate::game::combat::ability::TARGET_GROUND;
-    assert!(!aim_record_valid(&w, ground, Pointed::Object(p), None));
-    assert!(!aim_record_valid(&w, -1, Pointed::Object(OBJECT_INVALID), None));
-    assert!(!aim_record_valid(&w, -1, Pointed::Nothing, None));
-    assert!(!aim_record_valid(&w, 0, Pointed::Nothing, None));
-}
-
-/// 0x0070F600 calls 0x0070F030: a portrait's creature is the cursor object, not the record, so the record over it
-/// is bad though `ValidTarget` takes it; another object stays judged.
-#[test]
-fn aim_record_valid_a_portraits_creature_is_not_the_record() {
-    let (w, p) = with_placeable();
-    assert!(!aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p)));
-    assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p + 1)));
 }
 
 /// A world with a caster creature at (1, 1, 0) and two placeables, which [`TARGET_PLACEABLE`] takes and
@@ -409,4 +377,34 @@ fn perform_ability_on_target_under_cursor_message_0x007116c0_nothing_under_the_c
     let (w, caster, a, _) = click_world();
     assert_eq!(clicked(&w, TARGET_PLACEABLE, caster, None, None, None), None);
     assert_eq!(clicked(&w, TARGET_HOSTILE, caster, None, Some(a), None), None);
+}
+
+/// 0x0070F270 keeps the hit separate from CanMoveTo. 0x0070F030 checks the hit's own byte at 0x0070F600.
+#[test]
+fn proof_camera_ground_aim_uses_the_ray_hit_even_when_movement_is_unsafe() {
+    use crate::input::pick::{Picked, update_cursor};
+
+    let hit = Picked::Ground {
+        walkable: true,
+        at: [0.0; 3],
+    };
+    let (Picked::Ground { walkable, .. }, false) = update_cursor(None, hit, |_, _| false) else {
+        panic!("expected a ground hit");
+    };
+    let name = aim_cursor_name(
+        &World::default(),
+        AimShape::Circle,
+        crate::game::combat::ability::TARGET_GROUND,
+        Pointed::Ground { walkable },
+        false,
+    );
+    assert_eq!(name, "target_circle");
+}
+
+/// 0x0070F270 returns from the type 2 branch with cursorHit null. 0x0070F600 takes the valid-object branch.
+#[test]
+fn proof_camera_world_object_without_a_hit_record_gets_the_lock_cursor() {
+    let (w, id) = with_placeable();
+    let name = aim_cursor_name(&w, AimShape::Circle, TARGET_PLACEABLE, Pointed::Object(id), false);
+    assert_eq!(name, "target_creatureLock");
 }

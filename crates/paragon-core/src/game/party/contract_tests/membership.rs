@@ -1215,8 +1215,14 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
 
     let (mut w, _) = hero_alone();
     let party = w.party();
+    let data = ["plot", "first", "old", "second", "old_plot"]
+        .into_iter()
+        .fold(crate::test_support::TableRows::default(), |rows, resref| {
+            rows.item(resref, 1)
+        });
     let [plot, first, old, second, old_plot] = {
         let mut f = functions(&mut w);
+        f.game.tables = &data;
         ["plot", "first", "old", "second", "old_plot"].map(|resref| {
             let item = crate::game::items::saved::SavedItem {
                 resref: resref.into(),

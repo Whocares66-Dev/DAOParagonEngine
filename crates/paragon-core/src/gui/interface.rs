@@ -1,8 +1,5 @@
 use super::quickbar::Quickbar;
-use super::{
-    FloatyRequest, GameMode, MovieMode, Popup, PregameData, explore_targeting, mode_effects, panels, script_commands,
-    views,
-};
+use super::{FloatyRequest, GameMode, MovieMode, Popup, PregameData, mode_effects, panels, script_commands, views};
 use std::collections::{HashMap, HashSet};
 
 /// A row of the general scoreboard (`AddGeneralScoreboardEntry` 0x00663210, scene 0x18's entry of 0xD0 bytes).
@@ -79,11 +76,8 @@ pub struct Interface {
     pub auto_level_up: HashMap<u32, i32>,
     /// The members `GameModeExplore::Enter` (0x0070E820) found to auto level up (`AutoLevelUpParty` 0x0070D760): where
     /// there is one, the host walks the party and sends the level-up event 56, each member tested at its turn
-    /// ([`explore_targeting::auto_level_up_next`]).
+    /// ([`super::explore_targeting::auto_level_up_next`]).
     pub auto_level_requests: Vec<u32>,
-    /// A script's request for a target (`RequestTarget`), for the host to begin the aim from:
-    /// [`explore_targeting::ScriptTarget`].
-    pub target_request: Option<explore_targeting::ScriptTarget>,
     /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's
     /// map rectangle (the exe's grid at `CCArea+0x4F8`, saved as SavegameAreaMap 16016; paragon's fog.rs says how it is
     /// laid).
@@ -459,7 +453,6 @@ impl Default for Interface {
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
             auto_level_requests: Vec::new(),
-            target_request: None,
             explored: HashMap::new(),
             minimap_links: Vec::new(),
             quickbars: HashMap::new(),

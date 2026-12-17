@@ -196,6 +196,7 @@ pub const TACTICS_HAS_TABLE: u32 = 16821;
 pub const TACTICS_TABLE: u32 = 16822;
 pub const PLAYER_MORPH: u32 = 16950;
 pub const PLAYER_SOUND_SET: u32 = 16951;
+pub const DEFAULT_SOUND_SET: u32 = 16952;
 
 // Tactics
 pub const TE_TARGET_OBJECT: u32 = 16818;
