@@ -17,6 +17,7 @@ use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
 use crate::gui::tree::Tree;
 use crate::gui::views::{Invoke, PinView};
+use crate::scripting::event_types::area_load;
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
 use crate::world::worldmap::journey::world_map_closed;
@@ -106,16 +107,16 @@ pub enum Leg {
 }
 
 /// What the poll keeps between frames: the party's area last seen (an area changed within a frame is a load made), and,
-/// without the movie, the leg and the journey's state its pre-transition was sent in.
+/// without the movie, the journey's state its pre-transition was sent in.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TravelPoll {
     area: u32,
-    leg: Leg,
     sent_in: Option<TravelState>,
 }
 
 /// The area load's events, `AREALOAD_PRELOADEXIT` 38 to `AREALOADSAVE_POSTLOADEXIT` 43: one queued is a load under way.
-const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> = 38..=43;
+const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> =
+    area_load::PRELOADEXIT..=area_load::POSTLOADEXIT + area_load::SAVED_STEP;
 
 /// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins.
 ///
@@ -182,39 +183,58 @@ pub fn travel(t: &mut Tree, world: &mut World, poll: &mut TravelPoll, log: &mut 
 /// The journey's leg, each frame: with the movie, its answers carried to the load's hold; without it, the leg run by
 /// the poll itself.
 pub fn travel_with(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPoll, log: &mut Vec<String>) {
+    if !t.map_movie && game.world.world_map().travel_state() == TravelState::Idle {
+        // An explicit close (including a cancellation) already delivered the event.
+        poll.sent_in = None;
+        t.map_leg = Leg::None;
+        return;
+    }
+    if load_finished(game.world, &mut t.map_leg, &mut poll.area, log) {
+        if t.map_movie {
+            // FinishScene sends WorldMapClosed when the movie comes down.
+            if matches!(t.top(), Screen::WorldMap | Screen::FadeMap) {
+                t.full_screens.pop();
+            }
+        } else {
+            poll.sent_in = None;
+            world_map_closed(game, 1);
+            return;
+        }
+    }
     if t.map_movie {
-        poll_movie(t, game.world, &mut poll.area, log);
+        poll_movie(t, game.world, log);
     } else {
         run_leg_without_movie(t, game, poll);
     }
 }
 
-/// The leg with the movie. A load is under way while the mode is the loading one or its events are still queued (a
-/// cutscene its scripts start can take the mode from it, and a transition can be made and loaded within a frame: the
-/// party's area has changed). When the load is over, the loading mode's leave takes the map down
-/// (`GameModeLoading::Leave` 0x006C5A00 closes the scene it kept, 0x006C5A3E). While the leg is under way the movie's
-/// answer to `GetTravelling` holds the load (`GUIWorldMap::PollTravelDone` 0x0072EDC0); travelling and no longer
-/// animating, it is told the area is loaded, at every poll that finds it so (the movie's answers are asked after the
-/// engine's last call has reached it, so a poll after a notify sees the route's final point animating; each answer is
-/// polled once, as each of the exe's polls asks afresh).
-fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<String>) {
+/// GameModeLoading::Leave closes the scene it kept (0x006C5A3E). The party can change area
+/// between polls, and a cutscene can take the mode before the last load event runs. Both
+/// the movie and its fallback wait for the same end of the load.
+fn load_finished(world: &World, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) -> bool {
     let here = world.place(world.hero()).map_or(0, |h| h.area);
     let moved = std::mem::replace(area, here) != here;
+    if *leg == Leg::None {
+        return false;
+    }
     let loading = world.game_mode_controller().mode() == GameMode::Loading
         || AREA_LOAD_EVENTS.clone().any(|kind| world.has_queued(kind));
-    // A load the scripts begin with the map up and no journey (back from the camp to where the party left) is not the
-    // load's screen: the GUI mode's leave pops the map as the mode changes.
-    if t.map_leg == Leg::Sent && (loading || moved) {
-        t.map_leg = Leg::Loading;
+    if *leg == Leg::Sent && (loading || moved) {
+        *leg = Leg::Loading;
         log.push("world map: the leg's area loads".to_owned());
     }
-    if t.map_leg == Leg::Loading && !loading {
-        t.map_leg = Leg::None;
+    if *leg == Leg::Loading && !loading {
+        *leg = Leg::None;
         log.push("world map: the leg's load is over: the screen closes".to_owned());
-        if matches!(t.top(), Screen::WorldMap | Screen::FadeMap) {
-            t.full_screens.pop();
-        }
+        return true;
     }
+    false
+}
+
+/// While the leg is under way the movie's answer to `GetTravelling` holds the load
+/// (`GUIWorldMap::PollTravelDone` 0x0072EDC0). A travelling movie no longer animating is
+/// told the area is loaded at every poll that finds it so. Each answer is polled once.
+fn poll_movie(t: &mut Tree, world: &mut World, log: &mut Vec<String>) {
     if t.map_leg == Leg::None {
         return;
     }
@@ -234,29 +254,15 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
 }
 
 /// The leg without the movie: the pre-transition sent once for each state of the journey while the map is asked up (a
-/// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told
-/// when the leg's load is over.
+/// refused encounter's transition, completing it at once, sends the next), then the screen taken down.
 fn run_leg_without_movie(t: &mut Tree, game: &mut Game<'_>, poll: &mut TravelPoll) {
-    let loading = game.world.game_mode_controller().mode() == GameMode::Loading;
-    match poll.leg {
-        Leg::Sent if loading => poll.leg = Leg::Loading,
-        Leg::Loading if !loading => {
-            poll.leg = Leg::None;
-            world_map_closed(game, 1);
-        }
-        _ => {}
-    }
     let state = game.world.world_map().travel_state();
-    if state == TravelState::Idle {
-        poll.sent_in = None;
-        return;
-    }
     if poll.sent_in == Some(state) || !game.world.world_map().screen_asked() {
         return;
     }
     poll.sent_in = Some(state);
     world_map_pre_transition(game);
-    poll.leg = Leg::Sent;
+    t.map_leg = Leg::Sent;
     t.full_screens.pop_all();
 }
 

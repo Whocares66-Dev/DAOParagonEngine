@@ -483,6 +483,80 @@ fn a_journey_runs_without_the_movie() {
     assert_eq!(raised, [92], "the destination's pre-transition runs once");
 }
 
+/// The fallback supplies FinishScene's close once even if both mode changes happen
+/// between polls. An area event still queued by the load postpones that close.
+#[test]
+fn a_leg_without_the_movie_closes_once_after_a_load_between_polls() {
+    use crate::scripting::event_types::{area_load, world_map};
+    use crate::scripting::events::EventData;
+    for queued in [false, true] {
+        let (mut w, _) = campaign();
+        party_in(&mut w, "camp");
+        let mut t = Tree::default();
+        let mut poll = TravelPoll::default();
+        assert!(w.world_map_travel("camp", REDCLIFFE));
+        w.world_map_start_travelling("", "", None);
+        w.take_raised_now();
+        travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+        travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+        assert_eq!(t.map_leg, Leg::Sent);
+        let sent = w.take_raised_now();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1.kind, world_map::PRE_TRANSITION);
+
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+        party_in(&mut w, "arl100ar_redcliffe_village");
+        w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+        if queued {
+            let area = w.place(w.hero()).unwrap().area;
+            w.add_event_now(area, EventData::new(area_load::POSTLOADEXIT));
+            travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+            assert_eq!(t.map_leg, Leg::Loading);
+            assert!(w.take_raised_now().is_empty());
+            w.take_last_queued(area, area_load::POSTLOADEXIT).unwrap();
+        }
+        travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+        travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+        assert_eq!(t.map_leg, Leg::None);
+        assert_eq!(w.world_map().travel_state(), TravelState::Idle);
+        assert!(!w.world_map().transition_begun());
+        let closed = w.take_raised_now();
+        assert_eq!(closed.len(), 1);
+        let (to, e) = &closed[0];
+        assert_eq!(
+            (*to, e.kind, e.data.ints()),
+            (w.module(), world_map::CLOSED, [1].as_slice())
+        );
+    }
+}
+
+/// A cancelled leg already delivered WorldMapClosed(0). Leaving the load must not
+/// send a second close that tells the module the party travelled.
+#[test]
+fn a_cancelled_leg_without_the_movie_does_not_close_again_at_load_end() {
+    use crate::scripting::event_types::world_map;
+    let (mut w, _) = campaign();
+    let mut t = Tree::default();
+    let mut poll = TravelPoll::default();
+    assert!(w.world_map_travel("camp", REDCLIFFE));
+    w.world_map_start_travelling("", "", None);
+    travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+    travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+    assert_eq!(t.map_leg, Leg::Loading);
+    w.take_raised_now();
+    w.world_map_closed(0);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
+    travel(&mut t, &mut w, &mut poll, &mut Vec::new());
+    assert_eq!(t.map_leg, Leg::None);
+    let closed = w.take_raised_now();
+    assert_eq!(closed.len(), 1);
+    assert_eq!(
+        (closed[0].1.kind, closed[0].1.data.ints()),
+        (world_map::CLOSED, [0].as_slice())
+    );
+}
+
 /// The movie's messages, each taken whatever it changes; a click past the pins begins nothing.
 #[test]
 fn the_movies_messages_are_taken() {
