@@ -108,6 +108,11 @@ impl MovieCache {
             {
                 swf = patched;
             }
+            if (file.eq_ignore_ascii_case("minimap.gfx") || file.eq_ignore_ascii_case("map.gfx"))
+                && let Some(patched) = paragon_gui::patch::skip_empty_map_note_image(&swf)
+            {
+                swf = patched;
+            }
             // Strip the dead online "Logged Out" widget from every screen (startmenu2, mainmenu/Esc, optionsmenu,
             // chargen, prccontentmanager, guicommunityfeatures): no BioWare online servers exist.
             for instance in ["LoginWidgetContainer_mc", "LoginWidget_mc"] {

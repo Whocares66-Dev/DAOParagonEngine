@@ -228,6 +228,21 @@ pub fn insert_before(movie: &[u8], before: &MemberSet, code: &[u8]) -> Option<Ve
     insert(movie, Anchor::Before(before), code)
 }
 
+/// The maps' `SharedLibrary.MapNoteIcon.Update` sets its tooltip and position, then tries
+/// `this.m_mcMapNoteImage = this.AddChild(icon)` whenever the image is missing. A type-zero waypoint has a label
+/// but no image (`CCWayPoint::Load` 0x007C4520 skips the Icon lookup). Skip just that assignment for the empty
+/// symbol, otherwise the movie asks for an impossible attachment on every update. Named symbols still go through
+/// the movie's AddChild, including any invalid ones. Leave other versions of the method alone.
+pub fn skip_empty_map_note_image(movie: &[u8]) -> Option<Vec<u8>> {
+    let place = find_anchor(movie, Anchor::MapNoteImage)?;
+    let skip = i16::try_from(place.runs.first()?.1 - place.at).ok()?;
+    // The last statement uses register 8 for the symbol. Branch to the end of Update if it is exactly "".
+    let mut guard = push(&[Value::Register(8), Value::text("")]);
+    guard.extend_from_slice(&[0x66, OP_IF, 2, 0]); // StrictEquals, If with a signed 16-bit offset
+    guard.extend_from_slice(&skip.to_le_bytes());
+    insert_at(movie, place, &guard)
+}
+
 /// Appends a standalone `DoAction` tag on the main timeline's first frame, right before `ShowFrame`.
 pub fn append_do_action(movie: &[u8], actions: &[u8]) -> Option<Vec<u8>> {
     let mut reader = Reader::new(movie);
@@ -827,6 +842,7 @@ fn read_push<'a>(bytes: &mut Reader<'a>, action: Action, pool: &[&'a str]) -> Op
 enum Anchor<'a> {
     After(&'a Call),
     Before(&'a MemberSet),
+    MapNoteImage,
 }
 
 fn place_at(
@@ -849,6 +865,25 @@ fn place_at(
                 return Some(action.next + 2);
             }
             None
+        }
+        Anchor::MapNoteImage => {
+            use Pushed::{Integer, Register, Text};
+            let assignment = matches!(
+                values,
+                [
+                    Register(1),
+                    Text("m_mcMapNoteImage"),
+                    Register(8),
+                    Integer(1),
+                    Register(1),
+                    Text("AddChild")
+                ]
+            );
+            (assignment
+                && action.next + 2 == end
+                && bytes.u8(action.next) == Op::CallMethod as u8
+                && bytes.u8(action.next + 1) == Op::SetMember as u8)
+                .then_some(at)
         }
         Anchor::Before(member) => {
             if let [Pushed::Register(reg), Pushed::Text(name), ..] = values
@@ -1043,12 +1078,21 @@ fn branches_across(bytes: &mut Reader<'_>, begin: usize, end: usize, place: usiz
 }
 
 fn insert(movie: &[u8], anchor: Anchor<'_>, code: &[u8]) -> Option<Vec<u8>> {
+    insert_at(movie, find_anchor(movie, anchor)?, code)
+}
+
+fn find_anchor(movie: &[u8], anchor: Anchor<'_>) -> Option<Place> {
     let mut bytes = Reader::new(movie);
     let first = first_tag(&mut bytes)?;
     let mut place = Place::default();
     if in_tags(&mut bytes, first, movie.len(), &anchor, &mut place) != Search::Found {
         return None;
     }
+    Some(place)
+}
+
+fn insert_at(movie: &[u8], place: Place, code: &[u8]) -> Option<Vec<u8>> {
+    let mut bytes = Reader::new(movie);
     let mut branches = Vec::new();
     for &(begin, end) in &place.runs {
         if !branches_across(&mut bytes, begin, end, place.at, &mut branches) {

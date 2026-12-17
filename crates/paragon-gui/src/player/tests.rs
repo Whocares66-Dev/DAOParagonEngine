@@ -23,3 +23,102 @@ fn resize_view_0x005111b0_scales_the_viewport_to_fit_the_stage() {
         assert_eq!(view_scale(view), f64::from(expected), "{view:?}");
     }
 }
+
+/// Exercise the installed movies' own MapNoteIcon.Update. MovieUtils.CreateMovie advances its unique ID before
+/// calling attachMovie, even on a failure. The original spends one ID per update on each blank icon.
+#[test]
+fn map_note_images_attach_only_for_named_symbols() {
+    use crate::patch::{self, Op, Value as Arg};
+    use ruffle_render::backend::null::NullRenderer;
+
+    let Ok(game) = std::env::var("PARAGON_GAME") else {
+        return;
+    };
+    let index = Arc::new(paragon_assets::Index::build(std::path::Path::new(&game), None, None).unwrap());
+    // CachedGameData.MapNotes = [{MapNote: "Door", Icon: ""}]. Use an AS2 literal as SWF 8 converts a blank string
+    // in an object passed through ExternalInterface to "null".
+    let fixture = patch::join(&[
+        patch::push(&[Arg::text("CachedGameData")]),
+        patch::do_op(Op::GetVariable),
+        patch::push(&[
+            Arg::text("MapNotes"),
+            Arg::text("MapNote"),
+            Arg::text("Door"),
+            Arg::text("Icon"),
+            Arg::text(""),
+            Arg::Integer(2),
+        ]),
+        vec![0x43], // InitObject
+        patch::push(&[Arg::Integer(1)]),
+        patch::do_op(Op::InitArray),
+        patch::do_op(Op::SetMember),
+    ]);
+    for file in ["minimap.gfx", "map.gfx"] {
+        let (original, _) = crate::gfx::to_swf(&index.read(file).unwrap(), &mut |_| None).unwrap();
+        let patched = patch::skip_empty_map_note_image(&original).expect("MapNoteIcon.Update assignment");
+        for (swf, expected_attempts) in [(&original, 2.0), (&patched, 0.0)] {
+            let swf = patch::append_do_action(swf, &fixture).unwrap();
+            let view = (1024, 768);
+            let renderer = NullRenderer::new(ViewportDimensions {
+                width: view.0,
+                height: view.1,
+                scale_factor: view_scale(view),
+            });
+            // Both movies wait for gfxfontlib.swf before running their first frame.
+            let files = index.clone();
+            let load = Box::new(move |url: &str| {
+                let name = url.rsplit('/').next()?.replace(".swf", ".gfx");
+                crate::gfx::to_swf(&files.read(&name).ok()?, &mut |_| None)
+                    .ok()
+                    .map(|(swf, _)| swf)
+            });
+            let mut gui = Gui::new(Box::new(renderer), &swf, file, view, load, None, &[]).unwrap();
+            for _ in 0..20 {
+                gui.tick(16.7);
+                if gui.is_ready() {
+                    break;
+                }
+            }
+            assert!(gui.is_ready(), "{file} did not finish preloading");
+            assert_eq!(
+                gui.get_variable("CachedGameData.MapNotes.0.Icon"),
+                Value::String(String::new())
+            );
+            gui.invoke(
+                "_root",
+                "attachMovie",
+                &["MapNoteIcon".into(), "note".into(), Value::Number(4000.0)],
+            );
+            let next_id = |gui: &mut Gui| match gui.get_variable("MovieUtils.cm_nNextUniqueID") {
+                Value::Number(n) => n,
+                value => panic!("{file} missing movie counter: {value:?}"),
+            };
+            let update = |gui: &mut Gui| gui.invoke("_root.note", "Update", &[Value::Null, Value::Number(0.0)]);
+            let start = next_id(&mut gui);
+            update(&mut gui);
+            update(&mut gui);
+            assert_eq!(next_id(&mut gui) - start, expected_attempts, "{file}");
+            assert_eq!(gui.get_variable("_root.note.m_sTooltip"), "Door".into());
+            assert_eq!(
+                gui.take_traces()
+                    .iter()
+                    .filter(|t| *t == "Error creating movie from symbol ")
+                    .count(),
+                expected_attempts as usize
+            );
+            gui.set_variable("CachedGameData.MapNotes.0.Icon", "missing_symbol".into());
+            update(&mut gui);
+            assert!(
+                gui.take_traces()
+                    .iter()
+                    .any(|t| t == "Error creating movie from symbol missing_symbol")
+            );
+            gui.set_variable("CachedGameData.MapNotes.0.Icon", "ico_mm_mapPin".into());
+            update(&mut gui);
+            assert!(gui.resolves("_root.note.m_mcMapNoteImage"), "{file}");
+            let next = next_id(&mut gui);
+            update(&mut gui);
+            assert_eq!(next_id(&mut gui), next, "kept the image in {file}");
+        }
+    }
+}
