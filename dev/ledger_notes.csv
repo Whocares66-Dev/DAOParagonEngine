@@ -183,6 +183,7 @@ gog,decision,note
 0x00424090,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00439320,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00451780,not-needed,"Stub::ClearDword_0x0: Entry point, folded stub or thunk."
+0x00451790,not-needed,The Umbra camera setter is specific to the old visibility backend. DirectionalLightShadowMap.size supplies the resolution for render/shadow/fitting.rs.
 0x004517c0,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
 0x004517d0,replaced,render/shadow.rs: a map with no object in its slice is the identity's and empty; no HasCasters query
 0x004517e0,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
@@ -214,14 +215,18 @@ gog,decision,note
 0x00451cd0,not-needed,"Renderer::IPartitionUmbraCommander::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00451d00,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x004522e0,replaced,"Math::CollisionObject::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x004523b0,replaced,render/shadow/fitting.rs stable_cascade builds clip_from_world. dao_shadow.wesl converts clip coordinates to UV without the D3D9 half-texel offset.
+0x004524d0,replaced,render/shadow/fitting.rs stable_cascade builds the off-center orthographic projection from snapped light-space bounds using Bevy depth conventions.
 0x00452910,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00452960,replaced,"ShadowMaps::SetCamera: its jump test is core's shadow_partition::camera_jumped; the camera's place and clips are Bevy's view, which render/shadow.rs `fit` reads each frame"
 0x00452cb0,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
+0x00452d40,replaced,Bevy manages the shadow targets and uploads cascade matrices and bounds for dao_shadow.wesl. No explicit D3D9 target restore.
 0x00452e10,not-needed,"Renderer::IPartitionUmbraCommander::EnsureInstance: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00452e90,replaced,"ResolveCasterVisibility asks Umbra (Camera::resolveVisibility) which objects the slice's light camera sees; Umbra is a closed library Paragon does not link: Bevy culls each sun cascade's casters against the cascade's own frustum (the app's render/shadow/fitting.rs builds the cascades), occlusion and cells not taken into account"
 0x00452eaa,left,"Renderer::ShadowMaps::ResolveCasterVisibility: the call at the end of its guards is Umbra's Camera::resolveVisibility, a closed library the exe links and Paragon does not; the function's own row says replaced: the casters are the spheres the light camera meets (light_camera.rs meets_sphere), occlusion and cells not taken into account."
 0x00452f40,replaced,"Math::AABB::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00452f90,replaced,"Renderer::ShadowMaps::Partition::SetUpLightCamera: the light camera a slice's casters are asked from; replaced by the app's cascade fit (render/shadow/fitting.rs light_frame and stable_cascade, an orthographic frame per cascade along the sun), whose frustum Bevy culls the casters against"
+0x00453440,replaced,render/shadow/fitting.rs fits enabled cascades before the Bevy per-cascade depth pass.
 0x00453870,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00453ab0,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00453b40,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
@@ -230,6 +235,7 @@ gog,decision,note
 0x00453f20,not-needed,"Direct3D render-target restore/bind, Umbra cell and commander plumbing: Bevy's shadow pass and Paragon's every-caster test replace it"
 0x00454470,not-needed,Renderer::FrameBufferStage::FrameBufferStage: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x004544f0,not-needed,"Renderer::FrameBufferStage::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00454510,replaced,dao_shadow.wesl pcf_vogel filters depth comparisons as they are sampled. No temporary shadow blur target or separate filter passes are needed.
 0x00454f20,not-needed,"Core::WideIostreamClearAndWrite: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
 0x00454f60,not-needed,"Renderer::ShadowMaps::CreateTargets: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): If the partition array (0x00C1E7F8) exists: deletes any old effect (0x00C1E7F4, vslot 0) and calls ResetPartitions."
 0x004552a0,not-needed,"Renderer::IPartitionUmbraCommander::command: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
@@ -269,6 +275,7 @@ gog,decision,note
 0x00456740,replaced,"Gff4::StructReader::ReadStringById: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x00456990,replaced,"Gff4::StructReader::ReadList: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004569f0,replaced,"Renderer::CreateMainRenderTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
+0x00456b40,replaced,paragon-formats gff4/data.rs Struct::list and list_of resolve the field ID and return a checked list view.
 0x00456b90,replaced,"Gff4::ValueRef::ReadVector4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x00456ca0,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
 0x00456d20,not-needed,Renderer::FrameBufferEffects::ClearTargets: clears each frame-buffer effect resource's Direct3D target and rebinds the main one; Bevy's fullscreen passes (render/frame.rs) own their textures and clear them per frame
@@ -819,6 +826,7 @@ gog,decision,note
 0x004781d0,not-needed,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00478230,replaced,"SmartData::Attribute<bool,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetNumber: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00478240,replaced,"ECBase::ECDynArray<Achievement>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x00478290,replaced,"Direct f32 field read. SavedPortrait.tint in save/creature.rs is a typed field, used directly by save/write/creature.rs."
 0x004782a0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x004782f0,replaced,"Gff4::BlockRef::SetListUInt8: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00478340,replaced,"Gff4::BlockRef::SetUInt8: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -865,6 +873,7 @@ gog,decision,note
 0x0047c180,not-needed,"OnlineFeatures::SaveProfileOfferList: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0047c260,not-needed,"OnlineFeatures::BindDefaultProfileToAccount: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047c410,replaced,"OnlineFeatures::SaveProfile (the achievement list written into the PSAV root by LoadOrCreateProfile 0x0048A030): Paragon's own Profile.json (save/profile.rs) holds the names, ids and counts instead; the original's Profile.dap is only read."
+0x0047c940,replaced,gff4/data.rs Struct::list_bytes and save/fields.rs bytes expose the byte slice. Callers handle truncated lists.
 0x0047d3b0,not-needed,"OnlineFeatures::RequestTermsOfService: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x0047d4d0,not-needed,"Online service call (EA's FESL, achievements and stats upload): a GOG install has no online service and Paragon's command is a no-op or local. ForScript_SendOnlineTelemetry sends only when signed in (the command is a no-op in interface/functions.rs)."
 0x0047d7c0,not-needed,"OnlineFeatures::UnlockAchievementByName: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -920,6 +929,7 @@ gog,decision,note
 0x004877d0,not-needed,"OnlineFeatures::GetResultText: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00487840,not-needed,"OnlineFeatures::UnlockErfSource: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004885d0,not-needed,"OnlineFeatures::UnlockPendingErfSources: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x00488930,not-needed,C++ text table constructor shared with unsigned-short input keys. The Rust input tables own their strings and do not need this constructor.
 0x00488cf0,not-needed,"OnlineFeatures::ProcessHttpResponses: BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x00488f80,not-needed,Gff4::DefineSaveprofileAddinStruct: Online profile save schema; online is not needed.
 0x00489020,not-needed,Gff4::DefineSaveprofileAddinTokenStruct: Online profile save schema; online is not needed.
@@ -1516,6 +1526,7 @@ gog,decision,note
 0x004bff10,not-needed,"EngineServices::InitPerformanceFrequency: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bff40,not-needed,EngineServices::GetMicroseconds: QueryPerformanceCounter as microseconds: std::time::Instant and Bevy's Time.
 0x004bff90,not-needed,EngineServices::GetByte_0xE4: Logging plumbing; Paragon logs through tracing.
+0x004bffa0,not-needed,No EngineServices singleton. EXECUTABLE_VERSION and DEFAULT_BUILD_NUMBER carry the GOG build number for add-ins and save metadata.
 0x004bffc0,not-needed,"EngineServices::Get: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bffd0,not-needed,EngineServices::GetLog: Logging plumbing; Paragon logs through tracing.
 0x004bfff0,replaced,"Clock::Microseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
@@ -1935,7 +1946,9 @@ gog,decision,note
 0x004da5c0,replaced,Gff4::File::GetTypeAlignment: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
 0x004da630,replaced,Gff4::File::GetTypeSize: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
 0x004da6b0,replaced,Gff4::File::FindTemplateByLabel: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
+0x004daaa0,replaced,paragon-formats gff4.rs File::root returns the template-zero struct at offset zero.
 0x004daae0,not-needed,Gff4::File::FindTemplateByLabel: a GFF4 template lookup; DAOLib's reader owns the format.
+0x004db2e0,replaced,gff4/data.rs List::place and into_structs iterate the checked struct elements at the template stride.
 0x004dc150,not-needed,"GFF4 files are read by DAOLib's core, not by engine reader classes"
 0x004dcb70,replaced,"Gff4::File::ConvertToType: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004dcf00,replaced,"Gff4::File::ConvertValue: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2352,6 +2365,7 @@ gog,decision,note
 0x004f6da0,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x004f6e80,replaced,"the .mat semantic/logic/technique tree and its choice (shader model and detail tests, validity, rebind): Paragon takes the highest setting (shader model 3, detail high) and ports that technique's shaders per family (render/material.rs, render/shaders/*.wesl; the choice is read in DAOLib dev/MATERIALS.md, The technique choice)"
 0x004f6eb0,not-needed,"NamedWStringMap::NamedWStringMap: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x004f6f60,replaced,On detail changes world/level/live_material.rs rebind clears the area cache and rebuilds materials from live mesh sources.
 0x004f7020,not-needed,memory accounting and resource walking for the engine's own caches
 0x004f7140,not-needed,SafePointerNameMap::FindOrDefault: Weak/strong pointer bookkeeping of the resource and render objects; Rust ownership and Bevy handles replace it.
 0x004f71a0,not-needed,"Multithreading::SynchSafePointer::SynchSafePointer: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -2498,6 +2512,7 @@ gog,decision,note
 0x00501d80,replaced,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::_Copy_nodes: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00501f00,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::Map: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
 0x00501fa0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::~Map: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00502060,not-needed,The hinted std::map insertion is a C++ container helper. Bevy material parameters do not require STL tree operations.
 0x00502220,replaced,making and loading a material object from its .mao: DAOLib core MaterialObject.cpp (mao::Read)
 0x00502420,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x00502430,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
@@ -3178,6 +3193,7 @@ gog,decision,note
 0x00528100,not-needed,GuiMovieRef::GuiMovieRef: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00528170,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
 0x00528380,replaced,"GuiMovieSet::Advance: GuiMovieSet, the ordered set of open movie records (ordered by layer, found by view): Paragon's Movies list in ui/gui.rs, drawn in order by GlobalZIndex."
+0x00528450,replaced,world/level/live_material.rs rebind applies LightManager::set_graphics_detail to the level and each stage scene on a detail change.
 0x005284e0,replaced,PARAGON_SCREENSHOT and the remote screenshot (bevy's screenshot); numbered TGA dump not needed
 0x0052865b,left,"Eclipse::IGraphicsInternal::DisplayMovies: the byte at +0x154 is written only by RequestScreenshot (0x00527F90, when its deferred or hide-interface argument is set) and cleared by EndFrame (0x00528BB0); the screenshot key's message is made by TakeScreenshotMessage::TakeScreenshotMessage (0x00650CE0) with its first field 0 and its handler (0x00642050) passes that field as both arguments (PUSH EAX twice, 0x0064290C and 0x0064290D), so the key never sets it and the interface stays in the picture; only a message read from a stream could."
 0x005287b0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
@@ -4287,6 +4303,7 @@ gog,decision,note
 0x0056c5f0,not-needed,"Gff4::FlatRef::SetStringElement: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
 0x0056c660,not-needed,"Multithreading::SynchSafePointerList<GraphicsStructures::Morph>::`scalar deleting destructor': Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x0056c6f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0056cc70,replaced,"save/write/builder.rs Builder::put_str finds the field, encodes the string with store_string and writes the offset."
 0x0056ce50,not-needed,"Gff4::FlatFile::~FlatFile: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x0056cef0,not-needed,"GraphicsStructures::Morph::NodeInfo::Write: GFF4 writing builders (templates, array append, field set) for the authoring path; Paragon saves JSON and DAOLib owns the format"
 0x0056de00,replaced,"StringMap<std::vector<Math::Vector4f>>::StringMap: Container (StringMap, hash_map, Array, SortVector): Vec, HashMap and slices replace it"
@@ -5178,6 +5195,7 @@ gog,decision,note
 0x005b7170,replaced,"Core::VectorAtOrEmpty<?>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005b7470,replaced,"MusicController::ResetTheme: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b74e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x005b81a0,not-needed,The array destructor in SoundManager.cpp destroys the string pairs and releases the allocation. Rust ownership handles both steps.
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b40,not-needed,"SoundProjectMap::SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b50,not-needed,"SoundProjectMap::~SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -7190,6 +7208,7 @@ gog,decision,note
 0x0064b830,replaced,The hostility rows: World::hostile keyed by the group pair.
 0x0064ba50,replaced,"AIMaster's save schema, HostilityRow::Save and SaveHostility: the saved group hostility rows; DAOLib reads them, restore sets World's hostility pairs, and the JSON writer (save/capture.rs) keeps the rows as an original's."
 0x0064bb80,replaced,HostilityRow::Clear and AIMaster::ClearHostility: the table's rows emptied before a save's rows load and on unload; restore (save/savegame.rs) sets every pair the saved rows name.
+0x0064bda0,replaced,paragon-formats save/write/templates.rs defines the hostility row with group 16451 and list 16452. save/write/campaign.rs writes those fields.
 0x0064bde0,replaced,"AIMaster::InitHostilityTable: the table made with its one empty row at a module's load; World::hostile starts with no pairs set, its two module-load defaults answered by World::hostile."
 0x0064be80,replaced,HostilityRow::Clear and AIMaster::ClearHostility: the table's rows emptied before a save's rows load and on unload; restore (save/savegame.rs) sets every pair the saved rows name.
 0x0064bf00,replaced,The hostility rows: World::hostile keyed by the group pair.
@@ -7461,6 +7480,7 @@ gog,decision,note
 0x0067cfe2,left,"CCArea::IsSegmentClearExceptMover's answer for an area with no scene instance or physics scene (+0x62C null, 0x0067CFD4 and 0x0067CFE2) is never met in play: CCArea::CCArea creates every area's physics scene (CreateScene, CALL at 0x006892AE). Paragon's no-ground case is a level with no static physics, which the exe answers through its placeables-only scene, not through this branch."
 0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
 0x0067d110,replaced,CCArea::StopVfxByKey: hides a pooled visual by its owner key; the host stops the effect whose key (the slot's serial) is gone (render/vfx/start.rs).
+0x0067d330,replaced,gff4/data.rs Struct::numbers and save/fields.rs ints read the list as typed values. Callers handle truncated lists.
 0x0067d3b0,not-needed,"CCArea::RegisterHandler_OnMinimapScaleChangedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
 0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
@@ -8002,6 +8022,7 @@ gog,decision,note
 0x006af240,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCreatureAttribute*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006af260,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ClassRank*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006af280,not-needed,"SmartData::Attribute<ECBase::ECDynArray<EffectGUIInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x006af390,not-needed,Pool cleanup traverses the occupied slots and releases their backing storage. Rust collections own and drop their elements.
 0x006af790,not-needed,CCCreatureMember80C::~CCCreatureMember80C: frees a pooled queue's blocks and its mutex; Rust's Drop.
 0x006aff00,not-needed,MinimizedAbilityHeaderList::Remove: std::remove and erase over a vector: Vec::retain.
 0x006affe0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -8753,7 +8774,7 @@ gog,decision,note
 0x00700a90,left,WorldMap::RefreshPlayerPins: #1 (the module's CurrentArea against the hero's area) differs only while the module holds its own area during a transition; #2 is ported (exact tags).
 0x00700b10,not-needed,"WorldMap::RegisterHandler_WorldMapClosedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00700e60,replaced,"WorldMap::ResolveMapConnections: core's world/worldmap/route.rs makes each pin's connections from the map's trails at each search, in the same order"
-0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
+0x00700fe0,replaced,"World::world_map_for_save captures the maps, pin records and routes directly in SavedWorldMap"
 0x007011c0,not-needed,"WorldMap::RegisterHandler_WorldMapPreTransitionMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x007014a0,not-needed,"WorldMap::RegisterHandler_WorldMapSwapMapsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00701520,not-needed,"WorldMap::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -10036,6 +10057,7 @@ gog,decision,note
 0x00740800,left,"Inventory::Load: the list is left alone where the save lacks 0x3F63, but both of Paragon's callers fill a world whose recipe list is empty (world_from_save's new World and the chargen import's new game), so clearing it first changes nothing."
 0x00740af0,replaced,ThreatTable::GetEntry: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00740d70,replaced,ThreatTable::FindEntryIndex: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
+0x00741730,replaced,ThreatTable::change in game/combat/threat.rs pushes the initialized entry. The caller at 0x00741E65 only uses GetLastEntry after growing the vector.
 0x00741840,replaced,ThreatTable::RemoveAt: combat/threat.rs keeps the threat table as a Vec of entries found by object id.
 0x00741ec0,not-needed,C++ destructor: Rust drops the value. (ThreatTable::~ThreatTable)
 0x00741f10,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (Command::Command)
@@ -12008,11 +12030,13 @@ gog,decision,note
 0x007ce600,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007ce660,replaced,"EC::Cutscene::Actor::ActionSpeakLine::Stop: A spoken line's stop silences its voice and stops its face player: the voice goes with the Cutscene slot, the face eases to rest as 959ac833 ports (StopAnimation 0x0084EC40)."
 0x007ce960,replaced,"stops the facial player (1, 1) and clears +0x48: the face player's stop at release (face.rs)"
+0x007ce990,not-needed,SetPaused calls GetFacialAnimationPlayer at 0x007CE993 and discards the result. It never reads the pause argument or changes playback.
 0x007cec90,replaced,"Gff4::StructReader::ReadDouble: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007cece0,not-needed,"WStringArray::Clear: Container, registry or hash helper; Rust's std collections replace it."
 0x007ced20,not-needed,"WStringArray::Resize: Container, registry or hash helper; Rust's std collections replace it."
 0x007cee30,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::Action*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007cee60,replaced,container helper: Vec and slices replace it
+0x007cf2d0,replaced,"Curve::GetVertexCount is the length of the vertex slice in conversation/cutscene/curve.rs. An absent list reads as an empty slice."
 0x007cf2e0,left,CutscenePlayer::SeekToNextSkipMarker: left: the marker compare's 1e-4 differs only for a skip marker within 0.1 ms after the clock.
 0x007cf410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cf4d3,left,"Actor::SetModelPlace reads the cell under the new place (Pathfinding::World::GetCellData 0x00A46870) for the light subset the cut actor applies to its model or creature visual (CCCreature::SetLightSubsetIndex 0x0069E550, call 0x007CF532), cached at +0x514: the same cell value every creature visual takes at each position change (CCCreature::OnPositionChanged 0x006B6084, CCCreature::UpdateLightSubsetIndex 0x006A54F0) and Paragon reads at the figure under every frame (the sun share of a figure in the shade); the +0.9 or height*0.5 lift stored at +0x420 and +0x40D is written only here and is the sound emitter lift (emitter_position)."
@@ -12283,7 +12307,7 @@ gog,decision,note
 0x007f6930,not-needed,"MapLocationConnection::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f6950,replaced,"ECBase::ECDynArray<MapLocationConnection>::operator[]: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x007f6a80,replaced,MapLocation::RegisterObject: core's world/worldmap/maps.rs World::add_world_maps makes each pin an object found by its tag
-0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
+0x007f6b60,replaced,"paragon-formats/src/save/write/campaign.rs writes each SavedPin with its own ID, status, activation history and name"
 0x007f6c60,replaced,MapLocation::GetConnection: core's world/worldmap/route.rs connections
 0x007f6ce0,replaced,MapLocation::LoadFromResource: paragon-data's world_maps.rs reads the pin's fields; core's world/worldmap.rs Pin::new takes the file's status as State and LastState
 0x007f73e0,not-needed,"MapLocation::~MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -12429,6 +12453,7 @@ gog,decision,note
 0x007ff760,replaced,"GUIPaperdoll::FindMorphMaterialParam: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x007ff840,replaced,"GUIPaperdoll::FindMorphMaterialVectorParam: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x007ffb70,replaced,"GUIPaperdoll::GetListIndex: The index of a name in a config list, 0 where absent; ui/appearance.rs first_value's `place` (and entry_of for the other way)."
+0x007ffc10,not-needed,Rust drops the owned lists and parse stack in MorphConfigReader and MorphConfig in game_types/morph.rs.
 0x00800670,replaced,GUI::ComposeMorphTask::ReloadPartModel: Reloads the head's part models when the parts changed: HeadPreset::compose reads the parts' models each time.
 0x008007c0,not-needed,GUI::MorphMatParamList::operator=: a std::vector copy assignment; Vec's Clone.
 0x008007e0,not-needed,GUI::MorphMatVecParamList::operator=: a std::vector copy assignment; Vec's Clone.
@@ -12436,6 +12461,7 @@ gog,decision,note
 0x00802220,replaced,"WStringVector_DefaultConstruct: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00802870,replaced,"GUIPaperdoll::SetMorphTexture: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
 0x008029a0,replaced,"GUIPaperdoll::SetMorphMaterialFloat: Recipe editing (find or set a morph target, texture or material float by name); daolib-sys HeadPreset::set_model, set_texture and set_value, composed by core (ui/appearance.rs::compose)."
+0x00802cd0,replaced,"game_types/morph.rs MorphConfigReader::default initializes the parse stack and per-race, per-gender and shared morph lists."
 0x00803300,replaced,GUIPaperdoll::SetMouthHeight: A morph slider's or shape's setter: the value into the editor's field and a queued head make; ui/appearance.rs::compose weighs the stored values into the head's targets (0x00808510 through core's weight()) and gui/chargen_messages.rs appearance_head makes it again when a slider moves.
 0x00803330,replaced,GUIPaperdoll::SetLipSize: A morph slider's or shape's setter: the value into the editor's field and a queued head make; ui/appearance.rs::compose weighs the stored values into the head's targets (0x00808510 through core's weight()) and gui/chargen_messages.rs appearance_head makes it again when a slider moves.
 0x00803360,replaced,GUIPaperdoll::SetMouthWidth: A morph slider's or shape's setter: the value into the editor's field and a queued head make; ui/appearance.rs::compose weighs the stored values into the head's targets (0x00808510 through core's weight()) and gui/chargen_messages.rs appearance_head makes it again when a slider moves.
@@ -12472,6 +12498,7 @@ gog,decision,note
 0x00803f60,replaced,"GUIPaperdoll::SetStubble: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
 0x008040d0,replaced,"GUIPaperdoll::SetBlushIntensity: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
 0x008041d0,replaced,"GUIPaperdoll::SetLipIntensity: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
+0x008042d0,replaced,ui/gui/chargen_messages/appearance.rs loads CharGenMorphCfg.xml lazily into CharGenState for each Bevy world.
 0x00804c60,replaced,"GUIPaperdoll::SetEyeColor: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
 0x00804d40,replaced,"GUIPaperdoll::SetEyeShadowColor: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
 0x008051e0,replaced,"GUIPaperdoll::SetEyebrowColor: A list or colour slider's setter (tint slot, part, texture or mask component by the slider's entry): ui/appearance.rs::compose applies each by DAOLib dev/CHARGEN.md's table, 'Choices and colours', and the head is made from the preset and the sliders moved."
@@ -13627,6 +13654,8 @@ gog,decision,note
 0x0086b4d0,not-needed,Stub::GetDword_0x168: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
 0x0086b4e0,not-needed,"D3DDriver::D3DGraphicsDriver::SetTextureLoadSize: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086b500,not-needed,"D3DDriver::D3DGraphicsDriver::GetDevice: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
+0x0086b510,replaced,render/enhancements.rs applies GraphicsEnhancements.anisotropy to eligible wgpu image samplers. The setting is local to Paragon.
+0x0086b520,replaced,render/enhancements.rs reads GraphicsEnhancements.anisotropy for sampler clamps. It does not import the legacy VideoOptions setting.
 0x0086b530,replaced,"a getter of the aspect scale; Paragon's window and viewports are Bevy's, the 16:9 rectangle of dialogue and cutscenes is crates/paragon/src/render/pillarbox.rs"
 0x0086b540,not-needed,D3DDriver::D3DGraphicsDriver::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
 0x0086b560,not-needed,"D3DDriver::D3DGraphicsDriver::QueryTextureFilterSupport: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
@@ -13635,6 +13664,7 @@ gog,decision,note
 0x0086ba80,not-needed,"D3DDriver::D3DGraphicsDriver::D3DGraphicsDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086bc90,not-needed,"D3DDriver::D3DGraphicsDriver::RegisterResetable: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086bcc0,not-needed,stores four colour-write flag bytes in the display settings; no picture depends on them in wgpu
+0x0086cca0,not-needed,D3D9 presentation interval enumeration. app/window.rs and ui/options_menu.rs select Fifo or AutoNoVsync with Bevy.
 0x0086d060,not-needed,D3DDeviceCombo::D3DDeviceCombo: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
 0x0086d0f0,not-needed,CD3DEnumeration::ResetPossibleDepthStencilFormats: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
 0x0086d180,not-needed,CD3DEnumeration::ResetPossibleMultisampleTypeList: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
@@ -13908,6 +13938,7 @@ gog,decision,note
 0x0087d690,replaced,"InputMapper::Dispatch: the frame's events mapped and gated whole, or sent raw to the remap, in core's input/bindings.rs Mapper::dispatch; the devices' events are Bevy's (input/bindings.rs read)."
 0x0087d9e0,replaced,"Input::DeviceStates::Poll: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087da50,replaced,"Input::DeviceStates::GetInputState: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
+0x0087dac0,replaced,The input event list constructor initializes a C++ list with a fallback event. input/bindings.rs records collects ordered Bevy WindowEvent messages into a Vec.
 0x0087dc50,replaced,"Input::DeviceStates::AddRawInputDevice: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087dd00,replaced,"Input::DeviceStates::DeviceStates: DirectInput backend, events and device states: Bevy's keyboard and mouse input replace it; input/word.rs and bindings.rs keep the state query (0x0087E080, 0x0087E0E0)."
 0x0087dd90,not-needed,ECInput::IRawInput::~IRawInput: Destructor: Rust drops it.
@@ -14288,6 +14319,8 @@ gog,decision,note
 0x00a2a5e0,not-needed,Stub::StorePair: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
 0x00a2a5f0,not-needed,"Gff4::FlatRef::GetFieldRef: Writer side of the GFF4 container for exports and saves; Paragon's saves are JSON until a .das writer is needed, and DAOLib reads the formats."
 0x00a2a630,not-needed,"Gff4::FlatFile::FieldAlignmentGreater: Writer side of the GFF4 container for exports and saves; Paragon's saves are JSON until a .das writer is needed, and DAOLib reads the formats."
+0x00a2aa30,replaced,"save/write/builder.rs typed string, list and reference writers check the field kind and flags before writing the offset with write_u32_at."
+0x00a2ae90,replaced,save/write/builder.rs Builder::find indexes the node template directly. The reader uses gff4/data.rs Struct::template.
 0x00a2aeb0,replaced,"Gff4::FlatFile::GetRefAtOffset: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x00a2bb00,replaced,"Gff4::File::MakeAlignedStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00a2bd90,not-needed,"Gff4::File::AllocStruct: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
@@ -14375,6 +14408,7 @@ gog,decision,note
 0x00a2f650,replaced,CVirtualMachine::StackPopEngineStructure: structures are handles in World
 0x00a2f6d0,replaced,CVirtualMachine::StackPopObject: typed pops that error on a mismatch as the exe's -639
 0x00a2f720,replaced,CVirtualMachine::StackPopValue: Machine's Vec<Value> stack
+0x00a2f780,replaced,"CVirtualMachine::StackPopCells is covered by the checked string pops in scripting/machine/stack.rs and operators.rs. Printing consumes one string and concatenation consumes two."
 0x00a2f7c0,not-needed,ScriptStackValue destructor: Rust drops it
 0x00a2f7e0,not-needed,CVirtualMachineStack::Clear: Rust drops the cells
 0x00a2f7f0,replaced,CVirtualMachineStack::CopyCell: copies one cell onto another (growing at the top); Value::clone in the machine's CPTOPSP and CPDOWNSP.

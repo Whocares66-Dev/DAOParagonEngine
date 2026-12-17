@@ -50,6 +50,8 @@ impl<C> RootMotion<C> {
     /// placement gives one (0x007A3381), the yaw (+0x60 with +0x69) where it gives one (0x007A3398), and always the end
     /// time (+0x64); a target it does not give is left as it was (a lunge's place, an earlier placement's yaw).
     pub fn place_toward(&mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) {
+        // SetRootMotionTargetPosition (0x00695720) and SetRootMotionTargetYaw
+        // (0x00695750) each set their own value and presence flag independently.
         self.target = target.or(self.target);
         self.target_yaw = yaw.or(self.target_yaw);
         self.end_ms = end_ms;

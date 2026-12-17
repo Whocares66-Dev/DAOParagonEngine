@@ -49,7 +49,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `OPEN_PRIMARY_WORLD_MAP | CLOSE_PRIMARY_WORLD_MAP | WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER`.
+    /// Open (0x00664FD0), close (0x00664FF0) and complete a random encounter (0x006651A0)
+    /// take no arguments and succeed without dispatch when the module has no map.
     pub(crate) fn world_map_action(&mut self, command: u16) -> Result<(), String> {
         match (command, self.module_world_map()) {
             (OPEN_PRIMARY_WORLD_MAP, Some(wm)) => wm.open_screen(),
@@ -83,7 +84,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of `SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY`.
+    /// Both setters pop the map before the module check. A failed pop stops the script
+    /// even with no module (primary 0x00664F50, secondary 0x00664F90).
     pub(crate) fn set_world_map_map(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let map = m.pop_object()?;
         if self.has_module() {
