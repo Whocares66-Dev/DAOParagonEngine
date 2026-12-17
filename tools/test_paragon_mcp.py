@@ -311,6 +311,21 @@ class CharacterCreation(unittest.TestCase):
         self.assertEqual(rpc.call_args, call("paragon/chargen_create", {"result": 7}, 0.5, paragon_mcp.PORT))
 
 
+class Equip(unittest.TestCase):
+    def test_equip_uses_the_inventory_object_id(self):
+        tools = paragon_mcp.handle({"id": 1, "method": "tools/list"})["result"]["tools"]
+        schema = next(t["inputSchema"] for t in tools if t["name"] == "paragon_equip")
+        fields = schema["properties"]
+        self.assertEqual(fields["item"], {"type": "integer", "minimum": 0, "maximum": 2**32 - 1})
+        self.assertEqual(fields["slot"], {"type": "integer", "enum": [*range(32), 255]})
+        self.assertEqual(set(schema["required"]), {"tag", "item"})
+        args = {"tag": "player", "item": 40017, "slot": 4}
+        with patch.object(paragon_mcp, "game", return_value={"port": 15702}), \
+                patch.object(paragon_mcp, "rpc", return_value={"equipped": True}) as rpc:
+            paragon_mcp.call("paragon_equip", args)
+            rpc.assert_called_once_with("paragon/equip", args, port=15702)
+
+
 class FakeProcess:
     def __init__(self, pid, returncode=None):
         self.pid = pid

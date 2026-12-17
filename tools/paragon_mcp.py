@@ -768,9 +768,19 @@ TOOLS = {
     ),
     "paragon_equip": (
         forward("paragon/equip"),
-        "Equip an item a creature (tag) carries, by its tag or resource (item), in an inventory slot (default 0, the "
-        "main hand), as the inventory screen does.",
-        {"tag": "string", "item": "string", "slot": "number"},
+        "Equip an item on a creature (tag) as the inventory screen does. For item, use the numeric id from "
+        "paragon_object's inventory. Slot defaults to 0 (main hand). Use 255 to let the game choose.",
+        {
+            "type": "object",
+            "required": ["tag", "item"],
+            "additionalProperties": False,
+            "properties": {
+                "instance": {"type": "string"},
+                "tag": {"type": "string"},
+                "item": {"type": "integer", "minimum": 0, "maximum": 2**32 - 1},
+                "slot": {"type": "integer", "enum": [*range(32), 255]},
+            },
+        },
     ),
     "paragon_use": (
         forward("paragon/use"),
