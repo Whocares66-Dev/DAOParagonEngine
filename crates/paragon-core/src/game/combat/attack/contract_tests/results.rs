@@ -293,7 +293,7 @@ fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
     ];
     for (case, duration, length, seconds, fade, speed) in CASES {
         let t = swing_timing(duration, length);
-        assert!((t.seconds - seconds).abs() < TOLERANCE, "{case}: {t:?}");
+        assert_eq!(t.length_ms, (seconds * 1000.0).round() as i32, "{case}: {t:?}");
         match (t.fade, fade) {
             (Some(got), Some(want)) => assert!((got - want).abs() < TOLERANCE, "{case}: {t:?}"),
             (got, want) => assert_eq!(got, want, "{case}"),
@@ -348,5 +348,5 @@ fn an_attacks_end_pauses_a_ranged_attacker_unless_it_succeeded() {
 fn audit_ai_swing_without_anim_base_or_duration_has_zero_length() {
     // PlayAttackAnimationRow 0x006A41A0 falls back to 107. With no anim base AnimationLength
     // 0x00694E50 returns zero, as does BlendLength(0, -2) 0x00694FE0.
-    assert_eq!(swing_timing(0, None).seconds, 0.0);
+    assert_eq!(swing_timing(0, None).length_ms, 0);
 }

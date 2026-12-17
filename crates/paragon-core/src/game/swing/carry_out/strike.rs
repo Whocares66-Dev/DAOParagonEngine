@@ -71,31 +71,43 @@ impl StrikeKind {
 
 /// One run of the blow's step: its first sets it up (COMMAND_PENDING asked of the scripts, or the command's forced
 /// result taken, then the swing's clip, the shot's plan or the side clip), its later ones carry it on until its time is
-/// out. Its length, milliseconds, is written for a save (`SubAction` +0x14).
+/// out. Swing uses the runner's elapsed and duration milliseconds (SubAction +0x0C and +0x14).
 pub(crate) fn strike_run(
     f: &mut Game<'_>,
     host: &mut dyn AttackHost,
     object: u32,
     step: &mut Strike,
+    spent_ms: i32,
     length_ms: &mut i32,
 ) -> Answer {
     let now = host.now();
     let target = step.order.target;
-    let Some(s) = step.swing.as_mut() else {
-        let set_up = match step.kind {
-            StrikeKind::TurnAttack => pending_turn(f, host, object, target),
-            StrikeKind::Swing | StrikeKind::Shot => {
-                // The pending step (COMMAND_PENDING asked of the scripts, or the command's forced result taken). Its
-                // failures come in the exe's order, the attacker's before the target's (`Swing` 0x007A87C0: dead -1 at
-                // 0x007A8820, its flags' bit 4 -8 at 0x007A8830, then the target gone or dead -7 at 0x007A888A;
-                // `ShotPending` 0x007A6490: -3, -8, -7): no test of the target is made ahead of it here.
-                let ranged = step.kind == StrikeKind::Shot;
-                match crate::game::combat::attack::swing::attack_pending(f, object, target, ranged) {
-                    Err(status) => Err(status),
-                    Ok(swing) if ranged => Ok(shoot(f, host, object, target, swing)),
-                    Ok(swing) => melee_swing(f, host, object, target, swing),
+    if step.kind == StrikeKind::Swing {
+        if step.swing.is_some() {
+            return continue_swing(f, object, spent_ms, *length_ms);
+        }
+        let setup = crate::game::combat::attack::swing::attack_pending(f, object, target, false)
+            .and_then(|swing| melee_swing(f, host, object, target, swing));
+        return match setup {
+            Err(status) => fail(host, object, status),
+            Ok(None) => Answer::Done,
+            Ok(Some((swing, duration))) => {
+                *length_ms = duration;
+                step.swing = Some(swing);
+                if spent_ms >= duration {
+                    Answer::Done
+                } else {
+                    Answer::GoingOn
                 }
             }
+        };
+    }
+    let Some(s) = step.swing.as_mut() else {
+        let set_up = if step.kind == StrikeKind::TurnAttack {
+            pending_turn(f, host, object, target)
+        } else {
+            crate::game::combat::attack::swing::attack_pending(f, object, target, true)
+                .map(|swing| shoot(f, host, object, target, swing))
         };
         return match set_up {
             Err(status) => fail(host, object, status),
@@ -115,17 +127,23 @@ pub(crate) fn strike_run(
             return fail(host, object, status);
         }
     }
-    // The swing's later runs (`CSSubActionHandler::Swing` 0x007A87C0) test the attacker first, as its first did: dead
-    // (-1, 0x007A8820) or its effects' bit 4 (-8, 0x007A8830), before the wait (0x007A8867), so no blow left lands.
-    if step.kind == StrikeKind::Swing
-        && let Some(status) = crate::game::combat::attack::swing::swing_run_failure(f.world, f.tables, object)
-    {
-        return fail(host, object, status);
-    }
     swinging(f, host, object, target, s)
 }
 
-/// The swing or the shot under way: a shot's clips' steps and its arrow's load and launch, then done at the swing's
+/// A started swing checks its attacker even on its final tick (0x007A8820..0x007A8867).
+/// A restored swing needs neither the clip nor the original attack roll for this check.
+pub(crate) fn continue_swing(game: &Game<'_>, object: u32, spent_ms: i32, length_ms: i32) -> Answer {
+    if let Some(status) = crate::game::combat::attack::swing::swing_run_failure(game.world, game.tables, object) {
+        return Answer::Failed(status);
+    }
+    if spent_ms >= length_ms {
+        Answer::Done
+    } else {
+        Answer::GoingOn
+    }
+}
+
+/// A side turn or shot under way: a shot's clips' steps and its arrow's load and launch, then done at the plan's
 /// time. A melee swing's blows and its target's evade are not struck here: they are its clip's impact and reaction
 /// events, handed out in the client pass (`animation/clip_events.rs`). A shot's blow is its arrow's, landed when it
 /// arrives (`CProjectile::Arrive` 0x007E90B0), after the command if need be.
@@ -194,8 +212,6 @@ fn pending_turn(
     ));
     Ok(Some(SwingState {
         swing,
-        is_swing: false,
-        melee: true,
         until: now + seconds,
         steps: Vec::new(),
         aim_wait: None,
@@ -216,7 +232,7 @@ pub(super) fn melee_swing(
     object: u32,
     target: u32,
     swing: Swing,
-) -> Result<Option<SwingState>, i32> {
+) -> Result<Option<(SwingState, i32)>, i32> {
     let now = host.now();
     // GetSwingResults reads the creature's weapon style as it is now (GetWeaponStyle 0x006A3C30), not the one its
     // figure was built with: a creature that switched weapon sets swings as the set it holds. A bare model, with
@@ -262,16 +278,16 @@ pub(super) fn melee_swing(
     // [`crate::game::combat::attack::swing::swing_timing`]).
     let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     let timing = crate::game::combat::attack::swing::swing_timing(duration, clip);
-    let (seconds, speed) = (timing.seconds, timing.speed);
+    let seconds = crate::ai::movement::ms_seconds(timing.length_ms);
     // `Play(row, speed, 1000 / blend, 1)` (0x006A41A0): the fade's rate, at once for a fade of nothing (a clip with no
     // node, whose length and fade are 0). The play begins the attacker's root motion anew; the lunge's target and flags
     // are set beside it after.
     let rate = 1.0 / timing.fade.unwrap_or(0.0);
-    crate::animation::play::played(f.world, f.tables, object, row, speed, rate, true);
+    crate::animation::play::played(f.world, f.tables, object, row, timing.speed, rate, true);
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the
     // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
     // 0x006A8F47).
-    if seconds > 0.0 {
+    if timing.length_ms > 0 {
         let tables = f.tables;
         let lunge = crate::game::combat::melee_ring::with_own_stamp_lifted(
             f.world,
@@ -298,14 +314,9 @@ pub(super) fn melee_swing(
     host.say(format!(
         "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
     ));
-    Ok(Some(SwingState {
+    let state = SwingState {
         swing,
-        is_swing: true,
-        melee: true,
-        until: now + seconds,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: crate::world::objects::scene::away(f.world, object),
-    }))
+        ..Default::default()
+    };
+    Ok(Some((state, timing.length_ms)))
 }

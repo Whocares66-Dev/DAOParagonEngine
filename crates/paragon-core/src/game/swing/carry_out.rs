@@ -37,8 +37,8 @@ mod tests;
 
 pub use approach::turn_run;
 pub(crate) use prepare::prepare_run;
-pub(crate) use strike::strike_run;
 pub use strike::{Strike, StrikeKind};
+pub(crate) use strike::{continue_swing, strike_run};
 
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::Answer;

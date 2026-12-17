@@ -41,7 +41,7 @@ impl Runs for Attacker<'_, '_> {
         match action {
             SubAction::AttackPrepare(order) => prepare_run(&mut f.game, host, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(&mut f.game, host, object, order.target, turning),
-            SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, length_ms),
+            SubAction::Strike(strike) => strike_run(&mut f.game, host, object, strike, *spent_ms, length_ms),
             SubAction::DrawOrSheathe { begun, .. } if !*begun => {
                 *begun = true;
                 host.asked.push("draw");
@@ -138,14 +138,15 @@ fn approached(world: &mut World, attacker: u32, order: AttackOrder) {
 
 /// The attack's list at its blow of `kind`, set up as `swing` gives it (none: not yet run).
 fn at_blow(world: &mut World, attacker: u32, order: AttackOrder, kind: StrikeKind, swing: Option<SwingState>) {
-    list(
-        world,
-        attacker,
-        vec![Entry::new(
-            SubAction::Strike(Box::new(Strike { kind, order, swing })),
-            kind.uninterruptible(),
-        )],
+    let underway = kind == StrikeKind::Swing && swing.is_some();
+    let mut entry = Entry::new(
+        SubAction::Strike(Box::new(Strike { kind, order, swing })),
+        kind.uninterruptible(),
     );
+    if underway {
+        entry.length_ms = 2000;
+    }
+    list(world, attacker, vec![entry]);
 }
 
 /// The blow on the attacker's list, set up.
@@ -182,13 +183,7 @@ fn swinging(target: u32, result: i32) -> SwingState {
     swing.hands[0].target = target;
     SwingState {
         swing,
-        is_swing: true,
-        melee: true,
-        until: 2.0,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: 0.0,
+        ..Default::default()
     }
 }
 
@@ -307,9 +302,9 @@ fn an_attack_in_reach_waits_for_its_draw_then_turns_then_swings() {
     );
     assert_eq!(host.asked, ["turn_toward", "turn_done", "play_at"]);
     assert_eq!(host.played, [ATTACK_SWING]);
-    let swing = blow(f.game.world, attacker);
-    assert!(swing.is_swing && swing.melee);
-    assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
+    let steps = &f.game.world.orders(attacker).unwrap().sub_actions;
+    assert!(steps.swinging().is_some());
+    assert_eq!(steps.entries()[0].length_ms, 1600);
 }
 
 /// apr_base (2): row 47 has `HasTurnAttacks` set (the ogre's), every other row clear.
@@ -551,7 +546,7 @@ fn one_hit_row(row: i32) -> crate::test_support::TableRows {
 
 /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and
 /// the swings' table `data`; answers the swing's end.
-fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32 {
+fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> i32 {
     let mut world = World::default();
     let (attacker, _, order) = attacking(&mut world, 1);
     approached(&mut world, attacker, order);
@@ -562,7 +557,7 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
     for now in [0.0, 1.0, 1.0, 1.0] {
         step(&mut f, host, attacker, now);
     }
-    blow(f.game.world, attacker).until
+    f.game.world.orders(attacker).unwrap().sub_actions.entries()[0].length_ms
 }
 
 /// PlayAttackAnimationRow (0x006A41A0) falls back to Attack v1 only for a missing node.
@@ -570,16 +565,36 @@ fn swing_played(host: &mut Recorded, data: &dyn crate::world::game::Data) -> f32
 #[test]
 fn the_swing_is_timed_by_the_clip_that_actually_plays() {
     let row = ATTACK_SWING + 1;
-    for (available, played, end) in [(false, ATTACK_SWING, 2.6), (true, row, 1.8)] {
+    for (available, played, ms) in [(false, ATTACK_SWING, 1600), (true, row, 800)] {
         let mut host = host();
         host.clips.insert(ATTACK_SWING, 2.0);
         if available {
             host.clips.insert(row, 1.0);
         }
-        let until = swing_played(&mut host, &one_hit_row(row));
+        let length_ms = swing_played(&mut host, &one_hit_row(row));
         assert_eq!(host.played, [played]);
-        assert!((until - end).abs() < 1e-6, "row {played} ended at {until}");
+        assert_eq!(length_ms, ms, "row {played}");
     }
+}
+
+/// Swing returns RemainingMs <= 0 (0x007A8BB0). At 10.001 s the 800 ms swing's f32 deadline
+/// rounds past 10.801 s, even though the creature has had all fifty 16 ms updates.
+#[test]
+fn swing_finishes_on_the_last_millisecond_granted_to_the_attacker() {
+    let mut world = World::default();
+    let (attacker, _, order) = attacking(&mut world, 1);
+    at_blow(&mut world, attacker, order, StrikeKind::Swing, None);
+    crate::test_support::give_walk_grid(&mut world, attacker, open_ground());
+    let mut host = host();
+    host.clips.insert(ATTACK_SWING, 1.0);
+    let mut f = functions(&mut world);
+    assert_eq!(step(&mut f, &mut host, attacker, 10.001), Answer::GoingOn);
+    for ms in (10_017..10_801).step_by(16) {
+        assert_eq!(step(&mut f, &mut host, attacker, ms as f32 / 1000.0), Answer::GoingOn);
+    }
+    let entry = &f.game.world.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert_eq!((entry.length_ms, entry.spent_ms), (800, 784));
+    assert_eq!(step(&mut f, &mut host, attacker, 10.801), Answer::Done);
 }
 
 /// A swing under way (`CSSubActionHandler::Swing` 0x007A87C0, its later runs): the command strikes nothing itself,
@@ -592,7 +607,7 @@ fn a_swing_under_way_strikes_nothing_itself_and_is_done_when_its_time_is_out() {
     let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
     world.creature_data_mut(attacker).attack.hands = swing.swing.hands;
     at_blow(&mut world, attacker, order, StrikeKind::Swing, Some(swing));
-    let mut host = Recorded { now: 1.0, ..host() };
+    let mut host = host();
     let mut f = functions(&mut world);
     assert_eq!(step(&mut f, &mut host, attacker, 1.1), Answer::GoingOn);
     assert_eq!(f.game.world.ecs().resource::<ClipEvents>().waiting(), 0);
@@ -622,6 +637,32 @@ fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
     assert_eq!(step(&mut f, &mut host, attacker, 0.6), Answer::Failed(disabled));
     assert_eq!(f.game.world.command_ends(attacker).last().map(|e| e.status), Some(-8));
     assert_eq!(current_kind(f.game.world, attacker), None, "the command is over");
+}
+
+/// Swing checks the attacker's effects (0x007A8830) before flag 0 sends a restored swing to its wait (0x007A8867).
+#[test]
+fn a_swing_loaded_mid_clip_fails_when_its_attacker_is_disabled() {
+    use crate::game::carry_out::tests::{Bare, step_with_tables};
+
+    let mut world = World::default();
+    let (attacker, target, order) = attacking(&mut world, 0);
+    at_blow(
+        &mut world,
+        attacker,
+        order,
+        StrikeKind::Swing,
+        Some(swinging(target, 1)),
+    );
+    step_with_tables(&mut world, &mut Bare::default(), attacker, 0.0, None);
+    let (queue, current, steps) = world.saved_commands(attacker, &|_, _| None);
+    world.load_commands(attacker, current.as_ref(), &queue, steps);
+    let entry = &world.orders(attacker).unwrap().sub_actions.entries()[0];
+    assert!(entry.record.data.is_flag_set(0) && entry.spent_ms > 0 && entry.remaining_ms() > 0);
+
+    disable(&mut world, attacker);
+    step_with_tables(&mut world, &mut Bare::default(), attacker, 0.0, None);
+    assert_eq!(world.command_ends(attacker).last().map(|e| e.status), Some(DISABLED));
+    assert_eq!(current_kind(&world, attacker), None);
 }
 
 /// A later run of the swing (its flag 0 set, 0x007A8867 `JNZ 0x007a8bb0`) only waits its time out (`RemainingMs`
@@ -669,8 +710,6 @@ fn swing_0x007a87c0_a_result_of_zero_plays_nothing_and_ends_at_once() {
 /// s, its step over at 2.5 s.
 fn shooting(target: u32, result: i32) -> SwingState {
     let mut shot = swinging(target, result);
-    shot.is_swing = false;
-    shot.melee = false;
     shot.until = 2.5;
     shot.shot = Some(Shot {
         row: 7,

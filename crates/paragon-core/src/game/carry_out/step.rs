@@ -402,6 +402,9 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         }
         SubAction::Unsupported { .. } => Answer::Failed(crate::game::combat::attack::FAILED),
         SubAction::Strike(_) | SubAction::AimWait => attack::run(cx, host, entry),
+        SubAction::CountedDown {
+            kind: crate::game::commands::SUBACTION_SWING,
+        } => crate::game::swing::carry_out::continue_swing(cx.game, cx.object, spent_ms, entry.length_ms),
         // The jumps refuse a dead owner themselves (-3 for an object's, 0x007A3CFB; -1 for a location's, 0x007A41A5).
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::Drive if dead => Answer::Failed(crate::game::commands::INVALID_DATA),
@@ -446,7 +449,7 @@ fn run_effect(game: &mut Game<'_>, object: u32, entry: &mut Entry) -> Answer {
     if done { Answer::Done } else { Answer::GoingOn }
 }
 
-/// A swing or a conjure a load put back set up ([`SubAction::CountedDown`]): done once nothing is left of its length,
+/// A shot, turn attack or legacy cast already set up at load ([`SubAction::CountedDown`]): done once nothing is left of its length,
 /// no clip played again, as the exe's (DAOLib dev/SAVES.md :98).
 fn counted_down<N>(cx: &StepCx<'_, '_>, host: &mut dyn CommandHost<N>, left_ms: i32) -> Answer {
     if left_ms > 0 {

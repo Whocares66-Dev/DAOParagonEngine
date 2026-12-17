@@ -96,10 +96,8 @@ pub enum SubAction {
     ExecuteEffect { kept: Option<Box<Subaction>>, loaded: bool },
     /// Sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: the drive queued by player steering.
     Drive,
-    /// A swing (1), a shot (2) or a side turn attack (13) of an attack that a load put back with its set-up done
-    /// (flag 0 set): its handler then only counts what is left of its length down (`CSSubActionHandler::Swing`
-    /// 0x007A87C0, the conjure's alike), its clip not played again and its impact lost, as the exe's (DAOLib
-    /// dev/SAVES.md :98). `kind` is its type.
+    /// A restored strike or legacy cast that has already started. Resume its timer without replaying
+    /// the clip. A melee swing still checks the attacker every tick (CSSubActionHandler::Swing 0x007A87C0).
     CountedDown { kind: u32 },
     /// Sub-action 50 of an attack, `CSSubActionHandler::AttackPrepare` 0x007A6150.
     AttackPrepare(AttackOrder),

@@ -8251,7 +8251,7 @@ Game,0x007a7840,19867,SubActionPool::~SubActionPool,not-needed,,yes,C++ destruct
 Game,0x007a78f0,19868,CSSubActionHandler::UseObject,ported,crates/paragon-core/src/game/carry_out/use_object.rs,,
 Game,0x007a83c0,19877,CCItem::AddReservationIfAbsent,ported,crates/paragon-core/src/game/items/can_use.rs,yes,
 Game,0x007a83f0,19878,CSSubActionHandler::UseAbilityPending,ported,crates/paragon-core/src/game/cast/use_ability/approach.rs,yes,
-Game,0x007a87c0,19879,CSSubActionHandler::Swing,ported,crates/paragon-core/src/game/swing.rs,,
+Game,0x007a87c0,19879,CSSubActionHandler::Swing,ported,crates/paragon-core/src/game/carry_out/sub_actions.rs,,
 Game,0x007a8c20,19880,CSSubActionHandler::Drive,ported,crates/paragon-core/src/ai/drive.rs,yes,
 Game,0x007a8ff0,19881,CSSubActionHandler::CreaturesInTheWayInCombat,ported,crates/paragon-core/src/ai/in_way.rs,,
 Game,0x007a9130,19882,CSSubActionHandler::MoveUpdate,ported,crates/paragon-core/src/game/carry_out/step/move_to_location.rs,,

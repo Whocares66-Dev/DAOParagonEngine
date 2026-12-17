@@ -61,8 +61,6 @@ pub(super) fn shoot(
     ));
     Some(SwingState {
         swing,
-        is_swing: false,
-        melee: false,
         until: plan.until,
         steps: plan.steps(),
         away: crate::world::objects::scene::away(f.world, object),

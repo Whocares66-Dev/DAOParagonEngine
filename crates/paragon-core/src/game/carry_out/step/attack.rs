@@ -44,7 +44,7 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
             }
             SubAction::AttackPrepare(order) => prepare_run(game, attacker, object, *order),
             SubAction::AttackTurn { order, turning } => turn_run(game, attacker, object, order.target, turning),
-            SubAction::Strike(strike) => strike_run(game, attacker, object, strike, length_ms),
+            SubAction::Strike(strike) => strike_run(game, attacker, object, strike, *spent_ms, length_ms),
             _ => Answer::GoingOn,
         };
     });

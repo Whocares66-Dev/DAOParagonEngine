@@ -259,13 +259,7 @@ fn swinging_at(w: &mut World, target: u32, at: u32, is_swing: bool, results: [i3
             hands: [hand(results[0]), hand(results[1])],
             ..Swing::default()
         },
-        is_swing,
-        melee: true,
-        until: 1.0,
-        steps: Vec::new(),
-        aim_wait: None,
-        shot: None,
-        away: 0.0,
+        ..Default::default()
     };
     blow_at(w, target, at, is_swing, Some(swing));
 }

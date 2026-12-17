@@ -106,16 +106,11 @@ pub(crate) fn attack_start(
     ]
 }
 
-/// The swing played: the scripts' results, when it ends, and a shot's steps and arrow.
-#[derive(Clone, Debug)]
+/// The swing played, with a shot's steps and arrow.
+#[derive(Clone, Debug, Default)]
 pub struct SwingState {
     pub swing: crate::game::combat::attack::attack_record::Swing,
-    /// The melee swing, sub-action 1 (`CSSubActionHandler::Swing` 0x007A87C0), whose every run tests its attacker first
-    /// (`crate::game::combat::attack::swing::swing_run_failure`); not the side turn attack's clip (sub-action 37) nor a
-    /// shot's steps.
-    pub is_swing: bool,
-    /// A melee swing (the evade's gate: not a shot).
-    pub melee: bool,
+    /// End of a shot or side turn. Ordinary swings use only their sub-action's millisecond clock.
     pub until: f32,
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when
     /// it plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
@@ -546,8 +541,6 @@ mod tests {
     fn a_shots_clip_events_wait_for_the_creatures_return_and_its_end_does_not() {
         let mut s = SwingState {
             swing: crate::game::combat::attack::attack_record::Swing::default(),
-            is_swing: false,
-            melee: false,
             until: 2.0,
             steps: vec![(1.5, 7, false, Blend::Usual)],
             aim_wait: None,

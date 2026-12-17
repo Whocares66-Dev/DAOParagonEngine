@@ -393,8 +393,8 @@ fn swing_may_strike(game: &mut Game<'_>, attacker: u32, target: u32) -> bool {
 /// DAOParagonEngine #213.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwingTiming {
-    /// The swing's time, seconds: what the command waits.
-    pub seconds: f32,
+    /// PlayAttackAnimationRow returns the sub-action's duration in whole milliseconds.
+    pub length_ms: i32,
     /// The clip's speed.
     pub speed: f32,
     /// The clip's fade in, seconds; none where the creature has no clip to play.
@@ -414,19 +414,19 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>) -> SwingTiming
     let secs = crate::ai::movement::ms_seconds;
     let asked = (attack_duration_ms > 0).then_some(attack_duration_ms);
     let clip = length.map(|seconds| ai_slice::ms_of(seconds) as i32);
-    let (seconds, speed, fade) = match (asked, clip) {
+    let (length_ms, speed, fade) = match (asked, clip) {
         (Some(d), Some(l)) => {
             let blend = performing::blend_length(d, performing::BLEND_CODE_FIFTH);
-            (secs(d), (l - blend) as f32 / d as f32, Some(secs(blend)))
+            (d, (l - blend) as f32 / d as f32, Some(secs(blend)))
         }
         (None, Some(l)) => {
             let blend = performing::blend_length(l, performing::BLEND_CODE_FIFTH);
-            (secs(l - blend), 1.0, Some(secs(blend)))
+            (l - blend, 1.0, Some(secs(blend)))
         }
-        (Some(d), None) => (secs(d), 1.0, None),
-        (None, None) => (0.0, 1.0, None),
+        (Some(d), None) => (d, 1.0, None),
+        (None, None) => (0, 1.0, None),
     };
-    SwingTiming { seconds, speed, fade }
+    SwingTiming { length_ms, speed, fade }
 }
 
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for each hand that attacks,
