@@ -117,9 +117,14 @@ pub struct TravelPoll {
 /// The area load's events, `AREALOAD_PRELOADEXIT` 38 to `AREALOADSAVE_POSTLOADEXIT` 43: one queued is a load under way.
 const AREA_LOAD_EVENTS: std::ops::RangeInclusive<i32> = 38..=43;
 
-/// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins: `WorldMap.as` sets
-/// `Behaviour.DisplayTooltip.Enabled = false` in `AnimatePathStart` without calling `HideTooltip()`, so a hovered pin
-/// tooltip would otherwise remain stuck if the cursor stays on the pin or while `tooltips` is frozen during loading.
+/// Clear any hover tooltip currently displayed by `tooltips.gfx` when world-map travel begins.
+///
+/// Improvement over the exe: `WorldMap.as` sets `Behaviour.DisplayTooltip.Enabled = false` in `AnimatePathStart`
+/// without calling `HideTooltip()`, so in the game the pin's tooltip stays over the route as it animates where the
+/// cursor stays on the pin, and over the load that follows, whose task draws every movie as it stands
+/// (`UpdateAndRenderLoadingGUITask::Execute` 0x00528940: `DrawGuiMovies`) while only the loading scenes are stepped.
+/// The tooltip is cleared at the travel click and at the route's start instead (no exe handler writes it there:
+/// `WorldMap.cpp`'s travel and pre-transition handlers).
 fn clear_active_tooltips(t: &mut Tree) {
     for key in ["GUITooltips.TooltipText", "GUI.TooltipText"] {
         if let Some(value) = t.written.get_mut(key)
@@ -406,6 +411,8 @@ mod tests {
         assert_eq!(tree.written, [(other, "1".into())].into());
     }
 
+    /// Pins the improvement over the exe of [`clear_active_tooltips`]: the travel click clears a hovered pin's
+    /// tooltip, which `WorldMap.as`'s `AnimatePathStart` leaves up.
     #[test]
     fn world_map_travel_clears_active_hover_tooltip_text() {
         let (mut w, _) = campaign();

@@ -97,21 +97,14 @@ impl Ground {
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
             let data = InstallData::new(install, None);
-            let height = paragon_core::world::objects::object_height(
+            paragon_core::world::objects::object_height(
                 &data,
                 object,
                 Some(place),
                 model,
                 creature,
                 has_model(install, object),
-            );
-            // Improvement over the exe: the typed visibility probe kept above the floor even for floor-snapped body
-            // bags, which the game's probe can miss by a float's epsilon.
-            if object.kind == ObjectType::Placeable && model.is_some() {
-                height.max(0.25)
-            } else {
-                height
-            }
+            )
         });
         self.cached_room(id, place.position, height)
     }

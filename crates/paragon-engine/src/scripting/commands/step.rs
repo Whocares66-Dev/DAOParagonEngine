@@ -135,7 +135,7 @@ pub(crate) fn carry_out(
         };
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = world.resource::<SliceState>().update_ms(object, frame_ms);
-        let ground = crate::movement::ground::Ground::walk_of(world).cloned();
+        let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
         rules::with_scripts(world, |rules, install, cache, talks| {
             // The creature as the rules have it: its step reads its place and facing there (`here`,
             // `forward`), and its controller turns from its orientation vector as the rules last left it (a

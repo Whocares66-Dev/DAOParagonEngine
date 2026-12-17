@@ -276,8 +276,6 @@ impl UseHost for Carrier<'_, '_, ()> {
 
 impl AttackHost for Carrier<'_, '_, Shown<'_>> {
     delegate! {
-        fn play_at([&mut] self, row: i32, speed: f32, fade: Option<f32>);
-        fn play_pause([&mut] self);
         fn built_dual_wield([&] self) -> bool;
         fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
         fn arrow_launched([&mut] self, shooter: u32, target: u32, row: i32, from: CoreVec3, to: CoreVec3, seconds: f32);

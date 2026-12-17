@@ -740,3 +740,16 @@ fn a_transition_asked_while_another_waits_replaces_it() {
     assert_eq!(waiting(&w), [GameMode::Movie, GameMode::Loading]);
     assert_eq!(w.transition_asked(), Some(("second".into(), "wp".into())));
 }
+
+/// `GameModeCutscene::MarkFinished` (0x00691F40) sets the rig's pose again at once (0x00691FA3 to 0x00691FD2) as it
+/// marks the mode: core tells the host, whose rig it is, once per mark; in another mode nothing.
+#[test]
+fn marking_a_cut_finished_tells_the_host_to_hold_the_rig() {
+    use crate::game_modes::game_mode_controller::CutsceneMarkedFinished;
+    let mut w = world_in(GameMode::Cutscene);
+    assert!(w.mark_cutscene_finished());
+    assert_eq!(w.take_told::<CutsceneMarkedFinished>(), [CutsceneMarkedFinished]);
+    let mut w = world_in(GameMode::Explore);
+    assert!(!w.mark_cutscene_finished());
+    assert!(w.take_told::<CutsceneMarkedFinished>().is_empty());
+}

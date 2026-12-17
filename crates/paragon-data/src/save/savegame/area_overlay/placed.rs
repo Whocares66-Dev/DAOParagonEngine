@@ -130,6 +130,7 @@ pub(super) fn placed_of(
         map_note: None,
         fields: Default::default(),
         reactions: Default::default(),
+        store: None,
         saved: Some(saved),
     }
 }

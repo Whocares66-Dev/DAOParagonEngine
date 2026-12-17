@@ -195,7 +195,7 @@ mod world_objects;
 
 pub use creature::{AbilityList, AppearanceData, Creature, PartEntry};
 pub use item::{InventoryEntry, Item, PropertyEntry};
-pub use store::{Store, StorePanel};
+pub use store::{Store, StorePanel, StoreRead};
 pub use variables::{VarEntry, Variable};
 pub use world_objects::{Placeable, Trigger};
 

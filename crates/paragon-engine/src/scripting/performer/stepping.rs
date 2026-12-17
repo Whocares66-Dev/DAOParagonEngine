@@ -11,7 +11,6 @@ use bevy::prelude::*;
 use paragon_core::game::performing::row_transition;
 use paragon_core::tables::TABLE_ANIMATIONS;
 use paragon_core::world::state::object::Object;
-use std::time::Duration;
 
 /// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object
 /// <id> <tag> row <row>, <length> s"), the line Eluvian's animation.played (Eluvian #165) gives of the game, so the two
@@ -194,31 +193,6 @@ pub(in crate::scripting) fn own_clip_seconds(
     paragon_data::animation_clips::read_clip(install, &file)
         .ok()
         .map(|clip| clip.length)
-}
-
-/// `CCCreature::Play` (0x006AA7E0) of a row a command's step asks for, where the creature has its clip: at the blend as
-/// the play call makes it (`paragon_core::game::commands::animation::Blend`: the fade's time, the exit clip's a fifth
-/// of its length), looping or once (a one-shot holds its last pose until the step ends). The play asks 0x006A7F30 for
-/// the combat trees with the enter rows 100 and 110 (on) and the exit rows 101 and 111 (off).
-pub(in crate::scripting) fn play_row(
-    performer: &mut Performer,
-    transitions: &mut ClipSet,
-    rows: &mut paragon_core::animation::playing::PlayingRows,
-    player: &mut AnimationPlayer,
-    row: i32,
-    blend: paragon_core::game::commands::animation::Blend,
-    looping: bool,
-) {
-    let Some((node, seconds)) = performer.clip(row) else {
-        return;
-    };
-    if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(row) {
-        performer.stance_wanted = on;
-    }
-    let active = transitions.play(rows, player, row, node, Duration::from_secs_f32(blend.seconds(seconds)));
-    if looping {
-        active.repeat();
-    }
 }
 
 /// What a command's end leaves of its clip, as the exe does: nothing is stopped (`Commands::PlayAnimationEnd`

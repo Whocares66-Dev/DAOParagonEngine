@@ -9,11 +9,12 @@ use crate::mixer::{SoundSettings, pause_names, slider_gain, voice_category_gain}
 use crate::music_controller::{COMBAT_AFTER_SCENE_S, MusicController};
 use crate::music_ducks::stop_sound_matches;
 use crate::music_theme::{COMBAT, DEATH, MAIN, ThemeState};
-use crate::music_volume_trigger::{MusicRegion, MusicRegions, MusicStateOrder, MusicVolumeTrigger};
+use crate::music_volume_trigger::{MusicStateOrder, MusicVolumeTrigger};
 use crate::playback_limits::{LIMITED_MIN_FADE_IN_MS, LimitOrder, limited_fade_in_ms, update_playback_limits};
 use crate::reverb_groups::ReverbGroups;
 use crate::reverb_regions::{AreaReverb, ReverbRegion, ReverbRegionKind};
 use crate::sound_object::{ActiveOrder, SoundObjectState};
+use crate::tests_support::Played;
 use crate::tests_support::{FakeMusicHost, at, square_at};
 use crate::voice::{ambient_vo_full, refuses_ambient_vo, update_ambient_vo_count};
 use paragon_math::math::{Vec2, Vec3};
@@ -99,19 +100,21 @@ fn the_modes_the_pause_and_a_categorys_sounds_play_their_ducking_events() {
     ];
     for (modes, playing, case) in cases {
         let mut d: Ducking<u32> = Ducking::default();
+        let mut p = Played::default();
         for &mode in modes {
-            d.update_ducking(mode, None, 1.0);
+            p.apply(d.update_ducking(mode, None, 1.0));
         }
-        assert_eq!(d.music.playing(), playing, "{case}");
+        assert_eq!(p.playing(), playing, "{case}");
     }
     let mut d: Ducking<u32> = Ducking::default();
-    assert_eq!(d.pause_changed(true, GameMode::Combat), None);
-    assert_eq!(d.music.playing(), [ON_GAME_PAUSE]);
-    d.pause_changed(false, GameMode::Combat);
-    assert!(d.music.playing().is_empty());
-    let (categories, paused) = d.pause_changed(true, GameMode::Gui).expect("the speech held");
+    let mut p = Played::default();
+    assert_eq!(p.paused(d.pause_changed(true, GameMode::Combat)), None);
+    assert_eq!(p.playing(), [ON_GAME_PAUSE]);
+    p.paused(d.pause_changed(false, GameMode::Combat));
+    assert!(p.playing().is_empty());
+    let (categories, paused) = p.paused(d.pause_changed(true, GameMode::Gui)).expect("the speech held");
     assert!(paused && categories.contains(&"VOconversation"));
-    assert!(d.music.playing().is_empty());
+    assert!(p.playing().is_empty());
 
     let mut categories = CategoryDucking::load([
         "audio_categories/ducking/OnDeath",
@@ -428,27 +431,22 @@ fn music_state_takes_the_last_writer_after_its_delay() {
     music.update(GameMode::Gui, 0.3, &mut host);
     assert_eq!(main_state(&mut host), Some(2.0), "the last writer");
 
-    let region = MusicRegion {
-        index: 7,
-        tag: "tower_music".to_owned(),
-        outline: square_at(0.0, 0.0, 5.0),
-        trigger: MusicVolumeTrigger::from_file(3, 1, 0, 0),
-    };
-    let mut regions = MusicRegions::new(vec![region]);
-    regions.cross(Vec2::new(0.0, 0.0), GameMode::Explore, &mut music);
+    let mut region = MusicVolumeTrigger::from_file(3, 1, 0, 0);
+    let ask = |order: Option<MusicStateOrder>, music: &mut MusicController| order.map(|o| music.set_intensity(o));
+    ask(region.enter(true), &mut music);
     music.update(GameMode::Gui, 0.1, &mut host);
     assert_eq!(main_state(&mut host), Some(3.0), "entered");
-    regions.set_state_by_tag("tower_music", 6, &mut music);
+    ask(region.set_state(6), &mut music);
     music.update(GameMode::Gui, 0.1, &mut host);
     assert_eq!(
         main_state(&mut host),
         Some(6.0),
         "the region's state by tag, the creature inside"
     );
-    regions.cross(Vec2::new(20.0, 0.0), GameMode::Loading, &mut music);
+    ask(region.leave(true, GameMode::Loading), &mut music);
     music.update(GameMode::Gui, 0.1, &mut host);
     assert_eq!(main_state(&mut host), Some(6.0), "an exit while loading does nothing");
-    regions.set_state_by_tag("tower_music", 5, &mut music);
+    ask(region.set_state(5), &mut music);
     music.update(GameMode::Gui, 0.1, &mut host);
     assert_eq!(main_state(&mut host), Some(5.0), "still inside after the lost exit");
 }
@@ -521,18 +519,12 @@ fn a_save_keeps_the_regions_states_and_nothing_of_the_music() {
         exit_delay_s: 0.25,
         inside: false,
     };
-    let mut regions = MusicRegions::new(vec![MusicRegion {
-        index: 3,
-        tag: "r".to_owned(),
-        outline: square_at(0.0, 0.0, 5.0),
-        trigger: saved,
-    }]);
-    assert_eq!(regions.saved(), [(3, saved)]);
     // Loaded, it holds no one: a state set by tag waits for an enter.
+    let mut region = saved;
     let mut host = FakeMusicHost::town();
     music.set_theme("music/town", &mut host);
-    regions.set_state_by_tag("r", 7, &mut music);
-    regions.cross(Vec2::new(0.0, 0.0), GameMode::Explore, &mut music);
+    assert_eq!(region.set_state(7), None);
+    music.set_intensity(region.enter(true).unwrap());
     for _ in 0..30 {
         music.update(GameMode::Gui, 0.1, &mut host);
     }

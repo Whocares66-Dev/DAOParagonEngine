@@ -89,10 +89,11 @@ pub(in super::super) fn bind(
                 playing.froze.push(object);
             }
             // `ForceModelLevel` (0x007CD160) on the model `GetEntity` gives (0x007CF410: a mapped creature's;
-            // `GetEntity` answers none for a placeable's actor, 0x007E39C1). Applied after `bind_object` — fixing a
-            // vanilla ordering bug in `Actor::Bind` (0x007E36B0), which called `ForceModelLevel` (0x007E39C6) before
-            // `BindObject` (0x007E3A00) — so `SaveLodState` (0x006952A0) captures the creature's pre-cut LOD state and
-            // `RestoreLodState` (0x006952C0) restores it on release instead of leaking the forced levels (#467).
+            // `GetEntity` answers none for a placeable's actor, 0x007E39C1). Improvement over the exe: `Actor::Bind`
+            // (0x007E36B0) calls `ForceModelLevel` (0x007E39C6) before `BindObject` (0x007E3A00), so `SaveLodState`
+            // (0x006952A0) saves the forced levels and the release's `RestoreLodState` (0x006952C0) leaks them (#467).
+            // Applied after `bind_object`, the pre-cut state is saved and restored (pinned by
+            // `actor_bind_saves_pre_cut_lod_before_forcing_and_restores_on_release`).
             if mapped && let Some(m) = world.model_state_mut(object) {
                 m.force_model_level(actor.lod);
             }
@@ -116,12 +117,18 @@ pub(in super::super) fn bind(
             }
             // The model's scale (its slot 0xAC at 0x007E3B5F), where the actor's is not 1: core's rule.
             let scaled = rules::player::bind_model_scale(actor.scale).map(|scale| at.with_scale(Vec3::splat(scale)));
+            let placeable = world
+                .get(object)
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable);
             on_entity(queue, entity, move |mut e| {
                 // Re-binding a creature in the same frame a previous line cut let it go supersedes `Released` so
                 // `settle` does not overwrite the new cut's clips with `PAUSE_ROW` after the first step.
                 e.remove::<Released>().insert(Acting);
                 if let Some(scaled) = scaled {
                     e.insert(scaled);
+                }
+                if placeable {
+                    hold_trees(&mut e);
                 }
             });
             if henchman_bound {
@@ -281,6 +288,48 @@ pub(in super::super) fn record_bind(
     player.bind(record);
 }
 
+/// A bound placeable's own animation trees, kept while a cut acts it: the graph its drawing had and what its player
+/// played.
+#[derive(Component)]
+pub(crate) struct HeldTrees {
+    graph: Handle<AnimationGraph>,
+    player: AnimationPlayer,
+}
+
+/// Part of `CutscenePlayer::BindObjectToActor` (0x007E30B0) and `Conversation::BindLookAt` (0x007F2460) for a
+/// placeable: its model's tree names kept in its bind record and its trees taken off its model
+/// (`RemoveAllAnimationTrees` 0x0054D4A0): the drawing's graph kept with what its player plays ([`HeldTrees`]), the cut
+/// given a copy of the graph to add its own clips to, and the player stopped.
+fn hold_trees(e: &mut EntityWorldMut) {
+    if e.contains::<HeldTrees>() {
+        return;
+    }
+    let (Some(graph), Some(player)) = (e.get::<AnimationGraphHandle>(), e.get::<AnimationPlayer>()) else {
+        return;
+    };
+    let (graph, player) = (graph.0.clone(), player.clone());
+    let copy = e.world_scope(|w| {
+        let mut graphs = w.get_resource_mut::<Assets<AnimationGraph>>()?;
+        let copy = graphs.get(&graph)?.clone();
+        Some(graphs.add(copy))
+    });
+    if let Some(copy) = copy {
+        e.insert(AnimationGraphHandle(copy));
+    }
+    e.insert(HeldTrees { graph, player });
+    if let Some(mut player) = e.get_mut::<AnimationPlayer>() {
+        player.stop_all();
+    }
+}
+
+/// The `if (placeable)` block of `CutscenePlayer::~CutscenePlayer` (0x007E10A0): the cut's trees taken off the
+/// placeable's model (`RemoveAllAnimationTrees`) and the kept ones put back ([`HeldTrees`]).
+pub(super) fn give_back_trees(e: &mut EntityWorldMut) {
+    if let Some(HeldTrees { graph, player }) = e.take::<HeldTrees>() {
+        e.insert((AnimationGraphHandle(graph), player));
+    }
+}
+
 /// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start`
 /// 0x007CD0D0 sets it, the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980:
 /// [`paragon_core::world::creature::room_visibility::suspend_for_cutscene`]; its rooms are world/rooms.rs'), then, with
@@ -290,7 +339,9 @@ pub(in super::super) fn record_bind(
 /// at +0x99) and no method sets it (the setters read are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is
 /// always this one. The area is the player's own (+0x0), which `CutscenePlayer::Load` (0x007E1A00-0x007E1A5E) takes
 /// from `CCModule::CurrentArea` (0x005FE470, [`paragon_core::game::party::selection::current_area`]) when the cut is
-/// made; the same area stands when it starts.
+/// made; the same area stands when it starts. Then, for a script's cut (state 2's `if (!conversation)`), each bound
+/// placeable's `AIUpdate(0)` (`CCPlaceable::AIUpdate` 0x0074D8C0), which hides it again where its rooms are unseen:
+/// asked of the rooms' pass at once ([`crate::world::rooms::AiUpdateNow`]).
 pub(super) fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
     if let Some(area) = paragon_core::game::party::selection::current_area(world) {
         paragon_core::world::creature::room_visibility::suspend_for_cutscene(world, area, true);
@@ -298,5 +349,21 @@ pub(super) fn suspend_area(world: &mut paragon_core::world::World, playing: &Pla
     paragon_core::game::combat::projectile_manager::clear_projectiles(world);
     for object in playing.actors.iter().filter_map(|a| a.object) {
         paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true);
+    }
+    if playing.line.is_none() {
+        let placeable = |o: &u32| {
+            world
+                .get(*o)
+                .is_some_and(|o| o.kind == paragon_core::world::state::object::ObjectType::Placeable)
+        };
+        let bound: Vec<u32> = playing
+            .actors
+            .iter()
+            .filter_map(|a| a.object)
+            .filter(placeable)
+            .collect();
+        for object in bound {
+            world.ecs_mut().write_message(crate::world::rooms::AiUpdateNow(object));
+        }
     }
 }

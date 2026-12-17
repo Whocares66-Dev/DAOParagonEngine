@@ -56,3 +56,19 @@ class Baseline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Parts(unittest.TestCase):
+    def test_a_piece_names_its_exe_function(self):
+        src = "/// Part of `CCObject::Play` (0x0069B3D0): the body's half.\nfn half() {}\n"
+        self.assertEqual([(0x0069B3D0, "half", "a.rs:2")], cp.parts_in(src, "a.rs"))
+
+    def test_a_piece_without_a_port_and_a_piece_written_twice_are_faults(self):
+        ports = {0x10: [("F", "f", "a.rs:1")]}
+        parts = {0x10: [("half", "a.rs:3"), ("half", "b.rs:3")], 0x20: [("lone", "c.rs:1")]}
+        self.assertEqual({"0x00000010:half": 2, "0x00000020:noport": 1}, cp.part_faults(ports, parts))
+
+    def test_the_parts_baseline_ratchets(self):
+        self.assertEqual(([], []), cp.judge_parts({"k": 1}, {"k": 1}))
+        self.assertEqual(1, len(cp.judge_parts({"k": 2}, {"k": 1})[0]))
+        self.assertEqual(1, len(cp.judge_parts({}, {"k": 1})[1]))

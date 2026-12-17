@@ -14,6 +14,7 @@ use crate::scripting::events::EventData;
 use crate::world::World;
 
 mod requests;
+pub use requests::CutsceneMarkedFinished;
 mod switch;
 
 #[cfg(test)]

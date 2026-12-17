@@ -50,8 +50,7 @@ use bevy::prelude::*;
 use paragon_plugin::{ModStage, ParagonModHostPlugin};
 
 pub use clocks::{
-    Animation, ClockHolds, Frame, WORLD_FRAME_MAX_SECONDS, clock_stands, set_world_speed, step_animation_clock,
-    step_frame_clock, world_frame_max,
+    Animation, Frame, WORLD_FRAME_MAX_SECONDS, set_world_speed, step_animation_clock, step_frame_clock, world_frame_max,
 };
 pub use order_check::unordered_world_writers;
 
@@ -206,14 +205,15 @@ impl Plugin for FrameOrderPlugin {
 /// `TimeSystems`): the exe stops and starts its world timer only through `SetWorldClocksStopped` (0x005D5540) and skips
 /// its `Advance` at the next frame's head while stopped (0x005D757E), so a pause asked anywhere in a frame stops the
 /// next frame's step and none of this one's. Every reader in the frame asks the world's clock (`WorldClock::paused`),
-/// not Bevy's. The world's clock is the one part of the rules' world this reads.
+/// not Bevy's. The world's clock is the one part of the rules' world this reads. A cutscene's hold, which also stops
+/// the exe's clocks, is the world's `held`: the clock goes on under it so the cut's figures move, and the world's time
+/// stands by itself (core's `World::advance_clock`). A mode that runs no world (the party picker) stands nothing:
+/// `FrameUpdate` advances the world timer in every mode.
 pub fn follow_pause(
     world_clock: Option<Res<paragon_core::world::state::timer::WorldClock>>,
-    holds: Res<ClockHolds>,
     mut clock: ResMut<Time<Virtual>>,
 ) {
-    let paused = world_clock.is_some_and(|c| c.paused());
-    let stands = clock_stands(paused, *holds);
+    let stands = world_clock.is_some_and(|c| c.paused());
     if stands != clock.is_paused() {
         if stands {
             clock.pause();

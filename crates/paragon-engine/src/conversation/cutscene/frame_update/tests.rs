@@ -192,6 +192,7 @@ fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
     const SEEK_FRAME: f32 = 0.1;
     use crate::audio::{Hush, VoiceSlot};
     let mut app = App::new();
+    paragon_core::world::World::install(app.world_mut());
     app.add_message::<crate::input::KeyMessage>()
         .add_message::<CutsceneSound>()
         .add_message::<crate::audio::music::MusicCommand>()
@@ -245,6 +246,7 @@ fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
 /// The skip system with a script cut's player, as the cutscene mode gives `SkipCutsceneMessage` to it.
 fn skipping(cut: Option<Cutscene>) -> App {
     let mut app = App::new();
+    paragon_core::world::World::install(app.world_mut());
     app.add_message::<crate::input::KeyMessage>()
         .add_message::<crate::audio::music::MusicCommand>()
         .init_resource::<crate::conversation::dialogue::DialogueInput>()
@@ -275,15 +277,13 @@ fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
     let playing = app.world().resource::<Cutscenes>().playing.as_ref().unwrap();
     assert!(playing.player.is_over());
     assert!(playing.shows_continue());
+    // The seek with no marker left hands the music back (`SeekToNextSkipMarker` 0x007CF2E0, told by core's port).
     let music: Vec<_> = app
         .world_mut()
-        .resource_mut::<Messages<crate::audio::music::MusicCommand>>()
+        .resource_mut::<Messages<paragon_core::gui::sound::SoundRequest>>()
         .drain()
         .collect();
-    assert!(matches!(
-        music.as_slice(),
-        [crate::audio::music::MusicCommand::ReturnToMain]
-    ));
+    assert_eq!(music, [paragon_core::gui::sound::SoundRequest::MusicReturnToMain]);
 }
 
 /// 0x00691D98: with no cut's player the skip does nothing.

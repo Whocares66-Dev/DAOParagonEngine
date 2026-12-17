@@ -936,3 +936,21 @@ fn an_option_the_file_lacks_holds_the_constructors_value() {
     assert_eq!(o.script_read().graphics_detail_level, 3);
     assert_eq!(o.number("VideoOptions.GraphicsDetailLevel"), 3.0);
 }
+
+/// PlotAssist moved on the screen reaches the plot markers only at OK; a close without OK leaves them as they were. The
+/// damage numbers are read live. [ApplyChangedOptions 0x005E1370: UpdatePlotMarker on every object where PlotAssist
+/// changed; HandleMessage_CommitOptionsMessage 0x005E6B60]
+#[test]
+fn plot_assist_reaches_the_floaties_only_at_ok() {
+    let mut o = Options::from_texts(Some("[GameOptions]\nPlotAssist=1\nShowPartyDamageNumbers=1\n"), None);
+    o.backup();
+    o.set("GameOptions.PlotAssist", "0");
+    o.set("GameOptions.ShowPartyDamageNumbers", "0");
+    assert!(o.floaty_choices().plot_assist, "moved, not kept");
+    assert!(!o.floaty_choices().party_numbers, "the numbers live");
+    o.revert();
+    assert!(o.floaty_choices().plot_assist, "cancelled");
+    o.set("GameOptions.PlotAssist", "0");
+    o.commit_options_message();
+    assert!(!o.floaty_choices().plot_assist, "kept at OK");
+}

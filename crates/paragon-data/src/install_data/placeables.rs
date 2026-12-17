@@ -11,7 +11,7 @@ use std::sync::{Arc, LazyLock};
 struct StateControllers(RowSlots<Option<Arc<File>>>);
 
 #[derive(Default)]
-struct UsePointsCache(RowSlots<Vec<Vec3>>);
+struct ModelCache(RowSlots<(Vec<Vec3>, Option<[Vec3; 2]>)>);
 
 /// A placeable state controller's row (`PlaceableStateTable::GetBlockVis` 0x00A3BAC0 is its BlockVis; the table by
 /// name is `PlaceableStateTableCache::Acquire` 0x00A3BE40): placeable_types' StateController names the table
@@ -85,25 +85,25 @@ pub(super) fn placeable_transition(
     Some(paragon_core::world::game::PlaceableTransition { animation, tree_loops })
 }
 
-/// The use-point nodes of the type's model, read from its file once per appearance: placeable_types' ModelName (the
-/// model a placeable is drawn as, crates/paragon's `world::area::placeable_model`), its `.mmh`'s nodes in the file's
-/// order, placed by core's rule.
-pub(super) fn use_points(install: &paragon_assets::Index, appearance: i32) -> Vec<Vec3> {
-    let cache = install.kept(UsePointsCache::default);
+/// The use-point nodes and the bounding box of the type's model, read from its file once per appearance:
+/// placeable_types' ModelName (the model a placeable is drawn as, crates/paragon's `world::area::placeable_model`), its
+/// `.mmh`'s nodes in the file's order, placed by core's rule, and its `MMHBoundingBoxMin`/`Max` divided by their w.
+pub(super) fn model_of(install: &paragon_assets::Index, appearance: i32) -> (Vec<Vec3>, Option<[Vec3; 2]>) {
+    let cache = install.kept(ModelCache::default);
     let slot = row_slot(&cache.0, appearance);
     slot.get_or_init(|| {
         let Some(name) = crate::placeable_types::cell(install, appearance, "ModelName")
             .and_then(|c| c.text().map(|m| m.trim().to_ascii_lowercase()))
             .filter(|m| !m.is_empty())
         else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let Some(model) = install
             .read(&format!("{name}.mmh"))
             .ok()
             .and_then(|bytes| paragon_assets::Model::parse(&bytes).ok())
         else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let nodes: Vec<paragon_core::world::objects::placeables::ModelNode> = model
             .nodes()
@@ -116,7 +116,16 @@ pub(super) fn use_points(install: &paragon_assets::Index, appearance: i32) -> Ve
                 scale: node.scale,
             })
             .collect();
-        paragon_core::world::objects::placeables::use_points_of_model(&nodes)
+        // `NormalizedW` (0x00568590): each corner divided by its w, unless that is 0.
+        let corner = |[x, y, z, w]: [f32; 4]| {
+            let w = if w == 0.0 { 1.0 } else { w };
+            Vec3::new(x / w, y / w, z / w)
+        };
+        let [lo, hi] = model.bounding_box();
+        (
+            paragon_core::world::objects::placeables::use_points_of_model(&nodes),
+            Some([corner(lo), corner(hi)]),
+        )
     })
     .clone()
 }

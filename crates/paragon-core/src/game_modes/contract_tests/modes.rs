@@ -50,6 +50,47 @@ fn a_panel_unpauses_on_leaving_only_if_the_game_was_not_paused_before() {
     }
 }
 
+/// When the GUI mode is left, its leave shall tell the screens to pop every full-screen screen, and turn the tutorials
+/// off only where there is a module. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens behind +0x95, SetEnabled(0)
+/// behind GetModule]
+#[test]
+fn leaving_the_gui_mode_pops_the_screens_and_turns_the_tutorials_off_only_with_a_module() {
+    for module in [true, false] {
+        let mut w = world_in(GameMode::Gui);
+        if !module {
+            let m = w.module();
+            w.destroy(m);
+        }
+        w.forget_told::<crate::gui::PopAllFullScreens>();
+        w.interface_mut().tutorials.enabled = true;
+        w.ask_mode(GameMode::Fixed, true);
+        w.finish_gui_mode();
+        w.update_game_mode(&mut NoHost);
+        assert_eq!(mode(&w), GameMode::Fixed, "module {module}");
+        assert_eq!(w.interface().tutorials.enabled, !module, "module {module}");
+        assert_eq!(
+            w.take_told::<crate::gui::PopAllFullScreens>().len(),
+            1,
+            "module {module}"
+        );
+    }
+}
+
+/// When a load takes the world map up as its screen (the world map's scene shown, a journey under way), the GUI mode's
+/// leave shall pop nothing. [GameModeLoading::UseWorldMapAsScreen 0x006C6060: +0x95 cleared at 0x006C60A8;
+/// GameModeGUI::Leave 0x007188C0]
+#[test]
+fn a_gui_mode_whose_pop_a_world_map_load_cleared_pops_nothing() {
+    let mut w = world_in(GameMode::Gui);
+    w.forget_told::<crate::gui::PopAllFullScreens>();
+    w.mode_states_mut().gui.pop_full_screens_on_leave = false;
+    w.ask_mode(GameMode::Fixed, true);
+    w.finish_gui_mode();
+    w.update_game_mode(&mut NoHost);
+    assert_eq!(mode(&w), GameMode::Fixed);
+    assert!(w.take_told::<crate::gui::PopAllFullScreens>().is_empty());
+}
+
 /// When a panel is opened while the GUI mode is current, the GUI mode shall never be entered again: no event 60, and
 /// the pause it kept at its first enter stands. [SetFullScreenGUIMessage 0x0060B260; TakeRequest 0x00640C60: the drop
 /// at 0x00640D45]

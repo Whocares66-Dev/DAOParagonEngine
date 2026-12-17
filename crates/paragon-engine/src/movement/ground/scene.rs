@@ -48,14 +48,11 @@ static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
 /// rays that meet what is there are cast through it whatever it holds: the eye-to-eye ray and the line of sight
 /// (`CCArea::IsSegmentClear` 0x0067C530, `CCArea::LineOfSight` 0x0067C3F0, mask 0x24), the camera's pull-in
 /// (`CameraRig` 0x006C3710), the cursor's pick (`CastCursorRay` 0x0070B590) and a sound's occlusion
-/// (`SoundOcclusionCache::Query` 0x00A2C700); a placeable alone blocks them on a level with no static physics.
+/// (`SoundOcclusionCache::Query` 0x00A2C700), and every other query of the game: the walk, the ground's height, the
+/// creatures' controllers and their snap (`World::CurrentScene` 0x00648B30 has no other). On a level with no static
+/// physics a placeable alone blocks them, and nothing is under a creature: GroundHeight keeps the height asked at.
 pub fn current() -> Option<Ground> {
     CURRENT.read().ok().and_then(|g| g.clone())
-}
-
-/// [`current`] where the level's static physics is in it ([`Ground::walk`]).
-pub fn walk_scene() -> Option<Ground> {
-    CURRENT.read().ok()?.as_ref()?.walk().cloned()
 }
 
 /// Clears [`current`], dropping the active scene on area teardown so a torn-down area's collision scene does not stay
@@ -142,19 +139,6 @@ impl Ground {
             *seen = Arc::downgrade(&self.0);
         }
         new
-    }
-
-    /// The scene itself where the level's static physics is in it, none otherwise
-    /// (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the walk, the ground's height, the creatures' controllers
-    /// and their snap ask it there alone, and keep the walk grid's heights on a level with none (Paragon's: the exe's
-    /// would meet the placeables' shapes alone there, and nothing under them).
-    pub fn walk(&self) -> Option<&Self> {
-        self.is_static_physics_loaded().then_some(self)
-    }
-
-    /// The area's scene in the world where its static physics is in it ([`Ground::walk`]).
-    pub fn walk_of(world: &World) -> Option<&Self> {
-        world.get_resource::<Self>().and_then(Self::walk)
     }
 
     #[cfg(test)]
@@ -259,7 +243,7 @@ impl Ground {
         Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
     }
 
-    /// An empty scene marked as having static physics loaded so `Ground::walk` returns `Some(self)` in tests.
+    /// An empty scene marked as having static physics loaded, for a test of what that flag decides.
     #[cfg(test)]
     pub(crate) fn empty_static() -> Self {
         Self::of(Collision::new(), true, false, &[], RoomLists::default(), None)

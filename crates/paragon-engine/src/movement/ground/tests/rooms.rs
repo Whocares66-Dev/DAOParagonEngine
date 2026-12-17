@@ -347,3 +347,25 @@ fn stationary_resize_invalidates_both_room_lookups() {
     w.creature_mut(id).unwrap().appearance_height = Some(1.0);
     assert_eq!(g.room_of(&w, id), low);
 }
+
+#[test]
+fn proof_room_probe_uses_zero_height_for_modelless_placeables() {
+    // CCObject::UpdateRoom 0x00695D70 adds exactly GetHeight(0) before RoomAt 0x005D1E00.
+    let install = Arc::new(Index::build(&std::env::temp_dir().join("empty-rooms"), None, None).unwrap());
+    let g = Ground::of(Collision::new(), true, false, &[], Default::default(), Some(install));
+    let (mut w, a, _) = two();
+    let area = w.place(a).unwrap().area;
+    let id = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
+    g.room_of(&w, id).unwrap();
+    let probe = g.0.rooms.lock().unwrap()[&id].0;
+    g.room_of_parts(
+        id,
+        w.get(id).unwrap(),
+        w.place(id).unwrap(),
+        true,
+        w.model_state(id),
+        None,
+    )
+    .unwrap();
+    assert_eq!(g.0.rooms.lock().unwrap()[&id].0.z, probe.z);
+}

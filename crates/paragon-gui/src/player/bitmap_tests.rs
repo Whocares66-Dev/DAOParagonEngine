@@ -127,14 +127,16 @@ fn movie() -> Vec<u8> {
     out
 }
 
-/// Windows' software adapter (WARP), so that no GPU is needed.
+/// Windows' software adapter (WARP), so that no GPU is needed; where there is none (macOS), the machine's own.
 fn device() -> Device {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        force_fallback_adapter: true,
-        ..Default::default()
-    }))
-    .expect("a software adapter");
+    let adapter = |force_fallback_adapter| {
+        futures::executor::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter,
+            ..Default::default()
+        }))
+    };
+    let adapter = adapter(true).or_else(|_| adapter(false)).expect("an adapter");
     let (device, queue) = futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         required_limits: adapter.limits(),
         ..Default::default()
@@ -325,4 +327,101 @@ fn bind_render_target_image_0x0051a5d0_stretches_the_target_over_the_picture() {
     let left = drawn(&device, &mut g, (STAGE.0 / 4, STAGE.1 / 2));
     let right = drawn(&device, &mut g, (STAGE.0 * 3 / 4, STAGE.1 / 2));
     assert_eq!((left, right), ([0xFF, 0, 0, 0xFF], [0, 0, 0xFF, 0xFF]));
+}
+
+/// A 2 by 2 texture of one colour, sampled and written into, on `device`.
+fn solid(device: &Device, rgba: [u8; 4]) -> wgpu::Texture {
+    let size = wgpu::Extent3d {
+        width: 2,
+        height: 2,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    fill(device, &texture, rgba);
+    texture
+}
+
+/// Every pixel of `texture` (2 by 2) made `rgba`: a picture drawn into the target again.
+fn fill(device: &Device, texture: &wgpu::Texture, rgba: [u8; 4]) {
+    device.queue.write_texture(
+        texture.as_image_copy(),
+        &rgba.repeat(4),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(8),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+}
+
+/// A movie that loads `img://<name>` bound to a target (`Gui::bind_url_bitmap`, as the engine resolves an image URL to
+/// a portrait's render target, `PortraitRenderer::Setup` 0x007F3E20) shows what is drawn into the target: a portrait
+/// made again (`Render` 0x007F46E0) is drawn in place with no reload, so the clip is never left empty.
+#[test]
+fn a_bound_picture_url_shows_what_is_drawn_into_its_target_with_no_reload() {
+    const SIDE: u32 = 146;
+    let device = device();
+    let files: Files = Box::new(|url| {
+        (url == "img://portrait_a0").then(|| {
+            crate::smooth::image_as_swf(
+                &paragon_assets::atlas::Image {
+                    width: 2,
+                    height: 2,
+                    rgba: vec![0xFF; 16],
+                },
+                SIDE,
+                SIDE,
+            )
+        })
+    });
+    let mut g = Gui::on_device(
+        device.clone(),
+        &movie(),
+        "test",
+        STAGE,
+        files,
+        None,
+        &[],
+        (Layers::default(), 0),
+    )
+    .unwrap();
+    g.tick(0.0);
+    let target = solid(&device, [0xFF, 0, 0, 0xFF]);
+    assert!(g.bind_url_bitmap("img://portrait_a0", target.clone()));
+    g.invoke(
+        "_root",
+        "createEmptyMovieClip",
+        &[ExternalValue::String("c".into()), ExternalValue::Number(5.0)],
+    );
+    g.invoke(
+        "_root.c",
+        "loadMovie",
+        &[ExternalValue::String("img://portrait_a0".into())],
+    );
+    for _ in 0..3 {
+        g.tick(33.0);
+    }
+    let width = |g: &mut Gui| g.get_variable("_root.c._width");
+    assert_eq!(width(&mut g), ExternalValue::Number(f64::from(SIDE)));
+    assert_eq!(
+        drawn(&device, &mut g, (10, 10)),
+        [0xFF, 0, 0, 0xFF],
+        "the target, not the served copy"
+    );
+    fill(&device, &target, [0, 0, 0xFF, 0xFF]);
+    for _ in 0..3 {
+        g.tick(33.0);
+        assert_eq!(width(&mut g), ExternalValue::Number(f64::from(SIDE)), "never empty");
+    }
+    assert_eq!(drawn(&device, &mut g, (10, 10)), [0, 0, 0xFF, 0xFF], "drawn in place");
 }

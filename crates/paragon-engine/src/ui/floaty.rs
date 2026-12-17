@@ -12,10 +12,10 @@ use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-use paragon_core::gui::floaty::{Batch, BatchArray, Choices, FloatyLayer, FrameScene, edge_crossing};
+use paragon_core::gui::floaty::{Batch, BatchArray, FloatyLayer, FrameScene, edge_crossing};
 use paragon_data::tables::Tables;
 use paragon_gui::player::ExternalValue;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A list of the batch as the bridge takes it.
 fn external(array: BatchArray) -> ExternalValue {
@@ -341,7 +341,7 @@ fn update(
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
-    barks: Query<(Entity, &crate::conversation::dialogue::barks::Bark, &Text)>,
+    mut barks: MessageReader<crate::conversation::dialogue::barks::BarkText>,
     cutoff: Res<crate::camera::cutoff::Cutoff>,
     (ground, rooms): (
         Option<Res<crate::movement::ground::Ground>>,
@@ -351,13 +351,7 @@ fn update(
 ) {
     let (ready, stage, generation, options, scene_up) = {
         let t = tree.lock();
-        let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");
-        let options = Choices {
-            party_numbers: on("ShowPartyDamageNumbers"),
-            hostile_numbers: on("ShowHostileDamageNumbers"),
-            plot_assist: on("PlotAssist"),
-            subtitles: t.options.subtitles(),
-        };
+        let options = t.options.floaty_choices();
         (
             t.floaty_ready,
             t.floaty_stage,
@@ -434,7 +428,7 @@ fn update(
         data: InstallData::new(&install.0, None),
         heights: &names.heights,
         room_level: cutoff.rooms(),
-        ground: ground.as_deref().and_then(crate::movement::ground::Ground::walk),
+        ground: ground.as_deref(),
         rooms: &rooms,
     };
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).
@@ -444,19 +438,18 @@ fn update(
     // with the highlight key's `IsDown`; each reads its highlighted byte (+0x42D), which the pick set (controls.rs
     // `update_cursor`, `UpdateHighlightedObject` 0x0070D6E0 at 0x00713071).
     layer.markers(&frame, glow.key, &options); // 0x0070D340 at 0x007130EC
-    // The barks' lines (`CAmbientDialogManager::PlayLine` 0x006FE4A0), and the ended barks' (`EndEntry` 0x006FF020).
-    let playing: HashSet<u64> = barks.iter().map(|(entity, _, _)| entity.to_bits()).collect();
-    layer.end_entries(|entry| playing.contains(&entry));
-    for (entity, bark, text) in &barks {
-        layer.play_line(
-            &frame,
-            entity.to_bits(),
-            bark.line(),
-            bark.voiced(),
-            options.subtitles,
-            bark.speaker(),
-            &text.0,
-        );
+    // The barks' lines (`CAmbientDialogManager::PlayLine` 0x006FE4A0), each line's end (`Update` 0x006FF570) and the
+    // ended barks' (`EndEntry` 0x006FF020), as the barks tell them.
+    for told in barks.read() {
+        match told {
+            crate::conversation::dialogue::barks::BarkText::Show {
+                bark,
+                speaker,
+                has_voice,
+                text,
+            } => layer.play_line(&frame, bark.to_bits(), *has_voice, options.subtitles, *speaker, text),
+            crate::conversation::dialogue::barks::BarkText::Remove(bark) => layer.end_line(bark.to_bits()),
+        }
     }
     if !ready {
         return;
@@ -479,6 +472,7 @@ fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::gui::floaty::Choices;
 
     /// 0x006960C0's planes are the view's sides, each through the frustum's apex and two neighbouring corners (the
     /// `Cross` / `SetFromPointNormal` pairs 0x00696287-0x0069639B): the plane holds the three points, and its facing

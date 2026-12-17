@@ -74,17 +74,22 @@ pub(super) fn track_mode(
 }
 
 /// One of the two callers of `SetCategoryPaused` outside the sound events, `CClientExoApp::SetPaused` (0x005D6740), at
-/// each change it makes, inside the call, with the mode it is made in (its duck too:
-/// `paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
+/// each change it makes, inside the call, with the mode it is made in: its duck's play or stop carried out on the
+/// manager ([`crate::audio::ducking::carry_out`]) and the speech categories held or let go
+/// (`paragon_core::audio::ducking::Ducking::pause_changed`). The other is the switch's ([`picker_categories`]).
 pub(crate) fn pause_audio(
     change: On<paragon_core::world::state::timer::PauseChanged>,
     mixer: Option<ResMut<Mixer>>,
-    ducking: Option<ResMut<crate::audio::ducking::Ducking>>,
+    (ducking, listener): (Option<ResMut<crate::audio::ducking::Ducking>>, Option<Res<Listener>>),
 ) {
-    let (Some(mut mixer), Some(mut ducking)) = (mixer, ducking) else {
+    let (Some(mut mixer), Some(mut ducking), Some(listener)) = (mixer, ducking, listener) else {
         return;
     };
-    if let Some((categories, paused)) = ducking.0.pause_changed(change.paused, change.mode) {
+    let (sound, categories) = ducking.0.pause_changed(change.paused, change.mode);
+    if let Some(sound) = sound {
+        crate::audio::ducking::carry_out(&mut mixer, &listener, sound);
+    }
+    if let Some((categories, paused)) = categories {
         for category in categories {
             mixer.set_category_paused(category, paused);
         }

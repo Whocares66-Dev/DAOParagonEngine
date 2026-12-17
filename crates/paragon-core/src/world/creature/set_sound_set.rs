@@ -49,7 +49,7 @@ fn replace_project(creature: u32, current: &mut String, name: String) -> [Option
 
 fn tell_project_steps(world: &mut World, steps: [Option<ProjectStep>; 2]) {
     for step in steps.into_iter().flatten() {
-        world.tell(step);
+        world.tell(crate::gui::sound::SoundRequest::Project(step));
     }
 }
 

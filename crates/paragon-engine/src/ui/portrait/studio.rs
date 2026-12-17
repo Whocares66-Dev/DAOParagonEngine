@@ -69,6 +69,36 @@ impl Studio {
     }
 }
 
+/// The target a creature's renderer stands under, which a render again draws into (`PortraitRenderer::Setup` 0x007F3E20
+/// runs once a renderer): its portrait's name, where that is a picture of the studio's at `size` (not a static
+/// portrait, nor one made at another UI scale).
+fn standing_target(names: &PortraitNames, registered: &Registered, member: u32, size: u32) -> Option<String> {
+    let name = names.0.get(&member)?;
+    let pictures = registered.0.lock().unwrap();
+    let picture = pictures.get(&name.to_ascii_lowercase())?;
+    (picture.width == size && picture.height == size).then(|| name.clone())
+}
+
+/// `CCCreature::ReleasePortrait` (0x0069F470), as core tells it ([`paragon_core::gui::PortraitRelease`]): the
+/// creature's portrait renderer deleted, which is the studio's: its picture let go where no other creature shows it;
+/// asked again, it is made anew.
+pub(super) fn release(
+    mut releases: MessageReader<paragon_core::gui::PortraitRelease>,
+    mut studio: ResMut<Studio>,
+    mut names: ResMut<PortraitNames>,
+    registered: Res<Registered>,
+) {
+    for release in releases.read() {
+        studio.asked.remove(&release.creature);
+        studio.queue.retain(|&q| q != release.creature);
+        if let Some(name) = names.0.remove(&release.creature)
+            && !names.0.values().any(|used| used.eq_ignore_ascii_case(&name))
+        {
+            registered.0.lock().unwrap().remove(&name.to_ascii_lowercase());
+        }
+    }
+}
+
 /// Resets portrait studio queues, in-flight captures, and registered rendered portraits whenever a
 /// full rules-world replacement (save load, new game, or return to start menu) advances
 /// [`crate::scripting::rules::RulesReplaced`].
@@ -474,6 +504,7 @@ pub(super) fn make(
     compiling: Res<Compiling>,
     pending_assets: Option<Res<crate::world::level::pending::PendingAssets>>,
     settings: Option<Res<crate::settings::Settings>>,
+    mut drawn_portraits: MessageWriter<super::PortraitDrawn>,
 ) {
     // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet).
     let in_scene = |member: u32| -> bool {
@@ -522,7 +553,7 @@ pub(super) fn make(
             );
         }
         let key = name.to_ascii_lowercase();
-        let previous = names.0.insert(c.member, name);
+        let previous = names.0.insert(c.member, name.clone());
         let mut reg = registered.0.lock().unwrap();
         reg.insert(key, picture);
         if let Some(previous) = previous
@@ -531,6 +562,7 @@ pub(super) fn make(
             reg.remove(&previous.to_ascii_lowercase());
         }
         drop(reg);
+        drawn_portraits.write(super::PortraitDrawn { name });
         commands.entity(c.camera).despawn();
         commands.entity(c.light).despawn();
         commands.entity(c.scene).despawn();
@@ -679,9 +711,19 @@ pub(super) fn make(
         studio.asked.remove(&member);
         return;
     }
+    let size = studio.rendered_size.max(PORTRAIT_SIZE);
     // `PortraitRenderer::Setup` (0x007F3E20): the target's name, and the clone's appearance type and gender, by which
-    // its clips are found.
-    let setup = paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender);
+    // its clips are found. Setup runs once a renderer: a creature whose renderer stands (a picture of the studio's at
+    // this size under its name) is rendered again into that target under that name (`CCCreature::UpdatePortrait`
+    // 0x006AE2D0), so the movies showing it are drawn the new picture with no reload.
+    let setup = match standing_target(&names, &registered, member, size) {
+        Some(name) => paragon_core::gui::portrait::Setup {
+            name,
+            appearance,
+            gender,
+        },
+        None => paragon_core::gui::portrait::setup(&mut studio.counter, &tag, appearance, gender),
+    };
     let female = setup.gender == GENDER_FEMALE;
     let record = loaded
         .as_ref()
@@ -757,7 +799,6 @@ pub(super) fn make(
         warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
     let light = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
-    let size = studio.rendered_size.max(PORTRAIT_SIZE);
     let handle = gamma_target(&mut images, size, size);
     let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
     let camera = commands
@@ -911,6 +952,7 @@ mod tests {
         let (mut app, dir) = ask_test_app("face");
         app.init_resource::<Registered>()
             .init_resource::<Compiling>()
+            .add_message::<super::super::PortraitDrawn>()
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<DaoCharacter>>()
             .insert_resource(PortraitRig {
@@ -976,6 +1018,7 @@ mod tests {
         let (mut app, dir) = ask_test_app("own_textures");
         app.init_resource::<Registered>()
             .init_resource::<Compiling>()
+            .add_message::<super::super::PortraitDrawn>()
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<DaoCharacter>>()
             .init_resource::<PendingAssets>()
@@ -1118,6 +1161,71 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A creature rendered again keeps its renderer's target and name (Setup 0x007F3E20 runs once a renderer), so the
+    /// movies showing it load nothing again: a portrait of the studio's at the size stands; a static one, one at
+    /// another size, or none, does not.
+    #[test]
+    fn a_creature_rendered_again_keeps_its_targets_name() {
+        let mut names = PortraitNames::default();
+        let registered = Registered::default();
+        let picture = |side: u32| Picture {
+            width: side,
+            height: side,
+            rgba: vec![0; (side * side * 4) as usize],
+        };
+        names.0.insert(7, "portrait_Alistair0".into());
+        names.0.insert(8, "static_portrait".into());
+        registered
+            .0
+            .lock()
+            .unwrap()
+            .insert("portrait_alistair0".to_owned(), picture(146));
+        assert_eq!(
+            standing_target(&names, &registered, 7, 146).as_deref(),
+            Some("portrait_Alistair0")
+        );
+        assert_eq!(standing_target(&names, &registered, 7, 292), None, "another size");
+        assert_eq!(standing_target(&names, &registered, 8, 146), None, "a static portrait");
+        assert_eq!(standing_target(&names, &registered, 9, 146), None, "no portrait");
+    }
+
+    /// A portrait let go takes its name and its picture with it, and the creature is asked anew when it is a member
+    /// again. [CCCreature::ReleasePortrait 0x0069F470]
+    #[test]
+    fn a_released_portrait_is_let_go_and_asked_anew() {
+        use paragon_core::gui::PortraitRelease;
+        let mut app = App::new();
+        app.init_resource::<Studio>()
+            .init_resource::<PortraitNames>()
+            .init_resource::<Registered>()
+            .add_message::<PortraitRelease>()
+            .add_systems(Update, release);
+        let (follower, other) = (7, 8);
+        app.world_mut().resource_mut::<Studio>().asked.extend([follower, other]);
+        let mut names = app.world_mut().resource_mut::<PortraitNames>();
+        names.0.insert(follower, "portrait_follower0".into());
+        names.0.insert(other, "portrait_other1".into());
+        for name in ["portrait_follower0", "portrait_other1"] {
+            app.world().resource::<Registered>().0.lock().unwrap().insert(
+                name.to_owned(),
+                Picture {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0; 4],
+                },
+            );
+        }
+        app.world_mut().write_message(PortraitRelease { creature: follower });
+        app.update();
+        let names = &app.world().resource::<PortraitNames>().0;
+        assert!(!names.contains_key(&follower) && names.contains_key(&other));
+        let registered = app.world().resource::<Registered>().0.lock().unwrap();
+        assert!(!registered.contains_key("portrait_follower0") && registered.contains_key("portrait_other1"));
+        drop(registered);
+        let asked = &app.world().resource::<Studio>().asked;
+        assert!(!asked.contains(&follower) && asked.contains(&other));
     }
 
     #[test]

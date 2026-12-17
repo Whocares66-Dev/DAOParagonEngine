@@ -1,13 +1,12 @@
 use bevy::prelude::*;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
-use paragon_core::audio::voice;
 
 use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
 /// space; none plays it unattenuated (the controlled creature's own sounds). Nothing plays for an
-/// event that does not exist (the data names some that don't) or is out of earshot.
+/// event that does not exist (the data names some that don't).
 pub fn play_event(
     mixer: &mut Mixer,
     listener: &Listener,
@@ -47,6 +46,22 @@ fn refuses_ambient_vo(mixer: &Mixer, event: &crate::audio::soundbank::EventRef, 
     }
 }
 
+/// Part of `SoundEventInstance::Resolve` (0x005BA530), every instance's, a sound object's (`CreateEventInstance`
+/// 0x007C23D0) as well: the event of `path` ([`crate::audio::soundbank::SoundBank::event`], its own or the VO template
+/// listing it), none for a `music` event outside the group `cutscene` (0x005BAC30) or an ambient VO beyond
+/// sound_settings row 1's limit (0x005BA66C).
+pub fn resolve_event(mixer: &Mixer, path: &str, what: &str) -> Option<crate::audio::soundbank::EventRef> {
+    let Some(event) = mixer.bank.event(path) else {
+        debug!("sound: no event {path}");
+        return None;
+    };
+    if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), &event.event().category) {
+        debug!("sound: {what} {path} refused, a music event outside a cutscene");
+        return None;
+    }
+    (!refuses_ambient_vo(mixer, &event, what, path)).then_some(event)
+}
+
 /// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
 /// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument
 /// (0x005BAC80): asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its
@@ -66,26 +81,14 @@ pub fn start_event(
     if mixer.off || path.is_empty() {
         return Vec::new();
     }
-    let Some(event) = mixer.bank.event(path) else {
-        debug!("sound: no event {path}");
+    let Some(event) = resolve_event(mixer, path, what) else {
         return Vec::new();
     };
-    // A `music` event outside the group `cutscene` does not resolve (0x005BAC30).
-    if !paragon_core::audio::sound_manager::resolves_in_its_group(event.path(), &event.event().category) {
-        debug!("sound: {what} {path} refused, a music event outside a cutscene");
-        return Vec::new();
-    }
-    // Ambient VO beyond sound_settings row 1's limit is not started (the resolver, 0x005BA66C).
-    if refuses_ambient_vo(mixer, &event, what, path) {
-        return Vec::new();
-    }
     // FMOD_MODE: 0x10 is 3-D (else the event is heard as it is); 0x04000000 rolls it off along the
     // event's own curve out to its farthest distance, any other kind (log, linear) by the usual law
     // from the nearest, which fades but does not end (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
     let mode = event.event().mode;
     let attenuated = attenuated && mode & MODE_3D != 0;
-    let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
-    let max = sound_event::max_distance(mode, event.effective_max_distance());
     // The start's cutscene block (0x005BAD48..0x005BADF9), on the category as the event names it.
     let block = paragon_core::audio::sound_manager::cutscene_start(
         cutscene_scale,
@@ -95,18 +98,9 @@ pub fn start_event(
         mixer.settings.conversation_scale,
     );
     let scale = block.and_then(|b| b.scale).unwrap_or(1.0);
-    let reach = voice::rolloff_reach(max, scale, custom_rolloff);
+    // No distance refuses the start (`PlayOneShot` 0x005BC7F0, `Start` 0x005BAC80): an instance beyond its reach is
+    // FMOD's virtual voice, kept with its orders and timeline, heard once the listener comes near.
     let distance = listener_distance(listener, at);
-    if attenuated && sound_event::out_of_earshot(distance, reach) {
-        debug!(
-            "sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)",
-            at.distance(listener.at)
-        );
-        // The bound stands for FMOD's virtual voice, met in the event's own start (slot 0x0C, 0x005BAE26): `Start` has
-        // already run `OnStart` and handed the track (0x005BACD2..0x005BAD02), so the instance starts with no voice.
-        mixer.on_start(&[], &event);
-        return Vec::new();
-    }
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
     // layers of a weapon's swish fade in over it.
     let heard = attenuated.then_some((at, scale));

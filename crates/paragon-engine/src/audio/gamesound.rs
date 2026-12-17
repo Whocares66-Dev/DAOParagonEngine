@@ -16,7 +16,6 @@ use crate::audio::mixer::Mixer;
 use crate::audio::music::MusicCommand;
 use crate::audio::soundbank::SoundBank;
 use bevy::prelude::*;
-use paragon_core::audio::sound_set::ProjectStep;
 use paragon_core::gui::sound::SoundRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,7 +62,6 @@ impl Plugin for GameSoundPlugin {
         crate::audio::occlusion::register(app);
         app.add_plugins(crate::audio::creature_sound::CreatureSoundPlugin)
             .init_resource::<cutscene::CutsceneVoices>()
-            .add_message::<ProjectStep>()
             .add_message::<SoundRequest>()
             .add_systems(
                 Update,

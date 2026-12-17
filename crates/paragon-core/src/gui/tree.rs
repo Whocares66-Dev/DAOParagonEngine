@@ -105,9 +105,12 @@ pub struct Tree {
     pub map_motion: Option<(bool, bool)>,
     /// The journal screen's data.
     pub journal: JournalView,
-    /// The popup movie's box is up and has the pointer and the keys: an engine box shown (`ShowPendingDialogBox`
-    /// 0x0060BA80), a movie's own (`GUI.ShowDialogBox`, 0x0060BB60) or the item split (0x0060B960), until its close.
-    /// Not the GUI system's box byte (+0x1FA), which only the engine's box sets ([`crate::gui::Interface::popup_up`]).
+    /// An engine box is up (`ShowPendingDialogBox` 0x0060BA80) and the popup movie is the front screen, until the box's
+    /// close (`DialogBoxClosedMessage` 0x0060FB50, which every engine box's button sends). A movie's own box
+    /// (`GUI.ShowDialogBox` 0x0060BB60, the item split 0x0060B960) sets nothing: its movie holds the keys by its
+    /// `GUIPopup` input context, pushed as it shows the box and popped as it hides it, and its buttons send their
+    /// callbacks (`GUI.InvokeCallback`), which close nothing (0x0060ED40). Not the GUI system's box byte (+0x1FA,
+    /// [`crate::gui::Interface::popup_up`]), which the engine's box sets as well.
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,

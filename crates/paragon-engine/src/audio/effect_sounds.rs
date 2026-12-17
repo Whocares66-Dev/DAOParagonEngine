@@ -77,7 +77,7 @@ pub(crate) fn effect_sounds(
             continue;
         }
         for v in voice.drain(..) {
-            mixer.stop_event(v);
+            mixer.stop_event(v, false);
         }
         // Which sound, and none for a phase whose clip the tree lacks, is core's (`EffectLife::sound`).
         let Some(sound) = effect.life.sound() else {
@@ -141,7 +141,7 @@ pub(crate) fn effect_sounds(
         stops.0.append(&mut audio.duration);
     }
     for id in stops.0.drain(..) {
-        mixer.stop_event(id);
+        mixer.stop_event(id, false);
     }
 }
 

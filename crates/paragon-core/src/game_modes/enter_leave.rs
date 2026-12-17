@@ -63,10 +63,12 @@ pub(crate) struct DialogModeState {
 }
 
 /// `GameModeGUI`'s finished attribute (`IsFinished` 0x00718730), set by `SetFinished` (0x00717BA0) and cleared by the
-/// enter.
+/// enter; and its +0x95, whether the leave pops every full-screen screen: set by the enter (0x0071880C), cleared where
+/// a load takes the world map up as its screen (`UseWorldMapAsScreen` 0x006C6060).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GuiModeState {
     pub(crate) finished: bool,
+    pub(crate) pop_full_screens_on_leave: bool,
 }
 
 impl World {
@@ -198,14 +200,26 @@ impl World {
     /// 0x00718870) and the game paused (`SetPaused(1, 0)` at 0x0071887E). The default character's selection and the
     /// screen's show are the host's, on the mode entered.
     fn gui_mode_enter(&mut self) {
-        self.mode_states_mut().gui.finished = false;
+        self.mode_states_mut().gui = GuiModeState {
+            finished: false,
+            pop_full_screens_on_leave: true,
+        };
         self.interface_mut().gui_was_paused = self.paused();
         self.set_paused(true, false);
     }
 
-    /// `GameModeGUI::Leave` (0x007188C0): the game unpaused where it is paused and was not when the mode was entered
-    /// (`SetPaused(0, 0)` at 0x007189A4).
+    /// `GameModeGUI::Leave` (0x007188C0), in order: the input mode let go (the host's input groups); every full-screen
+    /// screen popped where +0x95 still stands (`PopAllFullScreens`, told the host's screens as
+    /// [`crate::gui::PopAllFullScreens`], which it carries out before the frame's screens are read); `GameMode::Leave`;
+    /// the tutorials off where there is a module (`TutorialControl::SetEnabled(0)`); the game unpaused where it is
+    /// paused and was not when the mode was entered (`SetPaused(0, 0)` at 0x007189A4).
     fn gui_mode_leave(&mut self) {
+        if self.mode_states().gui.pop_full_screens_on_leave {
+            self.tell(crate::gui::PopAllFullScreens);
+        }
+        if self.get(self.module()).is_some() {
+            self.interface_mut().tutorials.enabled = false;
+        }
         if self.paused() && !self.interface().gui_was_paused {
             self.set_paused(false, false);
         }

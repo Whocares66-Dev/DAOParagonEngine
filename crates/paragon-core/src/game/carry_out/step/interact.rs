@@ -178,7 +178,11 @@ fn play_phase<N>(
             .placed
             .then_some(ClipRequest::new(st.partner, own.initiator, table, id))
             .and_then(|r| compute_clip_placement(cx.game.world, data, object, &r));
-        host.play_row(cx.game.world, row, placed_blend(placement.as_ref()), looping);
+        // `PlayClipWithPlacement` (0x007A6C10): `Play(row, 1.0, -2.0, 1)`, or placed `PlayClipTimed` (0x007A4D50)'s
+        // `Play(row, 1.0, rate, resetSyncRate)`, the placement's byte the constructor leaves 0 (0x007A23F0) and only
+        // `PlayClipOnce` (0x007A5E80) sets: a placed interaction keeps its pair.
+        let blend = placed_blend(placement.as_ref()).code();
+        crate::animation::play::played(cx.game.world, cx.game.tables, object, row, 1.0, blend, !own.placed);
         if let Some(placement) = placement {
             host.clip_placed(cx.game.world, row, length, placement);
         }

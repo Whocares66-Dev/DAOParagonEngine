@@ -99,10 +99,10 @@ pub(super) fn shoot(
     // How long the arrow is heard to fly (prj_base's flight of the weapon's projectile), for its launch's sound.
     let flight = crate::game::combat::attack::reach::ranged_flight_seconds(f, object, target);
     let row = crate::game::combat::attack::reach::ranged_projectile(f, object);
-    match host.clip(AIM) {
-        Some(_) => host.play_at(AIM, aim_speed, None),
-        None => host.play_pause(),
-    }
+    // The aim's PlayAnimation (`QueueAimFireIfSeen` 0x007A4DD0: row 0xF9 at its length over the attack's duration,
+    // float 3), its play `Play(0xF9, speed, 2.5, 1)` (0x007A4390, the default blend).
+    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
+    crate::animation::play::played(f.world, f.tables, object, AIM, aim_speed, blend, true);
     let results = swing.hands.map(|h| h.result);
     host.say(format!(
         "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {aim_seconds:.2} s, wait {wait:.2} s, fire {fire_seconds:.2} s"

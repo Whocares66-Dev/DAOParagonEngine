@@ -289,7 +289,10 @@ fn gui_mode_app(tree: &SharedTree) -> App {
     rules::rules_into(app.world_mut(), paragon_core::world::World::default());
     app.insert_resource(tree.clone())
         .init_resource::<Time<Virtual>>()
-        .add_systems(Update, (screen_pause, frame_head).chain());
+        .add_systems(
+            Update,
+            (screen_pause, frame_head, mode::pop_full_screens_on_leave).chain(),
+        );
     app
 }
 
@@ -315,6 +318,27 @@ fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
     app.update();
     assert_ne!(mode(&app), GameMode::Gui);
     assert!(!paused(&app), "the leave unpauses");
+}
+
+/// A mode that takes the GUI mode's place (here a conversation's, at the frame's head) has the leave pop every screen,
+/// the store's let go with its scene, in the frame of the switch. [GameModeGUI::Leave 0x007188C0: PopAllFullScreens;
+/// GUIStore::Close 0x00729820]
+#[test]
+fn game_mode_gui_leave_0x007188c0_pops_the_screens_in_the_frame_it_is_left() {
+    let tree = tree_with(Screen::Store);
+    let mut app = gui_mode_app(&tree);
+    app.update();
+    assert_eq!(mode(&app), GameMode::Gui);
+    tree.lock().store = Some(Default::default());
+    let w = rules::rules_mut(app.world_mut());
+    w.set_game_mode(GameMode::Fixed, true);
+    w.finish_gui_mode();
+    // The switch at the frame's head, then the frame's screens: the leave's pop is carried out before they are read.
+    w.update_game_mode(&mut NoHost);
+    assert_eq!(mode(&app), GameMode::Fixed);
+    app.update();
+    assert!(!tree.lock().any_screen());
+    assert!(tree.lock().store.is_none());
 }
 
 /// Entered with the game paused already, the enter's pause changes nothing and +0x94 is set (0x00718870), so the

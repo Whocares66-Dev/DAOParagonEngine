@@ -117,7 +117,7 @@ pub(crate) fn stop_all_sounds(
     for StopAllSounds(entity) in stops.read() {
         if let Ok(mut voice) = voices.get_mut(*entity) {
             for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
-                mixer.stop_event(id);
+                mixer.stop_event(id, false);
             }
             voice.body.clear();
             voice.weapon.clear();

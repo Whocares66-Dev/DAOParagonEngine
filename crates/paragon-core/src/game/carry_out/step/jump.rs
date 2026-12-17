@@ -99,7 +99,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, args: JumpArg
         // (#604).
         let pause = crate::game::performing::PAUSE_ROW;
         let fifth = crate::game::performing::BLEND_CODE_FIFTH;
-        crate::animation::play::played(cx.game.world, cx.game.tables, object, pause, fifth, true);
+        crate::animation::play::played(cx.game.world, cx.game.tables, object, pause, 1.0, fifth, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;

@@ -67,7 +67,6 @@ impl Plugin for ScriptPlugin {
             .add_observer(death_restarted)
             .init_resource::<ScriptCache>()
             .init_resource::<HostOrders>()
-            .init_resource::<crate::frame::ClockHolds>()
             .init_resource::<crate::creature::character::HeroMorphs>()
             .init_resource::<performer::play_rows::LoopingRows>()
             .add_systems(PreStartup, ensure_script_host)
@@ -257,9 +256,8 @@ impl Plugin for ScriptPlugin {
                     .after(crate::frame::frame_step),
             )
             // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip
-            // set weighs its clips. Object visibility (`show_active`) runs after `CameraSystems::Write` so both
-            // cutscene `CutHidden` (written in `Update`) and dialogue `ShotHidden` (written by `line_camera` in
-            // `PostUpdate`) take effect on Frame 0 before visibility propagation.
+            // set weighs its clips. Object visibility (`show_active`) runs after `CameraSystems::Write` so the
+            // cutscene's `CutHidden` (written in `Update`) takes effect on Frame 0 before visibility propagation.
             .configure_sets(
                 PostUpdate,
                 ShowActiveSet

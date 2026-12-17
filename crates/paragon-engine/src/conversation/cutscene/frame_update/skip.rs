@@ -21,10 +21,9 @@ pub(in crate::conversation::cutscene) fn skip(
     frame: Option<SkipKeys>,
     cutscenes: Option<ResMut<Cutscenes>>,
     dialogue: Option<Res<Dialogue>>,
-    movies: Option<ResMut<crate::ui::video::Movies>>,
-    music: Option<MessageWriter<crate::audio::music::MusicCommand>>,
+    movies: Option<Res<crate::ui::video::Movies>>,
 ) {
-    let (Some(mut f), Some(mut cutscenes), Some(mut movies)) = (frame, cutscenes, movies) else {
+    let (Some(mut f), Some(mut cutscenes), Some(_)) = (frame, cutscenes, movies) else {
         return;
     };
     let asked = cutscenes.skip;
@@ -66,23 +65,31 @@ pub(in crate::conversation::cutscene) fn skip(
         commands.queue(skip_dialogue);
         return;
     }
-    let Some(playing) = cutscenes.playing.as_mut() else {
+    commands.queue(skip_script_cut);
+}
+
+/// A script cut's Skip (`HandleMessage_SkipCutsceneMessage` 0x00691D60, core's `CutsceneMode::skip`): to its next
+/// marker, whose jump the clock's next update makes; with none left to its end, the music handed back by the seek, the
+/// movie stopped here before the cut is let go.
+fn skip_script_cut(world: &mut World) {
+    use paragon_core::conversation::cutscene::cutscene_mode::{CutsceneMode, CutsceneSkip};
+    let Some(mut playing) = world
+        .resource_mut::<Cutscenes>()
+        .bypass_change_detection()
+        .playing
+        .take()
+    else {
         return;
     };
-    let sought = playing.skip_cutscene();
-    if sought {
-        // The clock's next update goes to the marker and resets the actors (`update`).
+    let skipped = CutsceneMode::skip(&mut playing.player, crate::scripting::rules::rules_mut(world));
+    if skipped == CutsceneSkip::ToMarker {
         info!("cutscene {}: seeking to its next skip marker", playing.name);
-        return;
+    } else {
+        world.resource_mut::<crate::ui::video::Movies>().skip_cut();
+        info!("cutscene {} skipped to its end", playing.name);
     }
-    // No marker left: the music hands back to `main` (SeekToNextSkipMarker 0x007CF2E0), from either skip (0x0068DCA8,
-    // 0x00691E23).
-    if let Some(mut music) = music {
-        music.write(crate::audio::music::MusicCommand::ReturnToMain);
-    }
-    // A seek stops the movie in its own step; a skip to the end stops it here before the cut is let go.
-    movies.skip_cut();
-    info!("cutscene {} skipped to its end", playing.name);
+    let mut cutscenes = world.resource_mut::<Cutscenes>();
+    cutscenes.playing = Some(playing);
 }
 
 /// A line skip offers replies whose availability conditions can run arbitrary scripts.
@@ -92,7 +99,7 @@ fn skip_dialogue(world: &mut World) {
     let Some(mut playing) = cutscenes.bypass_change_detection().playing.take() else {
         return;
     };
-    let result = Dialogue::cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker());
+    let result = Dialogue::cut_skipped(world, &mut |world| playing.player.seek_to_next_skip_marker(world));
     let changed = match result {
         Some(SkipDialog::Sought) => {
             info!("cutscene {}: seeking to its next skip marker", playing.name);
@@ -108,8 +115,5 @@ fn skip_dialogue(world: &mut World) {
     cutscenes.bypass_change_detection().playing = Some(playing);
     if changed {
         cutscenes.set_changed();
-    }
-    if matches!(result, Some(SkipDialog::Passed { .. })) {
-        world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
     }
 }

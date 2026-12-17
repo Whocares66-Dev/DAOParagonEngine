@@ -175,7 +175,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         retry: bool,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::math::Vec2> {
-        let ground = crate::movement::ground::walk_scene();
+        let ground = crate::movement::ground::current();
         crate::world::doors::use_spot(
             self.install,
             grid,
@@ -204,7 +204,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
-        let ground = crate::movement::ground::walk_scene();
+        let ground = crate::movement::ground::current();
         crate::scripting::attack::shot_sight(ground.as_ref(), ray, target)
     }
 
@@ -268,32 +268,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             && let Some(&(node, _)) = performer.clips.get(&row)
         {
             transitions.play(&mut rows, &mut player, row, node, BLEND).repeat();
-        }
-    }
-
-    fn play_row(
-        &mut self,
-        world: &mut RulesWorld,
-        row: i32,
-        blend: paragon_core::game::commands::animation::Blend,
-        looping: bool,
-    ) {
-        if let Some((mut performer, mut player, mut transitions, mut rows)) = self.playback(world)
-            && performer.clip(row).is_some()
-        {
-            let stance = performer.stance_wanted;
-            crate::scripting::performer::stepping::play_row(
-                performer.bypass_change_detection(),
-                &mut transitions,
-                &mut rows,
-                &mut player,
-                row,
-                blend,
-                looping,
-            );
-            if stance != performer.stance_wanted {
-                performer.set_changed();
-            }
         }
     }
 

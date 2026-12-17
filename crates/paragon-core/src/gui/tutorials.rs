@@ -173,12 +173,10 @@ impl TutorialControl {
         }
         if new.is_explore_or_combat() {
             self.enabled = true;
-        } else if (old.is_explore_or_combat() && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
-            || old == GameMode::Gui
-        {
-            // Leaving explore or combat (not into the GUI mode; into loading only unless the call answers 3), leaving
-            // the GUI mode (0x007188C0). `SetEnabled`'s only other caller is the Escape menu's show
-            // ([`crate::world::World::gui_main_menu_on_show`]).
+        } else if old.is_explore_or_combat() && new != GameMode::Gui && (new != GameMode::Loading || answer != 3) {
+            // Leaving explore or combat (not into the GUI mode; into loading only unless the call answers 3). The GUI
+            // mode's leave (0x007188C0) is its own, with a module; `SetEnabled`'s only other caller is the Escape
+            // menu's show ([`crate::world::World::gui_main_menu_on_show`]).
             self.enabled = false;
         }
     }

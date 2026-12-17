@@ -98,6 +98,22 @@ fn corpse_box_correction_reaches_native_cursor_raycast() {
     }
 }
 
+/// Improvement over the exe (A49): `ReadPHYShape` 0x00589DB0 keeps a body bag's box as written, and the shipped
+/// decayed bone piles' boxes are 3 to 7 mm thin and sink into slopes, so the cursor's ray (0x0070B590) misses them;
+/// Paragon thickens such a box and lifts it, so a ray 0.35 m up across a 5 mm bag meets it.
+#[test]
+fn a_thin_corpse_bag_is_thickened_and_lifted_for_the_cursor() {
+    use super::super::tests::{PHY_BOX, phy_with_box_dimensions};
+    let phy = phy_with_box_dimensions(&[(PHY_BOX, [0.0; 3], true)], 6065, [0.5, 0.5, 0.005]);
+    let parsed = ParsedModel::parse(&phy, &[], true).unwrap();
+    let ground = Ground::empty();
+    ground
+        .add_placeable_parsed(7, &parsed, [0.0; 3], Quat::IDENTITY.to_array(), true, false)
+        .unwrap();
+    let hits = ground.cursor_hits([-2.0, 0.0, 0.35], Vec3::X.to_array());
+    assert_eq!(hits.iter().map(|h| h.1).collect::<Vec<_>>(), [Some(7)], "{hits:?}");
+}
+
 #[test]
 fn proof_written_zero_mask_disables_placeable_hits() {
     // SetCollisionBlocking 0x0074D350 and PhysicsActor::SetGroupsMask 0x0081E5F0

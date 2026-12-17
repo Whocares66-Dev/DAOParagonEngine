@@ -8,7 +8,7 @@ use paragon_types::GameMode;
 use crate::categories::ALL_CATEGORIES;
 use crate::categories::set_category;
 use crate::categories::set_paused_categories;
-use crate::music_ducks::MusicDucks;
+use crate::music_ducks::{DuckSound, MusicDucks};
 
 use super::{DuckEnvelope, DuckOrder, ON_CUTSCENE, ON_DEATH, ON_GAME_LOADING, ON_GAME_PAUSE};
 
@@ -47,12 +47,14 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     ///   other of the two is entered (0x005BD39C, 0x005BD3CF), `OnGameLoading` (0x005BD433).
     ///
     /// A play is a new instance with its own ducks (`ForScript_PlaySound` 0x005BC7F0), a stop ends every instance of
-    /// the event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own. Then, every frame,
-    /// the music's ducks ([`MusicDucks::update_ducks`], 0x005BD481). The rest of the frame is [`Ducking::step`].
+    /// the event (`ForScript_StopSound` 0x005BA100), whose ducks then hold and release on their own: the answer, in
+    /// order, for the host's manager. Then, every frame, the music's ducks ([`MusicDucks::update_ducks`], 0x005BD481).
+    /// The rest of the frame is [`Ducking::step`].
     ///
     /// Then the category ducking events (0x005BD486..0x005BD52C) are the host's to play while
     /// [`super::CategoryDucking::sounding`] names them, as the sources it hands [`Ducking::step`].
-    pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) {
+    pub fn update_ducking(&mut self, mode: GameMode, track: Option<&str>, music_gain: f32) -> Vec<DuckSound> {
+        let mut sounds = Vec::new();
         let last = std::mem::replace(&mut self.last_mode, mode);
         if last != mode {
             let entered = match mode {
@@ -62,9 +64,7 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
                 GameMode::Loading => Some(ON_GAME_LOADING),
                 _ => None,
             };
-            if let Some(path) = entered {
-                self.music.play_sound(path);
-            }
+            sounds.extend(entered.map(DuckSound::Play));
             let left = match last {
                 GameMode::Dead => Some(ON_DEATH),
                 GameMode::Dialog if mode != GameMode::Cutscene => Some(ON_CUTSCENE),
@@ -72,11 +72,10 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
                 GameMode::Loading => Some(ON_GAME_LOADING),
                 _ => None,
             };
-            if let Some(path) = left {
-                self.music.stop_sound(path);
-            }
+            sounds.extend(left.map(DuckSound::Stop));
         }
-        self.music.update_ducks(track, music_gain);
+        sounds.extend(self.music.update_ducks(track, music_gain));
+        sounds
     }
 
     /// Part of `CClientExoApp::SetPaused` (0x005D6740): what it does to the sound once the pause is let (the flag itself, the
@@ -92,24 +91,30 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     ///
     /// So a pause held into another mode (a screen opened over the player's pause, whose own `SetPaused(1)` changes
     /// nothing) keeps its duck until the unpause, and one begun in a screen starts none on the way back. The answer is
-    /// the categories and the flag for the host to give `SoundManager::SetCategoryPaused` ([`set_paused_categories`]).
+    /// the sound for the host's manager ([`DuckSound`]), and the categories and the flag for the host to give
+    /// `SoundManager::SetCategoryPaused` ([`set_paused_categories`]).
     ///
     /// Left: the `UserPaused` attribute (+0xE8, set to byPlayer at 0x005D69FA), which only a binding reads, and the
     /// paused ticks (+0xF8 and +0xFC, 0x005D6A07 and 0x005D6A1D), which only the shutdown telemetry (0x005D5640) reads.
-    pub fn pause_changed(&mut self, paused: bool, mode: GameMode) -> Option<(&'static [&'static str], bool)> {
+    pub fn pause_changed(
+        &mut self,
+        paused: bool,
+        mode: GameMode,
+    ) -> (Option<DuckSound>, Option<(&'static [&'static str], bool)>) {
         if self.game_paused == paused {
-            return None;
+            return (None, None);
         }
         self.game_paused = paused;
-        if !paused {
-            self.music.stop_sound(ON_GAME_PAUSE);
-        } else if matches!(
-            mode,
-            GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
-        ) {
-            self.music.play_sound(ON_GAME_PAUSE);
-        }
-        set_paused_categories(paused, mode)
+        let sound = if paused {
+            matches!(
+                mode,
+                GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
+            )
+            .then_some(DuckSound::Play(ON_GAME_PAUSE))
+        } else {
+            Some(DuckSound::Stop(ON_GAME_PAUSE))
+        };
+        (sound, set_paused_categories(paused, mode))
     }
 
     /// Whether the source has ducks (playing, or released and kept for its next start).

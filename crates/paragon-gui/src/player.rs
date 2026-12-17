@@ -467,6 +467,26 @@ impl Gui {
         bound
     }
 
+    /// Gives the pictures the movie loads from `url` (`img://name`, up to its query) the texture `texture` (Rgba8Unorm,
+    /// on the movie's device) in place of their own, as the engine resolves an image URL to a texture of its own (a
+    /// portrait's render target, `PortraitRenderer::Setup` 0x007F3E20): what is drawn into the texture shows at once,
+    /// with no reload. For the loads after the call; false on a renderer that is not the device's.
+    pub fn bind_url_bitmap(&mut self, url: &str, texture: wgpu::Texture) -> bool {
+        let bound = self.with_player(|player| {
+            let renderer: &mut dyn std::any::Any = player.renderer_mut();
+            let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
+                return false;
+            };
+            let handle = backend.register_texture(texture);
+            player.set_url_bitmap_handle(url, handle);
+            true
+        });
+        if bound {
+            self.dirty = true;
+        }
+        bound
+    }
+
     /// The engine's side, after the player is made.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         *self.shared.host.borrow_mut() = Some(host);

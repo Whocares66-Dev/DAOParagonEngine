@@ -32,7 +32,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use paragon_core::game::combat::CreatureData;
-use paragon_core::game::party::{PartyData, selection::controlled};
+use paragon_core::game::party::PartyData;
 use paragon_core::gui::full_screen::Screen;
 use paragon_core::gui::panels::party::{PickerView, StageHit, pick_entry_under_cursor};
 use paragon_core::input::pick::SELECTION;
@@ -40,7 +40,6 @@ use paragon_core::world::ActiveModule;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::Objects;
-use paragon_core::world::state::{object::place::Place, script_variables::ScriptState};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -199,58 +198,28 @@ fn stage_takes_press(pressed: bool, mouse_over_interface: bool) -> bool {
     pressed && !mouse_over_interface
 }
 
-/// A stage click only changes the picker's slots. Selecting outside camp requests a portrait only
-/// when the follower does not already have a rendered portrait, avoiding a token-swap flicker.
-fn select_under_cursor(
-    In(who): In<u32>,
-    tree: Res<SharedTree>,
-    party: Res<PartyData>,
-    table: Res<Objects>,
-    places: Query<&Place>,
-    scripts: Query<&ScriptState>,
-    portrait_names: Option<Res<crate::ui::portrait::PortraitNames>>,
-    mut portraits: MessageWriter<paragon_core::gui::PortraitRender>,
-) {
-    use paragon_core::game::party::membership::{ACTIVE, AVAILABLE, leader};
-    use paragon_core::game_modes::screens::{PICKER_FREE, PICKER_MOST, PP_GUI_STATUS_USE};
-
+/// The stage's click: `GameModePartyPicker::HandleMessage_SelectPartyMemberUnderCursorMessage` (0x00768AE0, core's
+/// port, which toggles the entry and has a portrait rendered again away from camp), on the entry `who` the update
+/// picked under the pointer, the pointer not over the interface ([`stage_takes_press`]).
+fn select_under_cursor(In(who): In<u32>, world: &mut World) {
+    let Some(tree) = world.get_resource::<SharedTree>().cloned() else {
+        return;
+    };
     let mut t = tree.lock();
-    if !t.picker_phase.runs() || t.picker_status != PP_GUI_STATUS_USE {
-        return;
-    }
+    let status = t.picker_status;
+    let phase = t.picker_phase;
     let Some(picker) = t.picker.as_mut() else { return };
-    let state = party.membership.record(who).map(|follower| follower.state.script());
-    if who == leader(&party) || !matches!(state, Some(ACTIVE | AVAILABLE)) {
-        return;
+    let rules = paragon_core::world::World::from_ecs_mut(world);
+    if paragon_core::game_modes::screens::handle_message_select_party_member_under_cursor_message(
+        rules,
+        &mut picker.chosen,
+        &phase,
+        status,
+        false,
+        Some(who),
+    ) {
+        info!("party picker: {who} toggled, chosen {:?}", picker.chosen);
     }
-    let chosen = &mut picker.chosen;
-    if let Some(slot) = chosen.iter_mut().find(|slot| **slot == who) {
-        *slot = PICKER_FREE;
-        while chosen.last() == Some(&PICKER_FREE) {
-            chosen.pop();
-        }
-    } else {
-        if chosen.iter().filter(|&&id| id != PICKER_FREE).count() >= PICKER_MOST {
-            return;
-        }
-        let in_camp = table
-            .entity(controlled(&party))
-            .and_then(|entity| places.get(entity).ok())
-            .and_then(|place| table.entity(place.area))
-            .and_then(|area| scripts.get(area).ok())
-            .and_then(|script| script.locals.ints.get("AREA_PARTY_CAMP"))
-            .is_some_and(|camp| *camp != 0);
-        let has_portrait = portrait_names.is_some_and(|names| names.0.contains_key(&who));
-        if !in_camp && !has_portrait {
-            portraits.write(paragon_core::gui::PortraitRender { creature: who });
-        }
-        if let Some(slot) = chosen.iter_mut().find(|slot| **slot == PICKER_FREE) {
-            *slot = who;
-        } else {
-            chosen.push(who);
-        }
-    }
-    info!("party picker: {who} toggled, chosen {chosen:?}");
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -449,7 +418,7 @@ fn pointer_over(
                 let owner = Some(o.0);
                 if let Some((_, Some(model), creature)) = object(o.0) {
                     let (ps, height) = body_size(&install.0, creature, model);
-                    let (a, b, r) = selection_capsule(at.translation(), ps, height);
+                    let (a, b, r) = selection_capsule(at.translation(), ps, height, false);
                     if let Some(t) = body_hit(ray, a, b, r) {
                         let groups = SELECTION;
                         met.push((t, StageHit { owner, groups }));
@@ -554,20 +523,6 @@ pub(crate) fn close_step(
     info!("party picker: closed, the party {:?}", party.membership.active());
 }
 
-/// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer
-/// true), so the area stands while it is up. core's `GameMode::runs_world` holds the AI pass the same way; the app's
-/// other systems have no such gate, so the virtual clock is held for them while the picker is up (the ledger's row for
-/// 0x005C5E80). It is no pause of the game's: the exe's picker calls no `SetPaused`, so the world's flag is left as it
-/// is.
-pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::ClockHolds>>) {
-    let up = tree.lock().picker.is_some();
-    if let Some(mut holds) = holds
-        && holds.picker != up
-    {
-        holds.picker = up;
-    }
-}
-
 /// Escape starts the picker's closing cover without changing the party.
 pub(crate) fn keys(
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -588,7 +543,7 @@ mod scene_tests {
     use super::*;
 
     #[test]
-    fn a_stage_click_reuses_a_free_slot_and_requests_a_portrait_only_when_selecting() {
+    fn a_stage_click_reuses_a_free_slot_and_renders_the_portrait_again_at_each_selection() {
         use paragon_core::game::party::membership::{AVAILABLE, set_follower_state};
         use paragon_core::game_modes::screens::{PICKER_FREE, PP_GUI_STATUS_USE};
         use paragon_core::gui::PortraitRender;
@@ -632,7 +587,8 @@ mod scene_tests {
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, PICKER_FREE, 100]);
         assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
 
-        // Selecting a follower whose portrait is already registered does not trigger a redundant re-render.
+        // `SelectEntry` 0x00766040 has `UpdatePortrait` (0x006AE2D0) render a follower that has a portrait again too:
+        // into its standing target, under its name, which the movies show live.
         let mut names = crate::ui::portrait::PortraitNames::default();
         names.0.insert(follower, "portrait_follower0".into());
         app.insert_resource(names);
@@ -640,7 +596,7 @@ mod scene_tests {
             .run_system_cached_with(select_under_cursor, follower)
             .unwrap();
         assert_eq!(tree.lock().picker.as_ref().unwrap().chosen, [hero, follower, 100]);
-        assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 1);
+        assert_eq!(app.world().resource::<Messages<PortraitRender>>().len(), before + 2);
     }
 
     /// A press over a movie's drawing (the Accept button, its frame) shall not reach the stage, whether or not a

@@ -85,6 +85,7 @@
 //! 22. Three tests in `commands/queue.rs` (`ApplyEffect` type 2, `PlayMissEvadeReaction`) are the effects' and
 //!     combat's: left in place while those areas are reworked, to move to them after.
 
+use crate::ai::movement::anim_controller::MovementEvent;
 use crate::ai::movement::frame_step::{Frame, StopClip};
 use crate::ai::movement::frame_update::MovementAnimation;
 use crate::ai::movement::movement_controller::{MovementController, StandingTurn};
@@ -438,7 +439,9 @@ impl MovementAnimation<()> for StageClips {
         // The stage's loops are no rows of the loop lists: their event 25 names the stop in any mode (0x00A6C1CB).
         const STAGE_LOOP_ROW: i32 = 0;
         if flags.moves() {
-            controller.anim.on_set_transition(STAGE_LOOP_ROW, STOP_ROW);
+            controller
+                .anim
+                .on_anim_event(MovementEvent::SetTransition(STAGE_LOOP_ROW, STOP_ROW));
         }
     }
 }
@@ -565,6 +568,8 @@ fn step_body(
         };
         step_commands(&mut cx, body);
     }
+    body.carrier.now = now;
+    body.carrier.hear_plays(f.world, id);
     fighters.insert(id, std::mem::take(&mut body.carrier));
 }
 
@@ -588,6 +593,8 @@ pub(crate) struct Stage {
     /// deliveries made ([`Stage::queued`]).
     pub(crate) scripts: Option<Book>,
     pub(crate) data: Option<&'static (dyn Data + Sync)>,
+    /// How many of core's plays ([`crate::animation::play::Played`]) the bodies were given.
+    played: usize,
 }
 
 impl Stage {
@@ -604,6 +611,7 @@ impl Stage {
             heard: Heard::default(),
             scripts: None,
             data: None,
+            played: 0,
         }
     }
 
@@ -751,7 +759,29 @@ impl Stage {
         crate::frame::update_creatures(&mut f.game, ms, false, &crate::frame::OpenHost, &mut |f, id| {
             step_body(f, bodies, fighters, id, now, ms);
         });
+        self.take_played();
         self.move_playheads(ms / 1000.0);
+    }
+
+    /// The rows core's plays handed the bodies ([`crate::animation::play::Played`]), as each body was asked: its blend
+    /// the call's (-1.0 at once; the code -2.0 a fifth of the step, which the stage's tables give as 0 ms, a rate
+    /// without end), whether it loops.
+    fn take_played(&mut self) {
+        use crate::game::commands::animation::Blend;
+        let data = self.data.map_or(&crate::game::NO_TABLES as &dyn Data, |d| d);
+        let told: Vec<_> = self.w.told_iter::<crate::animation::play::Played>().copied().collect();
+        for p in told.iter().skip(self.played) {
+            let looping = crate::game::effects::animation::object_animation_loops(&self.w, data, p.object, p.row);
+            let blend = match p.blend {
+                b if b == crate::animation::play::BLEND_AT_ONCE => Blend::Instant,
+                b if !b.is_finite() => Blend::ExitClip,
+                b => Blend::Rate(b),
+            };
+            if let Some(body) = self.bodies.get_mut(&p.object) {
+                body.played.push((p.row, blend, looping));
+            }
+        }
+        self.played = told.len();
     }
 
     /// One frame of the game, `ms` long, walked through core's frame ([`crate::frame::walk_frame`]: the clock advanced
@@ -799,6 +829,7 @@ impl Stage {
                 at(f.world, part, true);
             },
         );
+        self.take_played();
         self.move_playheads(ms / 1000.0);
     }
 

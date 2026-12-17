@@ -20,6 +20,7 @@ use crate::world::level::creature_spawn::ClipTree;
 use bevy::prelude::*;
 use paragon_assets::{Gad, Index};
 use paragon_core::ai::movement::movement_controller::MovementController;
+use paragon_core::math::Vec3 as CoreVec3;
 use paragon_data::tables::Tables;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -40,12 +41,12 @@ fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i
     (id != 0).then_some(id)
 }
 
-/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0) (the clip and its playhead) for a creature, from its
-/// walker and its animation player: the clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId`
-/// 0x00A69BA0 with argument 0: the stop clip playing, else the one named), at its start, else, while the controller
-/// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip
-/// (the combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim
-/// controller.
+/// Part of `MovementController::StopClipTravelLeft` (0x00A636B0), the host's measure of a creature from its walker and
+/// its animation player (the rule is core's `stop_clip_travel_left`): the
+/// clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop
+/// clip playing, else the one named), at its start, else, while the controller stops (state 3), the clip it holds at
+/// its own time (the player's); a creature in combat plays no transition clip (the combat trees' `Transition` node is
+/// empty), and one with no animation player (`player` none) has no anim controller.
 pub fn stop_clip_travel_left(
     install: &Index,
     tree: Option<&ClipTree>,
@@ -73,19 +74,26 @@ pub fn stop_clip_travel_left(
         }),
         _ => None,
     };
-    crate::creature::root_motion::stop_clip_travel_left(
+    // A `.gad` with no gob track gives no translation at the playhead, so 0.
+    paragon_core::ai::movement::stop_clip_travel_left(
         true,
         walker.speed,
-        clip.as_ref().map(|(gad, playhead)| (&**gad, *playhead)),
+        clip.as_ref().map(|(gad, playhead)| {
+            (
+                CoreVec3::from_array(gad.travel()),
+                gad.position_at(*playhead).map(CoreVec3::from_array),
+            )
+        }),
     )
 }
 
-/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) (the clip's end) for a creature with an anim
-/// controller: a quarter (the double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the
-/// clip the chooser names ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees'
-/// `Transition` node is empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop
-/// clip's travel left ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run
-/// stops (0.0958 m) the stop's band is 0.024 to 0.096 m.
+/// Part of `MovementAnimController::StopTriggerGuard` (0x00A6ACF0), the host's measure of a creature with an anim
+/// controller (the rule is core's `stop_trigger_guard`): a quarter (the
+/// double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
+/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is
+/// empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
+/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the
+/// stop's band is 0.024 to 0.096 m.
 pub fn stop_trigger_guard(
     install: &Index,
     tree: Option<&ClipTree>,
@@ -197,6 +205,7 @@ mod tests {
     use super::*;
     use crate::world::level::hero::Walker;
     use paragon_core::ai::movement::anim_controller::Mode;
+    use paragon_core::ai::movement::anim_controller::MovementEvent;
     use paragon_core::ai::movement::movement_controller::MovementController;
     use paragon_core::ai::movement::transition::Held;
 
@@ -260,7 +269,7 @@ mod tests {
         let player = AnimationPlayer::default();
         // A run stop named (row 74): its whole travel, 0.0958 m.
         let mut walker = walker_at(Motion::Idle);
-        walker.anim.on_set_transition(STOP_NAMER, 74);
+        walker.anim.on_anim_event(MovementEvent::SetTransition(STOP_NAMER, 74));
         let named = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
         assert!((named - 0.0958).abs() < 0.005, "{named}");
         // None named, not stopping: 0.
@@ -287,7 +296,9 @@ mod tests {
         assert!(further < at_start && further >= 0.0, "{further} against {at_start}");
         // A named id with no clip: 0.
         let mut walker = walker_at(Motion::Idle);
-        walker.anim.on_set_transition(STOP_NAMER, 99_999);
+        walker
+            .anim
+            .on_anim_event(MovementEvent::SetTransition(STOP_NAMER, 99_999));
         assert_eq!(
             stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
             0.0

@@ -51,6 +51,7 @@ pub(crate) fn update_look_at(
     });
     let player = leader.unwrap_or(hero);
     let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
+    let world_runs = f.mode.as_ref().is_none_or(|m| m.runs_world());
     let data = InstallData::of(f.install.as_deref().map(|install| install.0.as_ref()));
     let mut cut = f
         .cutscenes
@@ -109,8 +110,12 @@ pub(crate) fn update_look_at(
         // `CCCreature::ThrottleUpdate` (0x006A5200) gates `UpdateLookAt` in the exe; cutscene actors are never
         // throttled. Pending script `LookAtWrites` are still applied before skipping so they are not dropped when
         // drained at the end of the system.
+        // Where the mode runs no world (a script cut's) the client pass does not run, and only the cut's own update of
+        // its actors' looks does (`GameModeController::Update` 0x00641F90 skips `ClientAIMaster::Update` 0x0064A2D0).
         let gated_dt = if acting {
             Some(frame_dt)
+        } else if !world_runs {
+            None
         } else {
             crate::creature::update_gate::UpdateGate::dt(gate, frame_dt)
         };
@@ -275,6 +280,7 @@ pub(crate) struct LookFrame<'w, 's> {
     ids: Query<'w, 's, &'static ObjectId>,
     dialogue: Option<Res<'w, Dialogue>>,
     cutscenes: Option<ResMut<'w, Cutscenes>>,
+    mode: Option<Res<'w, paragon_core::game_modes::game_mode_controller::GameModeController>>,
     figures: Query<
         'w,
         's,

@@ -122,7 +122,7 @@ pub(super) fn projectile_sounds(
                     .or_else(|| flights.0.iter().position(|f| f.shooter == ev.shooter))
                 {
                     for v in flights.0.remove(i).voices {
-                        mixer.stop_event(v);
+                        mixer.stop_event(v, false);
                     }
                 }
                 // The object it ended on plays its impact where the projectile is (0x007E9147).
@@ -157,7 +157,7 @@ pub(super) fn projectile_sounds(
         let t = now - f.started;
         if t > f.seconds + FLIGHT_GRACE {
             for &v in &f.voices {
-                mixer.stop_event(v);
+                mixer.stop_event(v, false);
             }
             return false;
         }

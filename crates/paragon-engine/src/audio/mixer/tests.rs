@@ -83,6 +83,10 @@ pub(crate) fn test_voice_sounding(m: &mut Mixer, entity: Entity, seconds: f32, p
     id
 }
 
+pub(crate) fn stop_delay(mixer: &Mixer, id: VoiceId) -> Option<f32> {
+    mixer.voices[&id].stop_after
+}
+
 fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
     let controls = Arc::new(Controls::default());
     controls.set(1.0, 0.5);
@@ -303,7 +307,7 @@ fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() 
     let mut m = test_mixer();
     let quiet = test_voice(&mut m, "voambient_ss");
     let event_voice = test_voice(&mut m, "cutscene");
-    m.begin_pauses(&[event_voice], orders);
+    m.on_start(&[event_voice], &event_named("test/pauses", &names));
     assert!(
         m.is_held(quiet),
         "0x005B9235: SetCategoryPaused(category, true) for each"
@@ -315,7 +319,7 @@ fn an_event_pauses_its_categories_as_it_starts_and_gives_them_back_as_it_ends() 
     assert!(!m.alive(event_voice));
     // No orders: no category is walked.
     let plain = test_voice(&mut m, "cutscene");
-    m.begin_pauses(&[plain], Vec::new());
+    m.on_start(&[plain], &event_named("test/plain", &[]));
     assert!(m.paused_categories.is_empty());
     m.end_voice(plain);
     assert!(m.paused_categories.is_empty());
@@ -818,7 +822,9 @@ fn gains(app: &App, id: VoiceId) -> [f32; 2] {
 fn update_0x005bd880_takes_the_mode_each_frame_gives() {
     let mut app = App::new();
     crate::scripting::rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-    app.insert_resource(test_mixer()).add_systems(Update, track_mode);
+    app.insert_resource(test_mixer())
+        .init_resource::<Listener>()
+        .add_systems(Update, track_mode);
     for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Explore] {
         crate::scripting::rules::rules_mut(app.world_mut())
             .game_mode_controller_mut()
@@ -904,7 +910,7 @@ fn update_0x005bd880_an_instance_that_stopped_playing_gets_on_stop() {
     m.on_start(&[playing], &event_named("test/playing", &["#pause:ambient"]));
     assert_eq!(m.ducking_events().len(), 1);
     app.update();
-    let mut m = app.world_mut().resource_mut::<Mixer>();
+    let m = app.world().resource::<Mixer>();
     assert!(!m.alive(ending));
     assert!(!m.category_held("movement"), "0x005B930F: resumed by OnStop");
     assert!(m.ducking_events().is_empty(), "its ducks are told the instance stopped");
@@ -1022,7 +1028,7 @@ fn stop_events_400_ms_replaces_the_events_own_fade_out() {
     let released = sounding_voice(&mut m, own);
     let plain = sounding_voice(&mut m, own);
     m.fade_out(released, CLIP_RELEASE_FADE);
-    m.stop_event(plain);
+    m.stop_event(plain, false);
     assert!((live(&m, released).rate - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
     assert!(
         (live(&m, plain).rate - 1.0 / own).abs() < 1e-2,
@@ -1057,7 +1063,7 @@ fn stop_sound_object_0x007c1ff0_fades_the_event_by_its_own_fade_out() {
     const FADE: f32 = 0.75;
     let mut m = test_mixer();
     let id = sounding_voice(&mut m, FADE);
-    m.stop_event(id);
+    m.stop_event(id, false);
     assert!(m.is_stopping(id) && m.alive(id), "fading, not cut");
     assert!((live(&m, id).rate - 1.0 / FADE).abs() < 1e-2);
 }
@@ -1086,7 +1092,7 @@ fn unregister_instance_0x005b7ac0_takes_the_ended_instance_off_the_managers_list
     assert!(m.alive(a) && m.alive(c));
     assert_eq!(m.voices.len(), 2);
     assert!(m.place_and_preset(b).is_none());
-    m.stop(b);
+    m.stop_event(b, true);
     assert!(!m.is_stopping(b) && !m.is_stopping(a) && !m.is_stopping(c));
 }
 
@@ -1172,7 +1178,7 @@ fn action_curve_by_index_changes_a_shipped_lowpass_on_the_same_voice() {
     m.step_events(0.0, &Listener::default(), &mut ended);
     assert!(m.voices[&id].modulation.lowpass < before);
     for id in ids.iter().copied() {
-        m.stop_event(id);
+        m.stop_event(id, false);
         m.voices.get_mut(&id).unwrap().state = State::Dormant;
     }
     m.step_events(0.0, &Listener::default(), &mut ended);
@@ -1598,13 +1604,13 @@ fn faded_stops_and_end_voice_do_not_double_decrement_category_ducking() {
         m.on_start(&[v], &event);
         assert_eq!(m.category_ducking.sounding().collect::<Vec<_>>(), [DUCK_PATH]);
         match kind {
-            0 => m.stop(v),
-            1 => m.stop_event(v),
+            0 => m.stop_event(v, true),
+            1 => m.stop_event(v, false),
             _ => m.stop_sound("test/line"),
         }
         assert!(m.category_ducking.sounding().next().is_none());
         // A duplicate stop while fading and final fade completion (end_voice) must not decrement again.
-        m.stop_event(v);
+        m.stop_event(v, false);
         m.end_voice(v);
         assert!(m.category_ducking.sounding().next().is_none());
 
@@ -1659,7 +1665,7 @@ fn repeated_playback_limit_stops_do_not_drain_category_ducking_and_restart_resto
         "near voice keeps category ducking active (count == 1, no drain)"
     );
 
-    m.stop_event(near);
+    m.stop_event(near, false);
     m.end_voice(near);
     assert!(m.category_ducking.sounding().next().is_none());
 
@@ -1683,6 +1689,7 @@ fn ducking_app(mixer: Mixer) -> App {
     app.insert_resource(time)
         .insert_resource(mixer)
         .init_resource::<Volumes>()
+        .init_resource::<Listener>()
         .init_resource::<crate::audio::music::Music>();
     crate::audio::ducking::register(&mut app);
     app
@@ -1703,10 +1710,16 @@ fn manager_pause_orders_hold_and_release_categories() {
         let mut app = ducking_app(mixer);
         for active in [true, true, false] {
             if path == ON_GAME_PAUSE {
-                app.world_mut()
+                let (sound, _) = app
+                    .world_mut()
                     .resource_mut::<Ducking>()
                     .0
                     .pause_changed(active, GameMode::Explore);
+                app.world_mut().resource_scope(|world, mut mixer: Mut<Mixer>| {
+                    if let Some(sound) = sound {
+                        crate::audio::ducking::carry_out(&mut mixer, world.resource::<Listener>(), sound);
+                    }
+                });
             } else {
                 app.world_mut().resource_mut::<Mixer>().mode =
                     if active { GameMode::Loading } else { GameMode::Explore };
@@ -1814,4 +1827,140 @@ fn ecs_proof_client_pass_already_has_the_camera_listener() {
         GlobalTransform::from_translation(Vec3::X),
     ));
     app.world_mut().run_schedule(Update);
+}
+
+/// PlayOneShot 0x005BC7F0 and Start 0x005BAC80 keep the event. TestOcclusion 0x005B7220
+/// skips a distant ray without discarding the instance or its orders.
+#[test]
+fn loop_walks_into_range() {
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+    let mut m = test_mixer();
+    crate::audio::effect_sounds::cache_test_sound(&m);
+    let mut event = m.bank.event("fixture/loop").unwrap();
+    let e = &mut Arc::make_mut(&mut event.fev).events[0].event;
+    e.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+    e.simple = false;
+    e.max_distance = 30.0;
+    e.parameters = event_named("fixture/loop", &["#pause:ambient"])
+        .event()
+        .parameters
+        .clone();
+    m.bank.cache_test_project("fixture", event.fev);
+    let mut listener = Listener {
+        placed: true,
+        ..default()
+    };
+    let ids = crate::audio::creature_sound::start_event(
+        &mut m,
+        &listener,
+        "fixture/loop",
+        Vec3::Y * 31.0,
+        true,
+        true,
+        EventOwner::Caller,
+        false,
+        &[],
+        "loop",
+    );
+    assert_eq!(ids.len(), 1);
+    assert!(m.category_held("ambient"));
+    let spec = &m.voices[&ids[0]].spec;
+    assert!(spec.looping);
+    let source = spec.spatial.as_ref().unwrap();
+    assert_eq!(audibility(source, &listener, 1.0, 0.0), 0.0);
+    listener.at = source.at;
+    assert!(audibility(source, &listener, 1.0, 0.0) > 0.0);
+}
+
+/// SoundEventInstance::Stop 0x005B9330 calls OnStop 0x005B9250 before the backend fade.
+#[test]
+fn stop_releases_before_tail() {
+    let mut m = test_mixer();
+    let event = event_named("test/fade", &["#pause:ambient", "#duck:music,1,0,50,-10"]);
+    let first = sounding_voice(&mut m, 2.0);
+    let second = sounding_voice(&mut m, 2.0);
+    m.on_start(&[first, second], &event);
+    assert!(m.category_held("ambient"));
+    assert_eq!(m.ducking_events().len(), 1);
+    m.stop_event(second, false);
+    assert!(!m.category_held("ambient"));
+    assert!(m.ducking_events().is_empty());
+    for id in [first, second] {
+        assert!(m.is_sounding(id) && m.is_stopping(id));
+        assert_eq!(live(&m, id).rate, 0.5);
+    }
+}
+
+/// UpdatePlaybackLimits 0x005BBFF0 issues Stop(false) 0x005B9330 and Start(false, false)
+/// 0x005BAC80, including the track order on each restart. Ties keep the previous sort order.
+#[test]
+fn limit_restarts_event_orders() {
+    use super::limits::{LimitScratch, USE_MAX_PLAYBACKS_FIX};
+    let mut m = test_mixer();
+    let mut event = event_named(
+        "test/limited",
+        &["#music:stinger,1,500", "#pause:ambient", "#duck:music,1,0,1,-6"],
+    );
+    Arc::make_mut(&mut event.fev).events[0]
+        .event
+        .properties
+        .push(fev::Property {
+            name: USE_MAX_PLAYBACKS_FIX.into(),
+            value: fev::PropertyValue::Integer(1),
+        });
+    let [a, b] = [0.0, 10.0].map(|x| {
+        let id = sounding_voice(&mut m, 0.5);
+        m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::X * x));
+        m.on_start(&[id], &event);
+        id
+    });
+    assert_eq!(m.take_music_orders().len(), 2);
+    let mut scratch = LimitScratch::default();
+    m.update_playback_limits(Vec3::X * 10.0, &mut scratch);
+    assert!(m.voices[&a].limited);
+    m.update_playback_limits(Vec3::X * 5.0, &mut scratch);
+    assert!(m.take_music_orders().is_empty());
+    m.update_playback_limits(Vec3::ZERO, &mut scratch);
+    assert!(m.voices[&b].limited);
+    assert_eq!(m.take_music_orders().len(), 1);
+    assert_eq!(m.ducking_events().iter().map(|(v, _)| *v).collect::<Vec<_>>(), [a]);
+    assert!(!m.category_held("ambient"), "OnStop clears the pause list");
+}
+
+/// UpdateDucking 0x005BD220 plays OnCutscene through the same manager that
+/// StopByPath 0x005BA100 walks, even when the stop is requested by a script.
+#[test]
+fn script_stops_mode_cutscene_duck() {
+    use paragon_core::audio::ducking::ON_CUTSCENE;
+    let mut m = test_mixer();
+    m.mode = GameMode::Dialog;
+    let event = event_named(ON_CUTSCENE, &["#duck:music,1,0,1,-20", "#pause:ambient"]);
+    m.bank.cache_test_project("audio_categories", event.fev);
+    let mut app = ducking_app(m);
+    app.update();
+    app.update();
+    let mut mixer = app.world_mut().resource_mut::<Mixer>();
+    assert!(mixer.ducks["music"] < 1.0);
+    mixer.stop_sound(ON_CUTSCENE);
+    for _ in 0..4 {
+        app.update();
+    }
+    let mut mixer = app.world_mut().resource_mut::<Mixer>();
+    assert_eq!(mixer.ducks.get("music").copied().unwrap_or(1.0), 1.0);
+    mixer.mode = GameMode::Explore;
+    app.update();
+    app.world_mut().resource_mut::<Mixer>().mode = GameMode::Dialog;
+    app.update();
+    assert!(app.world().resource::<Mixer>().category_held("ambient"));
+}
+
+impl Mixer {
+    /// Every timed event run past its time (tests).
+    pub(in crate::audio) fn finish_timed_event(&mut self, listener: &Listener) {
+        let mut ended = Vec::new();
+        self.step_events(1.0, listener, &mut ended);
+        for id in ended {
+            self.end_voice(id);
+        }
+    }
 }

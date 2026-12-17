@@ -88,8 +88,11 @@ mod tests;
 ///   node's height and the 1.75 after it (0x006A1A82 onward) are not reached from this call;
 /// - a placeable (`CCPlaceable::GetHeight` 0x00750F80): its +0x6C8, `GetModelTopHeight` (0x0074CC80) as its model
 ///   loaded: the placeable_types (table 93, 0x0074CCC6) `Height` where it has a model (0x0074CCA1) and the row gives a
-///   non-zero one ([`placeables::model_top_height`]); the model's box (`GetWorldBoundingBoxCorners` 0x00543010) is not
-///   given, so a type with no such height reads 0;
+///   non-zero one ([`placeables::model_top_height`]), else the top of its model's box placed where it stands
+///   (`GetWorldBoundingBoxCorners` 0x00543010 over the bounds `ObjectBlueprint::Instantiate` 0x00568590 gives it,
+///   [`Data::model_box`]). Computed here as asked from what the exe stores at the model's load; a placeable's place and
+///   model do not change after (inferred for one a script moves). The blend tree `OnModelReady` adds first
+///   (`ExpandObjectBounds` 0x00566410 grows the bounds by its box) is not read;
 /// - any other object (`CCObject::GetHeight` 0x0069A030): 0.
 ///
 /// Component-ref form of [`get_height`].
@@ -109,7 +112,26 @@ pub fn object_height(
         ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = crate::tables::placeable_types::height(data, model.appearance);
-            placeables::model_top_height(table, None, place.position.z)
+            // The corners in `GetWorldBoundingBoxCorners`' order (0x00543010): c0 the box's max, c6 its min.
+            let corners = data.model_box(model.appearance).map(|[lo, hi]| {
+                let placed = crate::math::Mat4::from_quaternion_translation(place.rotation, place.position);
+                let corner = |x: bool, y: bool, z: bool| {
+                    let at = |high: bool, l: f32, h: f32| if high { h } else { l };
+                    placed.multiply_vector4([at(x, lo.x, hi.x), at(y, lo.y, hi.y), at(z, lo.z, hi.z), 1.0])[2]
+                };
+                let (t, f) = (true, false);
+                [
+                    corner(t, t, t),
+                    corner(t, f, t),
+                    corner(f, f, t),
+                    corner(f, t, t),
+                    corner(t, t, f),
+                    corner(t, f, f),
+                    corner(f, f, f),
+                    corner(f, t, f),
+                ]
+            });
+            placeables::model_top_height(table, corners, place.position.z)
         }
         _ => 0.0,
     }

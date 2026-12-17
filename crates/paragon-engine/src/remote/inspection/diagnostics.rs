@@ -162,7 +162,7 @@ pub(in crate::remote) fn watchdog(
         .ok_or_else(|| bad("no active area"))?;
     let tables = area::tables(world);
     let data = crate::scripting::install_data::as_data(tables.as_ref()).unwrap_or(&NoTables);
-    let ground = crate::movement::ground::Ground::walk_of(world);
+    let ground = world.get_resource::<crate::movement::ground::Ground>();
     let grid = w.walk_grid(area);
     let mut hostiles = Vec::new();
     let mut scenery = Vec::new();

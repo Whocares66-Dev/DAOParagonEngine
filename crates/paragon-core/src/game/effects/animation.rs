@@ -576,5 +576,5 @@ pub(crate) fn show_top_effect(game: &mut Game<'_>, holder: u32) {
 /// partner, and on the holder of a paralysis; `Game/CSSubActionHandler.cpp:3931`, `:3982`):
 /// [`crate::animation::play::played`], its fourth argument 0 (the pair is let go by the caller).
 fn restore_pose(game: &mut Game<'_>, object: u32, row: i32) {
-    crate::animation::play::played(game.world, game.tables, object, row, RESTORE_BLEND, false);
+    crate::animation::play::played(game.world, game.tables, object, row, 1.0, RESTORE_BLEND, false);
 }

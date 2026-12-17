@@ -274,14 +274,11 @@ pub(super) fn melee_swing(
     let duration = f.world.creature(object).map_or(0, |o| o.combat.attack_duration_ms());
     let timing = crate::game::combat::attack::swing::swing_timing(duration, clip);
     let (seconds, speed) = (timing.seconds, timing.speed);
-    match clip {
-        Some(_) => host.play_at(row, speed, timing.fade),
-        None => host.play_pause(),
-    }
-    // The play begins the attacker's root motion anew (`RootMotion::Start` 0x00A65BD0, from `PlayAnimationById`
-    // 0x00A5E670): no gob track held (a swing's clip moves the body by the lunge alone), its place and facing, the
-    // swing's rate; the lunge's target and flags are set beside it after.
-    crate::animation::play::begin_root_motion(f.world, object, row, None, speed);
+    // `Play(row, speed, 1000 / blend, 1)` (0x006A41A0): the fade's rate, at once for a fade of nothing (a clip with no
+    // node, whose length and fade are 0). The play begins the attacker's root motion anew; the lunge's target and flags
+    // are set beside it after.
+    let rate = 1.0 / timing.fade.unwrap_or(0.0);
+    crate::animation::play::played(f.world, f.tables, object, row, speed, rate, true);
     // The lunge, after the play (0x007A8A8E), only for a swing of some time (0x007A8A88 `JLE` past it): to the
     // attacker's ring place, fitted with the attacker's own personal space (the 0.0 the swing pushes is never read,
     // 0x006A8F47).

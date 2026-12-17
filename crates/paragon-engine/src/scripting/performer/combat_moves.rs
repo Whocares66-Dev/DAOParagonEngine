@@ -325,18 +325,24 @@ fn queue_evade(
 /// (0x006A7F30, the combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the
 /// emitters at +0x870, the call at 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5:
 /// [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6 are the cut's weapons
-/// (`ActionDrawWeapon`). Not done: the physics controller's destruction. Run right after the cutscenes' binds (`load`,
-/// `follow_dialogue` in conversation/cutscene.rs), so a creature bound in a frame is stopped in that frame, before the
-/// cut's first update, as the exe's bind stops it inside the call.
+/// (`ActionDrawWeapon`). Not done: the physics controller's destruction. Part of the bind: each creature core's bind
+/// told ([`paragon_core::conversation::participants::BoundForScene`]), a line cut's participant on its first bind only.
+/// Run right after the cutscenes' binds (`load`, `follow_dialogue` in conversation/cutscene.rs), so a creature bound in
+/// a frame is stopped in that frame, before the cut's first update, as the exe's bind stops it inside the call.
 pub(crate) fn bound_to_cut(
     mut commands: Commands,
     mut stops: MessageWriter<crate::audio::creature_sound::StopAllSounds>,
-    mut bound: Query<
-        (Entity, &mut Performer, &mut crate::world::level::Walker),
-        Added<crate::conversation::cutscene::Acting>,
-    >,
+    mut told: MessageReader<paragon_core::conversation::participants::BoundForScene>,
+    drawings: crate::scripting::ObjectDrawings,
+    mut bound: Query<(&mut Performer, &mut crate::world::level::Walker)>,
 ) {
-    for (entity, mut performer, mut walker) in &mut bound {
+    for told in told.read() {
+        let Some(entity) = drawings.entity(told.creature) else {
+            continue;
+        };
+        let Ok((mut performer, mut walker)) = bound.get_mut(entity) else {
+            continue;
+        };
         // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail
         // jump, 0x0069E5A5).
         stops.write(crate::audio::creature_sound::StopAllSounds(entity));
@@ -412,5 +418,33 @@ mod figure_tests {
                 "row {row}, combat {combat}: the clip's sounds are let go"
             );
         }
+    }
+
+    /// `BindParticipant` (0x007F1E90) binds a participant for a scene (`BindLookAt` 0x007F2460) on its first bind
+    /// only: the creature core's bind tells is stopped with its sounds; one a following line's cut takes again, its
+    /// drawing acting anew with nothing told, is not.
+    #[test]
+    fn only_a_bind_core_tells_stops_the_creatures_sounds() {
+        use crate::audio::creature_sound::StopAllSounds;
+        use crate::conversation::cutscene::Acting;
+        use paragon_core::conversation::participants::BoundForScene;
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.add_message::<StopAllSounds>()
+            .add_systems(Update, super::bound_to_cut);
+        let (entity, id) = crate::scripting::performer::tests_support::creature(&mut app);
+        app.world_mut().write_message(BoundForScene { creature: id });
+        app.world_mut().entity_mut(entity).insert(Acting);
+        app.update();
+        let stops = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<StopAllSounds>>()
+                .drain()
+                .count()
+        };
+        assert_eq!(stops(&mut app), 1, "the bind told");
+        app.world_mut().entity_mut(entity).remove::<Acting>().insert(Acting);
+        app.update();
+        assert_eq!(stops(&mut app), 0, "acting again is no bind");
     }
 }

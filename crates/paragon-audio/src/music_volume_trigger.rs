@@ -1,15 +1,13 @@
 //! The music-state regions (`CCTriggerAudioMusicVolume`, trigger Type 5): the controlled creature entering one sets the
 //! music's `music_state` to the region's enter state after its delay, leaving it to its exit state.
 //!
-//! What happens, in order, each time the controlled creature moves ([`MusicRegions::cross`]): the regions it has left
-//! are left (their exit states asked, not while loading), then the regions it has entered are entered (their enter
-//! states asked), each in the area's order of its triggers, the last asked standing (the controller keeps one pending
-//! state). A change of the controlled creature leaves every region the old one held and enters every region the new one
-//! holds ([`MusicRegions::change_controlled`]). A script's `SetMusicVolumeStateByTag` changes a region's enter state
-//! and, with the controlled creature inside, asks it at once ([`MusicRegions::set_state_by_tag`]).
+//! The trigger's slots run where its creature's trigger set changes (paragon-core's region crossing,
+//! `CCTrigger::RaiseEnterOrExitEvent`), where the selection changes (`CCParty::SetSelection` 0x006368F0) and where a
+//! script sets its state by tag (`SetMusicVolumeStateByTag`); each order goes to the music controller, the last asked
+//! standing (the controller keeps one pending state).
 
+#[cfg(doc)]
 use crate::music_controller::MusicController;
-use paragon_math::math::Vec2;
 use paragon_types::GameMode;
 
 /// A music state to set after a delay: the two arguments of `SoundManager::SetMusicIntensity` (0x005B6E80), which the
@@ -79,95 +77,6 @@ impl MusicVolumeTrigger {
     pub fn set_state(&mut self, state: i32) -> Option<MusicStateOrder> {
         self.enter_state = state;
         if self.inside { self.enter(true) } else { None }
-    }
-}
-
-/// One music-state region of an area: its trigger's index among the area's, its tag, its outline on the ground and the
-/// trigger itself.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MusicRegion {
-    pub index: usize,
-    pub tag: String,
-    pub outline: Vec<Vec2>,
-    pub trigger: MusicVolumeTrigger,
-}
-
-/// An area's music-state regions and which of them the controlled creature stands in.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MusicRegions {
-    regions: Vec<MusicRegion>,
-    /// The regions holding the controlled creature, by place in `regions`, in the area's order.
-    holding: Vec<usize>,
-}
-
-impl MusicRegions {
-    /// An area's regions as its load made them; the controlled creature is in none yet.
-    pub fn new(regions: Vec<MusicRegion>) -> Self {
-        Self {
-            regions,
-            holding: Vec::new(),
-        }
-    }
-
-    /// Whether the area has any.
-    pub fn is_empty(&self) -> bool {
-        self.regions.is_empty()
-    }
-
-    /// Each region's trigger by the trigger's index among the area's, for a save (`CCTriggerAudioMusicVolume`'s writer
-    /// 0x00799FA0: both states and both delays, in seconds).
-    pub fn saved(&self) -> Vec<(usize, MusicVolumeTrigger)> {
-        self.regions.iter().map(|r| (r.index, r.trigger)).collect()
-    }
-
-    /// The controlled creature at `at` (`CCCreature::UpdateTriggerSet` 0x006AE100 over the set
-    /// `RefreshTriggerMembership` 0x006B2F70 makes by `CCTrigger::ContainsPoint` 0x00799130): every region it held and
-    /// holds no more is left, then every region it holds and did not is entered, each order handed to the controller as
-    /// it comes.
-    pub fn cross(&mut self, at: Vec2, mode: GameMode, music: &mut MusicController) {
-        let now = self.holding_at(at);
-        for &i in self.holding.iter().filter(|i| !now.contains(i)) {
-            if let Some(order) = self.regions[i].trigger.leave(true, mode) {
-                music.set_intensity(order);
-            }
-        }
-        for &i in now.iter().filter(|i| !self.holding.contains(i)) {
-            if let Some(order) = self.regions[i].trigger.enter(true) {
-                music.set_intensity(order);
-            }
-        }
-        self.holding = now;
-    }
-
-    /// A new controlled creature at `at` (`CCParty::SetSelection` 0x006368F0): every region the old one held is left
-    /// (0x00636A1B), then every region the new one holds is entered (0x00636B05), the ones they share too.
-    pub fn change_controlled(&mut self, at: Vec2, mode: GameMode, music: &mut MusicController) {
-        for i in std::mem::take(&mut self.holding) {
-            if let Some(order) = self.regions[i].trigger.leave(true, mode) {
-                music.set_intensity(order);
-            }
-        }
-        self.cross(at, mode, music);
-    }
-
-    /// `CCArea::SetMusicVolumeStateByTag` (0x0067C2E0): every region whose tag is exactly `tag` takes `state` as its
-    /// enter state, and one holding the controlled creature asks it at once ([`MusicVolumeTrigger::set_state`]).
-    pub fn set_state_by_tag(&mut self, tag: &str, state: i32, music: &mut MusicController) {
-        for region in self.regions.iter_mut().filter(|r| r.tag == tag) {
-            if let Some(order) = region.trigger.set_state(state) {
-                music.set_intensity(order);
-            }
-        }
-    }
-
-    /// The regions whose outline holds `at`, in the area's order.
-    fn holding_at(&self, at: Vec2) -> Vec<usize> {
-        (0..self.regions.len())
-            .filter(|&i| {
-                let outline = &self.regions[i].outline;
-                paragon_math::polygon::contains_point(at, outline)
-            })
-            .collect()
     }
 }
 

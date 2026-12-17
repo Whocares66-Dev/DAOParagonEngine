@@ -104,7 +104,6 @@ fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
     );
     let mut ambience = Ambience {
         objects: vec![object("amb", None), object("amb", Some(3))],
-        playing: 0,
         area: "tst100ar_audio".into(),
         linked: None,
     };
@@ -165,4 +164,84 @@ fn sound_forward_extracts_quaternion_y_axis_and_falls_back_on_zero() {
     let q_left = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
     assert!((sound_forward(q_left.to_array()) - Vec3::NEG_X).length() < 1e-5);
     assert_eq!(sound_forward([0.0, 0.0, 0.0, 0.0]), Vec3::NEG_Y);
+}
+
+// Resolve 0x005BA530 rejects the music category outside the cutscene group, the area objects' as well
+// (`CCSoundObject::CreateEventInstance` 0x007C23D0).
+#[test]
+fn ambient_rejects_theme_music() {
+    use super::playback::area_event;
+    use crate::audio::creature_sound::resolve_event;
+    use crate::audio::mixer::tests::{event_named, test_mixer};
+    use std::sync::Arc;
+
+    let mixer = test_mixer();
+    let path = "music/main_theme/track";
+    let mut event = event_named(path, &[]);
+    Arc::make_mut(&mut event.fev).events[0].event.category = "music".into();
+    mixer.bank.cache_test_project("music", event.fev);
+    assert!(area_event(path, |p| resolve_event(&mixer, p, "ambience")).is_none());
+}
+
+/// An active looping object of the area's own list (object 42) whose event rolls off at 10 m, the listener placed at it.
+fn looping_object() -> (crate::audio::mixer::Mixer, Ambience, crate::audio::mixer::Listener) {
+    use paragon_core::audio::event::{MODE_3D, MODE_CUSTOM_ROLLOFF};
+    let mixer = crate::audio::mixer::tests::test_mixer();
+    crate::audio::effect_sounds::cache_test_sound(&mixer);
+    let mut event = mixer.bank.event("fixture/loop").unwrap();
+    std::sync::Arc::make_mut(&mut event.fev).events[0].event.mode = MODE_3D | MODE_CUSTOM_ROLLOFF;
+    let mut o = object("loop", None);
+    o.object = Some(42);
+    o.sound.event = event.asked.clone();
+    o.event = Some(event);
+    let ambience = Ambience {
+        objects: vec![o],
+        ..Default::default()
+    };
+    let listener = crate::audio::mixer::Listener {
+        placed: true,
+        ..Default::default()
+    };
+    (mixer, ambience, listener)
+}
+
+fn tick(ambience: &mut Ambience, mixer: &mut crate::audio::mixer::Mixer, listener: &crate::audio::mixer::Listener) {
+    let mut random = paragon_core::random::Randoms::default();
+    super::playback::play(
+        &mut random,
+        ambience,
+        mixer,
+        listener,
+        0.016,
+        paragon_core::gui::GameMode::Explore,
+    );
+}
+
+/// `CCSoundObject::AIUpdate` (0x007C2150) tests the playing flag `Play` (0x007C20F0) set, never the listener's
+/// distance: walking out of the event's range and back neither stops nor starts it again.
+#[test]
+fn ambient_boundary_does_not_retrigger() {
+    let (mut mixer, mut ambience, mut listener) = looping_object();
+    tick(&mut ambience, &mut mixer, &listener);
+    let first = ambience.objects[0].voices[0];
+    for distance in [11.0, 0.0, 11.0, 0.0] {
+        listener.at = Vec3::Y * distance;
+        tick(&mut ambience, &mut mixer, &listener);
+    }
+    assert_eq!(ambience.objects[0].voices, [first]);
+    assert!(!mixer.is_stopping(first));
+}
+
+/// `CCSoundObject::Play` (0x007C20F0) calls `Start` on every explicit request, the playing flag set or not: a one-shot
+/// played to its end plays again.
+#[test]
+fn replay_finished_sound_object() {
+    let (mut mixer, mut ambience, listener) = looping_object();
+    ambience.objects[0].event = Some(crate::audio::mixer::tests::event_named("fixture/time", &["Time"]));
+    tick(&mut ambience, &mut mixer, &listener);
+    let first = ambience.objects[0].voices[0];
+    mixer.finish_timed_event(&listener);
+    assert!(!mixer.alive(first));
+    ambience.play(42, &mut mixer, &listener);
+    assert!(mixer.alive(ambience.objects[0].voices[0]));
 }

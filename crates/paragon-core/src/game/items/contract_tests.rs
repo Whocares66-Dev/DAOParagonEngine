@@ -1058,7 +1058,7 @@ pub(crate) fn scene(template: StoreTemplate) -> Scene {
             &mut f.game,
             store,
             Some(&template),
-            store_load::Source::Area(&StoreFields::default()),
+            store_load::Source::Area(&StoreTemplate::default()),
         )
     });
     Scene { b, hero, store }

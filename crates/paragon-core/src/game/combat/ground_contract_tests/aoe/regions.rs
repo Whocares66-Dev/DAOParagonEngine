@@ -803,3 +803,48 @@ fn proof_ability_attached_aura_event_order() {
         .collect();
     assert_eq!(entered, [newer, older]);
 }
+
+/// When the controlled creature crosses a music region, the region shall immediately ask the music for its enter state
+/// as the creature comes in and for its exit state as it goes out; a region destroyed while the creature stands in it is
+/// left in silence. [CCCreature::UpdateTriggerSet 0x006AE100; CCTrigger::RaiseEnterOrExitEvent 0x00799850;
+/// CCTriggerAudioMusicVolume::OnEnter 0x00799380, OnExit 0x00799A80; CCTrigger::RemoveFromArea 0x0079ACF0]
+#[test]
+fn the_controlled_creature_crossing_a_music_region_asks_its_states_and_a_destroyed_one_asks_none() {
+    use crate::audio::music_volume_trigger::{MusicStateOrder, MusicVolumeTrigger};
+    use crate::gui::sound::SoundRequest;
+    use crate::world::objects::trigger::{Trigger, TriggerClass};
+    let asked = |w: &mut World| {
+        let orders: Vec<i32> = w
+            .told::<SoundRequest>()
+            .iter()
+            .filter_map(|r| match r {
+                SoundRequest::MusicIntensity(MusicStateOrder { state, .. }) => Some(*state),
+                _ => None,
+            })
+            .collect();
+        w.forget_told::<SoundRequest>();
+        orders
+    };
+    for destroyed in [false, true] {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 5.0);
+        crate::game::party::selection::set_selection(&mut w, c, false);
+        let music = square_trigger(&mut w, area);
+        let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
+        trigger.class = TriggerClass::MusicVolume(MusicVolumeTrigger::from_file(7, 3, 0, 0));
+        w.insert_part(music, trigger);
+        asked(&mut w);
+        let walk = |w: &mut World, x: f32| {
+            w.place_mut(c).unwrap().position = Vec3::new(x, 0.0, 0.0);
+            refresh_trigger_membership(w, c);
+        };
+        walk(&mut w, 0.0);
+        assert_eq!(asked(&mut w), [7], "in");
+        if destroyed {
+            w.destroy(music);
+        }
+        walk(&mut w, 5.0);
+        let out: &[i32] = if destroyed { &[] } else { &[3] };
+        assert_eq!(asked(&mut w), out, "out, destroyed: {destroyed}");
+    }
+}

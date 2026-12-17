@@ -382,7 +382,7 @@ pub(super) fn release(world: &mut World, data: &dyn Data, holder: u32, e: &mut E
             crate::game::performing::PAUSE_ROW,
             crate::game::performing::BLEND_CODE_FIFTH,
         );
-        crate::animation::play::played(world, data, holder, pause, fifth, true);
+        crate::animation::play::played(world, data, holder, pause, 1.0, fifth, true);
     }
     if released.tree.is_some() || released.pause {
         world.tell(released);

@@ -57,7 +57,7 @@ pub const FRAME: [Declared; 9] = [
     },
     Declared {
         step: Step::Client,
-        gate: Gate::Own,
+        gate: Gate::Mode,
     },
     Declared {
         step: Step::ClientParts,

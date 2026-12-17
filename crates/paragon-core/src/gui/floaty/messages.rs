@@ -148,40 +148,25 @@ impl FloatyLayer {
         }
     }
 
-    /// The barks that ended (`CAmbientDialogManager::EndEntry` 0x006FF020): the line's floaty of each entry no longer
-    /// `playing` is removed.
-    pub fn end_entries(&mut self, playing: impl Fn(u64) -> bool) {
-        let gone: Vec<u64> = self.barks.keys().copied().filter(|e| !playing(*e)).collect();
-        for e in gone {
-            if let Some((_, Some(id))) = self.barks.remove(&e) {
-                self.remove_floaty(id);
-            }
+    /// A bark's line over (`CAmbientDialogManager::Update` 0x006FF570, `RemoveFloaty(entry->floatyId)` before its
+    /// `Advance(-1)`) or its entry ended (`EndEntry` 0x006FF020, `RemoveFloaty` at 0x006FF080): the entry's line's
+    /// floaty removed, where it has one.
+    pub fn end_line(&mut self, entry: u64) {
+        if let Some(Some(id)) = self.barks.remove(&entry) {
+            self.remove_floaty(id);
         }
     }
 
-    /// Part of a bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0): its speaker's white ambient message, the
-    /// entry's line before it removed; a voiced line's only with the subtitles above 1. A line the entry already shows
-    /// is left.
-    pub fn play_line(
-        &mut self,
-        f: &impl Frame,
-        entry: u64,
-        line: u32,
-        voiced: bool,
-        subtitles: i32,
-        speaker: u32,
-        text: &str,
-    ) {
-        if self.barks.get(&entry).is_some_and(|(l, _)| *l == line) {
+    /// Part of a bark's line (`CAmbientDialogManager::PlayLine` 0x006FE4A0), for a creature speaker, after
+    /// `PlayVoice`: where the speaker has no voice (`HasVoice` 0x00A5C9D0) or the subtitles are above 1, the entry's
+    /// line before it removed and its speaker's white ambient message added, every time a line is played, the same
+    /// line again too; else nothing.
+    pub fn play_line(&mut self, f: &impl Frame, entry: u64, has_voice: bool, subtitles: i32, speaker: u32, text: &str) {
+        if has_voice && subtitles <= 1 {
             return;
         }
-        if let Some((_, Some(old))) = self.barks.remove(&entry) {
-            self.remove_floaty(old);
-        }
-        let shown = !voiced || subtitles > 1;
-        let id = shown
-            .then(|| self.add_message_floaty(speaker, text, STYLE_AMBIENT, WHITE, 0.0, raised(f, speaker)))
-            .flatten();
-        self.barks.insert(entry, (line, id));
+        self.end_line(entry);
+        let id = self.add_message_floaty(speaker, text, STYLE_AMBIENT, WHITE, 0.0, raised(f, speaker));
+        self.barks.insert(entry, id);
     }
 }

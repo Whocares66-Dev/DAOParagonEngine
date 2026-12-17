@@ -146,14 +146,18 @@ impl DialogueMode {
     /// once and then the selected index among the next line's replies at its update (`TakeReply(queuedReply)`,
     /// 0x0068DDF7); here the selection stays queued and the continue is not taken. Taking it at once wants the bark
     /// manager [`DialogueMode::take_reply`] is given, which a Skip from a line's cut does not reach.
-    pub fn skip(&mut self, talk: &mut Talk<'_>, seek: Option<&mut dyn FnMut() -> bool>) -> SkipDialog {
+    pub fn skip(
+        &mut self,
+        talk: &mut Talk<'_>,
+        seek: Option<&mut dyn FnMut(&mut crate::world::World) -> bool>,
+    ) -> SkipDialog {
         if self.conversation.is_none() || self.screen.lockout.locked() {
             return SkipDialog::Ignored;
         }
         self.screen.cancel_fade.skip();
         let cut_skipped = match seek {
             Some(seek) => {
-                if seek() {
+                if seek(talk.world) {
                     return SkipDialog::Sought;
                 }
                 true
@@ -222,6 +226,7 @@ impl DialogueMode {
         }
         if held {
             self.screen.lockout.tick(dt);
+            self.fade_camera_partner(talk.world);
             self.run_timer(talk, dt);
             return;
         }
@@ -232,6 +237,7 @@ impl DialogueMode {
             }
         }
         self.screen.lockout.tick(dt);
+        self.fade_camera_partner(talk.world);
         if voice.line_cut {
             self.screen.voice_over = self.screen.voice_until.is_some_and(|t| now >= t);
         } else {
@@ -261,6 +267,19 @@ impl DialogueMode {
         self.run_timer(talk, dt);
     }
 
+    /// Part of `GameModeDialog::Update` (0x0068DDD0): while the mode is not finished, the camera partner's fade
+    /// (`CCObject::SetFade` 0x00695060) each update, 1 on a line with a cut (0x0068DE58) and 0 on one without
+    /// (0x0068E0C2), so the shot past it does not show it.
+    fn fade_camera_partner(&self, world: &mut crate::world::World) {
+        if world.mode_states().dialog.finished {
+            return;
+        }
+        if let Some(partner) = world.dialogue_camera_partner() {
+            let alpha = if self.plays_cut() { 1.0 } else { 0.0 };
+            crate::world::objects::scene::set_fade(world, partner, alpha);
+        }
+    }
+
     /// The update's tail (0x0068E1C7): a timer not below 0 runs down by the frame, and at 0 the replies of the line
     /// shown are offered (`OfferReplies` at 0x0068E210); not while the line's length is still the host's to write.
     fn run_timer(&mut self, talk: &mut Talk<'_>, dt: f32) {
@@ -271,13 +290,14 @@ impl DialogueMode {
 
     /// `GameModeDialog::TakeReply` (0x0068D8F0): first, where the line shown has no cut and its speaker exists and the
     /// line reverts, the speaker put back in its pause (`Play(1, 1.0, -2.0, 1)` at 0x0068D98C,
-    /// [`crate::animation::play::played`], the host showing it); the voice it stops there is stopped by the host as the
-    /// next line is voiced, or as the conversation ends. Then the offered reply `index` taken; an index past the replies takes nothing (0x0068D9DC).
+    /// [`crate::animation::play::played`], the host showing it), after its voice is stopped (`Screen::stop_voice`).
+    /// Then the offered reply `index` taken; an index past the replies takes nothing (0x0068D9DC).
     /// A reply with text is journalled as the player's (`AddPlayerConversationLine` 0x006F26B0); then
     /// `Conversation::Advance` with it, the continue being none (0x0068D9FE), and the NPC line it leads to played; an
     /// Advance that answers false finishes the mode (`MarkFinished` 0x0068DBD5). The next line is voiced afresh even
     /// where it is the same line.
     pub fn take_reply(&mut self, talk: &mut Talk<'_>, barks: &mut AmbientDialogs, index: usize) {
+        self.screen.stop_voice(talk.world);
         let speaker = self.screen.speaker;
         if self.screen.cut == LineCut::Ordinary && self.screen.revert && talk.world.get(speaker).is_some() {
             talk.scripts.with_game(talk.world, &mut |game| {
@@ -285,7 +305,7 @@ impl DialogueMode {
                     crate::game::performing::PAUSE_ROW,
                     crate::game::performing::BLEND_CODE_FIFTH,
                 );
-                crate::animation::play::played(game.world, game.tables, speaker, pause, fifth, true);
+                crate::animation::play::played(game.world, game.tables, speaker, pause, 1.0, fifth, true);
             });
         }
         let Some(&reply) = self.screen.replies.get(index) else {

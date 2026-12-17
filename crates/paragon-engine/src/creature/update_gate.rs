@@ -269,7 +269,8 @@ fn run_client_updates(world: &mut World) {
     let turns = std::mem::take(&mut world.resource_mut::<ClientAiMaster>().turns);
     for &(entity, object, _) in &turns {
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
-        let room = crate::movement::ground::Ground::walk_of(world)
+        let room = world
+            .get_resource::<crate::movement::ground::Ground>()
             .and_then(|g| g.room_of(RulesWorld::from_ecs(world), object));
         let darkness = world
             .get_resource::<crate::world::rooms::RoomVisibility>()

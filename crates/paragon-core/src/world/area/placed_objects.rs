@@ -5,6 +5,7 @@ use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::objects::sound::Sound;
+use crate::world::objects::trigger::TriggerClass;
 use crate::world::state::activity::Activity;
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
@@ -117,6 +118,8 @@ pub struct TriggerObject<'a> {
     /// The instance's block of `CCObject::ReadFields` (0x0069AAD0, called by `CCTrigger::ReadFields` 0x007993C0); empty
     /// for one restored from a save.
     pub reactions: &'a InstanceReactions,
+    /// A music region's states and delays as its load reads them, the file's or a save's (its class's fields).
+    pub music: Option<crate::world::objects::trigger::MusicVolume>,
 }
 
 /// Makes the trigger an object under the area object; returns its id. Its fields are read before it joins the area, as
@@ -138,8 +141,11 @@ pub fn add_trigger(
             a.active = t.active;
         }
         if ecs.get::<Object>(entity).is_some() {
-            ecs.entity_mut(entity)
-                .insert(crate::world::objects::trigger::Trigger::made(t.class));
+            let mut trigger = crate::world::objects::trigger::Trigger::made(t.class);
+            if let (TriggerClass::MusicVolume(made), Some(music)) = (&mut trigger.class, t.music) {
+                *made = music;
+            }
+            ecs.entity_mut(entity).insert(trigger);
         }
     }
     template_fields(&mut |s| crate::world::state::object::saved::read_fields(world, id, s));

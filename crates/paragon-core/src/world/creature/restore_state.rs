@@ -54,6 +54,6 @@ pub fn restore_state(world: &mut World, tables: &dyn crate::world::game::Data, i
         crate::animation::playing::PlayingRows::next,
     );
     let fifth = crate::game::performing::BLEND_CODE_FIFTH;
-    crate::animation::play::played(world, tables, id, next, fifth, true);
+    crate::animation::play::played(world, tables, id, next, 1.0, fifth, true);
     crate::game::combat::perception::cache_hostility(world, id);
 }

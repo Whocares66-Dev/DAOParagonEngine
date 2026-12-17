@@ -151,9 +151,9 @@ impl HeldShapes {
                     .filter(|_| w.activity(id).is_some_and(|a| a.active))?;
                 let model = w.model_state(id)?;
                 // The selection actor is posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
-                let selection = (selection_mask && !w.creature_dead(id)).then(|| {
+                let selection = selection_mask.then(|| {
                     let (ps, height) = body_size(install, w.creature(id), model);
-                    let (a, b, radius) = selection_capsule(creature.feet, ps, height);
+                    let (a, b, radius) = selection_capsule(creature.feet, ps, height, w.creature_dead(id));
                     PosedBodyShape::Capsule { a, b, radius }
                 });
                 let bodies = if body_mask {
@@ -244,12 +244,14 @@ pub(crate) fn body_size(
 /// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by
 /// 0x006A6FF0; DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and
 /// cylinder height Height `h`, groups 0x20000, spanning z' to z' + h + 2 ps above the feet at z, with z' = z - 1.8 ps
-/// for a living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0); a dead one's, z -
-/// h, does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
-/// (Bevy is Y up). INFERRED (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the
-/// capsule's matrix is a translation alone.
-pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
+/// for a living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0), and z - h for a
+/// `dead` one (`IsDead`, 0x006A6FF0): the actor stays, lowered, and the ray meets it, though the pick keeps a selection
+/// hit for the living only (0x0070ECDE). As the segment between the hemispheres' centres (Bevy is Y up). INFERRED
+/// (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the capsule's matrix is a
+/// translation alone.
+pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32, dead: bool) -> (Vec3, Vec3, f32) {
     let bottom = feet.y - if 2.0 * ps > h { 1.8 } else { 1.6 } * ps;
+    let bottom = if dead { feet.y - h } else { bottom };
     (
         Vec3::new(feet.x, bottom + ps, feet.z),
         Vec3::new(feet.x, bottom + ps + h, feet.z),
@@ -258,7 +260,7 @@ pub(crate) fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32
 }
 
 /// The creatures' shapes the ray meets, each with the creature's id, how far along the ray, and whether it is the
-/// selection actor's: each creature's selection capsule (the living's only, [`selection_capsule`]; the selection group,
+/// selection actor's: each creature's selection capsule (a dead one's lowered, [`selection_capsule`]; the selection group,
 /// whose hit the pick keeps as a fallback, 0x0070ECC7) and the nearest of its body shapes (its model's `.phy` bone
 /// capsules, spheres, and oriented boxes under the cursor's mask bit 2, for the living and the dead alike, `body`; a
 /// hit that ends the walk); active and drawn creatures only.
@@ -334,14 +336,11 @@ pub(super) fn creature_bodies<'a, B: IntoIterator<Item = PosedBodyShape>>(
                     }
                 }
             };
-            let selection = (!dead)
-                .then(|| {
-                    let (ps, height) = size(c, model);
-                    let (a, b, radius) = selection_capsule(at.translation(), ps, height);
-                    PosedBodyShape::Capsule { a, b, radius }
-                })
-                .and_then(met)
-                .map(|t| (id, t, true));
+            let selection = {
+                let (ps, height) = size(c, model);
+                let (a, b, radius) = selection_capsule(at.translation(), ps, height, dead);
+                met(PosedBodyShape::Capsule { a, b, radius }).map(|t| (id, t, true))
+            };
             let bodies = body(entity)
                 .into_iter()
                 .map(pad_dead)
@@ -476,7 +475,7 @@ mod tests {
     #[test]
     fn the_selection_capsule_reaches_the_games_top() {
         let top = |ps: f32, h: f32| {
-            let (_, b, r) = selection_capsule(Vec3::ZERO, ps, h);
+            let (_, b, r) = selection_capsule(Vec3::ZERO, ps, h, false);
             b.y + r
         };
         assert!((top(0.35, 1.75) - 1.89).abs() < 1e-4);
@@ -490,7 +489,7 @@ mod tests {
     #[test]
     fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space_and_the_cylinder_the_height() {
         for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
-            let (a, b, r) = selection_capsule(Vec3::ZERO, ps, h);
+            let (a, b, r) = selection_capsule(Vec3::ZERO, ps, h, false);
             assert_eq!(r, ps);
             assert!(((b - a).length() - h).abs() < 1e-5);
             assert_eq!((b - a).normalize(), Vec3::Y);
@@ -596,6 +595,9 @@ mod tests {
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         )
         .collect();
+        // The dead creature's selection actor, lowered by its height (0x006A6FF0), is met too; the body's hit is the
+        // pick's (0x0070ECDE keeps a selection hit for the living only).
+        let met: Vec<_> = met.into_iter().filter(|m| !m.2).collect();
         assert_eq!(met.len(), 1);
         assert_eq!((met[0].0, met[0].2), (bereskarn, false));
         assert!(
@@ -636,6 +638,9 @@ mod tests {
             std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
         )
         .collect();
+        // The dead creature's selection actor, lowered by its height (0x006A6FF0), is met too; the body's hit is the
+        // pick's (0x0070ECDE keeps a selection hit for the living only).
+        let met: Vec<_> = met.into_iter().filter(|m| !m.2).collect();
         assert_eq!(met.len(), 1);
         assert_eq!((met[0].0, met[0].2), (genlock, false));
         // Floor at y = 0.0 is at t = 5.0; lifted top at y = 0.30 hits at t = 4.70.
@@ -652,7 +657,7 @@ mod tests {
     fn create_coarse_selection_actor_0x006a1730_it_is_posed_over_the_feet() {
         let feet = Vec3::new(3.0, 2.0, -4.0);
         let (ps, h) = (0.5, 0.8);
-        let (a, b, r) = selection_capsule(feet, ps, h);
+        let (a, b, r) = selection_capsule(feet, ps, h, false);
         assert_eq!((a.x, a.z), (feet.x, feet.z));
         assert_eq!((b.x, b.z), (feet.x, feet.z));
         assert!(((a.y - r) - (feet.y - 1.8 * ps)).abs() < 1e-5);
@@ -682,4 +687,39 @@ mod tests {
         assert_eq!((hits(0.4998, 0.5002), hits(0.0, 0.5)), (0, 0));
     }
 
+    /// Improvement over the exe (A48): `PickUnderCursor` 0x0070EAA0 casts a corpse's posed body shapes as authored, a
+    /// thin capsule (8 to 17 cm) easily missed beside it or lost under the floor; Paragon pads a dead creature's narrow
+    /// shapes to 22 cm, so a click 18 cm beside a 10 cm capsule lying on the floor still meets the corpse.
+    #[test]
+    fn a_click_beside_a_thin_corpse_meets_its_padded_body() {
+        let (mut w, _, area) = with_hero();
+        let id = w.add(ObjectType::Creature, "body", "", area, Vec3::ZERO.core());
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(&mut w).game,
+            id,
+            0,
+        );
+        let object = drawing(&w, id);
+        let place = GlobalTransform::IDENTITY;
+        let shape = PosedBodyShape::Capsule {
+            a: Vec3::ZERO,
+            b: Vec3::X,
+            radius: 0.1,
+        };
+        let ray = Ray3d::new(Vec3::new(0.5, 2.0, 0.18), Dir3::NEG_Y);
+        let hits: Vec<_> = creature_bodies(
+            &w,
+            |_, _| (0.4, 1.8),
+            |_| [shape],
+            |_| false,
+            ray,
+            std::iter::once((Entity::PLACEHOLDER, &object, &place, &Visibility::Inherited)),
+        )
+        .collect();
+        assert_eq!(
+            hits.iter().map(|h| (h.0, h.2)).collect::<Vec<_>>(),
+            [(id, false)],
+            "{hits:?}"
+        );
+    }
 }

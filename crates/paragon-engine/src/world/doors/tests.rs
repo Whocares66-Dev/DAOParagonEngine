@@ -280,7 +280,7 @@ fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
     };
     let area = Area::read(&install, "pre430ar_tower_level_3").expect("area");
     let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
-    let ground = Ground::read(&install, &area.layout).walk().cloned();
+    let ground = Some(Ground::read(&install, &area.layout));
     let from = Vec2::new(7.9, -7.9);
     let bare = bare_grid(&install, &area.layout);
     let p = area
@@ -397,7 +397,7 @@ fn path_survey() {
     let scene = {
         let install = crate::test_support::install().expect("the install");
         let layout = Area::read(&install, &name).expect("area").layout;
-        Ground::read(&install, &layout).walk().cloned()
+        Some(Ground::read(&install, &layout))
     };
     if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
         let stride: i32 = env_parse("PARAGON_SURVEY_STRIDE", 40);
@@ -714,7 +714,7 @@ fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
     let install = crate::test_support::install()?;
     let area = Area::read(&install, "pre100ar_kings_camp_night").expect("area");
     let mut grid = bare_grid(&install, &area.layout);
-    let ground = Ground::read(&install, &area.layout).walk().cloned();
+    let ground = Some(Ground::read(&install, &area.layout));
     let mut world = paragon_core::world::World::default();
     let mut door = None;
     for p in &area.placeables {
@@ -1159,10 +1159,7 @@ fn the_fades_buried_portal_is_seen_from_its_use_spot_through_its_trigger_twin() 
     };
     let area = Area::read(&install, "arl300ar_fade").expect("area");
     let mut grid = bare_grid(&install, &area.layout);
-    let ground = Ground::read(&install, &area.layout)
-        .walk()
-        .cloned()
-        .expect("the Fade's collision");
+    let ground = Ground::read(&install, &area.layout);
     let mut world = paragon_core::world::World::default();
     let mut door = None;
     for p in &area.placeables {

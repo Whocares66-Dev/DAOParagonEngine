@@ -229,39 +229,43 @@ fn trigger_script(file: &TriggerTemplate<'_>) -> TemplateScript {
     TemplateScript::of_script(file.event_script().unwrap_or_default(), locals_of(&file.var_table()))
 }
 
-/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through
-/// paragon-formats' typed view: its MarkUp and MarkDown where it has them, the base items of its WillNotBuy and
-/// WillOnlyBuy lists (an entry without one read as 0, as `Store::ReadFields` keeps it), and the items of its
-/// StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and MaxBuyPrice are in no store template
-/// (DAOLib's `dev/gff3_schema_utm.csv`): none, which leaves the store's own (no limit to either).
+/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), read by
+/// [`store_of`]. StoreGold and MaxBuyPrice are in no store template (DAOLib's `dev/gff3_schema_utm.csv`): none, which
+/// leaves the store's own (no limit to either).
 pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::game::store::StoreTemplate> {
     let bytes = install.read(&format!("{template}.utm")).ok()?;
-    let file = Template::parse(&bytes).ok()?;
-    let store = file.store();
+    Some(store_of(&Template::parse(&bytes).ok()?.store().read()))
+}
+
+/// A store's struct as `Store::ReadFields` (0x007EBDD0) reads it, a template's and an area's instance alike
+/// (paragon-formats' [`paragon_formats::template::Store::read`]): its four numbers where it has them, the base items of
+/// its WillNotBuy and WillOnlyBuy lists (an entry without one read as 0, as the exe keeps it), and the items of its
+/// StoreList's panels, each (InventoryRes, StackSize, Infinite), one with no InventoryRes passed over.
+pub fn store_of(store: &paragon_formats::template::StoreRead) -> paragon_core::game::store::StoreTemplate {
     let items = store
-        .stock()
-        .into_iter()
-        .filter_map(|e| {
+        .stock
+        .iter()
+        .filter_map(|(resref, stack, infinite)| {
             Some(paragon_core::game::store::StoreStock {
-                resref: e.inventory_res().filter(|r| !r.is_empty())?,
+                resref: resref.clone().filter(|r| !r.is_empty())?,
                 // Read over the item's own, as read (`CCItem::ReadEntryFields` 0x00753710).
-                stack: e.stack_size(),
-                infinite: e.infinite().unwrap_or(0) != 0,
+                stack: *stack,
+                infinite: infinite.unwrap_or(0) != 0,
             })
         })
         .collect();
-    let rows = |list: Vec<Option<i32>>| list.into_iter().map(|v| v.unwrap_or(0)).collect();
-    Some(paragon_core::game::store::StoreTemplate {
+    let rows = |list: &[Option<i32>]| list.iter().map(|v| v.unwrap_or(0)).collect();
+    paragon_core::game::store::StoreTemplate {
         fields: paragon_core::game::store::StoreFields {
-            markup: store.mark_up(),
-            markdown: store.mark_down(),
-            money: None,
-            max_buy_price: None,
-            will_not_buy: rows(store.will_not_buy()),
-            will_only_buy: rows(store.will_only_buy()),
+            markup: store.mark_up,
+            markdown: store.mark_down,
+            money: store.store_gold,
+            max_buy_price: store.max_buy_price,
+            will_not_buy: rows(&store.will_not_buy),
+            will_only_buy: rows(&store.will_only_buy),
         },
         items,
-    })
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! The level's grid read, its overlay drawn, and the route of a click.
 
-use crate::movement::ground::walk_scene;
+use crate::movement::ground::current;
 use crate::movement::walk::LevelGrid;
 use crate::movement::walkgrid::SceneOf;
 use crate::scripting::rules;
@@ -175,7 +175,7 @@ pub fn read_grid(
     // a look without clicking.
     if let Some([x1, y1, x2, y2]) = settings.as_ref().and_then(|s| s.startup.route) {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        let ground = walk_scene();
+        let ground = current();
         if let Some(path) = grid.find_path(
             from.core(),
             to.core(),
@@ -383,7 +383,7 @@ pub(crate) fn click_route(
             });
             return;
         }
-        let ground = walk_scene();
+        let ground = current();
         if let Some(path) = grid.find_path(
             place.translation.truncate().core(),
             hit.core(),
@@ -410,7 +410,7 @@ pub(crate) fn click_route(
             if let Some(path) = grid.find_path(
                 start.core(),
                 hit.core(),
-                Some(&SceneOf(walk_scene().as_ref())),
+                Some(&SceneOf(current().as_ref())),
                 &mut random,
             ) {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();

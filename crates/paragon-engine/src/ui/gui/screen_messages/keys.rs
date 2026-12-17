@@ -20,6 +20,7 @@ pub(in crate::ui::gui) fn screen_keys(
     messages: Res<Messages>,
     mode: Res<State<paragon_core::gui::GameMode>>,
     mut quicksave: ResMut<QuickSaveKey>,
+    quickbar: Option<Res<crate::ui::hud::RealHud>>,
 ) {
     use crate::input::KeyMessage;
     let mut tree = tree.lock();
@@ -75,6 +76,11 @@ pub(in crate::ui::gui) fn screen_keys(
             KeyMessage::ToggleMainInterface => out.push("ToggleMainInterfaceMessage".into()),
             KeyMessage::QuickLoad if playing => out.push("LoadGameMessage -1 2".into()),
             KeyMessage::QuickSave if playing && !quicksave.0 => quicksave.0 = true,
+            // `ActivateQuickslotN`'s `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot N` (0x006E30D0): the
+            // movie decides what the slot does. With no Quickbar movie played, hud.rs uses the slot itself.
+            KeyMessage::ActivateQuickslot(n) if quickbar.is_some() => {
+                out.push(format!("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot {n}"));
+            }
             KeyMessage::SwitchWeaponSet if playing => {
                 out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into());
             }
@@ -110,5 +116,35 @@ pub(in crate::ui::gui) fn screen_keys(
             // The explore context's own binding: the Escape menu.
             out.push("GUI.ToggleFullScreenGUI MainMenu".into());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With the Quickbar movie played, each quickslot key sends the movie its callback, in order, whatever the slot
+    /// holds: the movie decides. [Input::RegisterActions 0x006E30D0: ActivateQuickslotN's InvokeCallbackMessage]
+    #[test]
+    fn a_quickslot_key_calls_the_quickbar_movie() {
+        use crate::input::KeyMessage;
+        let mut app = App::new();
+        app.init_resource::<SharedTree>()
+            .init_resource::<Messages>()
+            .init_resource::<QuickSaveKey>()
+            .insert_resource(crate::ui::hud::RealHud)
+            .insert_resource(State::new(GameMode::Explore))
+            .add_message::<KeyMessage>()
+            .add_systems(Update, screen_keys);
+        app.world().resource::<SharedTree>().lock().front_end = 2;
+        for slot in [1, 10, 1] {
+            app.world_mut().write_message(KeyMessage::ActivateQuickslot(slot));
+        }
+        app.update();
+        let sent = app.world().resource::<Messages>().0.lock().unwrap().clone();
+        assert_eq!(
+            sent,
+            [1, 10, 1].map(|n| format!("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot {n}"))
+        );
     }
 }

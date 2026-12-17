@@ -26,6 +26,7 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(ROOT, "tools", "ports_baseline.txt")
+PARTS_BASELINE = os.path.join(ROOT, "tools", "ports_parts_baseline.txt")
 SOURCE_DIRS = ("crates", "mods")
 
 DOC = re.compile(r"^\s*///\s?(.*)$")
@@ -34,6 +35,7 @@ FN = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsa
 # The opening claim: the exe function's name in backticks, then its address in parentheses.
 CLAIM = re.compile(r"^`([^`]+)`\s*\((0x[0-9A-Fa-f]{6,8})\b")
 # Any citation of an exe function in a doc: its name in backticks, then its address (in parentheses or not).
+PART = re.compile(r"^Part of `([^`]+)`\s*\((0x[0-9A-Fa-f]{6,8})\b")
 CITE = re.compile(r"`([A-Za-z_][\w:~<>]*)`\s*\(?\s*(0x[0-9A-Fa-f]{6,8})\b")
 
 
@@ -46,6 +48,27 @@ TEST_PATH = re.compile(r"(^|/)tests?(/|\.rs$)|_tests?\.rs$|test_support|contract
 
 def is_test_path(rel):
     return bool(TEST_PATH.search(rel.replace("\\", "/")))
+
+
+def parts_in(text, rel):
+    """(address, rust fn, file:line) for each function in `text` whose doc opens with "Part of `Name` (0xADDR)"."""
+    out = []
+    doc, attrs = [], []
+    for i, line in enumerate(text.split("\n"), 1):
+        d = DOC.match(line)
+        if d:
+            doc.append(d.group(1))
+            continue
+        if ATTR.match(line):
+            attrs.append(line.strip())
+            continue
+        f = FN.match(line)
+        if f and doc and not any(a.startswith("#[test") for a in attrs):
+            m = PART.match(doc[0].strip())
+            if m:
+                out.append((int(m.group(2), 16), f.group(1), f"{rel}:{i}"))
+        doc, attrs = [], []
+    return out
 
 
 def claims_in(text, rel):
@@ -74,6 +97,41 @@ def claims_in(text, rel):
                         break
         doc, attrs = [], []
     return out
+
+
+def scan_parts(root=ROOT):
+    """Address -> [(rust fn, file:line)] of the "Part of" pieces over every non-test Rust file."""
+    parts = defaultdict(list)
+    for top in SOURCE_DIRS:
+        for dirpath, dirnames, files in os.walk(os.path.join(root, top)):
+            dirnames[:] = [d for d in dirnames if d != "target"]
+            for name in files:
+                if not name.endswith(".rs"):
+                    continue
+                path = os.path.join(dirpath, name)
+                rel = os.path.relpath(path, root).replace("\\", "/")
+                if is_test_path(rel):
+                    continue
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    for addr, rust, where in parts_in(fh.read(), rel):
+                        parts[addr].append((rust, where))
+    return parts
+
+
+def part_faults(ports, parts):
+    """Key -> count of "Part of" misuse: a piece whose exe function has no port (`0xADDR:noport`), and two pieces of
+    one exe function with the same Rust name, which are one piece written twice (`0xADDR:name`)."""
+    faults = {}
+    for addr, pieces in parts.items():
+        if addr not in ports:
+            faults[f"0x{addr:08X}:noport"] = len(pieces)
+        names = defaultdict(int)
+        for rust, _ in pieces:
+            names[rust] += 1
+        for rust, n in names.items():
+            if n > 1:
+                faults[f"0x{addr:08X}:{rust}"] = n
+    return faults
 
 
 def scan(root=ROOT):
@@ -131,9 +189,41 @@ def judge(ports, base):
     return errors, stale
 
 
+def read_parts_baseline(path=PARTS_BASELINE):
+    base = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.split("#", 1)[0].strip()
+                if line:
+                    key, count = line.split()[:2]
+                    base[key] = int(count)
+    return base
+
+
+def write_parts_baseline(faults, path=PARTS_BASELINE):
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("# \"Part of\" pieces with no port, or one piece written twice (tools/check_ports.py). Only goes down.\n")
+        for key in sorted(faults):
+            fh.write(f"{key} {faults[key]}\n")
+
+
+def judge_parts(faults, base):
+    errors, stale = [], []
+    for key, n in sorted(faults.items()):
+        if n > base.get(key, 0):
+            errors.append(f"{key}: {n} (allowed {base.get(key, 0)})")
+    for key, allowed in sorted(base.items()):
+        if faults.get(key, 0) < allowed:
+            stale.append(f"{key}: {faults.get(key, 0)} now, baseline {allowed}")
+    return errors, stale
+
+
 def main(argv):
     ports = scan()
     base = read_baseline()
+    faults = part_faults(ports, scan_parts())
+    pbase = read_parts_baseline()
     if "--list" in argv:
         for addr, found in sorted(ports.items(), key=lambda kv: -len(kv[1])):
             if len(found) > 1:
@@ -144,9 +234,13 @@ def main(argv):
     if "--lower" in argv:
         lowered = {a: min(c, len(ports.get(a, ()))) for a, c in base.items()}
         write_baseline({a: c for a, c in lowered.items() if c > 1})
+        write_parts_baseline({k: min(c, faults.get(k, 0)) for k, c in pbase.items() if faults.get(k, 0) > 0})
         print(f"baseline lowered: {sum(base.values()) - sum(c for c in lowered.values() if c > 1)} ports fewer")
         return 0
     errors, stale = judge(ports, base)
+    perrors, pstale = judge_parts(faults, pbase)
+    errors += [f"PART MISUSE {e}" for e in perrors]
+    stale += [f"parts {s}" for s in pstale]
     for e in errors:
         print(f"DUPLICATE PORT {e}")
     for s in stale:

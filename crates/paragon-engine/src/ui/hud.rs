@@ -82,7 +82,10 @@ pub(crate) fn register(app: &mut App) {
             Update,
             (
                 // The quickslot keys' messages are handled as the input is dispatched (0x00412EB0).
-                (drop_stale_selection, quickbar_keys)
+                (
+                    drop_stale_selection,
+                    quickbar_keys.run_if(not(resource_exists::<RealHud>)),
+                )
                     .chain()
                     .in_set(crate::frame::InputDispatchSet),
                 center_on_party,
@@ -241,10 +244,11 @@ pub fn center_on_object(world: &mut paragon_core::world::World, id: u32) -> crat
     crate::camera::CameraTarget::Snap
 }
 
-/// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
-/// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
-/// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
-/// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
+/// `ActivateQuickslot1..10` (1 to 0 by default) with no Quickbar movie played: the quickbar's abilities used. The key
+/// sends `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose
+/// movie function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends
+/// `PerformAbilityMessage` as a click on the slot does: aim.rs `perform_ability`. With the movie played the key goes to
+/// it (screen_messages/keys.rs); here, with none, the slot is used as the movie would. Let through by the explore and combat modes (`RegisterInputMessages`
 /// 0x006DC900). Each order resolves its own caster, bar and target
 /// when it runs, after any scripts from earlier activations in the same dispatch.
 fn quickbar_keys(

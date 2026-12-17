@@ -172,7 +172,7 @@ pub struct FloatyLayer {
     /// Whether the layer's scene was up at the last update, so its show ([`FloatyLayer::on_show`]) is seen once.
     scene_up: bool,
     /// Each bark's line and its message floaty, by the bark's entry as the host names it.
-    barks: HashMap<u64, (u32, Option<u32>)>,
+    barks: HashMap<u64, Option<u32>>,
 }
 
 impl FloatyLayer {

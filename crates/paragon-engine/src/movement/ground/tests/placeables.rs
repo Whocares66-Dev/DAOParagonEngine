@@ -92,7 +92,7 @@ fn a_level_with_no_static_physics_is_seen_through_but_for_its_placeables() {
         return;
     };
     let sight = Ground::scene(&install, "brc201d");
-    assert!(sight.walk().is_none(), "brc201d has no static physics");
+    assert!(!sight.is_static_physics_loaded(), "brc201d has no static physics");
     let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
     assert!(
         sight.line_of_sight(eye, beyond) && sight.ray_clear(eye, beyond, SIGHT_MASK),

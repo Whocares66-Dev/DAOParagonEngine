@@ -397,6 +397,12 @@ pub trait Data {
     fn use_points(&self, _appearance: i32) -> Vec<Vec3> {
         Vec::new()
     }
+    /// The authored bounding box (`[min, max]`, each divided by its w) of a placeable type's model, in the model's own
+    /// frame: the `.mmh`'s `MMHBoundingBoxMin`/`Max` (`ModelHierarchyReader::ReadNodeBoundingBox` 0x0058D2F0), which
+    /// `ObjectBlueprint::Instantiate` (0x00568590) gives the model object as its bounds; none where the host cannot say.
+    fn model_box(&self, _appearance: i32) -> Option<[Vec3; 2]> {
+        None
+    }
 }
 
 /// The default data source for a game without installed tables.

@@ -97,7 +97,7 @@ impl Functions<'_> {
             if animated && kind == ObjectType::Creature {
                 // `Play(animation, 1.0, -1.0, 1)` (0x006618B0), the host showing it.
                 let tables = self.game.tables;
-                crate::animation::play::played(self.game.world, tables, o, animation, -1.0, true);
+                crate::animation::play::played(self.game.world, tables, o, animation, 1.0, -1.0, true);
                 if let Some(ms) = length_ms {
                     // SUB EDI, EAX at 0x00661A28
                     let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH);

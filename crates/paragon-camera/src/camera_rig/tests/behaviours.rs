@@ -1,21 +1,11 @@
 use super::*;
 
-/// `GameModeCutscene::MarkFinished` (0x00691F40)'s calls on the rig, in its order: the final place, the orientation
-/// and the field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0 seconds,
-/// `SetOrientation` 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds).
-fn mark_finished(rig: &mut CameraRig) {
-    let (place, orientation, fov) = (rig.place, rig.orientation, rig.fov);
-    rig.set_position(place, 0.0, 0);
-    rig.set_orientation(orientation, 0.0, true);
-    rig.set_fov(fov, 0.0, 0);
-}
-
 /// 0x00691FA3: the place is set to itself at once, so the camera stays where the cut left it.
 #[test]
 fn mark_finished_0x00691f40_keeps_the_place() {
     let mut rig = CameraRig::default();
     rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
     assert!(!rig.is_position_blending());
 }
@@ -31,7 +21,7 @@ fn mark_finished_0x00691f40_ends_a_turn_where_it_stands() {
     }
     assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     let midway = rig.orientation;
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.orientation, midway);
     assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     for _ in 0..100 {
@@ -52,7 +42,7 @@ fn mark_finished_0x00691f40_drops_a_field_of_view_blend() {
     }
     let midway = rig.fov;
     assert!(midway < 60.0 && midway > 30.0, "{midway}");
-    mark_finished(&mut rig);
+    rig.hold_pose();
     assert_eq!(rig.fov, midway);
     assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
     for _ in 0..300 {

@@ -8,6 +8,7 @@ use crate::game_modes::screens::{
     handle_message_select_party_member_under_cursor_message, handle_message_unselect_party_member_message,
     picker_clear, picker_offered, picker_start, picker_state, picker_submit,
 };
+use crate::gui::PortraitRelease;
 use crate::gui::mode_effects::PartyPickerPhase;
 
 /// The status the picker may change the party in.
@@ -649,6 +650,40 @@ fn accept_queues_the_dropped_then_the_added_in_slot_order_then_closed() {
             );
         }
     }
+}
+
+/// When Accept is pressed away from camp, the party picker shall let each dropped entry's portrait go, in the offered
+/// order; in camp, none. [ApplyPartyChanges 0x00766C10: IsInCamp 0x0062F250, ReleasePortrait 0x0069F470]
+#[test]
+fn accept_away_from_camp_lets_the_dropped_portraits_go() {
+    for case in accept_cases() {
+        let mut w = accepted(&case);
+        let dropped: Vec<u32> = case
+            .events
+            .iter()
+            .filter(|(kind, _)| *kind == DROP)
+            .map(|&(_, who)| id(&w, who))
+            .collect();
+        let released: Vec<u32> = w.take_told::<PortraitRelease>().iter().map(|r| r.creature).collect();
+        assert_eq!(released, dropped, "{}", case.case);
+    }
+    let case = accept_cases()
+        .into_iter()
+        .find(|case| case.events.iter().any(|(kind, _)| *kind == DROP))
+        .expect("a case that drops");
+    let mut w = picker_world(&POOL);
+    camp(&mut w);
+    w.forget_told::<PortraitRelease>();
+    let mut slots = picker_start(&w).0;
+    for clicked in case.clicks {
+        click(&mut w, &mut slots, clicked);
+    }
+    if let Some(chosen) = case.chosen {
+        slots = ids(&w, chosen);
+    }
+    let offered = picker_offered(&w, &table(case.tags));
+    picker_submit(&mut w, &offered, &slots);
+    assert!(w.take_told::<PortraitRelease>().is_empty(), "in camp");
 }
 
 /// When Accept is pressed, the party picker shall immediately set each offered entry left available to AVAILABLE and

@@ -141,21 +141,12 @@ impl AmbientDialogs {
         let Some(started) = self.entry(owner).map(|e| e.started) else {
             return false;
         };
-        if speaker_in_dialogue(talk.world, speaker) {
-            return false;
-        }
-        // Keep owners in map order across removals and their end scripts.
-        let mut conflicts = Vec::new();
-        for other in &self.entries {
-            if other.owner != owner && other.involves(speaker) {
-                conflicts.push((other.owner, other.started));
-            }
-        }
-        conflicts.sort_by_key(|&(id, _)| (self.buckets.bucket(id), id));
-        let times = conflicts.iter().enumerate().map(|(i, &(_, time))| (i, time));
-        let (request, stopped) = rules::arbitrate(started, times, || near_hero(talk.world, speaker));
+        let active = self.active();
+        let in_dialogue = speaker_in_dialogue(talk.world, speaker);
+        let near = || near_hero(talk.world, speaker);
+        let (request, stopped) = arm_ambient_dialog(in_dialogue, speaker, owner, started, &active, &self.buckets, near);
         for i in stopped {
-            self.end_entry(talk, conflicts[i].0, true);
+            self.end_entry(talk, active[i].owner, true);
         }
         match request {
             Request::Refused => return false,
@@ -212,30 +203,26 @@ impl AmbientDialogs {
 
     /// `Clear(id, all, cancelFade)` (0x006FF8E0): the entries it takes ([`BarkClear::ended`]) ended in the map's order.
     pub fn clear(&mut self, talk: &mut Talk<'_>, clear: BarkClear) {
-        if self.entries.is_empty() {
-            return;
+        let active = self.active();
+        for i in clear.ended(&active, &self.buckets) {
+            self.end_entry(talk, active[i].owner, clear.cancel_fade);
         }
-        let of = clear.of;
-        if self.entries.len() == 1 {
-            let e = &self.entries[0];
-            if of.is_none_or(|id| e.involves(id)) {
-                let owner = e.owner;
-                self.end_entry(talk, owner, clear.cancel_fade);
-            }
-            return;
-        }
-        let mut owners: Vec<u32> = self
-            .entries
-            .iter()
-            .filter(|e| of.is_none_or(|id| e.involves(id)))
-            .map(|e| e.owner)
-            .collect();
-        if owners.len() > 1 {
-            owners.sort_by_key(|&owner| (self.buckets.bucket(owner), owner));
-        }
-        for owner in owners {
-            self.end_entry(talk, owner, clear.cancel_fade);
-        }
+    }
+
+    /// The live entries as `Arm` and `Clear` compare them ([`ActiveBark`]): each one's owner, its conversation's
+    /// participants (`HasParticipant` 0x007F0930) and the time it was made (+0x18).
+    fn active(&self) -> Vec<ActiveBark> {
+        let participants = |e: &BarkEntry| {
+            e.conversation
+                .as_ref()
+                .map_or_else(Vec::new, |c| c.participants().ids())
+        };
+        let bark = |e: &BarkEntry| ActiveBark {
+            owner: e.owner,
+            participants: participants(e),
+            started: e.started,
+        };
+        self.entries.iter().map(bark).collect()
     }
 
     /// The clears the world asked for (`BarkClears`: ClearAmbientDialogs, an object destroyed, a creature taken
@@ -318,12 +305,10 @@ impl AmbientDialogs {
     /// The barks read from a save made again (`Update` 0x006FF570, its tail): each conversation opened for the saved
     /// owner with the saved speaker as its other party (`Open(owner, speaker, name)` 0x006FF865), started at the line
     /// of the saved text (+0x40), and its start line played, which makes it a bark. `Open` (0x007EF310) asks nothing of
-    /// the owner, so one bark's missing owner holds back no other bark. Paragon's load accommodation: a bark whose owner
-    /// is not in the world yet (spawned some frames after the load) waits for it alone, the others made in their order.
+    /// the owner, so every saved bark is made, whatever owner is missing. The gate opens only in explore and combat
+    /// (`GameMode::ambient_barks`), after the load has made the area's objects, as the exe's does.
     fn remake_saved(&mut self, talk: &mut Talk<'_>) {
-        let present = |b: &mut BarkSave| talk.world.get(b.owner).is_some();
-        let due: Vec<_> = self.saved.extract_if(.., present).collect();
-        for saved in due {
+        for saved in std::mem::take(&mut self.saved) {
             let Some(file) = talk.files.open(&saved.conversation) else {
                 continue;
             };
@@ -333,12 +318,6 @@ impl AmbientDialogs {
                 self.start_ambient(talk, conversation, line);
             }
         }
-    }
-
-    /// The saved barks still waiting for their owners.
-    #[cfg(test)]
-    pub(crate) fn saved_waiting(&self) -> Vec<u32> {
-        self.saved.iter().map(|b| b.owner).collect()
     }
 
     /// `WriteToSave` (0x006FE900): each entry, in the map's order, as its owner, speaker, conversation name and current

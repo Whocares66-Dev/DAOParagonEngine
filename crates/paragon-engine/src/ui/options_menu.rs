@@ -279,7 +279,6 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
     t.options.set_window(window);
     let difficulty = t.options.difficulty();
     let options_changed = t.options.take_options_changed();
-    let show_gore = game_toggle(&t.options, "GameOptions.ShowGore", "ShowGore");
     let loot_shimmer = game_toggle(&t.options, "GameOptions.LootShimmer", "LootShimmer");
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
@@ -308,6 +307,9 @@ fn apply_options(frame: ApplyFrame, saved_cache: &mut Option<(u64, Options)>) ->
         *saved_cache = Some((kept_gen, t.options.saved()));
     }
     let saved = &saved_cache.as_ref().expect("populated above").1;
+    // ShowGore as last kept: `ApplyChangedOptions` gives every creature its gore level again where it changed
+    // (`ApplyGoreLevel`), so a control moved and cancelled leaves the creatures as they were.
+    let show_gore = game_toggle(saved, "GameOptions.ShowGore", "ShowGore");
     if let Some(quality) = apply_changed_texture_pack(saved) {
         info!("texture quality {quality}: mips follow now, the texture folder at the next start");
     }
@@ -577,6 +579,41 @@ mod tests {
         for (case, held, let_go) in cases {
             assert!(!alt_enter_released(&keys(held, let_go)), "{case}");
         }
+    }
+
+    /// ShowGore moved on the screen reaches the creatures only at OK. [ApplyChangedOptions 0x005E1370: ApplyGoreLevel on
+    /// every creature where ShowGore changed; HandleMessage_CommitOptionsMessage 0x005E6B60]
+    #[test]
+    fn gore_moved_on_the_screen_waits_for_ok() {
+        let Some(game) = crate::test_support::game() else {
+            return;
+        };
+        let tree = SharedTree::default();
+        tree.lock().options = Options::from_texts(Some("[GameOptions]\nShowGore=1\n"), None);
+        tree.lock().options.backup();
+        tree.lock().options.set("GameOptions.ShowGore", "0");
+        let mut app = App::new();
+        paragon_core::world::World::install(app.world_mut());
+        app.insert_resource(tree.clone())
+            .init_resource::<Volumes>()
+            .init_resource::<crate::render::display_gamma::GammaOption>()
+            .insert_resource(crate::world::level::MaterialDefinitions(
+                paragon_assets::Materials::open(&game).unwrap().into(),
+            ))
+            .insert_resource(crate::render::shadow::Quality(default()))
+            .init_resource::<paragon_core::rendering::frame_effects::FrameEffects>()
+            .add_systems(Update, apply);
+        app.update();
+        assert!(
+            app.world().resource::<paragon_core::gui::Interface>().show_gore,
+            "moved, not kept"
+        );
+        tree.lock().options.commit_options_message();
+        app.update();
+        assert!(
+            !app.world().resource::<paragon_core::gui::Interface>().show_gore,
+            "kept at OK"
+        );
     }
 
     #[test]

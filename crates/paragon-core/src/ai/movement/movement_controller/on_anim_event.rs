@@ -4,6 +4,7 @@
 use super::MovementController;
 use crate::ai::movement::MoveFlags;
 use crate::ai::movement::anim_controller::Mode;
+use crate::ai::movement::anim_controller::MovementEvent;
 use crate::ai::movement::transition::{Held, Kind, RUN_LOOP_ROWS, WALK_LOOP_ROWS};
 use crate::ai::movement::{Motion, MoveTweens, MoveWeights};
 
@@ -56,7 +57,7 @@ fn on_anim_event_0x00a6bfa0_a_loop_in_mode_2() {
     for (case, (tree_run, backward), before, (raising, named), stored) in cases {
         let mut c = moving(tree_run, backward);
         c.anim.stop_row = before;
-        c.anim.on_set_transition(raising, named);
+        c.anim.on_anim_event(MovementEvent::SetTransition(raising, named));
         assert_eq!(c.anim.stop_row, stored, "{case}");
     }
     let w = moving(0.5, false).anim.loop_weights();
@@ -73,13 +74,13 @@ fn on_anim_event_0x00a6bfa0_a_loop_out_of_mode_2_stores_nothing() {
         row: 84,
         node: (),
     }));
-    c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+    c.anim.on_anim_event(MovementEvent::SetTransition(RUN_LOOP_ROWS[0], 75));
     assert_eq!(c.anim.stop_row, 0);
     let mut c = moving(0.8, false);
     c.set_state(Motion::Stopping);
     // A stop with no clip falls to the pause at once (`EndTransition` 0x00A6BF70): mode 1, out of the loops.
     c.anim.set_mode(Mode::Idle);
-    c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+    c.anim.on_anim_event(MovementEvent::SetTransition(RUN_LOOP_ROWS[0], 75));
     assert_eq!(c.anim.stop_row, 0);
 }
 
@@ -92,7 +93,7 @@ fn on_anim_event_0x00a6bfa0_a_transition_clip_stores_at_once() {
         row: 84,
         node: (),
     }));
-    c.anim.on_set_transition(84, 97);
+    c.anim.on_anim_event(MovementEvent::SetTransition(84, 97));
     assert_eq!(c.anim.stop_row, 97);
 }
 
@@ -106,9 +107,10 @@ fn on_anim_event_0x00a6bfa0_a_zeroed_tree_ties_and_stores() {
         c.anim.loop_weights(),
         crate::ai::movement::transition::LoopWeights::default()
     );
-    c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
+    c.anim.on_anim_event(MovementEvent::SetTransition(RUN_LOOP_ROWS[0], 75));
     assert_eq!(c.anim.stop_row, 75);
-    c.anim.on_set_transition(WALK_LOOP_ROWS[0], 74);
+    c.anim
+        .on_anim_event(MovementEvent::SetTransition(WALK_LOOP_ROWS[0], 74));
     assert_eq!(c.anim.stop_row, 74);
 }
 
@@ -124,9 +126,9 @@ fn holding(kind: Kind, row: i32) -> MovementController {
 #[test]
 fn on_anim_event_0x00a6bfa0_the_held_clip_locks_and_unlocks_its_start() {
     let mut c = holding(Kind::Start, 84);
-    c.anim.on_mvmt_lock(true, |row| row == 84);
+    c.anim.on_anim_event(MovementEvent::Lock(true, &|row| row == 84));
     assert!(c.anim.start_locked);
-    c.anim.on_mvmt_lock(false, |row| row == 84);
+    c.anim.on_anim_event(MovementEvent::Lock(false, &|row| row == 84));
     assert!(!c.anim.start_locked);
 }
 
@@ -135,13 +137,13 @@ fn on_anim_event_0x00a6bfa0_the_held_clip_locks_and_unlocks_its_start() {
 #[test]
 fn on_anim_event_0x00a6bfa0_another_clip_leaves_the_lock() {
     let mut c = holding(Kind::Start, 84);
-    c.anim.on_mvmt_lock(true, |row| row == 85);
+    c.anim.on_anim_event(MovementEvent::Lock(true, &|row| row == 85));
     assert!(!c.anim.start_locked);
     c.anim.start_locked = true;
-    c.anim.on_mvmt_lock(false, |row| row == 85);
+    c.anim.on_anim_event(MovementEvent::Lock(false, &|row| row == 85));
     assert!(c.anim.start_locked);
     let mut c = MovementController::<()>::default();
-    c.anim.on_mvmt_lock(true, |_| true);
+    c.anim.on_anim_event(MovementEvent::Lock(true, &|_| true));
     assert!(!c.anim.start_locked);
 }
 
@@ -151,7 +153,7 @@ fn on_anim_event_0x00a6bfa0_another_clip_leaves_the_lock() {
 fn on_anim_event_0x00a6bfa0_the_lock_tests_no_mode() {
     for kind in [Kind::Stop, Kind::Turn] {
         let mut c = holding(kind, 74);
-        c.anim.on_mvmt_lock(true, |row| row == 74);
+        c.anim.on_anim_event(MovementEvent::Lock(true, &|row| row == 74));
         assert!(c.anim.start_locked, "{kind:?}");
     }
 }

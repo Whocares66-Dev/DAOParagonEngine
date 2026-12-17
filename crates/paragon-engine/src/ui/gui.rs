@@ -27,7 +27,7 @@ use crate::ui::gui::remote_hooks::{GuiInput, release_remote_pointer};
 pub(crate) use crate::ui::gui::scene_host::main_menu_on_show;
 use crate::ui::gui::scene_host::{
     QuickSaveKey, book_blur, book_scene, chargen_left, explore_select_default, front_end, hud_on_mode_change,
-    quit_asked, saving_scene, scene_events, screen_pause, screens,
+    pop_full_screens_on_leave, quit_asked, saving_scene, scene_events, screen_pause, screens,
 };
 use crate::ui::gui::screen_messages::{levelup_chains, screen_keys, script_screen_asks};
 use crate::ui::gui::tree_refresh::{
@@ -249,6 +249,13 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfacePhase::Present),
             )
+            // The GUI mode's leave told at the frame's switch, carried out before the interface's update.
+            .add_systems(
+                Update,
+                pop_full_screens_on_leave
+                    .after(crate::frame::WorldPassSet)
+                    .before(crate::frame::InterfaceUpdateSet),
+            )
             .add_message::<crate::ui::scenes::SceneChange>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::ui::death::DeathScreenUp>()
@@ -307,17 +314,9 @@ impl Plugin for GuiPlugin {
                         .chain(),
                     (
                         crate::ui::party::open_step.run_if(in_state(paragon_core::gui::GameMode::PartyPicker)),
-                        (
-                            crate::ui::party::keys,
-                            crate::ui::party::hold,
-                            crate::ui::party::close_step,
-                        )
+                        (crate::ui::party::keys, crate::ui::party::close_step)
                             .chain()
-                            .run_if(
-                                |tree: Res<SharedTree>, holds: Option<Res<crate::frame::ClockHolds>>| {
-                                    holds.is_some_and(|h| h.picker) || tree.lock().picker.is_some()
-                                },
-                            ),
+                            .run_if(|tree: Res<SharedTree>| tree.lock().picker.is_some()),
                     )
                         .chain(),
                     (

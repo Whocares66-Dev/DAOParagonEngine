@@ -3,7 +3,7 @@
 //! (`WalkGrid::get_safe_location` and `WalkGrid::nearest_free`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree`
 //! 0x0073E7F0) over the area's scene ([`crate::movement::walkgrid::SceneOf`]).
 
-use crate::movement::ground::{Ground, walk_scene};
+use crate::movement::ground::{Ground, current};
 use crate::movement::walkgrid::SceneOf;
 use crate::vector::ToCore;
 use bevy::prelude::*;
@@ -25,7 +25,7 @@ pub fn safe_spot(
     toward: Option<Vec2>,
     probe: &SafeProbe,
 ) -> Option<[f32; 3]> {
-    let ground = walk_scene();
+    let ground = current();
     let scene = SceneOf(ground.as_ref());
     let at = CoreVec3::from_array(at);
     let spot = if let Some(dir) = toward {
@@ -47,7 +47,7 @@ pub fn safe_spot(
 
 /// `CCArea::GetSafeLocation` (0x0073E370, core's `WalkGrid::get_safe_location`) over the area's scene, as asked.
 pub fn get_safe_location(grid: &WalkGrid, at: [f32; 3], ask: SafeLocationAsk, probe: &SafeProbe) -> SafeSearch {
-    let ground = walk_scene();
+    let ground = current();
     let scene = SceneOf(ground.as_ref());
     grid.get_safe_location(Some(&scene), CoreVec3::from_array(at), ask, probe)
 }
@@ -98,7 +98,7 @@ pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]
 pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &SafeProbe) -> bool {
     // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06,
     // [`ray_clear`]).
-    let ground = walk_scene();
+    let ground = current();
     let scene = SceneOf(ground.as_ref());
     grid.is_location_safe_in(Some(&scene), CoreVec3::from_array(at), probe)
 }

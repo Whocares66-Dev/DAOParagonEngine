@@ -72,16 +72,6 @@ impl BarkEntry {
             .and_then(|c| c.current_line().map(|l| c.file().text(l)))
             .unwrap_or(u32::MAX)
     }
-
-    /// Whether this entry is owned by `id` or its conversation currently has `id` as a participant (`HasParticipant`
-    /// 0x007F0930). Checks `owner == id` first to avoid querying participants when possible.
-    pub(super) fn involves(&self, id: u32) -> bool {
-        self.owner == id
-            || self
-                .conversation
-                .as_ref()
-                .is_some_and(|c| c.participants().contains(id))
-    }
 }
 
 /// One saved bark.

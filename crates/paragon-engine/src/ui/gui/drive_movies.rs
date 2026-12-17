@@ -107,6 +107,9 @@ fn is_loading_cover_movie(name: &str) -> bool {
 /// While `loading_task` (`GameMode::Loading`) runs, non-`FLAG_LOADING` movies are frozen (`runs_in_load == false`:
 /// neither ticked nor delivered token updates). For `worldmap` travel (`loading_cover == false`), `bookback` and
 /// `bookfront` keep framing the map, whereas `tooltips` must not composite a frozen pre-travel hover tooltip over it.
+/// Improvement over the exe: the load task draws every movie (`UpdateAndRenderLoadingGUITask::Execute` 0x00528940,
+/// `DrawGuiMovies`), so the game keeps a pin's tooltip that `WorldMap.as` left up over the travel (core's
+/// `clear_active_tooltips`).
 fn drawn_in_loading(movie: &str, loading_task: bool, loading_cover: bool) -> bool {
     if pointer::scene_flags(movie) & pointer::FLAG_LOADING != 0 {
         return true;
@@ -166,6 +169,73 @@ pub(super) struct Kept {
     hud_kept_across_transition: bool,
     invokes: Vec<Invoke>,
     advances: Vec<f32>,
+    portraits: PortraitTargets,
+}
+
+/// The portraits' live targets: one texture a renderer, by its name (`PortraitRenderer::Setup` 0x007F3E20 makes the
+/// target and hands its name over as the creature's `Portrait` token), which the movies' `img://<name>` show.
+#[derive(Default)]
+pub(super) struct PortraitTargets {
+    drawn: MessageCursor<crate::ui::portrait::PortraitDrawn>,
+    textures: std::collections::HashMap<String, paragon_gui::player::wgpu::Texture>,
+}
+
+/// The portraits' targets drawn as `PortraitRenderer::Render` (0x007F46E0) draws them: each picture the studio made,
+/// drawn into its renderer's target (made on the movies' device at the picture's size the first time), so a movie that
+/// shows it shows the new picture with no reload; the targets of names no creature holds any more (`ReleasePortrait`
+/// 0x0069F470) let go.
+fn portrait_targets(world: &World, shared: &Shared, targets: &mut PortraitTargets) {
+    let (Some(drawn), Some(names), Some(registered)) = (
+        world.get_resource::<BevyMessages<crate::ui::portrait::PortraitDrawn>>(),
+        world.get_resource::<crate::ui::portrait::PortraitNames>(),
+        world.get_resource::<crate::ui::portrait::Registered>(),
+    ) else {
+        return;
+    };
+    let device = shared.0.device.lock().unwrap();
+    let Some(device) = device.as_ref() else { return };
+    let registered = registered.0.lock().unwrap();
+    for drawn in targets.drawn.read(drawn) {
+        let Some(picture) = registered.get(&drawn.name.to_ascii_lowercase()) else {
+            continue;
+        };
+        let size = paragon_gui::player::wgpu::Extent3d {
+            width: picture.width,
+            height: picture.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = targets.textures.entry(drawn.name.clone()).or_insert_with(|| {
+            device
+                .device
+                .create_texture(&paragon_gui::player::wgpu::TextureDescriptor {
+                    label: Some("paragon portrait"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: paragon_gui::player::wgpu::TextureDimension::D2,
+                    format: paragon_gui::player::wgpu::TextureFormat::Rgba8Unorm,
+                    usage: paragon_gui::player::wgpu::TextureUsages::TEXTURE_BINDING
+                        | paragon_gui::player::wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                })
+        });
+        if texture.size() != size {
+            continue;
+        }
+        device.queue.write_texture(
+            texture.as_image_copy(),
+            &picture.rgba,
+            paragon_gui::player::wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(picture.width * 4),
+                rows_per_image: None,
+            },
+            size,
+        );
+    }
+    targets
+        .textures
+        .retain(|name, _| names.0.values().any(|held| held == name));
 }
 
 /// Movie hooks answer ActionScript synchronously and can run arbitrary NSS scripts. The drive lends them the
@@ -328,6 +398,7 @@ fn drive_movies(
     } = keep;
     let tree = world.resource::<SharedTree>().clone();
     let shared = world.resource::<Shared>().clone();
+    portrait_targets(world, &shared, &mut keep.portraits);
     let lend = world.non_send::<Lend>().clone();
     let sounds = world.resource::<crate::audio::gamesound::InterfaceSounds>().clone();
     let scaleform = world.get_resource::<paragon_plugin::gui::ModScaleform>().cloned();
@@ -596,6 +667,13 @@ fn drive_movies(
             let Some(gui) = movie.gui.as_mut().filter(|_| keep.open[i]) else {
                 continue;
             };
+            // The portraits' targets, given the movie before its step loads any of them (the image resource a movie
+            // finds by `img://<name>` is the target of that name).
+            for (name, texture) in &keep.portraits.textures {
+                if movie.portraits_bound.insert(name.clone()) {
+                    gui.bind_url_bitmap(&format!("img://{name}"), texture.clone());
+                }
+            }
             // `MovieRecord::Step` 0x0051ADA0 and `DeliverTokens` 0x00519B00: while the loading task runs only the
             // loading movies are stepped and given their tokens.
             let runs = pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name));

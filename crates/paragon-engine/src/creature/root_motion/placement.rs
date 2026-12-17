@@ -221,7 +221,7 @@ impl Placement<'_, '_> {
     }
 
     pub(super) fn step_plain(&self, id: u32, entity: Entity, at: Vec3, goal: Vec3) -> Vec3 {
-        let ground = self.ground.as_deref().and_then(Ground::walk);
+        let ground = self.ground.as_deref();
         let stepped = self
             .places
             .get(entity)

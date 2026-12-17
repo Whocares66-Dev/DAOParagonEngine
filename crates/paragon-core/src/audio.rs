@@ -13,10 +13,21 @@ pub use paragon_audio::{
 pub mod sound_set {
     pub use paragon_audio::sound_set::*;
 
+    /// The projects' steps told, in order, among the sound's requests.
+    #[cfg(test)]
+    pub(crate) fn steps_told(requests: Vec<crate::gui::sound::SoundRequest>) -> Vec<ProjectStep> {
+        requests
+            .into_iter()
+            .filter_map(|request| match request {
+                crate::gui::sound::SoundRequest::Project(step) => Some(step),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn loads_asked(world: &crate::world::World) -> Vec<(u32, String)> {
-        world
-            .told::<ProjectStep>()
+        steps_told(world.told::<crate::gui::sound::SoundRequest>())
             .into_iter()
             .filter_map(|step| match step {
                 ProjectStep::Load(creature, set) => Some((creature, set)),

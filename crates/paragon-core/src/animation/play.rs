@@ -7,7 +7,7 @@ mod requests;
 #[cfg(test)]
 mod tests;
 
-pub use messages::{AdditivePlay, BLEND_AT_ONCE, RowPlay};
+pub use messages::{AdditivePlay, BLEND_AT_ONCE, RowPlay, StopVoice};
 #[cfg(test)]
 pub(crate) use messages::{additive_plays_told, pause_plays_told};
 pub use requests::{Request, RequestStep, Requests};
@@ -26,18 +26,25 @@ const PAUSE_SPEED_DRAWS: u32 = 90;
 /// What the pause's speed move is lowered by, so it spans -0.45 to 0.44: the double 0.45 at 0x00B0F120 (0x0069B493).
 const PAUSE_SPEED_OFFSET: f64 = 0.45;
 
-/// The speed every play the rules make of a creature's row is at: the 1.0 of `ResetPooledCreature`'s `Play(1, 1.0,
-/// -1.0, 1)` (0x006ABA30), `RestoreState`'s, `JumpToLocation`'s and a released sync effect's `Play(row, 1.0, -2.0,
-/// 1)` (0x006A8B85, 0x007A41F5, 0x006B944C), `ReplayEffectAnimation`'s `vfunction45(row, 1.0, -1.0)` (0x006964D0),
-/// `SetObjectActive`'s `Play(animation, 1.0, -1.0, 1)` (0x006618B0), the deathblow's second clips' `Play(row, 1.0,
-/// -1.0, 0)` (0x006AABB0, 0x006BFC80), and the host's calls (the conversation's, the barks', the trees' and the
-/// party's placing).
-pub const PLAY_SPEED: f32 = 1.0;
-
-/// Part of `CCCreature::Play` (0x006AA7E0): [`play`] of `row` at [`PLAY_SPEED`] and `blend` as the rules and the host
-/// call it, the creature's clips asked of the host (`HasAnimation` 0x00694E70 and `AnimationStepLength` 0x006957A0:
-/// [`Data::has_animation`], a row the host cannot say of taken as had, and [`Data::animation_step_length`]).
-pub fn played(world: &mut World, tables: &dyn Data, object: u32, row: i32, blend: f32, fourth: bool) -> Option<Played> {
+/// `CCCreature::Play` (0x006AA7E0) of `row` at `speed` and `blend`, every caller's, the rules' and the host's:
+/// [`play`] (`CCObject::Play`) with the creature's
+/// clips asked of the host (`HasAnimation` 0x00694E70 and `AnimationStepLength` 0x006957A0: [`Data::has_animation`], a
+/// row the host cannot say of taken as had, and [`Data::animation_step_length`]), then, with the fourth argument set or
+/// the pause, the pair let go ([`crate::animation::sync_align::after_play`], 0x006AA83B and 0x006AA842) whether or not
+/// it had the row (the `HasAnimation` test comes after, 0x006AA84B). A creature that has the row then asks the combat
+/// trees for the rows 100 and 110 or 101 and 111 (`SetCombatTrees`): the host that shows the play carries the ask out
+/// ([`crate::game::performing::combat_trees_asked_by`]).
+///
+/// Not ported: `MarkPlacementDirty` (0x006AA8A6): the placement is asked afresh wherever it is read.
+pub fn played(
+    world: &mut World,
+    tables: &dyn Data,
+    object: u32,
+    row: i32,
+    speed: f32,
+    blend: f32,
+    fourth: bool,
+) -> Option<Played> {
     let replacement = super::rows::get_anim_replacement(tables, row & 0xffff);
     let has = [row, replacement].map(|r| tables.has_animation(world, object, r).unwrap_or(true));
     let step = tables.animation_step_length(world, object, row);
@@ -46,7 +53,11 @@ pub fn played(world: &mut World, tables: &dyn Data, object: u32, row: i32, blend
         has: &|r| (r == row && has[0]) || (r == replacement && has[1]),
         step_ms: &|_| step,
     };
-    play(world, tables, object, row, blend, fourth, &animation)
+    let played = play(world, tables, object, row, speed, blend, &animation);
+    if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        crate::animation::sync_align::after_play(world, object, row, fourth);
+    }
+    played
 }
 
 /// `CCObject::PlayOnAnimBase` (0x006958F0) of the row shown, with its root motion byte set (the 1 `CCObject::Play`
@@ -149,34 +160,25 @@ pub struct Animation<'a> {
     pub step_ms: &'a dyn Fn(i32) -> i32,
 }
 
-/// `CCObject::Play` (0x0069B3D0), and on a creature `CCCreature::Play` (0x006AA7E0), of `row` on `object` at
-/// [`PLAY_SPEED`] and `blend` (a blend at or under -2.0 is a code: the fade of a share of the row's step,
-/// `Animation::BlendLength` 0x00694FE0, as the rate 1000 over its milliseconds): the one play of a row, every caller's,
-/// the host showing what it is told ([`Played`]). In the exe's order:
-/// - a row whose Type has bit 2 is queued as an animation request and nothing is played;
-/// - otherwise the row, or for a creature its replacement (`play_target`), is handed to the base
-///   ([`play_on_anim_base`]), the pause row's speed first moved by one draw of the C runtime's `rand()` (not on a
-///   replacement); a creature's look-at is resumed after it (slot 0x114, 0x006A53D0, which also runs where there is no
-///   base to play on); nothing is done where neither the row nor its replacement exists;
-/// - a creature with the fourth argument set, or played the pause, lets go of its pair
-///   ([`crate::animation::sync_align::after_play`], 0x006AA83B and 0x006AA842), whether or not it had the row.
-///
-/// Returns what the base is handed, if anything.
-///
-/// Not ported, of `CCCreature::Play` past its `HasAnimation` test (0x006AA84B): `SetCombatTrees` for the rows 100 and
-/// 110 or 101 and 111 (the host's stance changes them where the combat state is set), and `MarkPlacementDirty`
-/// (0x006AA8A6): the placement is asked afresh wherever it is read.
+/// `CCObject::Play` (0x0069B3D0) of `row` on `object` at `speed` and `blend` (a blend at or under -2.0 is a code: the
+/// fade of a share of the row's step, `Animation::BlendLength` 0x00694FE0, as the rate 1000 over its milliseconds), the
+/// host showing what it is told ([`Played`]). In the exe's order: a row whose Type has bit 2 is queued as an animation
+/// request and nothing is played; otherwise the row, or for a creature its replacement (`play_target`), is handed to
+/// the base ([`play_on_anim_base`]), the pause row's speed first moved by one draw of the C runtime's `rand()` (not on
+/// a replacement); a creature's look-at is resumed after it (slot 0x114, 0x006A53D0, which also runs where there is no
+/// base to play on); nothing is done where neither the row nor its replacement exists. Returns what the base is
+/// handed, if anything. A creature's play is [`played`]'s.
 pub fn play(
     world: &mut World,
     data: &dyn Data,
     object: u32,
     row: i32,
+    speed: f32,
     blend: f32,
-    fourth: bool,
     animation: &Animation,
 ) -> Option<Played> {
     let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
-    let played = 'object: {
+    'object: {
         let mut blend = blend;
         // The float 0x00AFF63C is -2.0 (0x0069B413); the fade is made from the step length at 0x0069B416.
         if blend <= -2.0 {
@@ -189,14 +191,14 @@ pub fn play(
             // the table's Type bit.
             let looping = crate::game::effects::animation::object_animation_loops(world, data, object, row);
             if let Some(requests) = world.made_part(object, Requests::default) {
-                requests.queue_play_request(row, looping, PLAY_SPEED);
+                requests.queue_play_request(row, looping, speed);
             }
             break 'object None;
         }
         let mut played = None;
         if (animation.has)(row) {
             if animation.base {
-                let mut speed = PLAY_SPEED;
+                let mut speed = speed;
                 if row == PAUSE {
                     // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in
                     // doubles and stored as a float (0x0069B499) before the speed is added to it.
@@ -209,7 +211,7 @@ pub fn play(
             let Some(shown) = super::rows::play_target(data, row, creature, animation.has) else {
                 break 'object None;
             };
-            played = Some(play_on_anim_base(world, data, object, shown, PLAY_SPEED, blend));
+            played = Some(play_on_anim_base(world, data, object, shown, speed, blend));
         }
         // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at
         // 0x006A53DB).
@@ -217,9 +219,5 @@ pub fn play(
             look.resume();
         }
         played
-    };
-    if creature {
-        crate::animation::sync_align::after_play(world, object, row, fourth);
     }
-    played
 }

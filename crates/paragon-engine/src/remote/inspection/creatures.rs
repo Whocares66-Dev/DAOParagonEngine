@@ -44,7 +44,7 @@ pub(in crate::remote) fn creatures(
             (paragon_core::math::Vec2::new(center[0], center[1]), radius * radius)
         });
     let script = paragon_core::world::World::from_ecs(world);
-    let ground = ground.as_deref().and_then(Ground::walk);
+    let ground = ground.as_deref();
     let mut out = Vec::new();
     for (draws, walker) in &placed {
         let Ok((&ObjectId(id), o, place, state, orders, activity)) = objects.get(draws.0) else {

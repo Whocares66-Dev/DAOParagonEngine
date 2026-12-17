@@ -125,7 +125,14 @@ fn bind_tagged(kind: ObjectType, tag: &str, lod: i32, paired: bool) -> (Playing,
     world.put_in_area(hero, area);
     let object = world.add(kind, tag, tag, area, Vec3::X.core());
     crate::scripting::rules::rules_into(&mut ecs, world);
-    crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
+    ecs.init_resource::<Messages<crate::world::rooms::AiUpdateNow>>();
+    let drawing = crate::scripting::objects::spawn_drawing(&mut ecs, object, Transform::default());
+    if kind == ObjectType::Placeable {
+        let mut player = AnimationPlayer::default();
+        player.play(AnimationNodeIndex::new(1));
+        ecs.entity_mut(drawing)
+            .insert((AnimationGraphHandle::default(), player));
+    }
     let cut = Cutscene {
         actors: vec![Actor {
             id: 1,
@@ -604,4 +611,39 @@ fn crust_binds_over_a_null_camera_or_master() {
             assert!(effect.crust_target.is_some());
         }
     }
+}
+
+/// A script cut's state 2 (`CutscenePlayer::Update` 0x007E3D30) runs each bound placeable's `AIUpdate(0)`
+/// (`CCPlaceable::AIUpdate` 0x0074D8C0) after showing every bound object; `BindLookAt` (0x007F2460) takes the
+/// placeable model's trees off (`RemoveAllAnimationTrees` 0x0054D4A0), which `BindObjectToActor` (0x007E30B0) kept by
+/// name, and the teardown (`~CutscenePlayer` 0x007E10A0) puts them back.
+#[test]
+fn a_script_cut_updates_a_bound_placeable_and_gives_back_its_trees() {
+    let (playing, mut world, chest) = bind_tagged(ObjectType::Placeable, "chest", 0, false);
+    let asked: Vec<u32> = world
+        .resource_mut::<Messages<crate::world::rooms::AiUpdateNow>>()
+        .drain()
+        .map(|a| a.0)
+        .collect();
+    assert_eq!(asked, [chest], "its AIUpdate asked at once");
+    let entity = playing.actors[0].entity.unwrap();
+    let own = AnimationNodeIndex::new(1);
+    assert!(
+        !world.get::<AnimationPlayer>(entity).unwrap().is_playing_animation(own),
+        "its trees off"
+    );
+    let mut queue = bevy::ecs::world::CommandQueue::default();
+    release(
+        &mut queue,
+        playing,
+        crate::scripting::rules::rules_mut(&mut world),
+        None,
+        None,
+    );
+    queue.apply(&mut world);
+    assert!(
+        world.get::<AnimationPlayer>(entity).unwrap().is_playing_animation(own),
+        "its trees back"
+    );
+    assert_eq!(world.get::<AnimationGraphHandle>(entity).unwrap().0, Handle::default());
 }

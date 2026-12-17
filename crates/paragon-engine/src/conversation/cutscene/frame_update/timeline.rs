@@ -3,13 +3,12 @@
 use super::{drawing::draw_step, media::play_media};
 use crate::conversation::cutscene::binding::set_visible;
 use crate::conversation::cutscene::loading::finish;
-use crate::conversation::cutscene::{CutsceneSound, Cutscenes, Playing};
+use crate::conversation::cutscene::{Cutscenes, Playing};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::scripting::{ScriptCache, rules as seam};
 use bevy::ecs::world::CommandQueue;
 use bevy::prelude::*;
 use paragon_core::conversation::cutscene::cutscene_player::{PlayerState, PlayerUpdate};
-use paragon_core::game::party::PartyData;
 use paragon_core::gui::sound::SoundRequest;
 use paragon_core::world::state::object_table::Objects;
 
@@ -80,17 +79,6 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         PlayerUpdate::Over => return true,
     };
     if sought {
-        // A jump ran every actor's `StopActions` and cleared the speaking count (+0xE8, 0x007E4337, 0x007E4377).
-        // It cuts short the voice and face (0x007CE660), sound (0x007CD2D0) and movie (0x007CE880).
-        let slot = if let Some(line) = playing.line {
-            let now = world.resource::<Time>().elapsed_secs();
-            world.resource_mut::<Dialogue>().mode.cut_voice_until(line, now);
-            crate::audio::VoiceSlot::Conversation
-        } else {
-            crate::audio::VoiceSlot::Cutscene
-        };
-        world.write_message(crate::audio::Hush(slot));
-        world.write_message(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.player.time());
     }
     // Stop a movie action before queuing any media that the step just started (0x007CE880).
@@ -104,9 +92,7 @@ fn update_with(world: &mut World, playing: &mut Playing, later: &mut CommandQueu
         return false;
     }
     // ActionSpeakLine's call to BuildVoiceOverName (0x007DC329).
-    let leader = world.resource::<PartyData>().leader;
-    let creature = world.resource::<Objects>().entity(leader).and_then(|e| world.get(e));
-    let female = paragon_core::world::creature::appearance::gender(creature) == 2;
+    let female = paragon_core::conversation::voice::voice_female(seam::rules(world));
     if world
         .run_system_cached_with(play_media, (&mut *playing, female, movie_stopped))
         .is_err()

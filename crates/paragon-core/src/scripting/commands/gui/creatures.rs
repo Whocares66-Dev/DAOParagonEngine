@@ -206,7 +206,7 @@ mod create_pool_tests {
 
 #[cfg(test)]
 mod tests {
-    use crate::audio::sound_set::{ProjectStep, loads_asked};
+    use crate::audio::sound_set::loads_asked;
     use crate::scripting::commands::names::{ENABLE_WEAPON_TRAIL, SET_SOUND_SET};
     use crate::scripting::contract_tests::{Given, Ran, action, calling, run, run_given, st};
     use crate::scripting::machine::Op;
@@ -218,7 +218,7 @@ mod tests {
     /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`.
     /// The steps asked before are cleared first, so the steps told are this call's alone.
     fn set_sound_set(w: &mut World, cells: &[Value], after: &[Value]) -> Ran {
-        w.forget_told::<ProjectStep>();
+        w.forget_told::<crate::gui::sound::SoundRequest>();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(action(SET_SOUND_SET, 2));
         ops.extend(after.iter().cloned().map(Op::Const));

@@ -220,7 +220,7 @@ pub(in crate::movement::walk) fn walk(
     }
 
     let dt = time.delta_secs();
-    let ground = readers.ground.as_deref().and_then(Ground::walk);
+    let ground = readers.ground.as_deref();
     let install = readers.install.as_deref();
     let data = InstallData::of(install.map(|i| &*i.0));
     let data_ref: Option<&dyn Data> = data.as_ref().map(|d| d as &dyn Data);

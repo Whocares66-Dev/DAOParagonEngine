@@ -114,7 +114,7 @@ pub(crate) fn simulate_emitters(
     teleported.extend(teleports.read().map(|t| t.0));
     budget.next_frame();
     let gpu_ready = gpu.as_mut().is_some_and(|gpu| gpu.begin_frame(meshes));
-    let walk = ground.as_deref().and_then(crate::movement::ground::Ground::walk);
+    let walk = ground.as_deref();
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {

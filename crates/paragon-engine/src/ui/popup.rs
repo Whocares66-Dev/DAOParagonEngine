@@ -83,6 +83,7 @@ pub(crate) fn show(
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
+    t.popup = true;
     // The GUI mode's screen the popup layer, shown alone (`GameModeGUI::SetScreen(0x1E)` at 0x0060BAD9).
     if switch_to_gui {
         t.show_popup_layer_alone();

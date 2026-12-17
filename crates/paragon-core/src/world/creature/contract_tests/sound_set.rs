@@ -3,7 +3,7 @@
 //! `HandleMessage_SetSoundSetMessage`, `BuildModel`).
 
 use super::*;
-use crate::audio::sound_set::{ProjectStep, loads_asked};
+use crate::audio::sound_set::{ProjectStep, loads_asked, steps_told};
 use crate::world::creature::set_sound_set::{
     handle_message_set_sound_set_message, ignores_2da_probabilities, rebuild_sound_set, set_ignores_2da_probabilities,
     set_sound_set, sound_set,
@@ -16,7 +16,7 @@ fn default_set(w: &World, c: u32) -> String {
 
 /// The projects asked of the host's audio so far, in order.
 fn steps(w: &mut World) -> Vec<ProjectStep> {
-    w.take_told::<ProjectStep>()
+    steps_told(w.take_told::<crate::gui::sound::SoundRequest>())
 }
 
 /// When SetSoundSet gives a name unlike the creature's set (case-sensitive), the creature shall immediately store it as
@@ -179,7 +179,7 @@ fn the_set_sound_set_message_sets_the_set_and_the_default() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_sound_set(&mut w, c, "ss_own", true);
         set_sound_set(&mut w, c, "ss_now", false);
-        w.forget_told::<crate::audio::sound_set::ProjectStep>();
+        w.forget_told::<crate::gui::sound::SoundRequest>();
         assert!(
             handle_message_set_sound_set_message(&mut w, c, row.name),
             "{}: handled",
@@ -206,7 +206,7 @@ fn the_set_sound_set_message_to_no_creature_is_not_handled() {
     }
     set_sound_set(&mut w, p, "ss_a", true);
     assert_eq!((w.object_records(c).unwrap(), w.object_records(p).unwrap()), before);
-    assert!(w.told::<crate::audio::sound_set::ProjectStep>().is_empty());
+    assert!(steps_told(w.told::<crate::gui::sound::SoundRequest>()).is_empty());
 }
 
 /// When the model is rebuilt after its appearance changed, the creature shall immediately take its default sound set

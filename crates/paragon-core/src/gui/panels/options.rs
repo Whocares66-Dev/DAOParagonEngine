@@ -320,6 +320,19 @@ impl Options {
     pub fn difficulty(&self) -> i32 {
         self.number("GameOptions.DifficultyLevel") as i32
     }
+
+    /// The options the floaties read, the damage numbers and the subtitles live. PlotAssist as last kept: the plot
+    /// markers change only at OK (`ApplyChangedOptions` 0x005E1370 has every object `UpdatePlotMarker` where PlotAssist
+    /// changed against the saved options), so a control moved and cancelled leaves them as they were.
+    pub fn floaty_choices(&self) -> crate::gui::floaty::Choices {
+        let on = |values: &Values, key: &str| option_text(values, &format!("GameOptions.{key}")) != Some("0");
+        crate::gui::floaty::Choices {
+            party_numbers: on(&self.values, "ShowPartyDamageNumbers"),
+            hostile_numbers: on(&self.values, "ShowHostileDamageNumbers"),
+            plot_assist: on(&self.kept, "PlotAssist"),
+            subtitles: self.subtitles(),
+        }
+    }
 }
 
 #[cfg(test)]

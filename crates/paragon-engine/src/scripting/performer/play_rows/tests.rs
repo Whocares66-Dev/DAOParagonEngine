@@ -414,7 +414,7 @@ fn clip_sites_pooled_idle_rebases_an_unchanged_pause() {
     let (mut app, _, creature) = crate::scripting::performer::tests_support::pose_app();
     let reset = move |world: &mut World| {
         rules::with_tables(world, |game| {
-            paragon_core::animation::play::played(game.world, game.tables, creature, 1, -1.0, true);
+            paragon_core::animation::play::played(game.world, game.tables, creature, 1, 1.0, -1.0, true);
         });
     };
     app.add_message::<paragon_core::animation::play::Played>();

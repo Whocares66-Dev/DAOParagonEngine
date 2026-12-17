@@ -389,8 +389,6 @@ mod tests {
     /// GameModeController::Update (0x00641F90) skips ClientAIMaster::Update (0x0064A2D0)
     /// entirely in PartyPicker, including CCObject::UpdateFade (0x00695A90).
     #[test]
-    #[ignore = "exe: 0x00641F90 runs no ClientAIMaster::Update (UpdateFade 0x00695A90) where the mode does not run the \
-                world; Paragon's client pass is Gate::Own; fix owed (ecs-plumbing 4)"]
     fn ecs_proof_party_picker_skips_client_fades() {
         use crate::scripting::world_pass::{ClientPass, ClientProjectiles, FrameSwitched, world_frame};
         use paragon_core::gui::GameMode;

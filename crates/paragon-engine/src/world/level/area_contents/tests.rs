@@ -471,3 +471,45 @@ fn a_typed_trigger_is_its_types_class_and_takes_its_template() {
     assert_eq!(world.trigger(id).unwrap().class.kind(), TRAP);
     assert_eq!(world.script_state(id).unwrap().script, "alarm");
 }
+
+/// When an area's store is made, its StoreList struct shall be read over its template's by the same reader: each
+/// number it has replaces the template's, each row it lists is appended. [Store::LoadFromAreaStruct 0x007EB7F0:
+/// ReadFields with flags 2; Store::ReadFields 0x007EBDD0: MarkDown, MarkUp, StoreGold, MaxBuyPrice, WillNotBuy,
+/// WillOnlyBuy, StoreList]
+#[test]
+fn an_areas_store_reads_its_own_fields_over_its_templates() {
+    let base_item = |n| vec![vec![("BaseItem", F::Int(n))]];
+    let template = gff3(
+        *b"UTM ",
+        vec![
+            ("MarkUp", F::Int(100)),
+            ("MarkDown", F::Int(25)),
+            ("WillNotBuy", F::List(base_item(1))),
+        ],
+    );
+    let merchant = vec![
+        ("Tag", F::Str("seller")),
+        ("TemplateResRef", F::ResRef("merchant")),
+        ("MarkUp", F::Int(150)),
+        ("StoreGold", F::Int(250)),
+        ("MaxBuyPrice", F::Int(75)),
+        ("WillNotBuy", F::List(base_item(3))),
+    ];
+    let (install, area) = fixture_area(
+        vec![("merchant.utm", template)],
+        vec![("StoreList", F::List(vec![merchant]))],
+    );
+    let world = area_world(&install, &area);
+    let store = world
+        .store(world.by_tag("seller", 0).expect("the store is made"))
+        .unwrap();
+    let want = paragon_core::game::store::StoreFields {
+        markup: Some(150),
+        markdown: Some(25),
+        money: Some(250),
+        max_buy_price: Some(75),
+        will_not_buy: vec![1, 3],
+        will_only_buy: Vec::new(),
+    };
+    assert_eq!(store.fields(), want);
+}

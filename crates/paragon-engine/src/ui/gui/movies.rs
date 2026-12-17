@@ -356,6 +356,8 @@ pub(super) struct Movie {
     pub(super) held: [bool; 3],
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui::paperdoll.rs).
     pub(super) picture_bound: bool,
+    /// The portraits' targets the movie has been given, by name (drive_movies.rs `portrait_targets`).
+    pub(super) portraits_bound: std::collections::HashSet<String>,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     pub(super) drawn: bool,
     /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
@@ -490,6 +492,7 @@ impl Movie {
             double: [false; 3],
             held: [false; 3],
             picture_bound: false,
+            portraits_bound: Default::default(),
             drawn: false,
             drawn_over: false,
             outro_played: false,
@@ -864,6 +867,7 @@ mod playback {
             self.advances.lock().unwrap().clear();
             if removed {
                 self.picture_bound = false;
+                self.portraits_bound.clear();
                 self.drawn = false;
             }
         }

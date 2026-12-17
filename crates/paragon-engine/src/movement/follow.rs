@@ -62,7 +62,7 @@ pub fn free_toward(
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
     // (lib-agent-2, #72).
     let grid_z = grid.cell_height(at);
-    let z = crate::movement::ground::walk_scene().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
+    let z = crate::movement::ground::current().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
     Some(CoreVec3::new(at.x, at.y, z))
 }
 
@@ -241,10 +241,7 @@ fn party_after_talk(
     };
     let playing = dialogue.is_playing();
     if *talking && !playing {
-        let level = level
-            .as_deref()
-            .and_then(crate::movement::ground::Ground::walk)
-            .cloned();
+        let level = level.as_deref().cloned();
         commands.queue(move |world: &mut World| {
             let ground = |grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, spot, toward| {
                 free_toward(grid?, spot, toward)

@@ -385,6 +385,40 @@ mod physics_tests {
         );
     }
 
+    /// A level with no static physics (brc201d, combat2, den510c, lak519d, orz703d): its scene holds nothing under the
+    /// creature, and the walk asks it all the same (`World::CurrentScene` 0x00648B30). The controller finds no floor,
+    /// so the creature takes the capsule's x and y and keeps its own z (0x006B2220's airborne branch), and the snap's
+    /// GroundHeight finds nothing either and keeps the z it is asked at (0x00685430): a creature that stands there
+    /// walks on where it stands, step after step, neither falling nor rising.
+    #[test]
+    fn a_creature_on_a_level_with_no_static_physics_walks_on_where_it_stands() {
+        struct SceneHeight<'a>(&'a Ground);
+        impl Data for SceneHeight<'_> {
+            fn ground_height(&self, at: CoreVec3) -> Option<f32> {
+                Some(self.0.height(at.to_array()))
+            }
+        }
+        let ground = floor(false);
+        assert!(!ground.is_static_physics_loaded());
+        let start = Vec3::new(0.0, 0.0, START_Z);
+        let (script, id) = one_creature(start.to_array());
+        let mut walker = Walker::default();
+        let mut at = start;
+        for step in 1..=20 {
+            at = step_x(
+                &ground,
+                &script,
+                Some(&SceneHeight(&ground)),
+                id,
+                at,
+                step as f32 * STEP,
+                &mut walker,
+            );
+            assert_eq!(at.z, START_Z, "step {step}: {at:?}");
+        }
+        assert!((at.x - 20.0 * STEP).abs() < 0.05, "it walked: {at:?}");
+    }
+
     /// When an ungrounded step ends up BELOW the ground surface (e.g. ascending a steep cobblestone
     /// slope without `eCOLLISION_DOWN`), `step_and_snap` must lift the creature onto `snapped.z`
     /// and clear its detached capsule rather than leaving it embedded underground.

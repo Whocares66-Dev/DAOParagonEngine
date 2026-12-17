@@ -52,3 +52,13 @@ pub(crate) fn pause_plays_told(world: &crate::world::World) -> Vec<u32> {
         .map(|p| p.object)
         .collect()
 }
+
+/// `AnimBase::StopVoice(true, cancelFade)` (0x00A5D360) asked of an object: the voice it gives stopped (its event
+/// deleted, which ends it by its own fade-out) and its face stopped, reset at once where `cancel_fade`
+/// (`CancelFadeOut` 0x0084E790), else eased to rest. Told by the dialogue mode, which stops its last speaker's voice as a
+/// reply is taken (`TakeReply` 0x0068D8F0) and as the next line is shown (`ShowLine` 0x0068E250).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct StopVoice {
+    pub object: u32,
+    pub cancel_fade: bool,
+}

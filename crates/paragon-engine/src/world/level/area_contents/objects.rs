@@ -243,6 +243,7 @@ fn make_triggers(
                 template_locals: utt.as_deref().and_then(|u| template_locals(install, u)),
                 region_script: &t.script,
                 reactions: &t.placed.instance_reactions(),
+                music: (t.kind == core_area::MUSIC_REGION).then(|| t.music_volume()),
             },
             // `CCTrigger::ReadFields` (0x007993C0) over its template, which a scripted trigger has.
             |read| {
@@ -322,15 +323,15 @@ fn make_stores(world: &mut paragon_core::world::World, env: &ContentsEnv<'_>, ar
         if let Some(saved) = &st.saved {
             apply_saved_data(world, install, id, saved);
         } else {
-            // DAOLib's area reader gives a store's instance only its placement and variables, so the area's own fields
-            // for the store (0x007EB7F0, flags 2) come empty.
+            // The area's own struct for the store over its template's (`Store::LoadFromAreaStruct` 0x007EB7F0, flags 2).
             let template = paragon_data::templates::store_template(install, &st.template);
+            let instance = st.store.clone().unwrap_or_default();
             with_install_data(world, install, |f| {
                 paragon_core::game::store::load::load(
                     &mut f.game,
                     id,
                     template.as_ref(),
-                    paragon_core::game::store::load::Source::Area(&Default::default()),
+                    paragon_core::game::store::load::Source::Area(&instance),
                 )
             });
         }

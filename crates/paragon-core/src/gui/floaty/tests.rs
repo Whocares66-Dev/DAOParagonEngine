@@ -1576,8 +1576,8 @@ fn ccobject_destructor_0x0069a140_erases_the_destroyed_objects_floaties() {
     let (gone, kept) = (ids[0], ids[1]);
     let mut layer = FloatyLayer::default();
     let options = Choices::default();
-    layer.play_line(&h, 1, 0, false, 0, gone, "Hm.");
-    layer.play_line(&h, 2, 0, false, 0, kept, "Well.");
+    layer.play_line(&h, 1, false, 0, gone, "Hm.");
+    layer.play_line(&h, 2, false, 0, kept, "Well.");
     let owned = |layer: &FloatyLayer, owner: u32| -> Vec<u32> {
         layer
             .floaties
@@ -3204,27 +3204,28 @@ fn play_line_0x006fe4a0_replaces_the_entrys_line_and_end_entry_removes_it() {
             .map(|(id, _)| *id)
             .collect()
     };
-    layer.play_line(&h, ENTRY, 0, false, 0, speaker, "Hm.");
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Hm.");
     let first = lines(&layer);
     assert_eq!(first.len(), 1);
     assert_eq!(layer.floaties[&first[0]].style, STYLE_AMBIENT);
-    // The same line again: left as it is.
-    layer.play_line(&h, ENTRY, 0, false, 0, speaker, "Hm.");
-    assert_eq!(lines(&layer), first);
+    // The same line again (`PlayLine` 0x006FE4A0 removes and adds on every play): a new floaty.
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Hm.");
+    assert_eq!(lines(&layer).len(), 1);
+    assert_ne!(lines(&layer), first);
     // The next line: the one before it goes.
-    layer.play_line(&h, ENTRY, 1, false, 0, speaker, "Well.");
+    layer.play_line(&h, ENTRY, false, 0, speaker, "Well.");
     let second = lines(&layer);
     assert_eq!(second.len(), 1);
     assert_ne!(second, first);
-    // A voiced line with the subtitles at 1: the old line goes and none is shown.
-    layer.play_line(&h, ENTRY, 2, true, 1, speaker, "Spoken.");
+    // A voiced line with the subtitles at 1: nothing is done, the line before it (removed at its end) left.
+    layer.play_line(&h, ENTRY, true, 1, speaker, "Spoken.");
+    assert_eq!(lines(&layer), second);
+    layer.end_line(ENTRY);
     assert!(lines(&layer).is_empty());
-    layer.play_line(&h, ENTRY, 3, true, 2, speaker, "Spoken and shown.");
+    layer.play_line(&h, ENTRY, true, 2, speaker, "Spoken and shown.");
     assert_eq!(lines(&layer).len(), 1);
-    // Still playing: kept. Ended: removed.
-    layer.end_entries(|e| e == ENTRY);
-    assert_eq!(lines(&layer).len(), 1);
-    layer.end_entries(|_| false);
+    // The line over, or the entry ended: removed.
+    layer.end_line(ENTRY);
     assert!(lines(&layer).is_empty());
     assert!(layer.barks.is_empty());
 }
@@ -3240,8 +3241,8 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
     {
         let (h, ids) = host(2);
         let mut layer = FloatyLayer::default();
-        layer.play_line(&h, 1, 0, false, 0, ids[0], "One.");
-        layer.play_line(&h, 2, 0, false, 0, ids[1], "Two.");
+        layer.play_line(&h, 1, false, 0, ids[0], "One.");
+        layer.play_line(&h, 2, false, 0, ids[1], "Two.");
         let shown_of = |layer: &FloatyLayer, speaker: u32| {
             layer
                 .floaties
@@ -3251,7 +3252,7 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
         };
         assert_eq!(shown_of(&layer, ids[0]), 1);
         assert_eq!(shown_of(&layer, ids[1]), 1);
-        layer.end_entries(|e| e == 2);
+        layer.end_line(1);
         assert_eq!(shown_of(&layer, ids[0]), 0);
         assert_eq!(shown_of(&layer, ids[1]), 1);
         assert!(!layer.barks.contains_key(&1));
@@ -3260,15 +3261,12 @@ fn end_entry_0x006ff020_removes_only_the_ended_entrys_floaty() {
     {
         let (h, ids) = host(2);
         let mut layer = FloatyLayer::default();
-        layer.play_line(&h, 1, 0, false, 0, ids[0], "Shown.");
-        layer.play_line(&h, 2, 0, true, 1, ids[1], "Voiced, not shown.");
+        layer.play_line(&h, 1, false, 0, ids[0], "Shown.");
+        layer.play_line(&h, 2, true, 1, ids[1], "Voiced, not shown.");
         let before: Vec<u32> = layer.floaties.keys().copied().collect();
-        // Nothing ended.
-        layer.end_entries(|_| true);
-        assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
-        assert_eq!(layer.barks.len(), 2);
+        assert_eq!(layer.barks.len(), 1, "the voiced line's entry has no floaty (+0x20 -1)");
         // The entry with no floaty ended: no floaty goes.
-        layer.end_entries(|e| e == 1);
+        layer.end_line(2);
         assert_eq!(layer.floaties.keys().copied().collect::<Vec<_>>(), before);
         assert!(!layer.barks.contains_key(&2));
     }

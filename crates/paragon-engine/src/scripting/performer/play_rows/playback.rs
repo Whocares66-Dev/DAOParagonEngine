@@ -22,7 +22,7 @@ pub(in crate::scripting) fn play_rows(mut commands: Commands, mut asked: Message
     for &RowPlay { object, row, blend } in asked.read() {
         commands.queue(move |world: &mut World| {
             rules::with_tables(world, |game| {
-                paragon_core::animation::play::played(game.world, game.tables, object, row, blend, true);
+                paragon_core::animation::play::played(game.world, game.tables, object, row, 1.0, blend, true);
             });
         });
     }
@@ -84,6 +84,12 @@ pub(in crate::scripting) fn show_played(
         }
         if let Some(active) = player.animation_mut(node) {
             active.set_speed(played.speed);
+        }
+        // Part of `CCCreature::Play` (0x006AA7E0): a creature that has the row asks the combat trees for the enter rows
+        // 100 and 110 (on) and the exit rows 101 and 111 (off), `SetCombatTrees` 0x006A7F30, which the stance carries
+        // out. The row is the one shown, a replacement's where the creature lacked the asked one.
+        if let Some(on) = paragon_core::game::performing::combat_trees_asked_by(played.row) {
+            performer.stance_wanted = on;
         }
         debug!("object {} shows row {}", played.object, played.row);
     }

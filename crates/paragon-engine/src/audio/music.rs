@@ -3,10 +3,9 @@
 //!
 //! The rules are core's: the theme by area and the track by mode
 //! ([`paragon_core::audio::music_controller::MusicController`]), the crossing between tracks
-//! ([`paragon_core::audio::music_theme::Theme`]), the music-state regions
-//! ([`paragon_core::audio::music_volume_trigger::MusicRegions`]). What stays here is what needs Bevy or the mixer: the
-//! area shown and the controlled creature's place, the messages the rest of the game sends, and the theme's events as
-//! voices ([`ThemePlayer`]).
+//! ([`paragon_core::audio::music_theme::Theme`]); the music-state regions are core's triggers, whose crossings ask for
+//! a state ([`MusicCommand::State`]). What stays here is what needs Bevy or the mixer: the area shown, the messages the
+//! rest of the game sends, and the theme's events as voices ([`ThemePlayer`]).
 //!
 //! An event of the theme's group (`music/Mage Origin/main`) lays its pieces along `music_state` (the tower's at 3, the
 //! Fade's at 1; 0 plays nothing): the host plays the piece laid at the value set, and a change of value that moves to
@@ -14,29 +13,24 @@
 //! ([`MusicCommand::Theme`]): the pregame mode's enter sets `music/_menu` (0x0064CB50), the credits' start
 //! `music/_EndOfGameCredits` and their end `music/_menu` again (0x005BBA20, 0x005BBB00; credits.rs).
 
-use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
+use crate::audio::mixer::{Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, parts};
-use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::audio::event::{MusicOrder, Repeat};
 use paragon_core::audio::music_controller::MusicController;
 use paragon_core::audio::music_theme::{COMBAT, EventState, MAIN, MusicEvent, MusicHost};
-use paragon_core::audio::music_volume_trigger::{MusicRegion, MusicRegions, MusicStateOrder, MusicVolumeTrigger};
-use paragon_core::game::party::PartyData;
-use paragon_core::world::state::object::place::Place;
-use paragon_core::world::state::object_table::Objects;
+use paragon_core::audio::music_volume_trigger::MusicStateOrder;
 use std::collections::BTreeMap;
 
 /// What the rest of the game asks of the music.
 #[derive(Message, Clone, Debug)]
 pub enum MusicCommand {
-    /// `SetMusicIntensity` (0x0065D070): the `music_state` now (`MusicController::SetIntensity` with no delay).
-    State(i32),
+    /// `SoundManager::SetMusicIntensity` (0x005B6E80): the `music_state` after the delay (`MusicController::SetIntensity`),
+    /// asked by SetMusicIntensity (0x0065D070) and by the music-volume triggers' enters and exits.
+    State(MusicStateOrder),
     /// `MusicController::SetTheme` (0x005BB510) by name, as the area's preset is set: `music/_menu`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the menu's and the credits' (gui_credits.rs)
     Theme(String),
-    /// `SetMusicVolumeStateByTag` (488, 0x0065D1B0): the music regions of the tag take the state.
-    RegionState { tag: String, state: i32 },
     /// A track by name (a sound's `#music:`, the credits'), handing back to `main` when it ends if asked.
     Track {
         name: String,
@@ -83,7 +77,6 @@ struct ThemeEvents {
 #[derive(Resource, Default)]
 pub struct Music {
     controller: MusicController,
-    regions: MusicRegions,
     events: ThemeEvents,
     /// The track sounding as the frame's update left it, which the music's ducking events follow the next frame.
     sounding: Option<String>,
@@ -92,18 +85,13 @@ pub struct Music {
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<Music>().add_message::<MusicCommand>().add_systems(
         Update,
-        (area_theme, commands, regions, update)
+        (area_theme, commands, update)
             .chain()
             .after(crate::audio::gamesound::start_music),
     );
 }
 
 impl Music {
-    /// The music regions' states as they stand, by the trigger's index among the area's, for a save.
-    pub fn saved_regions(&self) -> Vec<(usize, MusicVolumeTrigger)> {
-        self.regions.saved()
-    }
-
     /// The track sounding (`main`, `combat`, a scene's), for the music's ducking events (0x005BCCD0).
     pub fn sounding_track(&self) -> Option<&str> {
         self.sounding.as_deref()
@@ -111,7 +99,7 @@ impl Music {
 }
 
 /// The area shown: the old area's music state goes to 0 (`CCArea::SetSoundsAndMusicActive(false)` from the load's
-/// reset: `SetIntensity(0, 0)`, 0x0067C1F6), its music regions are the new area's, and its `MusicPreset` is the theme
+/// reset: `SetIntensity(0, 0)`, 0x0067C1F6) and its `MusicPreset` is the theme
 /// (`SetSoundsAndMusicActive(true)`, 0x0067C201).
 pub(super) fn area_theme(
     shown: Res<crate::world::level::AreaToShow>,
@@ -126,36 +114,6 @@ pub(super) fn area_theme(
     music
         .controller
         .set_intensity(MusicStateOrder { state: 0, delay_s: 0.0 });
-    music.regions = MusicRegions::new(
-        area.triggers
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.kind == 5)
-            .map(|(index, t)| MusicRegion {
-                index,
-                tag: t.placed.tag.clone(),
-                outline: t.outline.iter().map(|p| p.core()).collect(),
-                // A save's trigger holds its delays in seconds already (0x0079AAA0 reads floats); the file's are ms.
-                trigger: t.saved_music.map_or_else(
-                    || {
-                        MusicVolumeTrigger::from_file(
-                            t.music.enter_state,
-                            t.music.exit_state,
-                            t.music.enter_delay_ms,
-                            t.music.exit_delay_ms,
-                        )
-                    },
-                    |m| MusicVolumeTrigger {
-                        enter_state: m.enter_state.unwrap_or(0),
-                        exit_state: m.exit_state.unwrap_or(0),
-                        enter_delay_s: m.enter_delay_s.unwrap_or(0.0),
-                        exit_delay_s: m.exit_delay_s.unwrap_or(0.0),
-                        inside: false,
-                    },
-                ),
-            })
-            .collect(),
-    );
     info!("music: area {} asks the theme {:?}", area.tag, area.music_preset);
     let mut player = ThemePlayer::new(&mut music.events, &mut mixer);
     music.controller.set_theme(&area.music_preset, &mut player);
@@ -171,15 +129,9 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
                 let mut player = ThemePlayer::new(&mut music.events, &mut mixer);
                 music.controller.set_theme(name, &mut player);
             }
-            MusicCommand::State(state) => {
-                info!("music: state {state} asked");
-                music.controller.set_intensity(MusicStateOrder {
-                    state: *state,
-                    delay_s: 0.0,
-                });
-            }
-            MusicCommand::RegionState { tag, state } => {
-                music.regions.set_state_by_tag(tag, *state, &mut music.controller);
+            MusicCommand::State(order) => {
+                info!("music: state {} asked, after {} s", order.state, order.delay_s);
+                music.controller.set_intensity(*order);
             }
             MusicCommand::Track {
                 name,
@@ -195,51 +147,6 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
             }
             MusicCommand::ReturnToMain => music.controller.return_to_main_if_flagged(),
         }
-    }
-}
-
-/// The controlled creature's crossing of the music regions; each selection set anew leaves the old first creature's and
-/// enters the new one's (`CCParty::SetSelection` 0x006368F0, told by core's `SelectionSet` at each call, taken in
-/// their order; read every frame, the regions' absence aside, so none waits), at the new one's place in the world,
-/// whether the follow has marked it yet or not. Else the controlled creature's drawing's place where it stands this
-/// frame, its transforms brought up to date ([`crate::transforms::world_transform`]: this runs in `Update`, before the
-/// frame's propagation, where a creature drawn this frame would stand at the origin and leave its region).
-fn regions(
-    mut music: ResMut<Music>,
-    listener: Res<Listener>,
-    party: Res<PartyData>,
-    objects: Res<Objects>,
-    places: Query<&Place>,
-    mode: Res<State<paragon_core::gui::GameMode>>,
-    player: Query<Entity, With<crate::movement::follow::Controlled>>,
-    transforms: bevy::transform::helper::TransformHelper,
-    mut sets: MessageReader<paragon_core::game::party::selection::SelectionSet>,
-) {
-    if music.regions.is_empty() || !listener.placed {
-        sets.clear();
-        return;
-    }
-    let mode = *mode.get();
-    let music = &mut *music;
-    let place = |id: u32| places.get(objects.entity(id)?).ok().map(|c| c.position);
-    let drawn = || {
-        player
-            .single()
-            .ok()
-            .and_then(|p| crate::transforms::world_transform(&transforms, p))
-            .map_or(listener.at, |p| crate::coords::to_game(p.translation()))
-            .core()
-    };
-    let flat = |at: paragon_core::math::Vec3| paragon_core::math::Vec2::new(at.x, at.y);
-    let mut switched = false;
-    for set in sets.read() {
-        let to = place(set.to).or_else(|| place(paragon_core::game::party::selection::controlled(&party)));
-        let at = flat(to.unwrap_or_else(drawn));
-        music.regions.change_controlled(at, mode, &mut music.controller);
-        switched = true;
-    }
-    if !switched {
-        music.regions.cross(flat(drawn()), mode, &mut music.controller);
     }
 }
 
@@ -323,7 +230,7 @@ impl<'a> ThemePlayer<'a> {
             return;
         }
         if let Some(v) = e.voice.take() {
-            mixer.stop_event(v);
+            mixer.stop_event(v, false);
             e.fading.push(v);
         }
         e.piece = key;
@@ -366,7 +273,8 @@ impl<'a> ThemePlayer<'a> {
     }
 }
 
-/// A scripted cue can be filed under a neighbouring area's theme. For example,
+/// Improvement over the exe: a scripted cue can be filed under a neighbouring area's theme, which
+/// `CMusicThemeContent_FMOD::SwitchTrack` (0x005C2D00) asks only of its own group, and refuses. For example,
 /// Prelude_witch asks for flemmeth_conv, which music.fev puts in Prelude_kwilds.
 /// Only accept an unambiguous track in this project, never a mode or a stinger.
 fn shared_cue<'a>(name: &str, paths: impl Iterator<Item = &'a str>) -> Option<&'a str> {
@@ -460,7 +368,7 @@ impl MusicHost for ThemePlayer<'_> {
             if e.paused { ", paused" } else { "" }
         );
         if let Some(v) = e.voice.take() {
-            mixer.stop(v);
+            mixer.stop_event(v, true);
         }
         (e.playing, e.piece, e.next_wave, e.evaluated_state) = (true, None, None, None);
         self.follow(event);
@@ -484,10 +392,8 @@ impl MusicHost for ThemePlayer<'_> {
         e.playing = false;
         e.evaluated_state = None;
         if let Some(v) = e.voice.take() {
-            if immediate {
-                mixer.stop(v);
-            } else {
-                mixer.stop_event(v);
+            mixer.stop_event(v, immediate);
+            if !immediate {
                 e.fading.push(v);
             }
         }
@@ -551,51 +457,6 @@ impl MusicHost for ThemePlayer<'_> {
 mod tests {
     use super::*;
 
-    /// CCParty::SetSelection (0x006368F0) enters and leaves the intermediate creature's
-    /// music volume (0x00799380, 0x00799A80) even between two sound updates.
-    #[test]
-    fn ecs_proof_intermediate_selection_leaves_its_music_volume() {
-        use paragon_core::game::party::selection::{SelectionSet, set_selection};
-        use paragon_core::math::Vec2;
-        use paragon_core::world::state::object::ObjectType;
-
-        let mut app = App::new();
-        paragon_core::world::World::install(app.world_mut());
-        app.init_resource::<Music>()
-            .insert_resource(crate::audio::mixer::tests::test_mixer())
-            .insert_resource(Listener {
-                placed: true,
-                ..default()
-            })
-            .insert_resource(State::new(paragon_core::gui::GameMode::Explore))
-            .init_resource::<Time<crate::frame::Frame>>()
-            .add_message::<SelectionSet>()
-            .add_message::<MusicCommand>()
-            .add_systems(Update, (commands, regions, update).chain());
-        app.world_mut().resource_mut::<Music>().regions = MusicRegions::new(vec![MusicRegion {
-            index: 0,
-            tag: "volume".into(),
-            outline: vec![
-                Vec2::new(9., 9.),
-                Vec2::new(11., 9.),
-                Vec2::new(11., 11.),
-                Vec2::new(9., 11.),
-            ],
-            trigger: MusicVolumeTrigger::from_file(7, 3, 0, 0),
-        }]);
-        app.world_mut().write_message(MusicCommand::Theme("music/test".into()));
-        let w = paragon_core::world::World::from_ecs_mut(app.world_mut());
-        let hero = w.hero();
-        let at = paragon_core::math::Vec3::new(10., 10., 0.);
-        let other = w.add(ObjectType::Creature, "inside", "", w.module(), at);
-        set_selection(w, hero, false);
-        assert!(set_selection(w, other, false));
-        assert!(set_selection(w, hero, false));
-        app.update();
-        let music = app.world().resource::<Music>();
-        assert_eq!(music.controller.theme().unwrap().music_state(), 3.0);
-    }
-
     #[test]
     fn missing_scripted_music_can_use_a_unique_track_in_the_same_project() {
         let cue = "music/Prelude_kwilds/flemmeth_conv";
@@ -612,75 +473,5 @@ mod tests {
             shared_cue("flemmeth_conv", [cue, "music/other/flemmeth_conv"].into_iter()),
             None
         );
-    }
-
-    /// The music regions of an area made from a whole save holding one music region (class 5) with the given music
-    /// fields, as the area shown gives them to the music: the save's load (`overlay_area`) and then `area_theme`.
-    fn regions_loaded(music: Option<paragon_formats::save::SavedMusic>) -> Vec<(usize, MusicVolumeTrigger)> {
-        use bevy::ecs::system::RunSystemOnce;
-        let saved = paragon_formats::save::SavedArea {
-            whole: true,
-            triggers: vec![paragon_formats::save::SavedTrigger {
-                tag: Some("music_region".into()),
-                position: Some([10.0, 20.0, 0.0]),
-                orientation: Some([0.0, 0.0, 0.0, 1.0]),
-                active: Some(true),
-                trigger_type: Some(5),
-                geometry: vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]],
-                music,
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        let mut area = crate::world::area::Area::default();
-        crate::save::savegame::area_overlay::overlay_area(&mut area, &saved, 1);
-        let mut world = World::new();
-        world.insert_resource(crate::world::level::AreaToShow(Some(area)));
-        world.insert_resource(Music::default());
-        world.insert_resource(crate::audio::mixer::tests::test_mixer());
-        world.run_system_once(area_theme).expect("the system runs");
-        world.resource::<Music>().saved_regions()
-    }
-
-    // CCTriggerAudioMusicVolume::LoadFromStruct 0x0079AAA0: 16113 (`PUSH 0x3ef1` at 0x0079AABC) is stored at +0x510,
-    // the enter state, 16114 (0x0079AAD5) at +0x514, the exit state, 16115 and 16116 (0x0079AAFA, 0x0079AB1D) the
-    // delays as the floats they are, in seconds (`FSTP float` at 0x0079AB0C and 0x0079AB29); each read's default is 0
-    // (0x0079AAC3, 0x0079AAE2, `FLDZ` at 0x0079AAEF and 0x0079AB12).
-    #[test]
-    fn a_saved_music_region_takes_each_field_from_its_own_and_zero_where_the_save_lacks_it() {
-        let cases = [
-            (
-                Some(paragon_formats::save::SavedMusic {
-                    enter_state: Some(4),
-                    exit_state: Some(2),
-                    enter_delay_s: Some(1.5),
-                    exit_delay_s: Some(0.000_25),
-                }),
-                (4, 2, 1.5, 0.000_25),
-                "all four",
-            ),
-            (None, (0, 0, 0.0, 0.0), "none"),
-            (
-                Some(paragon_formats::save::SavedMusic {
-                    exit_state: Some(6),
-                    ..Default::default()
-                }),
-                (0, 6, 0.0, 0.0),
-                "the exit state alone",
-            ),
-        ];
-        for (saved, (enter, exit, enter_delay, exit_delay), case) in cases {
-            let regions = regions_loaded(saved);
-            assert_eq!(regions.len(), 1, "{case}");
-            let (index, t) = regions[0];
-            assert_eq!(index, 0, "{case}");
-            assert_eq!(
-                (t.enter_state, t.exit_state, t.enter_delay_s, t.exit_delay_s),
-                (enter, exit, enter_delay, exit_delay),
-                "{case}"
-            );
-            // 0x0079AAA0 writes +0x510 to +0x51C and not the inside byte (+0x520).
-            assert!(!t.inside, "{case}");
-        }
     }
 }

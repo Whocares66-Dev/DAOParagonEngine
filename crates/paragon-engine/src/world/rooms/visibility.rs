@@ -38,11 +38,7 @@ pub(super) fn prepare_rooms(
     let prepared = (|| {
         let lookup = lookup?;
         time.as_ref()?;
-        let (Some(area), Some(ground), Some(_)) = (
-            area.as_ref().and_then(|s| s.0),
-            ground.as_ref().filter(|g| g.walk().is_some()),
-            install,
-        ) else {
+        let (Some(area), Some(ground), Some(_)) = (area.as_ref().and_then(|s| s.0), ground.as_ref(), install) else {
             if vis.engaged || !vis.hidden.is_empty() {
                 *vis = RoomVisibility::default();
             }

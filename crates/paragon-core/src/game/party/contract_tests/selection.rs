@@ -1402,3 +1402,68 @@ fn the_saved_selection_is_applied_after_the_party_is_placed() {
     assert_eq!(at_arrival, hero, "the placement sees the joins' selection");
     assert_eq!(controlled(w.party_state()), other, "then the saved one");
 }
+
+/// When the selection changes, the party shall immediately leave each trigger the old first creature stands in and then
+/// enter each the new one stands in, as the controlled creature: a music region asks the music for its exit state, then
+/// for its enter state; a selection of the same creature asks nothing. [CCParty::SetSelection 0x006368F0: OnExit(1) at
+/// 0x00636A1B, OnEnter(1) at 0x00636B05; CCTriggerAudioMusicVolume::OnExit 0x00799A80, OnEnter 0x00799380]
+#[test]
+fn a_selection_changed_leaves_the_old_creatures_music_regions_and_enters_the_new_ones() {
+    use crate::audio::music_volume_trigger::{MusicStateOrder, MusicVolumeTrigger};
+    use crate::world::objects::trigger::{Trigger, TriggerClass};
+    let (mut w, hero, a, _) = three();
+    let area = w.place(hero).unwrap().area;
+    let region = w.add(ObjectType::Trigger, "music", "music", area, Vec3::ZERO);
+    let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
+    trigger.class = TriggerClass::MusicVolume(MusicVolumeTrigger::from_file(7, 3, 0, 0));
+    w.insert_part(region, trigger);
+    for c in [hero, a] {
+        w.creature_mut(c).unwrap().regions.push(region);
+    }
+    w.forget_told::<SoundRequest>();
+    let asked = |w: &mut World| {
+        let orders: Vec<i32> = w
+            .told::<SoundRequest>()
+            .iter()
+            .filter_map(|r| match r {
+                SoundRequest::MusicIntensity(MusicStateOrder { state, .. }) => Some(*state),
+                _ => None,
+            })
+            .collect();
+        w.forget_told::<SoundRequest>();
+        orders
+    };
+    assert!(set_selection(&mut w, a, false));
+    assert_eq!(asked(&mut w), [3, 7], "the old creature's exit, the new one's enter");
+    assert!(!set_selection(&mut w, a, false));
+    assert!(asked(&mut w).is_empty(), "the same creature");
+}
+
+/// When the selection goes to a creature standing in a music region and back within one frame, the region shall be
+/// entered and then left as each SetSelection runs, so the last state asked is its exit state. [CCParty::SetSelection
+/// 0x006368F0: OnEnter(1) at 0x00636B05, OnExit(1) at 0x00636A1B; CCTriggerAudioMusicVolume::OnEnter 0x00799380,
+/// OnExit 0x00799A80]
+#[test]
+fn a_selection_round_trip_through_a_music_region_leaves_it_last() {
+    use crate::audio::music_volume_trigger::{MusicStateOrder, MusicVolumeTrigger};
+    use crate::world::objects::trigger::{Trigger, TriggerClass};
+    let (mut w, hero, a, _) = three();
+    let area = w.place(hero).unwrap().area;
+    let region = w.add(ObjectType::Trigger, "volume", "volume", area, Vec3::ZERO);
+    let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
+    trigger.class = TriggerClass::MusicVolume(MusicVolumeTrigger::from_file(7, 3, 0, 0));
+    w.insert_part(region, trigger);
+    w.creature_mut(a).unwrap().regions.push(region);
+    w.forget_told::<SoundRequest>();
+    assert!(set_selection(&mut w, a, false));
+    assert!(set_selection(&mut w, hero, false));
+    let asked: Vec<i32> = w
+        .told::<SoundRequest>()
+        .iter()
+        .filter_map(|r| match r {
+            SoundRequest::MusicIntensity(MusicStateOrder { state, .. }) => Some(*state),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [7, 3]);
+}

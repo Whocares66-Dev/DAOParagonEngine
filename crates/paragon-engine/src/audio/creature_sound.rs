@@ -34,7 +34,7 @@ pub(crate) use emitters::{BodyReverb, stop_all_sounds};
 pub use emitters::{ModelCentre, StopAllSounds};
 pub use events::{ClipNames, ClipSound, ClipSounds, NamedClips, add_events, add_placeable_events};
 pub(crate) use movement::{MovementSoundTurns, TurnFrame, movement_sound_turns};
-pub use playback::{play_event, start_event, start_voice};
+pub use playback::{play_event, resolve_event, start_event, start_voice};
 pub use projectiles::{ProjectilePhase, ProjectileSound};
 
 use clip_playback::{clip_sounds, release_clip_sounds};

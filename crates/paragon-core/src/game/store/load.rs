@@ -3,8 +3,8 @@
 //! In order:
 //! 1. the template's fields: its four numbers replace the store's defaults, its rows are appended;
 //! 2. with no save, the template's stock is made and added by the ordinary add, so like entries merge and the store
-//!    hears INVENTORY_ADDED of each (under its own gates); then the area's fields for the store are read over the
-//!    template's by the same reader;
+//!    hears INVENTORY_ADDED of each (under its own gates); then the area's struct for the store is read over the
+//!    template's by the same reader, its stock added the same way;
 //! 3. with a save, silently (no inventory event): the template's fields without its stock, then the save's event
 //!    script, numbers, rows (appended to the template's, so they are listed twice) and stock;
 //! 4. the stock is given no limit.
@@ -25,8 +25,10 @@ use crate::game::items::{NO_EVENTS, NO_ITEM_LIMIT, TemplateItem};
 
 /// Where a store's own state comes from once its template is read.
 pub enum Source<'a> {
-    /// A store new to the game: the area file's struct for it (the reader of flags 2).
-    Area(&'a StoreFields),
+    /// A store new to the game: the area file's struct for it, read as the template is (`Store::ReadFields` 0x007EBDD0
+    /// with flags 2, slot +0x5C at 0x007EB94E): its numbers over the template's, its rows appended, and its stock added
+    /// (`(flags & 9) != 9` at 0x007EBFFC).
+    Area(&'a StoreTemplate),
     /// A store the save kept.
     Save(&'a SavedStore<'a>),
 }
@@ -53,11 +55,9 @@ pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, s
         return false;
     }
     match source {
-        Source::Area(fields) => {
+        Source::Area(instance) => {
             read_template(game, store, template, true);
-            if let Some(s) = game.world.store_mut(store) {
-                s.read_fields(fields);
-            }
+            read_template(game, store, instance, true);
         }
         // The save's path runs under the flag 0x2 (0x007EB862): nothing it adds is heard.
         Source::Save(saved) => inventory::with_flags(game, NO_EVENTS, |game| {

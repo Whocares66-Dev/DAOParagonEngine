@@ -28,7 +28,6 @@ trait EachTold {
 /// Every type of message the rules write for the host, each once.
 fn each_told(v: &mut impl EachTold) {
     // The sound: the projects' loads and unloads in the order called, and the sound functions' requests.
-    v.each::<crate::audio::sound_set::ProjectStep>();
     v.each::<crate::gui::sound::SoundRequest>();
     // A creature's movement sounds of its turn: the vegetation's rustles and its emitters' reverb presets asked.
     v.each::<crate::audio::movement_sound_state::VegetationSound>();
@@ -44,6 +43,7 @@ fn each_told(v: &mut impl EachTold) {
     // into movies.
     v.each::<crate::gui::PartyMade>();
     v.each::<crate::gui::ResponsesShown>();
+    v.each::<crate::gui::PopAllFullScreens>();
     v.each::<crate::gui::ApprovalNotice>();
     v.each::<crate::gui::ItemsReceived>();
     v.each::<crate::gui::LevelUpNotice>();
@@ -52,6 +52,7 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::gui::QuestBanner>();
     v.each::<crate::world::codex::CodexUpdate>();
     v.each::<crate::gui::PortraitRender>();
+    v.each::<crate::gui::PortraitRelease>();
     v.each::<crate::gui::views::Invoke>();
     // The rows played at once on a creature's body, and what a sync effect's removal left its animation to do.
     v.each::<crate::animation::play::Played>();
@@ -69,6 +70,9 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::rendering::weapon_trail::TrailsEnabled>();
     v.each::<crate::animation::play::AdditivePlay>();
     v.each::<crate::conversation::scene_objects::ReleasePlay>();
+    v.each::<crate::conversation::participants::BoundForScene>();
+    v.each::<crate::animation::play::StopVoice>();
+    v.each::<crate::game_modes::game_mode_controller::CutsceneMarkedFinished>();
     // The band pass asked to run at the LodManager's next update.
     v.each::<crate::game::performing::BandPassAsked>();
     // The selection set anew, whose old and new first creature's music regions are left and entered.

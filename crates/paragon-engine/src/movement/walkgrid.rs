@@ -81,12 +81,11 @@ pub(crate) fn from_assets_grid(grid: paragon_assets::Grid) -> WalkGrid {
     .with_clock(clock())
 }
 
-/// The physics scene the grid's searches ask ([`Scene`]): the area's scene where its static physics is in it
-/// ([`Ground::walk`]). With none, a point's height is the one asked at, the walk line is clear and no sphere touches
-/// anything, as the engine's are with no static physics; the segment ray is cast through the area's scene, its
-/// placeables' shapes alone (`crate::movement::ground::current`: every area has its one physics scene,
-/// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 casting through it), and the ray across a candidate's footprint still
-/// meets the creatures' controllers.
+/// The physics scene the grid's searches ask ([`Scene`]): the area's one scene (`crate::movement::ground::current`,
+/// `World::CurrentScene` 0x00648B30), whatever it holds: on a level with no static physics its placeables' shapes
+/// alone, so a point's height is the one asked at and the walk line meets the placeables alone, as the engine's are.
+/// With no scene at all, nothing is met; the ray across a candidate's footprint still meets the creatures'
+/// controllers.
 pub struct SceneOf<'a>(pub Option<&'a Ground>);
 
 impl Scene for SceneOf<'_> {

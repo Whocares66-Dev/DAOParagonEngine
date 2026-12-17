@@ -123,7 +123,10 @@ impl Dialogue {
     /// `DialogueMode::skip`), its replies offered over the app's rules' world (`OfferReplies` 0x007F1A40 asks each
     /// reply's `IsLineAvailable`, whose conditions run scripts and read plots). None without a conversation, or without
     /// the parts a conversation's rule runs with.
-    pub(crate) fn cut_skipped(world: &mut World, seek: &mut dyn FnMut() -> bool) -> Option<SkipDialog> {
+    pub(crate) fn cut_skipped(
+        world: &mut World,
+        seek: &mut dyn FnMut(&mut paragon_core::world::World) -> bool,
+    ) -> Option<SkipDialog> {
         let mut dialogue = world.resource_mut::<Self>();
         if !dialogue.mode.is_playing() {
             return None;

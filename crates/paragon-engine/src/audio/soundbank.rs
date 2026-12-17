@@ -513,8 +513,9 @@ impl super::VoiceSource for SoundBank {
             return None;
         }
         let samples = self.bank(bank)?;
+        // `BuildVoiceOverName` (0x007F2B70) asks `SoundManager::EventExists` (0x005BBBD0), not the sample bank.
         let chosen = paragon_core::conversation::voice::build_voice_over_name(bank, strref, female, |event| {
-            samples.find(event.rsplit('/').next().unwrap_or(event)).is_some()
+            self.event(event).is_some()
         });
         let sample = samples.bank.find(&chosen.line)?;
         Some(super::VoiceClip {
@@ -538,7 +539,7 @@ pub fn decode_mpeg(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
 
 #[cfg(test)]
 impl SoundBank {
-    pub(super) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
+    pub(crate) fn cache_test_project(&self, name: &str, project: Arc<Project>) {
         self.index()
             .unwrap()
             .kept(BankCache::default)

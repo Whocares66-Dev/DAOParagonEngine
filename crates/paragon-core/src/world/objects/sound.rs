@@ -441,22 +441,21 @@ mod tests {
 
         assert_eq!(
             w.trigger(music_here).unwrap().class,
-            TriggerClass::MusicVolume(crate::world::objects::trigger::MusicVolume { enter_state: 4 })
+            TriggerClass::MusicVolume(crate::world::objects::trigger::MusicVolume {
+                enter_state: 4,
+                ..Default::default()
+            })
         );
         assert_eq!(
             w.trigger(music_away).unwrap().class,
-            TriggerClass::MusicVolume(crate::world::objects::trigger::MusicVolume { enter_state: 0 })
+            TriggerClass::MusicVolume(crate::world::objects::trigger::MusicVolume::default())
         );
         assert_eq!(w.trigger(plain_here).unwrap().class, TriggerClass::Plain);
         assert_eq!(
             w.told::<SoundRequest>(),
-            [
-                SoundRequest::MusicVolumeState {
-                    trigger: music_here,
-                    state: 4,
-                },
-                SoundRequest::MusicIntensity(2.0),
-            ]
+            [SoundRequest::MusicIntensity(
+                crate::audio::music_volume_trigger::MusicStateOrder { state: 2, delay_s: 0.0 }
+            )]
         );
     }
 }

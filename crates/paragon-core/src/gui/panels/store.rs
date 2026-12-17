@@ -288,7 +288,7 @@ mod tests {
     fn show_item_split_dialog_0x0060b960_brings_the_popup_layer_up_and_invokes_it_once() {
         for up in [false, true] {
             let t = split(up);
-            assert!(t.popup && t.up(Screen::PopupLayer), "up before: {up}");
+            assert!(!t.popup && t.up(Screen::PopupLayer), "up before: {up}");
             assert!(!t.any_screen(), "not pushed, up before: {up}");
             let [invoke] = t.invokes.as_slice() else {
                 panic!("one invoke, up before: {up}")

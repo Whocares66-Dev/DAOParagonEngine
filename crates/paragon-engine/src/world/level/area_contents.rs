@@ -331,7 +331,7 @@ fn load_area(
 fn recover_buried_enemies(world: &mut RulesWorld, area: u32, data: &InstallData<'_>) {
     use paragon_core::world::placement;
 
-    let Some(ground) = crate::movement::ground::Ground::walk_of(world.ecs()) else {
+    let Some(ground) = world.ecs().get_resource::<crate::movement::ground::Ground>() else {
         return;
     };
     let Some(grid) = world.walk_grid(area) else { return };

@@ -138,6 +138,19 @@ pub struct PartyMade;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct ResponsesShown;
 
+/// A creature whose portrait renderer `CCCreature::ReleasePortrait` (0x0069F470) deletes, told to the host's portrait
+/// studio, which holds the renderers: the next `UpdatePortrait` sets one up anew (`PortraitRenderer::Setup`
+/// 0x007F3E20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PortraitRelease {
+    pub creature: u32,
+}
+
+/// Part of `GameModeGUI::Leave` (0x007188C0): `DragonAgeGUISystem::PopAllFullScreens` asked of the host's screens,
+/// which pop every full-screen screen, the top first, each closed with what it held of the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct PopAllFullScreens;
+
 /// A creature whose portrait `CCCreature::UpdatePortrait` (0x006AE2D0) renders again, which renders on every call
 /// (`PortraitRenderer::Render(1, 1, 1)` at 0x006AE347, no test of a change), told to the host's portrait studio in
 /// order.

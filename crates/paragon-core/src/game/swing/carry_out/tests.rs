@@ -18,14 +18,6 @@ use crate::world::resources::ClipEvents;
 use crate::world::state::object::ObjectType;
 
 impl AttackHost for Recorded {
-    fn play_at(&mut self, row: i32, speed: f32, _fade: Option<f32>) {
-        self.asked.push("play_at");
-        self.played.push(row);
-        self.playing = Some((row, self.now, speed));
-    }
-    fn play_pause(&mut self) {
-        self.asked.push("play_pause");
-    }
     fn built_dual_wield(&self) -> bool {
         false
     }
@@ -97,6 +89,7 @@ fn step(f: &mut Functions<'_>, host: &mut Recorded, attacker: u32, now: f32) -> 
         object: attacker,
     };
     let answer = run_current_command(&mut runs, attacker, ms.max(FRAME_MS));
+    host.hear_plays(f.game.world, attacker);
     if let Answer::Failed(status) = answer {
         let tables = f.game.tables;
         f.game.world.complete(tables, attacker, status);

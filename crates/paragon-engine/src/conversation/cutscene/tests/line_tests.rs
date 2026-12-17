@@ -232,7 +232,12 @@ impl Stage {
             .add_message::<audio::StartVoice>()
             .add_message::<audio::RestartVoice>()
             .add_message::<VoiceBegan>()
-            .add_systems(PostUpdate, (|| None::<u32>).pipe(audio::speak))
+            .add_message::<audio::VoiceAnswered>()
+            .init_resource::<audio::SpeakScratch>()
+            .add_systems(
+                PostUpdate,
+                (audio::speak, (|| None::<u32>).pipe(audio::sound_voices)).chain(),
+            )
             .add_plugins((DialoguePlugin, CutscenePlugin));
         crate::camera::rig::register_driver(&mut app);
         let world = app.world_mut();

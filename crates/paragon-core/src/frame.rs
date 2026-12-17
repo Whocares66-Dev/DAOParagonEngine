@@ -73,8 +73,9 @@
 //!
 //! Gaps: step 2's host part is stated by no core requirement (the dialogue's entry acts and a release's clip are the
 //! app's, `conversation/dialogue/starting.rs` and `conversation/cutscene/frame_update.rs`); the app's client part (step
-//! 4a) runs in every mode with its own gates (the throttle, a cut's hold) where the exe runs it only in a mode that
-//! runs the world, so it is marked [`Gate::Own`]; the steps of `ClientAIMaster::Update` that Paragon does not hold (its
+//! 4a) runs only in a mode that runs the world, as the exe's (a cut's actors' look-at is the cut's own update,
+//! `creature/lookat.rs`; their clip sounds its `DispatchMappedCreatureAnimationSounds` 0x007CE560; the party picker's
+//! clones its stage's, `GameModePartyPicker::StageEntry::Update` 0x00765880); the steps of `ClientAIMaster::Update` that Paragon does not hold (its
 //! own queue of client events, 0x0064A328 to 0x0064A40B; `FlushDeferredRemovals` 0x00649C80; `VfxManager::Update`
 //! 0x0079E820; the animation events' clear, slot 0x40 at 0x0064A4A6) are no step: the client events are not ported, the
 //! removals are made where they are asked, the effects are the host's drawing and the clip events not taken are dropped

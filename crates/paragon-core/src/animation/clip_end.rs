@@ -89,7 +89,7 @@ pub fn clip_done(game: &mut Game<'_>, object: u32, clip: EndedClip, playing: i32
             .world
             .playing_rows(object)
             .map_or(super::playing::PAUSE, super::playing::PlayingRows::next);
-        crate::animation::play::played(game.world, game.tables, object, next, DONE_BLEND, false);
+        crate::animation::play::played(game.world, game.tables, object, next, 1.0, DONE_BLEND, false);
     }
     if let Some(o) = game.world.creature_mut(object) {
         o.root_motion.clear_root_motion_flags();

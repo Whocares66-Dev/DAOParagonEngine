@@ -142,3 +142,24 @@ fn melee_ring_spot_0x0069a0e0_is_not_a_creatures_nor_a_placeables() {
         );
     }
 }
+
+/// `CCPlaceable::GetModelTopHeight` (0x0074CC80) for a type with no `Height`: the highest z of its model's box
+/// (`MMHBoundingBoxMin`/`Max`, the bounds `ObjectBlueprint::Instantiate` 0x00568590 gives the model object) placed where
+/// the placeable stands (`GetWorldBoundingBoxCorners` 0x00543010), less its z: a box 2 m tall stands 2 m over its place,
+/// turned on its side its 0.5 m half width.
+#[test]
+fn a_placeable_with_no_height_reaches_its_models_box_top() {
+    struct Boxed;
+    impl crate::world::game::Data for Boxed {
+        fn model_box(&self, _appearance: i32) -> Option<[Vec3; 2]> {
+            Some([Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, 0.5, 2.0)])
+        }
+    }
+    let (mut w, area) = crate::test_support::world();
+    let crate_ = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
+    assert_eq!(get_height(&w, &Boxed, crate_, true), 2.0);
+    assert_eq!(get_height(&w, &Boxed, crate_, false), 0.0, "a placeable with no model");
+    let on_its_side = crate::math::Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), std::f32::consts::FRAC_PI_2);
+    w.place_mut(crate_).unwrap().rotation = on_its_side;
+    assert!((get_height(&w, &Boxed, crate_, true) - 0.5).abs() < 1e-5);
+}

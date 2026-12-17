@@ -34,6 +34,6 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
-pub use clip::{GadClip, GadTotals, gad, record_clip, stop_clip_travel_left, totals};
+pub use clip::{GadClip, GadTotals, gad, record_clip, totals};
 pub use frame::{RootMotionPlugin, RootMotionSet};
 pub use record::{RecordView, TransitionPlay, reset_later, with_record, write_record};

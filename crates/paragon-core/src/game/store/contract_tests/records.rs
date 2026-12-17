@@ -224,7 +224,7 @@ fn a_store_without_a_template_is_not_made() {
         &mut f.game,
         store,
         None,
-        Source::Area(&StoreFields::default())
+        Source::Area(&StoreTemplate::default())
     )));
 }
 
@@ -265,7 +265,7 @@ fn a_new_store_hears_each_entry_stocked() {
         &mut f.game,
         store,
         Some(&template),
-        Source::Area(&StoreFields::default())
+        Source::Area(&StoreTemplate::default())
     )));
     // The second entry merged whole onto the first: its destroy is queued too (`ItemLocation::Add` 0x00762354), and
     // only INVENTORY_ADDED is counted here.
@@ -307,10 +307,13 @@ fn fields_read_over_a_store_replace_its_numbers_and_append_its_rows() {
     let mut s = scene(StoreTemplate::default());
     let module = s.b.w.module();
     let id = s.b.w.add(ObjectType::Store, "s", "s", module, Vec3::ZERO);
-    let area = StoreFields {
-        markdown: Some(60),
-        will_only_buy: vec![27],
-        ..Default::default()
+    let area = StoreTemplate {
+        fields: StoreFields {
+            markdown: Some(60),
+            will_only_buy: vec![27],
+            ..Default::default()
+        },
+        items: Vec::new(),
     };
     assert!(s.b.with(|f| crate::game::store::load::load(&mut f.game, id, Some(&template), Source::Area(&area))));
     assert_eq!(

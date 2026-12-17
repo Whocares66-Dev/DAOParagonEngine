@@ -15,7 +15,7 @@ pub(crate) struct Area {
 impl Area {
     pub(crate) fn new() -> Self {
         Self {
-            ground: crate::movement::ground::walk_scene(),
+            ground: crate::movement::ground::current(),
         }
     }
 

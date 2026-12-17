@@ -153,8 +153,8 @@ impl Tree {
     /// tested at 0x0060BB73, `GUIScene::OnShow` 0x00A55820 through slot 0x14 at 0x0060BB83), then its movie told
     /// `PopupLayer.ShowDialogBoxFromGame` (0x0060BBAA). Nothing of the front end or the mode is read: the start menu's
     /// and character creation's boxes are shown as the game's are. The scene is not pushed, no mode is asked for and
-    /// the box byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The popup movie is the front, with the
-    /// pointer and the keys, until the box's close ([`Self::handle_message_dialog_box_closed_message`]). Always handled
+    /// the box byte (+0x1FA) is left (only `ShowPendingDialogBox` sets it). The movie's box holds the keys by its own
+    /// input context ([`Self::show_popup_layer`]). Always handled
     /// (AL = 1 at 0x0060BBB0).
     pub fn handle_message_show_dialog_box_message(&mut self) -> bool {
         self.show_popup_layer(SHOW_DIALOG_BOX_FROM_GAME);
@@ -162,10 +162,11 @@ impl Tree {
     }
 
     /// What the box's show (0x0060BB60) and the item split's (0x0060B960) both do: the popup layer's scene shown where
-    /// it is not, then its movie told to run `PopupLayer.<method>` with no argument; the box is up.
+    /// it is not, then its movie told to run `PopupLayer.<method>` with no argument. The movie's box then holds the
+    /// keys by its own input context (`ShowDialogBox` pushes `GUIPopup`, `HideDialogBox` pops it) and the pointer by
+    /// its shape in front; nothing here holds them.
     pub fn show_popup_layer(&mut self, method: &str) {
         self.full_screens.show(Screen::PopupLayer);
-        self.popup = true;
         self.invokes
             .push(Invoke::new(Screen::PopupLayer.movie(), POPUP_LAYER_OBJECT, method));
     }

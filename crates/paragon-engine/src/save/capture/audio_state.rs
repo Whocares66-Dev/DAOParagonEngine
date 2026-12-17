@@ -4,12 +4,7 @@ use bevy::prelude::*;
 use paragon_data::save::capture::audio_state::AudioNow;
 pub(crate) use paragon_data::save::capture::audio_state::keep_audio;
 
-fn of_area(
-    world: &World,
-    shown: &crate::world::area::Area,
-    music: &[(usize, paragon_core::audio::music_volume_trigger::MusicVolumeTrigger)],
-    objects: &[u32],
-) -> AudioNow {
+fn of_area(world: &World, shown: &crate::world::area::Area, objects: &[u32]) -> AudioNow {
     let ambience = world
         .get_resource::<crate::audio::ambience::Ambience>()
         .and_then(|a| a.saved(&shown.tag));
@@ -20,16 +15,13 @@ fn of_area(
             .get::<paragon_core::world::objects::sound::Sound>(entity)
             .map(|sound| sound.active)
     };
-    AudioNow::of_area(shown, ambience, active, music, objects)
+    AudioNow::of_area(shown, ambience, active, objects)
 }
 
 /// The audio of the area shown, if one is: what the area's writer (`CCArea::WriteToSave` 0x00683C80) asks of each
 /// sound object and audio region through its slot 21.
 pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<AudioNow> {
     let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
-    let music = world
-        .get_resource::<crate::audio::music::Music>()
-        .map_or_default(crate::audio::music::Music::saved_regions);
     // Its own sound objects, the ones its load made (the area object shown, while it is this area).
     let objects = world
         .get_resource::<crate::world::level::ShownArea>()
@@ -37,14 +29,14 @@ pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<AudioNow> {
         .and_then(|id| world.get_resource::<crate::world::area::KeptAreas>()?.0.get(&id))
         .filter(|k| k.area.tag.eq_ignore_ascii_case(&shown.tag))
         .map_or_default(|k| k.sounds.clone());
-    Some(of_area(world, shown, &music, &objects))
+    Some(of_area(world, shown, &objects))
 }
 
 /// The audio of an area of the list in memory that is not shown: its load's, as the audio host holds only the area
 /// shown's (every area of the list is built whole at the list's load, its sound objects too), with its own sound
 /// objects as the script world holds them.
 pub(crate) fn of_kept(world: &bevy::ecs::world::World, kept: &crate::world::area::KeptArea) -> AudioNow {
-    of_area(world, &kept.area, &[], &kept.sounds)
+    of_area(world, &kept.area, &kept.sounds)
 }
 
 #[cfg(test)]

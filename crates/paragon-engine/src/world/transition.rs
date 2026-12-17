@@ -895,7 +895,7 @@ fn area_spawn_hero_and_place_party(
     let install = Install::of(world);
     let data = InstallData::of(install.as_deref());
     let tables = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
-    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let (at, turn) = start;
     let arrival = Arrival {
         at: at.core(),

@@ -399,8 +399,8 @@ fn show_dialog_box_from_game() -> Invoke {
 
 /// Property 8 (0x0060BB60, 0x0060FB50): a movie's own box (`GUI.ShowDialogBox`) at the start menu, in character
 /// creation and in the game, the popup layer down (a pop closed it): its scene is shown, not pushed, its movie is up
-/// and the front (`popup`) and told to show the box, and no mode is asked for. The box's close leaves the scene up and
-/// the mode as it was, and lets the pointer and the keys go.
+/// and told to show the box (the box holds the input by its own context, not by `popup`), and no mode is asked for. The
+/// box's close leaves the scene up and the mode as it was.
 #[test]
 fn a_movies_box_shows_the_popup_layer_in_every_front_end() {
     for (front_end, mode) in [
@@ -419,7 +419,7 @@ fn a_movies_box_shows_the_popup_layer_in_every_front_end() {
             t.up(Screen::PopupLayer) && t.screen_open("popuplayer"),
             "{mode:?}: shown"
         );
-        assert!(t.popup, "{mode:?}: the box is up");
+        assert!(!t.popup, "{mode:?}: the movie's box holds the input itself");
         assert!(!t.any_screen(), "{mode:?}: not pushed");
         assert_eq!(t.invokes, [show_dialog_box_from_game()], "{mode:?}");
         assert!(
@@ -477,7 +477,7 @@ fn a_popup_layer_popped_is_shown_again_by_the_next_box() {
     assert!(!t.screen_open("popuplayer"));
     assert_eq!(t.full_screens.take_closed(), [Screen::PopupLayer]);
     assert!(t.handle_message_show_dialog_box_message());
-    assert!(t.screen_open("popuplayer") && t.popup && !t.any_screen());
+    assert!(t.screen_open("popuplayer") && !t.popup && !t.any_screen());
 }
 
 /// Property 9 (0x0060ED40): `InvokeCallbackMessage movie function argument` calls the function in that movie with one

@@ -105,7 +105,14 @@ impl Area {
             creatures,
             placeables,
             waypoints,
-            stores: area.stores.into_iter().map(object).collect(),
+            stores: area
+                .stores
+                .into_iter()
+                .map(|s| AreaObject {
+                    store: Some(s.store),
+                    ..object(s.placed)
+                })
+                .collect(),
             stages: area.stages.into_iter().map(object).collect(),
             triggers: area.triggers.into_iter().map(trigger).collect(),
             sounds: area_sounds(area.sounds),

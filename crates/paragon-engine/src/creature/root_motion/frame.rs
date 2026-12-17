@@ -1,6 +1,5 @@
 use super::placement::{CapsuleBodies, Move, Placement, Sweep, read_capsules, turn_walker};
 use super::sync::{SyncRootMotionOut, apply_sync, sync_running};
-use crate::movement::ground::Ground;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::hero::Walker;
@@ -194,7 +193,7 @@ pub(super) fn apply(
             frame.write(c.held, None, orientation);
             continue;
         };
-        let ground = frame.ground.as_deref().and_then(Ground::walk);
+        let ground = frame.ground.as_deref();
         let at = c.at.translation;
         let placed = if frame.plain(c.object, c.held) {
             if frame.spawn_dead(c.object) {

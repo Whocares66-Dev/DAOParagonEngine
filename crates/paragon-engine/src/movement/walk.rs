@@ -184,7 +184,7 @@ pub fn find_path(
             blocked_by_door: None,
         };
     };
-    let ground = crate::movement::ground::walk_scene();
+    let ground = crate::movement::ground::current();
     let mut rng = paragon_core::random::Randoms::default();
     let from2 = CoreVec2::new(from.x, from.y);
     let to2 = CoreVec2::new(to.x, to.y);
@@ -225,7 +225,7 @@ pub fn find_path(
 
 /// Whether `object`'s room is currently visible from the hero's room in the active area's room graph.
 pub fn room_shown(world: &paragon_core::world::World, object: u32) -> Option<bool> {
-    let ground = crate::movement::ground::walk_scene()?;
+    let ground = crate::movement::ground::current()?;
     let obj_room = ground.room_of(world, object)?;
     let seen = ground.rooms_seen(world, world.hero());
     Some(seen.intersects(paragon_core::world::rooms::RoomMask::from_index(obj_room)))

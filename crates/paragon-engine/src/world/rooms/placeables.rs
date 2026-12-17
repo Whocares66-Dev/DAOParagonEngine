@@ -34,10 +34,18 @@ pub(super) struct PlaceableTint<'w, 's> {
     characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
-/// Finds drawn placeables' rooms on the world clock and applies the core client update directly before tinting.
+/// A placeable's `CCPlaceable::AIUpdate` (0x0074D8C0) asked at once by a caller outside the world's pass: a script cut's
+/// state 2 for each placeable it bound (`CutscenePlayer::Update` 0x007E3D30, `AIUpdate(0)` after every bound object is
+/// shown), which runs whatever the mode, so a placeable in a room never seen is hidden again.
+#[derive(Message, Clone, Copy, Debug)]
+pub(crate) struct AiUpdateNow(pub(crate) u32);
+
+/// Finds drawn placeables' rooms on the world clock and applies the core client update directly before tinting; with
+/// the world's pass not running, only the placeables asked for at once ([`AiUpdateNow`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn placeable_ai_updates(
     mut alphas: ResMut<PlaceableAlphas>,
+    mut asked: MessageReader<AiUpdateNow>,
     drawings: Query<(Entity, &Draws)>,
     mut objects: Query<(
         &ObjectId,
@@ -61,16 +69,18 @@ pub(super) fn placeable_ai_updates(
     else {
         return;
     };
-    if !mode.runs_world() || clock.world_held() || clock.paused() {
+    let now: Vec<u32> = asked.read().map(|a| a.0).collect();
+    let runs = mode.runs_world() && !clock.world_held() && !clock.paused();
+    if !runs && now.is_empty() {
         return;
     }
-    let ground = ground.as_deref().and_then(Ground::walk);
+    let ground = ground.as_deref();
     for (entity, drawn) in &drawings {
         let (door, in_area, room) = {
             let Ok((&ObjectId(id), object, place, _, model, _)) = objects.get(drawn.0) else {
                 continue;
             };
-            if object.kind != ObjectType::Placeable {
+            if object.kind != ObjectType::Placeable || (!runs && !now.contains(&id)) {
                 continue;
             }
             let Some(place) = place else {
@@ -181,6 +191,7 @@ mod tests {
         app.init_resource::<Assets<DaoStatic>>()
             .init_resource::<Assets<DaoCharacter>>()
             .init_resource::<PlaceableAlphas>()
+            .add_message::<AiUpdateNow>()
             .insert_resource(RoomVisibility(paragon_core::world::rooms::RoomVisibility {
                 level: "test".to_owned(),
                 ..default()
@@ -219,5 +230,40 @@ mod tests {
             placeable_before
         );
         assert_eq!(visibility.level, "test");
+    }
+
+    /// A script cut's state 2 asks a bound placeable's `AIUpdate(0)` (`CCPlaceable::AIUpdate` 0x0074D8C0) while the
+    /// cutscene mode runs no world pass: the placeable asked is updated at once, hidden where it has no room seen; one
+    /// not asked is left.
+    #[test]
+    fn a_placeable_asked_at_once_is_updated_while_the_world_is_held() {
+        let mut app = App::new();
+        let world = app.world_mut();
+        paragon_core::world::World::install(world);
+        let rules = paragon_core::world::World::from_ecs_mut(world);
+        rules
+            .game_mode_controller_mut()
+            .set_mode_for_test(paragon_core::gui::GameMode::Cutscene);
+        let none = paragon_core::scripting::value::OBJECT_INVALID;
+        let asked = rules.add(ObjectType::Placeable, "a", "a", none, paragon_core::math::Vec3::ZERO);
+        let left = rules.add(ObjectType::Placeable, "l", "l", none, paragon_core::math::Vec3::ZERO);
+        for id in [asked, left] {
+            paragon_core::world::creature::room_visibility::set_shown_in_room(rules, id, true);
+        }
+        let targets = [asked, left].map(|id| rules.entity_of(id).expect("a placed object"));
+        for target in targets {
+            world.spawn(Draws(target));
+        }
+        app.init_resource::<Assets<DaoStatic>>()
+            .init_resource::<Assets<DaoCharacter>>()
+            .init_resource::<PlaceableAlphas>()
+            .add_message::<AiUpdateNow>()
+            .insert_resource(RoomVisibility(paragon_core::world::rooms::RoomVisibility::default()))
+            .add_systems(Update, placeable_ai_updates);
+        app.world_mut().write_message(AiUpdateNow(asked));
+        app.update();
+        let shown = |app: &App, target| app.world().get::<ModelState>(target).unwrap().shown_in_room;
+        assert!(!shown(&app, targets[0]), "updated: its rooms never seen");
+        assert!(shown(&app, targets[1]), "not asked: the held world leaves it");
     }
 }

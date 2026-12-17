@@ -185,6 +185,15 @@ pub struct Trigger {
     pub exit_state_delay: i32,
 }
 
+/// A store placed in an area: its placed part and its own fields and stock, as `Store::ReadFields` (0x007EBDD0) reads
+/// its StoreList struct with flags 2 (`Store::LoadFromAreaStruct` 0x007EB7F0), by the reader of a store's template
+/// ([`crate::template::Store::read`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Store {
+    pub placed: Placed,
+    pub store: crate::template::StoreRead,
+}
+
 /// A waypoint placed in an area.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Waypoint {
@@ -235,7 +244,7 @@ pub struct Area {
     pub creatures: Vec<Creature>,
     pub placeables: Vec<Placeable>,
     pub triggers: Vec<Trigger>,
-    pub stores: Vec<Placed>,
+    pub stores: Vec<Store>,
     pub stages: Vec<Placed>,
     pub waypoints: Vec<Waypoint>,
     pub sounds: Vec<Sound>,

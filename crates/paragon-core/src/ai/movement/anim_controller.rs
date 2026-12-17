@@ -48,7 +48,7 @@ mod input_tests;
 mod weights;
 
 pub use appearance::{AppearanceMovement, load_appearance};
-pub use events::{LeafPhase, on_anim_event};
+pub use events::{LeafPhase, MovementEvent, on_anim_event};
 pub use input::{MoveFlags, MoveInput, anim_move_flags, compute_move_flags};
 pub use weights::{MoveShare, MoveTweens, MoveWeights, WEIGHT_RATE};
 

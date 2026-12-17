@@ -212,6 +212,11 @@ fn a_creature_is_bound_unless_its_conversation_holds_it_bound() {
             if binds { 2 } else { 1 },
             "{case}: event 86"
         );
+        assert_eq!(
+            w.take_told::<crate::conversation::participants::BoundForScene>().len(),
+            if binds { 2 } else { 1 },
+            "{case}: the body's bind told the host"
+        );
         assert_eq!(w.orders(c).unwrap().commands.is_empty(), binds, "{case}: the clear");
         assert_eq!(w.bark_clears().0.is_empty(), !(binds && through), "{case}: the barks");
         assert_eq!(w.activity(c).unwrap().active, binds || active, "{case}: made active");

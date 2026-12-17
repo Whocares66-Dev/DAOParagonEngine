@@ -50,7 +50,7 @@ pub(super) fn release_pose<'a>(
             let fifth = paragon_core::game::performing::BLEND_CODE_FIFTH;
             commands.queue(move |world: &mut World| {
                 crate::scripting::rules::with_tables(world, |game| {
-                    paragon_core::animation::play::played(game.world, game.tables, object, row, fifth, true);
+                    paragon_core::animation::play::played(game.world, game.tables, object, row, 1.0, fifth, true);
                 });
             });
         }

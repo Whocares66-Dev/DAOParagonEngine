@@ -52,6 +52,17 @@ pub(in crate::ui::gui) fn explore_select_default(tree: Res<SharedTree>) {
     tree.lock().select_default_character(None);
 }
 
+/// Part of `GameModeGUI::Leave` (0x007188C0): its `PopAllFullScreens`, told at the frame's switch, carried out on the
+/// screens right after it, before any movie or message of the frame reads or changes the stack.
+pub(in crate::ui::gui) fn pop_full_screens_on_leave(
+    mut pops: MessageReader<paragon_core::gui::PopAllFullScreens>,
+    tree: Res<SharedTree>,
+) {
+    for _ in pops.read() {
+        tree.lock().pop_full_screens();
+    }
+}
+
 #[test]
 fn closing_stacked_popup_behind_dialog_does_not_leave_gui_paused() {
     use paragon_core::game_modes::game_mode_controller::NoHost;

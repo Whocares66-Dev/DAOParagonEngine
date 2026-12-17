@@ -77,7 +77,7 @@ impl ClipSet {
         self.play(rows, player, MOVEMENT_ANIMATION, node, blend)
     }
 
-    /// Part of `MovementAnimController::EnterIdle` (0x00A6ABF0) (the clip set's play) on the clip set, as core's
+    /// Part of `MovementAnimController::EnterIdle` (0x00A6ABF0): the pause on the clip set, as core's
     /// [`enter_idle`](paragon_core::ai::movement::transition::enter_idle) rules: where the current animation is the
     /// movement tree (+0x13C 0, the test before the call at 0x00A6AC81), the pause (row 1, `pause` its clip) is played
     /// over `blend` (the tree's, +0x50) and made the next animation too (+0x140 = 1, 0x00A6ACA8, whatever the play's

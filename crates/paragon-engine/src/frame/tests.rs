@@ -65,16 +65,15 @@ fn the_modes_clock_runs_while_the_world_is_paused() {
 }
 
 /// When the game is paused by any path, the world's clock shall step nothing from the next frame's head until the
-/// game is unpaused; the party picker's hold shall stand the clock with the game left unpaused.
+/// game is unpaused.
 /// [`SetWorldClocksStopped` 0x005D5540; FrameUpdate's `Advance` skipped while stopped, 0x005D757E; slot 18
 /// 0x005C5E80]
 #[test]
 fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
-    use crate::scripting::rules::{rules, rules_into, rules_mut};
+    use crate::scripting::rules::{rules_into, rules_mut};
     let mut app = App::new();
     rules_into(app.world_mut(), paragon_core::world::World::default());
     app.add_plugins(bevy::time::TimePlugin)
-        .init_resource::<ClockHolds>()
         .add_systems(First, follow_pause.before(bevy::time::TimeSystems));
     let stands = |app: &App| {
         let clock = app.world().resource::<Time<Virtual>>();
@@ -88,10 +87,6 @@ fn the_worlds_clock_follows_the_games_pause_at_the_frames_head() {
     rules_mut(app.world_mut()).set_paused(false, false);
     app.update();
     assert!(!stands(&app).0, "unpaused");
-    app.world_mut().resource_mut::<ClockHolds>().picker = true;
-    app.update();
-    assert_eq!(stands(&app), (true, true), "the picker holds the clock");
-    assert!(!rules(app.world()).paused(), "and pauses no game");
 }
 
 /// While a frame's update runs, the frame clock shall answer the step its last update left, and after `FrameStep`
@@ -532,8 +527,6 @@ fn mod_stages_bracket_world_pass_between_input_and_mode_update() {
 /// GUIPartyPicker::OnShow (0x0072B5B0) lifts pause. FrameUpdate (0x005D7560) advances the timer
 /// before GameModeController::Update (0x00641F90) skips the world pass.
 #[test]
-#[ignore = "exe: 0x00641F90 skips ClientAIMaster::Update in the picker while FrameUpdate 0x005D7560 advances the world \
-            timer; Paragon holds Time<Virtual> instead (ClockHolds.picker); fix owed (ecs-plumbing 4)"]
 fn ecs_proof_party_picker_advances_world_timer_without_running_ai() {
     use crate::scripting::rules::{rules, rules_into, rules_mut};
     use paragon_core::gui::GameMode;
@@ -551,7 +544,6 @@ fn ecs_proof_party_picker_advances_world_timer_without_running_ai() {
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_millis(
             50,
         )))
-        .insert_resource(ClockHolds { picker: true })
         .add_systems(First, follow_pause.before(bevy::time::TimeSystems))
         .add_systems(Update, |world: &mut World| {
             let elapsed = world.resource::<Time>().elapsed_secs_f64();

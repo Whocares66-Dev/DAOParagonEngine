@@ -143,7 +143,7 @@ pub(crate) fn resume_effects(game: &mut Game<'_>, object: u32) {
     if let Some(row) = super::animation::replay_effect_animation(game.world, game.tables, object, false) {
         // The replay is `CCCreature::Play` (0x006AA7E0) at speed 1.0 and the blend -1.0 with its fourth argument set
         // (`PUSH 0x1` at 0x00696531 and 0x00696566).
-        crate::animation::play::played(game.world, game.tables, object, row, -1.0, true);
+        crate::animation::play::played(game.world, game.tables, object, row, 1.0, -1.0, true);
     }
     super::animation::queue_top_execute_effect(game.world, object);
 }

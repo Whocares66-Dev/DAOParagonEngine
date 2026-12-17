@@ -377,7 +377,7 @@ fn on_deathblow_clip_event(game: &mut Game<'_>, creature: u32, kind: ClipEventKi
     if let Some(c) = world.creature_mut(creature) {
         c.root_motion.reset(); // `ResetRootMotion` 0x006A2150
     }
-    crate::animation::play::played(world, game.tables, creature, row, -1.0, false);
+    crate::animation::play::played(world, game.tables, creature, row, 1.0, -1.0, false);
     true
 }
 

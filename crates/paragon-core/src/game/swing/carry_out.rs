@@ -49,11 +49,6 @@ use crate::world::World;
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
 /// sub-action handler drives it, its swings' clips, and the scene its arrows are shown and heard in.
 pub trait AttackHost: CarrierHost {
-    /// The row's clip played once at `speed`, faded in over `fade` seconds (none: the usual blend); the creature has
-    /// it.
-    fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>);
-    /// The pause played, looping, at the usual blend: what a creature with no clip for a step's row shows.
-    fn play_pause(&mut self);
     /// Whether the creature's figure was built with a weapon in each hand: the style of a bare model, with nothing
     /// equipped in the world.
     fn built_dual_wield(&self) -> bool;

@@ -6,6 +6,11 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
 
+/// `GameModeCutscene::MarkFinished` (0x00691F40) set the cutscene mode finished: its rig's place, orientation and field
+/// of view are set again at once (`CameraRig::hold_pose`), told to the host whose rig it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct CutsceneMarkedFinished;
+
 impl World {
     /// Whether the world's update runs this frame: the current mode runs the world (its slot +0x48, asked once a frame
     /// by `GameModeController::Update` at 0x00641FA8 for both `ClientAIMaster::Update` 0x0064A2D0 and
@@ -186,25 +191,40 @@ impl World {
 
     /// `GameModeDialog::MarkFinished` (0x0068D810): the dialogue mode's finished byte (+0x2BC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x00561A60) answers and the controller's take reads at its next update
-    /// ([`Self::update_game_mode`]); the mode and its conversation stand until then. The function's other act, the
-    /// camera partner's fade set to 1 (`CCObject::SetFade`), is the host's picture. Answers whether the mode is the
-    /// dialogue's: in any other mode there is no such mode object and nothing is set.
+    /// ([`Self::update_game_mode`]); the mode and its conversation stand until then. First the camera partner's fade is
+    /// set to 1 (`CCObject::SetFade` 0x00695060, [`crate::world::objects::scene::set_fade`]). Answers whether the mode
+    /// is the dialogue's: in any other mode there is no such mode object and nothing is set.
     pub fn mark_dialogue_finished(&mut self) -> bool {
         let dialog = self.game_mode_controller().current == GameMode::Dialog;
         if dialog {
+            if let Some(partner) = self.dialogue_camera_partner() {
+                crate::world::objects::scene::set_fade(self, partner, 1.0);
+            }
             self.mode_states_mut().dialog.finished = true;
         }
         dialog
     }
 
+    /// `GameModeDialog::GetCameraPartner` (0x0068D270) as the dialogue mode asks it: the party member the shot is taken
+    /// past ([`crate::game_modes::staging::partner_is`] of the controlled creature, the mode's owner and the hero), none
+    /// where that is no creature (the creature cast).
+    pub fn dialogue_camera_partner(&self) -> Option<u32> {
+        let controlled = crate::game::party::selection::controlled(self.party_state());
+        let owner = self.mode_states().dialog.owner.unwrap_or(OBJECT_INVALID);
+        let partner = crate::game_modes::staging::partner_is(controlled, owner, self.hero(), OBJECT_INVALID);
+        crate::game::combat::is_creature(self, partner).then_some(partner)
+    }
+
     /// `GameModeCutscene::MarkFinished` (0x00691F40): the cutscene mode's finished byte (+0xCC) set, which the mode's
     /// `IsFinished` (slot +0x2C, 0x006922D0) answers, so the controller's next update takes the queue first, else the
     /// base request (`TakeRequest` 0x00640C60); the mode stands until then, and its leave (0x00692450) runs the cut's
-    /// end script ([`super::FrameHost::end_cutscene`]). The camera pose the function stores into the rig is the host's.
-    /// Answers whether the mode is the cutscene's: in any other mode nothing is set.
+    /// end script ([`super::FrameHost::end_cutscene`]). The rig's pose set again at once (0x00691FA3 to 0x00691FD2) is
+    /// told to the host, whose rig it is ([`CutsceneMarkedFinished`]). Answers whether the mode is the cutscene's: in any
+    /// other mode nothing is set.
     pub fn mark_cutscene_finished(&mut self) -> bool {
         let cutscene = self.game_mode_controller().current == GameMode::Cutscene;
         if cutscene {
+            self.tell(CutsceneMarkedFinished);
             self.conversation_state_mut().cutscene_mode.mark_finished();
         }
         cutscene

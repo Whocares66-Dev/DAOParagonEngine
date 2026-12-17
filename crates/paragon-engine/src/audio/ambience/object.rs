@@ -60,10 +60,6 @@ pub(super) struct Object {
 }
 
 impl Object {
-    pub(super) fn playing(&self) -> bool {
-        !self.voices.is_empty()
-    }
-
     /// Ends its runs, giving the voices they had sounding.
     pub(super) fn take_voices(&mut self) -> impl Iterator<Item = VoiceId> + '_ {
         self.voices.drain(..)

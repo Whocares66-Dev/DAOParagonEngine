@@ -2,14 +2,15 @@ use super::*;
 
 /// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's
 /// static physics in it or not (`IsStaticPhysicsLoaded` 0x0082D7E0, `LoadEnvStatPhys` 0x00822B10 returning at
-/// 0x00822B4E): the walk asks it only where the static physics is, the rays whatever it holds, and an empty one
-/// meets nothing, no pull-in sweep, pick or occlusion ray.
+/// 0x00822B4E), and every query asks it whatever it holds (`World::CurrentScene` 0x00648B30): an empty one meets
+/// nothing, no pull-in sweep, pick or occlusion ray, and GroundHeight keeps the height asked at (0x00685430).
 #[test]
-fn every_area_has_one_scene_the_walk_asks_only_with_static_physics() {
+fn every_area_has_one_scene_and_an_empty_one_meets_nothing() {
     let with = tree_scene(true);
-    assert!(with.walk().is_some_and(|g| Arc::ptr_eq(&g.0, &with.0)));
+    assert!(with.is_static_physics_loaded());
     let rays = tree_scene(false);
-    assert!(rays.walk().is_none());
+    assert!(!rays.is_static_physics_loaded());
+    assert!(rays.ground_height([1.0, 2.0, 3.0]).is_none() && rays.height([1.0, 2.0, 3.0]) == 3.0);
     assert!(
         rays.camera_sweep([0.0, 0.0, 2.0], [0.0, 3.0, 2.0], 0.25, 0x1024)
             .is_none()
@@ -73,6 +74,16 @@ fn attach_to_physics_scene_answers_true_for_a_tree_with_no_collision_object() {
     trees[0].objects = Arc::new(Vec::new());
     assert!(attach_to_physics_scene(Some(&scene), &trees));
     assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "nothing to meet");
+}
+
+#[test]
+fn proof_placement_queries_the_scene_without_static_physics() {
+    // CCCreature::ControllerOverlaps 0x006B1600 asks the area scene even when it only contains props. The scene is
+    // the only one the queries are given (`current`, the `Ground` resource): no accessor drops one without static
+    // physics any longer.
+    let g = boxes_at(&[(OWNER, [0.0, 0.0, 0.8])]);
+    assert!(!g.is_static_physics_loaded());
+    assert!(g.overlaps_capsule([0.0; 3], 0.3, 1.0, 0.8));
 }
 
 #[test]

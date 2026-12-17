@@ -233,6 +233,14 @@ mod tests {
         let install = std::sync::Arc::new(paragon_assets::Index::build(&path, None, None).unwrap());
         let mut observed = Vec::new();
         for pause in [false, true] {
+            // The manager plays the ducking events as it plays any other (`PlayOneShot` 0x005BC7F0).
+            let mixer = mixer::tests::test_mixer();
+            let duck = |path| mixer::tests::event_named(path, &["#duck:music,1,0,1,-6"]);
+            let mut project = duck(ON_CUTSCENE).fev;
+            std::sync::Arc::make_mut(&mut project)
+                .events
+                .push(duck(ON_GAME_PAUSE).fev.events[0].clone());
+            mixer.bank.cache_test_project("audio_categories", project);
             let mut app = App::new();
             paragon_core::world::World::install(app.world_mut());
             app.add_plugins((
@@ -244,7 +252,7 @@ mod tests {
             .insert_resource(Install(install.clone()))
             .init_resource::<crate::scripting::ScriptCache>()
             .init_resource::<Music>()
-            .insert_resource(mixer::tests::test_mixer())
+            .insert_resource(mixer)
             .init_schedule(PreUpdate)
             .init_schedule(FrameSwitched)
             .init_schedule(ClientPass)
@@ -273,14 +281,19 @@ mod tests {
             );
             observed.push((
                 world.resource::<mixer::Mixer>().mode,
-                world.resource::<ducking::Ducking>().0.music.playing(),
+                world
+                    .resource::<mixer::Mixer>()
+                    .ducking_events()
+                    .iter()
+                    .map(|(_, e)| e.path().to_owned())
+                    .collect(),
             ));
         }
         assert_eq!(
             observed,
             [
-                (GameMode::Cutscene, vec![ON_CUTSCENE]),
-                (GameMode::Explore, vec![ON_GAME_PAUSE])
+                (GameMode::Cutscene, vec![ON_CUTSCENE.to_owned()]),
+                (GameMode::Explore, vec![ON_GAME_PAUSE.to_owned()])
             ]
         );
     }

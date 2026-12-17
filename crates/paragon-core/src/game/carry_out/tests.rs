@@ -177,9 +177,6 @@ impl CommandHost<()> for Bare {
         self.ran_out.push(row);
     }
     fn play_looping(&mut self, _: &mut World, _: i32) {}
-    fn play_row(&mut self, _: &mut World, row: i32, blend: crate::game::commands::animation::Blend, looping: bool) {
-        self.played.push((row, blend, looping));
-    }
     fn clip_placed(&mut self, _: &World, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
         self.placed.push((row, seconds, placement));
     }

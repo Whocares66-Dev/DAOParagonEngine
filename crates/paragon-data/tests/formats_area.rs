@@ -215,13 +215,14 @@ fn same_area(theirs: &paragon_assets::Area, ours: &Area) -> Result<(), String> {
             return Err(format!("waypoint {i}'s map note differs"));
         }
     }
-    for (kind, theirs, ours) in [
-        ("store", &theirs.stores, &ours.stores),
-        ("stage", &theirs.stages, &ours.stages),
-    ] {
-        for (i, (t, o)) in theirs.iter().zip(ours).enumerate() {
-            same_placed(t, o).map_err(|what| format!("{kind} {i}'s {what} differs"))?;
+    for (i, (t, o)) in theirs.stores.iter().zip(&ours.stores).enumerate() {
+        same_placed(t, &o.placed).map_err(|what| format!("store {i}'s {what} differs"))?;
+        if t.store.as_ref() != Some(&o.store) {
+            return Err(format!("store {i}'s own fields differ"));
         }
+    }
+    for (i, (t, o)) in theirs.stages.iter().zip(&ours.stages).enumerate() {
+        same_placed(t, o).map_err(|what| format!("stage {i}'s {what} differs"))?;
     }
     for (i, (t, o)) in theirs.triggers.iter().zip(&ours.triggers).enumerate() {
         same_placed(&t.object, &o.placed).map_err(|what| format!("trigger {i}'s {what} differs"))?;

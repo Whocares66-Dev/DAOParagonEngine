@@ -204,7 +204,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         rows.play(crate::animation::playing::PAUSE, Some(game.tables));
     }
     if let Some(row) = shown.replay {
-        crate::animation::play::played(game.world, game.tables, creature, row, -1.0, true);
+        crate::animation::play::played(game.world, game.tables, creature, row, 1.0, -1.0, true);
     }
     game.world.tell(ReleasePlay {
         creature,

@@ -17,7 +17,7 @@ use bevy_ecs::entity::Entity;
 use bevy_ecs::query::With;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
-#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct Trigger {
     /// The class it was made as, with that class's own fields.
     pub class: TriggerClass,
@@ -77,7 +77,7 @@ impl TriggerOutline {
 
 /// The class `CCTrigger::Create` (0x0067A690) makes a trigger as, by the type an area's list or a save gives (the
 /// .are's Type, a save's SavegameAreaTriggerType 16112), with the fields that class adds where this port keeps them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum TriggerClass {
     /// `CCTrigger` (type 0, and any type past 5: the switch's default case).
     #[default]
@@ -156,15 +156,16 @@ crate::record! { Trap {
     checks: Record;
 } }
 
-/// A music-volume trigger's state (`CCTriggerAudioMusicVolume`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MusicVolume {
-    /// The music state its entry sets (+0x510), as `SetEnterState` (0x00799350) stores it: 0 as made (0x0079B452).
-    pub enter_state: i32,
-}
+/// A music-volume trigger's state (`CCTriggerAudioMusicVolume`): its states and delays (+0x510 to +0x51C, 0 as made,
+/// 0x0079B452) and whether the controlled creature is inside (+0x520).
+pub use crate::audio::music_volume_trigger::MusicVolumeTrigger as MusicVolume;
 
-crate::record! { MusicVolume {
+crate::record! { foreign MusicVolume {
     enter_state: Int;
+    exit_state: Int;
+    enter_delay_s: Float;
+    exit_delay_s: Float;
+    inside: Flag;
 } }
 
 impl Default for Trigger {
@@ -295,7 +296,7 @@ mod tests {
             (2, TriggerClass::Trap(trap)),
             (3, TriggerClass::Reverb),
             (4, TriggerClass::Sounds),
-            (5, TriggerClass::MusicVolume(MusicVolume { enter_state: 0 })),
+            (5, TriggerClass::MusicVolume(MusicVolume::default())),
             (6, TriggerClass::Plain),
             (-1, TriggerClass::Plain),
         ];
@@ -488,6 +489,7 @@ mod tests {
                 template_locals: None,
                 region_script: "",
                 reactions: &reactions,
+                music: None,
             },
             |_| {},
         );

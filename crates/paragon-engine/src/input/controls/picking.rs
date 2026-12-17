@@ -180,15 +180,13 @@ pub(super) fn cursor_pick(
                 continue;
             };
             let (ps, height) = body_size(install, w.creature(c.id), model);
-            let selection = (!w.creature_dead(c.id)).then(|| {
-                let (a, b, radius) = selection_capsule(at.translation(), ps, height);
-                (
-                    "selection",
-                    crate::creature::body_shapes::PosedBodyShape::Capsule { a, b, radius },
-                )
-            });
+            let (a, b, radius) = selection_capsule(at.translation(), ps, height, w.creature_dead(c.id));
+            let selection = (
+                "selection",
+                crate::creature::body_shapes::PosedBodyShape::Capsule { a, b, radius },
+            );
             let bodies = scene.body_shapes(entity).map(|b| ("bone", b));
-            for (what, shape) in selection.into_iter().chain(bodies) {
+            for (what, shape) in std::iter::once(selection).chain(bodies) {
                 if let Some(t) = shape.ray_hit(ray.origin, *ray.direction, f32::MAX) {
                     let desc = match shape {
                         crate::creature::body_shapes::PosedBodyShape::Capsule { radius, .. } => {

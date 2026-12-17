@@ -37,6 +37,9 @@ pub struct AreaObject {
     /// What `CCObject::ReadFields` (0x0069AAD0) reads of the instance besides: its reaction override, last hostile
     /// actor and event listeners.
     pub reactions: ObjectReactions,
+    /// A store's own fields and stock, as `Store::ReadFields` (0x007EBDD0) reads its StoreList struct with flags 2
+    /// (`Store::LoadFromAreaStruct` 0x007EB7F0); none for any other object.
+    pub store: Option<paragon_formats::template::StoreRead>,
 }
 
 /// A creature's or placeable's own fields as the area places it, each of which the engine's field reader takes over the
@@ -178,5 +181,6 @@ pub(super) fn object(mut placed: file::Placed) -> AreaObject {
         map_note: None,
         fields: InstanceFields::default(),
         reactions: ObjectReactions::of(placed),
+        store: None,
     }
 }

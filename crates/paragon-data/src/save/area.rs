@@ -47,6 +47,9 @@ pub struct Placed {
     /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
     /// object restored from a save.
     pub reactions: paragon_assets::ObjectReactions,
+    /// A store's own fields and stock as its StoreList struct holds them (`Store::ReadFields` 0x007EBDD0 with flags 2),
+    /// read over its template's; none for the other kinds and for one restored from a save.
+    pub store: Option<paragon_core::game::store::StoreTemplate>,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::save::savegame::SavedObject>,
 }
@@ -160,6 +163,32 @@ pub struct Trigger {
     pub saved_music: Option<paragon_formats::save::SavedMusic>,
 }
 
+impl Trigger {
+    /// A music region's trigger as its load makes it: a save's states and delays (seconds, a field the save lacks 0:
+    /// `CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0), else the file's (`ReadFields` 0x00799AD0, the delays in
+    /// milliseconds).
+    pub fn music_volume(&self) -> paragon_core::world::objects::trigger::MusicVolume {
+        let file = &self.music;
+        self.saved_music.map_or_else(
+            || {
+                paragon_core::world::objects::trigger::MusicVolume::from_file(
+                    file.enter_state,
+                    file.exit_state,
+                    file.enter_delay_ms,
+                    file.exit_delay_ms,
+                )
+            },
+            |m| paragon_core::world::objects::trigger::MusicVolume {
+                enter_state: m.enter_state.unwrap_or(0),
+                exit_state: m.exit_state.unwrap_or(0),
+                enter_delay_s: m.enter_delay_s.unwrap_or(0.0),
+                exit_delay_s: m.exit_delay_s.unwrap_or(0.0),
+                inside: false,
+            },
+        )
+    }
+}
+
 /// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their
 /// loads made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id.
 /// Nothing changes them after the load. The audio of the regions and the sound objects' fields are the audio host's for
@@ -227,6 +256,7 @@ impl From<&paragon_assets::AreaObject> for Placed {
             map_note: o.map_note,
             fields: o.fields,
             reactions: o.reactions.clone(),
+            store: o.store.as_ref().map(crate::templates::store_of),
             saved: None,
         }
     }
@@ -371,6 +401,7 @@ mod tests {
             map_note: None,
             fields: Default::default(),
             reactions: Default::default(),
+            store: None,
             saved: None,
         }
     }

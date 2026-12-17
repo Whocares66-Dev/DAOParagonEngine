@@ -38,7 +38,8 @@ const PLAY_GUI_SOUND_FALLBACK_ROW: i32 = 0;
 /// where that is empty too (0x00522D70). The text found is the path as the table holds it, not trimmed, which the
 /// backend's `ForScript_PlaySound` (0x005BC7F0, on `SoundManager::Get` 0x005B9020's manager at 0x00522D89) plays with
 /// no position and no settings (2-D). `cell`: the table's text at a row ID and a lowered column, none where it has no
-/// such row or cell.
+/// such row or cell. `GUIManager::StopGUISound` (0x00522DC0) finds its path the same way and hands it to `StopByPath`
+/// (0x005BA100).
 ///
 /// Left: the table store's global and its +4 (0x00C1D090, tested at 0x00522C70 to 0x00522C82) and `FindTable` finding
 /// `sound_gui` are the install's, which always has it. The SEH frame, the security cookie and the strings' constructor

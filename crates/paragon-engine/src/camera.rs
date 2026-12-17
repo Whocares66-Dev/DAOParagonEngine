@@ -247,6 +247,7 @@ impl Plugin for GameCameraPlugin {
             .add_message::<RoofTest>()
             .add_message::<CameraZoomedIn>()
             .add_message::<paragon_core::game::effects::CameraShakeApplied>()
+            .add_message::<paragon_core::game_modes::game_mode_controller::CutsceneMarkedFinished>()
             .configure_sets(
                 PostUpdate,
                 (
@@ -271,7 +272,12 @@ impl Plugin for GameCameraPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    (explore::switch_mode, rig::resolve_driver, rig::keep_conversation_pose)
+                    (
+                        rig::hold_finished_cut,
+                        explore::switch_mode,
+                        rig::resolve_driver,
+                        rig::keep_conversation_pose,
+                    )
                         .chain()
                         .in_set(CameraSystems::Resolve),
                     (

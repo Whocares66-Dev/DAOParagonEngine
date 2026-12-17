@@ -128,7 +128,9 @@ impl World {
             && !c.voice.sound_set.is_empty()
         {
             let set = std::mem::take(&mut c.voice.sound_set);
-            self.tell(crate::audio::sound_set::ProjectStep::Unload(set));
+            self.tell(crate::gui::sound::SoundRequest::Project(
+                crate::audio::sound_set::ProjectStep::Unload(set),
+            ));
         }
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another
         // made) has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived

@@ -245,7 +245,7 @@ impl Playing {
             henchman: self.henchman,
             heights: &buffers.heights,
             order: &self.step_order,
-            ground: crate::movement::ground::walk_scene(),
+            ground: crate::movement::ground::current(),
             overlays: &buffers.overlays,
             gad: RefCell::new(std::mem::take(&mut buffers.gad)),
             random,

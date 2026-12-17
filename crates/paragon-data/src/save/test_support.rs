@@ -149,6 +149,7 @@ fn placed(tag: &str, at: Vec3) -> crate::save::area::Placed {
         map_note: None,
         fields: Default::default(),
         reactions: Default::default(),
+        store: None,
     });
     placed.at = at;
     placed

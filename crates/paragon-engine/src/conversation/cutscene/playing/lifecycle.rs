@@ -2,7 +2,6 @@ use super::sampling::{quat, value_at};
 use crate::conversation::cutscene::{Acted, LineKey, Playing, SKIP_MARKER};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
-use paragon_core::conversation::cutscene::cutscene_mode::{CutsceneMode, CutsceneSkip};
 use paragon_core::conversation::cutscene::cutscene_player::{CutHeader, CutscenePlayer, Holder, PlayerUpdate};
 use paragon_core::conversation::cutscene::{self as rules, step};
 use paragon_formats::cutscene::{Cutscene, Kind};
@@ -195,12 +194,6 @@ impl Playing {
         self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo_completes)
     }
 
-    /// Part of `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true
-    /// where the next update jumps to a skip marker, false where the cut was skipped to its end.
-    pub(in super::super) fn skip_cutscene(&mut self) -> bool {
-        CutsceneMode::skip(&mut self.player) == CutsceneSkip::ToMarker
-    }
-
     /// Part of `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes
     /// (+0x11C), with no line still speaking (+0xE8).
     pub(in super::super) fn finished(&self, speaking: bool) -> bool {
@@ -215,8 +208,7 @@ impl Playing {
         let update = self.player.update(dt, world);
         if let PlayerUpdate::Step { step, .. } = &update {
             if step.jumped {
-                self.stop_movies();
-                self.stop_sounds();
+                self.stop_actions(world);
             }
             let t = self.player.time();
             // `CutscenePlayer::CollectStepTimes` (0x007DA0F0, 0x007DA145..0x007DA154): the step's window starts at
@@ -231,6 +223,30 @@ impl Playing {
             self.start_actions_at(step.play_all, &times, before);
         }
         update
+    }
+
+    /// Part of `CutscenePlayer::Update` (0x007E3D30): a jump runs every actor's `Actor::StopActions` (0x007D0B20, at
+    /// 0x007E4354 and 0x007E4365) and clears the speaking count (+0xE8, 0x007E4377): each movie action's and sound
+    /// action's `Stop` (0x007CE880, 0x007CD2D0), the speak line's voice and face (0x007CE660: the cut's voice slot, a
+    /// line cut's the conversation's, whose wait for it ends now) and every sound the cut started.
+    fn stop_actions(&mut self, world: &mut paragon_core::world::World) {
+        self.stop_movies();
+        self.stop_sounds();
+        let ecs = world.ecs_mut();
+        let slot = match self.line {
+            Some(line) => {
+                let now = ecs.get_resource::<Time>().map_or(0.0, Time::elapsed_secs);
+                if let Some(mut dialogue) =
+                    ecs.get_resource_mut::<crate::conversation::dialogue::open_conversation::Dialogue>()
+                {
+                    dialogue.mode.cut_voice_until(line, now);
+                }
+                crate::audio::VoiceSlot::Conversation
+            }
+            None => crate::audio::VoiceSlot::Cutscene,
+        };
+        ecs.write_message(crate::audio::Hush(slot));
+        ecs.write_message(crate::conversation::cutscene::CutsceneSound::StopAll);
     }
 
     /// One update of a frame's seconds in a world of its own; true where it jumped to a skip marker (tests).

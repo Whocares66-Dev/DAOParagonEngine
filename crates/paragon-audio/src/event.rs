@@ -15,9 +15,6 @@ pub const MODE_HEAD_RELATIVE: u32 = 0x0004_0000;
 /// (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
 pub const MODE_CUSTOM_ROLLOFF: u32 = 0x0400_0000;
 
-/// The least distance an event out of earshot is judged against, metres: a reach below it is taken as it.
-const LEAST_REACH: f32 = 1.0;
-
 /// The slack a parameter's value is given at the ends of an instance's range.
 const RANGE_SLACK: f32 = 1e-4;
 
@@ -176,12 +173,6 @@ pub fn max_distance(mode: u32, max_distance: f32) -> f32 {
     } else {
         f32::MAX
     }
-}
-
-/// Whether an event heard from a place is not started for its distance: beyond its reach, a reach under a metre taken
-/// as one. The host's bound in place of FMOD's virtual voices: an event out of earshot is not played at all.
-pub fn out_of_earshot(distance: f32, reach: f32) -> bool {
-    distance > reach.max(LEAST_REACH)
 }
 
 /// A `#music:` order of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; `ParseEventParameters`
@@ -378,12 +369,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_custom_rolloff_ends_and_earshot_is_at_least_a_metre() {
+    fn only_a_custom_rolloff_ends() {
         assert_eq!(max_distance(MODE_3D | MODE_CUSTOM_ROLLOFF, 30.0), 30.0);
         assert_eq!(max_distance(MODE_3D, 30.0), f32::MAX);
-        assert!(out_of_earshot(31.0, 30.0));
-        assert!(!out_of_earshot(30.0, 30.0));
-        assert!(!out_of_earshot(0.9, 0.2), "a reach under a metre is a metre");
     }
 
     /// 0x005B9D90, 0x005B9DDA, 0x005B9E14: the track is as many characters of the spaceless rest as the first comma's

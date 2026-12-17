@@ -130,9 +130,6 @@ pub(super) fn screen_message_parts(
             if let Some(call) = Invoke::invoke_callback(args) {
                 tree.invokes.push(call);
             }
-            if name == "InvokeCallback" {
-                tree.handle_message_dialog_box_closed_message(world);
-            }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
@@ -297,4 +294,35 @@ pub(super) fn screen_message_parts(
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A callback by either spelling only calls the movie's function: a box up stays up, on the stack and in the
+    /// interface's byte. The popup layer's buttons send their callbacks as `GUI.InvokeCallback <movie> <function>`.
+    /// [InvokeCallbackMessage 0x0060ED40: FindMovie and Invoke alone; DialogBoxClosedMessage 0x0060FB50 takes the box
+    /// down]
+    #[test]
+    fn a_callback_closes_no_box() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let tree = SharedTree::default();
+        let mut world = paragon_core::world::World::default();
+        world.interface_mut().popup_up = true;
+        tree.lock().full_screens.show_and_push(Screen::PopupLayer);
+        for name in ["InvokeCallbackMessage", "InvokeCallback"] {
+            let message = format!("{name} Quickbar Quickbar.ActivateQuickslot 1");
+            let cache = crate::scripting::ScriptCache::default();
+            assert!(
+                screen_message(&message, &tree, &mut world, &install, &cache, &Talks::default()),
+                "{name}"
+            );
+            assert!(world.interface().popup_up, "{name}");
+            assert!(tree.lock().up(Screen::PopupLayer), "{name}");
+        }
+        assert_eq!(tree.lock().invokes.len(), 2);
+    }
 }

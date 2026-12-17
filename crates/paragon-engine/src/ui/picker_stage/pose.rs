@@ -433,6 +433,10 @@ pub(super) fn poses(
     mut sounds: MessageWriter<paragon_core::gui::sound::SoundRequest>,
     mut clip_sounds: MessageWriter<crate::audio::creature_sound::ClipSound>,
     mut figures: Query<(Entity, &mut PickerPose, &mut AnimationPlayer)>,
+    (table, creatures): (
+        Res<paragon_core::world::state::object_table::Objects>,
+        Query<&paragon_core::game::combat::CreatureData>,
+    ),
     mut last_sound: Local<f64>,
     mut raised_sounds: Local<Vec<crate::audio::creature_sound::ClipSound>>,
 ) {
@@ -468,8 +472,11 @@ pub(super) fn poses(
             && now - *last_sound > SOUND_GAP
         {
             *last_sound = now;
+            // The follower's set as the select's `PlaySoundSet` (0x007660F2) reads it.
+            let creature = table.entity(pose.id).and_then(|e| creatures.get(e).ok());
             sounds.write(paragon_core::gui::sound::SoundRequest::SoundSet {
                 creature: pose.id,
+                set: creature.map_or_else(String::new, |c| c.voice.sound_set.clone()),
                 entry,
                 probability: 1.0,
                 force: false,

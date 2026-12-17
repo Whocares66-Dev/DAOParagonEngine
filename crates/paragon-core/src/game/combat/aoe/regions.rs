@@ -1,10 +1,11 @@
 use super::{AoeData, ENTER, EXIT, scan_area_of_effect};
 use crate::game::combat::CreatureData;
 use crate::gui::GameMode;
+use crate::gui::sound::SoundRequest;
 use crate::math::{Vec2, Vec3};
 use crate::scripting::events::{self, EventData};
 use crate::world::World;
-use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerOutline};
+use crate::world::objects::trigger::{RetainedTriggerOutline, TriggerClass, TriggerOutline};
 use crate::world::state::object::place::Place;
 use crate::world::state::object::{Object, ObjectType};
 use crate::world::state::object_table::ObjectId;
@@ -144,6 +145,38 @@ fn fill_regions_at(world: &World, creature: u32, set: &mut Vec<u32>) {
     }
 }
 
+/// `CCTrigger::RaiseEnterOrExitEvent` (0x00799850) for a creature crossing a region of its set (0x006AE100): the
+/// object's event (`CCObject::RaiseEnterOrExitEvent` 0x00698850, [`queue_region_event`]), then, for a trigger, its
+/// class's enter or exit slot with whether the creature is the controlled one (`IsControlled`,
+/// [`trigger_entered_or_exited`]), whether or not the event was sent. An area of effect's is the object's alone.
+fn raise_enter_or_exit_event(world: &mut World, region: u32, enter: bool, creature: u32) {
+    queue_region_event(world, region, enter, creature);
+    let controlled = crate::game::party::selection::controlled(world.party_state()) == creature;
+    trigger_entered_or_exited(world, region, enter, controlled);
+}
+
+/// A trigger's enter or exit slot (`CCTrigger` +0x1E4 and +0x1E8, a stub but for the music-volume trigger's
+/// `OnEnter` 0x00799380 and `OnExit` 0x00799A80): a music-volume trigger's enter or exit
+/// ([`crate::audio::music_volume_trigger::MusicVolumeTrigger::enter`], `leave` with the game mode), whose order the
+/// music is asked for (`SoundManager::SetMusicIntensity`, [`SoundRequest::MusicIntensity`]). Run by a creature's crossing
+/// ([`raise_enter_or_exit_event`]) and by a change of the selection (`CCParty::SetSelection` 0x006368F0, `controlled`
+/// 1). A trigger destroyed is no longer crossed: its area's list lost it (`CCTrigger::RemoveFromArea` 0x0079ACF0) and
+/// a creature's set drops it in silence.
+pub(crate) fn trigger_entered_or_exited(world: &mut World, trigger: u32, enter: bool, controlled: bool) {
+    let mode = world.game_mode_controller().mode();
+    let Some(TriggerClass::MusicVolume(music)) = world.trigger_mut(trigger).map(|t| &mut t.class) else {
+        return;
+    };
+    let order = if enter {
+        music.enter(controlled)
+    } else {
+        music.leave(controlled, mode)
+    };
+    if let Some(order) = order {
+        world.tell(SoundRequest::MusicIntensity(order));
+    }
+}
+
 /// A creature's regions set to `set` (0x006AE100, from 0x006B2F70 and 0x006B3070): each id of its +0xBA8 not in the set
 /// sent EXIT, then each of the set not in it sent ENTER (an area of effect's withheld in a conversation:
 /// [`enter_withheld`]), both queued. One no longer there is dropped silently (GetObjectById answers none). +0xBA8
@@ -164,7 +197,7 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
     for i in 0..count {
         let region = world.creature(creature).unwrap().regions[i];
         if !set.contains(&region) && world.get(region).is_some() {
-            queue_region_event(world, region, false, creature);
+            raise_enter_or_exit_event(world, region, false, creature);
             raised = true;
         }
     }
@@ -176,7 +209,7 @@ fn update_regions(world: &mut World, creature: u32, set: &mut Vec<u32>) {
             continue;
         };
         if !(aoe && enter_withheld(world, creature)) {
-            queue_region_event(world, region, true, creature);
+            raise_enter_or_exit_event(world, region, true, creature);
             raised = true;
         }
     }

@@ -199,6 +199,17 @@ pub(super) fn apply_pose(
     }
 }
 
+/// Part of `GameModeCutscene::MarkFinished` (0x00691F40): the rig's pose set again at once, as core's mark told it
+/// (`CameraRig::hold_pose`), before the rig's frame.
+pub(super) fn hold_finished_cut(
+    mut marked: MessageReader<paragon_core::game_modes::game_mode_controller::CutsceneMarkedFinished>,
+    mut game: ResMut<GameCamera>,
+) {
+    if marked.read().count() > 0 {
+        game.rig.hold_pose();
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn register_driver(app: &mut App) {
     app.add_systems(PostUpdate, resolve_driver.before(crate::camera::CameraSystems::Write));
@@ -438,5 +449,26 @@ mod tests {
             q.single(app.world()).unwrap().translation,
             crate::coords::to_bevy(Vec3::new(5.0, 6.0, 7.0))
         );
+    }
+
+    /// `GameModeCutscene::MarkFinished` (0x00691F40): a field-of-view blend the cut left running is dropped at the
+    /// mark core tells (`SetFOV` 0x00691FD2 with 0 seconds), the field of view where it had come to.
+    #[test]
+    fn a_cut_marked_finished_holds_the_rigs_field_of_view() {
+        use paragon_core::game_modes::game_mode_controller::CutsceneMarkedFinished;
+        let mut app = App::new();
+        app.init_resource::<GameCamera>()
+            .add_message::<CutsceneMarkedFinished>()
+            .add_systems(Update, hold_finished_cut);
+        let rig = &mut app.world_mut().resource_mut::<GameCamera>().into_inner().rig;
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 1.0, 0);
+        rig.update_blends(0.5);
+        let midway = rig.fov;
+        app.world_mut().write_message(CutsceneMarkedFinished);
+        app.update();
+        let rig = &mut app.world_mut().resource_mut::<GameCamera>().into_inner().rig;
+        rig.update_blends(0.5);
+        assert_eq!(rig.fov, midway);
     }
 }

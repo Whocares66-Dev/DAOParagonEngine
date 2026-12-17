@@ -37,7 +37,9 @@ fn music_setintensity_0x0065d070_hands_the_int_on_as_a_float_unclamped() {
         run_script(&mut world, vec![Op::Const(Value::Int(n)), set_music_intensity()]).unwrap();
         assert_eq!(
             world.told::<SoundRequest>(),
-            [SoundRequest::MusicIntensity(n as f32)],
+            [SoundRequest::MusicIntensity(
+                crate::audio::music_volume_trigger::MusicStateOrder { state: n, delay_s: 0.0 }
+            )],
             "{n}"
         );
     }
@@ -49,7 +51,9 @@ fn music_setintensity_0x0065d070_hands_the_int_on_as_a_float_unclamped() {
 fn music_setintensity_0x0065d070_asks_the_state_with_no_delay() {
     let mut world = World::default();
     run_script(&mut world, vec![Op::Const(Value::Int(2)), set_music_intensity()]).unwrap();
-    assert!(matches!(world.told::<SoundRequest>().as_slice(), [SoundRequest::MusicIntensity(s)] if *s == 2.0));
+    assert!(
+        matches!(world.told::<SoundRequest>().as_slice(), [SoundRequest::MusicIntensity(s)] if s.state == 2 && s.delay_s == 0.0)
+    );
 }
 
 /// Each call writes the state again (0x005B6CD0 overwrites +0x88 and +0x8C): one request per call, in the script's
@@ -72,9 +76,18 @@ fn music_setintensity_0x0065d070_each_call_writes_again_the_last_winning() {
     assert_eq!(
         world.told::<SoundRequest>(),
         [
-            SoundRequest::MusicIntensity(1.0),
-            SoundRequest::MusicIntensity(4.0),
-            SoundRequest::MusicIntensity(1.0),
+            SoundRequest::MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder {
+                state: 1,
+                delay_s: 0.0
+            }),
+            SoundRequest::MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder {
+                state: 4,
+                delay_s: 0.0
+            }),
+            SoundRequest::MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder {
+                state: 1,
+                delay_s: 0.0
+            }),
         ]
     );
 }

@@ -124,32 +124,29 @@ pub(crate) struct FrameTrace {
 
 /// The level's rooms and sight, as core's parts ask them.
 struct Host<'a> {
-    /// The area's scene where its static physics is loaded (ground.rs `Ground::walk`).
-    ground: Option<&'a crate::movement::ground::Ground>,
-    /// The area's scene whatever it holds, its placeables' shapes alone where the level has no static physics.
+    /// The area's scene whatever it holds (`World::CurrentScene` 0x00648B30), its placeables' shapes alone where the
+    /// level has no static physics.
     scene: Option<&'a crate::movement::ground::Ground>,
     /// The install's tables, used lazily when a sight room-walk crosses a room pair with registered doors.
     install: Option<&'a paragon_assets::Index>,
 }
 
 impl CreatureHost for Host<'_> {
-    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has
-    // no collision.
+    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear with no scene.
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        self.ground.is_none_or(|g| g.views(world, a, b))
+        self.scene.is_none_or(|g| g.views(world, a, b))
     }
-    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room where the level has no collision.
+    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room with no scene.
     fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
-        self.ground
+        self.scene
             .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| g.rooms_seen(world, id))
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
     // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
-    // perceived, and the party tried and failed to reach it for ever). A level with no shapes of its own has the scene
-    // of its placeables alone, which the ray alone is cast through; its rooms are not walked, as before.
+    // perceived, and the party tried and failed to reach it for ever).
     // Door blocking is evaluated lazily against the live `world` only for room pairs that have registered doors.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
-        match self.ground {
+        match self.scene {
             Some(g) => {
                 let rooms = self.install.and_then(|_| {
                     let area = world.place(world.hero())?.area;
@@ -183,7 +180,7 @@ impl CreatureHost for Host<'_> {
                 };
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
-            None => self.scene.is_none_or(|p| p.sees(world, a, b)),
+            None => true,
         }
     }
 }
@@ -200,7 +197,6 @@ fn next(world: &mut World, run: &mut FrameRun, trace: &mut FrameTrace) -> Option
     let install = crate::world::level::Install::of(world);
     let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
-        ground: scene.as_ref().and_then(crate::movement::ground::Ground::walk),
         scene: scene.as_ref(),
         install: install.as_deref(),
     };

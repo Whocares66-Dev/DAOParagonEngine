@@ -328,7 +328,6 @@ fn aim_area(
             let query = Some(
                 ground
                     .as_deref()
-                    .and_then(crate::movement::ground::Ground::walk)
                     .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| {
                         g.seen_from(g.room_at(mark.at.to_array()))
                     }),

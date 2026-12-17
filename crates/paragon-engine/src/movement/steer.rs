@@ -392,7 +392,7 @@ fn step_drive_sub_action(world: &mut World, entity: Entity, object: u32, at: Vec
     // The creatures' clock (`scripting::creature_clock`): the world's time.
     let now = world.get_resource::<WorldClock>().map_or(0.0, |c| c.now as f32);
     // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
-    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let step = {
         let mut f = paragon_core::scripting::delivery::functions(ScriptWorld::from_ecs_mut(world));
         f.game.tables = tables.unwrap_or(&paragon_core::game::NO_TABLES);

@@ -4,7 +4,6 @@ use crate::audio::Speak;
 use crate::audio::music::MusicCommand;
 use crate::scripting::rules;
 use bevy::prelude::*;
-use paragon_core::audio::sound_set::ProjectStep;
 use paragon_core::gui::sound::SoundRequest;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -53,7 +52,6 @@ fn sound_app(install: Arc<paragon_assets::Index>) -> App {
         .add_message::<Speak>()
         .add_message::<crate::audio::Hush>()
         .add_message::<crate::audio::CancelFadeOut>()
-        .add_message::<ProjectStep>()
         .add_message::<SoundRequest>()
         .add_systems(Update, script_requests);
     app
@@ -95,8 +93,12 @@ fn interface_and_engine_requests_start_separate_manager_events() {
     world.write_message(CutsceneSound::StopAll);
     for _ in 0..2 {
         app.update();
-        let mut mixer = app.world_mut().resource_mut::<Mixer>();
-        let paths: Vec<_> = mixer.ducking_events().iter().map(|(_, event)| event.path()).collect();
+        let mixer = app.world().resource::<Mixer>();
+        let paths: Vec<_> = mixer
+            .ducking_events()
+            .iter()
+            .map(|(_, e)| e.path().to_owned())
+            .collect();
         assert_eq!(paths, ["script/click", "direct/click", "gui/click", "cut/click"]);
     }
 }
@@ -137,8 +139,12 @@ fn interface_sounds_resolve_dlc_extension_rows_from_merged_sound_gui() {
         .cache_test_project("gui", event.fev);
     app.world().resource::<InterfaceSounds>().push(20000, "Click");
     app.update();
-    let mut mixer = app.world_mut().resource_mut::<Mixer>();
-    let paths: Vec<_> = mixer.ducking_events().iter().map(|(_, e)| e.path()).collect();
+    let mixer = app.world().resource::<Mixer>();
+    let paths: Vec<_> = mixer
+        .ducking_events()
+        .iter()
+        .map(|(_, e)| e.path().to_owned())
+        .collect();
     assert_eq!(paths, ["gui/rune_craft"]);
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -225,9 +231,9 @@ fn audio_banks_follow_active_install_sources() {
     fs::write(
         docs.join("Settings/AddIns.xml"),
         br#"<AddInsList>
-        <AddInItem UID="active" Enabled="1" Priority="200" ExtendedModuleUID="Single Player"/>
-        <AddInItem UID="disabled" Enabled="0" Priority="100" ExtendedModuleUID="Single Player"/>
-        <AddInItem UID="other" Enabled="1" Priority="100" ExtendedModuleUID="Other"/>
+        <AddInItem UID="active" Enabled="1" Priority="200" Format="1" ExtendedModuleUID="Single Player"><Type>1</Type></AddInItem>
+        <AddInItem UID="disabled" Enabled="0" Priority="100" Format="1" ExtendedModuleUID="Single Player"><Type>1</Type></AddInItem>
+        <AddInItem UID="other" Enabled="1" Priority="100" Format="1" ExtendedModuleUID="Other"><Type>1</Type></AddInItem>
     </AddInsList>"#,
     )
     .unwrap();
@@ -302,4 +308,210 @@ fn audio_banks_follow_active_install_sources() {
     let voices = app.world().resource::<Voices>();
     assert_eq!(voices.voice("vodlc", 7, false).unwrap().seconds, 9.0);
     fs::remove_dir_all(root).unwrap();
+}
+
+/// A sound-set entry with one guaranteed choice. Its event plays loop.wav, without a sample named 7_m.
+fn cry_app() -> (App, u32, Entity) {
+    use crate::audio::{
+        Pcm, RestartVoice, SpeakScratch, SpeakSet, StartVoice, VoiceAnswered, VoiceBegan, VoiceDecideSet, mixer::Mixer,
+        paper_creature, sound_voices, speak,
+    };
+    use crate::scripting::install_data::test_table;
+    use paragon_core::world::creature::set_sound_set::set_sound_set;
+    use paragon_formats::gda::Cell::Int;
+
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-cry"), None, None).unwrap();
+    install.add_virtual_file(
+        "test",
+        "sst_ss_a.gda",
+        test_table(&["ID", "Count"], &[&[Int(1), Int(1)]]),
+    );
+    install.add_virtual_file(
+        "test",
+        "sse_ss_a.gda",
+        test_table(&["ID", "StrID"], &[&[Int(100), Int(7)]]),
+    );
+    let mut app = sound_app(Arc::new(install));
+    app.init_resource::<Assets<Pcm>>()
+        .add_message::<StartVoice>()
+        .add_message::<RestartVoice>()
+        .add_message::<VoiceBegan>()
+        .add_message::<VoiceAnswered>()
+        .init_resource::<SpeakScratch>()
+        .add_systems(
+            PostUpdate,
+            (
+                speak.in_set(VoiceDecideSet),
+                paper_creature.pipe(sound_voices).in_set(SpeakSet).after(VoiceDecideSet),
+            ),
+        );
+    crate::creature::face::register(&mut app);
+
+    let mixer = app.world().resource::<Mixer>();
+    crate::audio::effect_sounds::cache_test_sound(mixer);
+    let mut project = mixer.bank.project("fixture").unwrap();
+    let event = &mut Arc::make_mut(&mut project).events[0];
+    event.path = "ss_a/VO/7_m".into();
+    event.event.name = "7_m".into();
+    mixer.bank.cache_test_project("ss_a", project);
+    let rules = rules::rules_mut(app.world_mut());
+    let hero = rules.hero();
+    set_sound_set(rules, hero, "ss_a", false);
+    let figure = crate::scripting::objects::spawn_drawing(app.world_mut(), hero, Transform::IDENTITY);
+    (app, hero, figure)
+}
+
+/// CCCreature::PlaySoundSetVoice 0x0069FE50 and AnimBase::PlayVoice 0x00A5DA60 stop the old voice
+/// before publishing the resolved replacement, including when the event selects a differently named wave.
+#[test]
+fn event_only_cry_survives_its_own_hush() {
+    use crate::audio::{MixerVoice, Speaking, VoiceSlot, mixer::Mixer};
+    let (mut app, creature, figure) = cry_app();
+    app.world_mut().write_message(SoundRequest::SoundSet {
+        creature,
+        set: "ss_a".into(),
+        entry: 1,
+        probability: 1.0,
+        force: false,
+    });
+    app.update();
+    let world = app.world_mut();
+    let mut voices = world.query::<(&Speaking, &MixerVoice)>();
+    let (speaking, voice) = voices.single(world).expect("the creature keeps its new voice");
+    assert_eq!(speaking.0, VoiceSlot::Bark(figure));
+    let mixer = world.resource::<Mixer>();
+    let [id] = voice.voices[..] else {
+        panic!("expected one wave")
+    };
+    assert!(mixer.alive(id) && !mixer.is_stopping(id));
+}
+
+/// Conversation::BuildVoiceOverName 0x007F2B70 chooses the female suffix only when EventExists
+/// 0x005BBBD0 finds its path or a listing in a VO template.
+#[test]
+fn orphan_female_wave_uses_male_event() {
+    use crate::audio::{VoiceSource, mixer::tests::event_named, soundbank::SoundBank};
+    use paragon_formats::fsb;
+    use std::fs;
+
+    let game = std::env::temp_dir().join(format!("paragon-orphan-vo-{}", std::process::id()));
+    let folder = game.join("packages/core/override");
+    write_audio(&folder, "orphan", 3);
+    let path = folder.join("orphan.FsB");
+    let mut bytes = fs::read(&path).unwrap();
+    let header_end = fsb::HEADER_SIZE + fsb::SAMPLE_HEADER_SIZE;
+    let mut female = bytes[fsb::HEADER_SIZE..header_end].to_vec();
+    female[4] = b'f';
+    female[32..36].copy_from_slice(&500u32.to_le_bytes());
+    bytes.splice(header_end..header_end, female);
+    bytes.extend([0; 32]);
+    bytes[4..8].copy_from_slice(&2u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&(2 * fsb::SAMPLE_HEADER_SIZE as u32).to_le_bytes());
+    bytes[12..16].copy_from_slice(&64u32.to_le_bytes());
+    fs::write(path, bytes).unwrap();
+    let bank = SoundBank::new(&game);
+    bank.cache_test_project("orphan", event_named("orphan/VO/7_m", &[]).fev);
+    assert!(bank.bank("orphan").unwrap().find("7_f").is_some());
+    let clip = bank.voice("orphan", 7, true).unwrap();
+    fs::remove_dir_all(&game).unwrap();
+    assert_eq!((clip.name.as_str(), clip.seconds), ("orphan/7_m.wav", 3.0));
+}
+
+/// ActionSound::Stop (0x007CD2D0) calls SoundEventInstance::Stop (0x005B9330) with immediate set,
+/// even for an event authored to fade for two seconds.
+#[test]
+fn seek_immediately_stops_action_sound() {
+    use super::cutscene::{CutsceneVoices, cutscene_sounds};
+    use crate::audio::mixer::{
+        Listener, Mixer, VoiceSpec,
+        tests::{stop_delay, test_mixer, test_spec},
+    };
+    use crate::conversation::cutscene::{CutsceneSound, Cutscenes};
+    use std::collections::HashMap;
+
+    let mut mixer = test_mixer();
+    let id = mixer.play(VoiceSpec {
+        fade_out: 2.0,
+        ..test_spec()
+    });
+    let mut app = App::new();
+    app.insert_resource(mixer)
+        .init_resource::<Listener>()
+        .init_resource::<Cutscenes>()
+        .insert_resource(CutsceneVoices(HashMap::from([((0, 1), vec![id])])))
+        .add_message::<CutsceneSound>()
+        .add_systems(Update, cutscene_sounds);
+    app.world_mut().write_message(CutsceneSound::StopAll);
+    app.update();
+    assert_eq!(stop_delay(app.world().resource::<Mixer>(), id), Some(0.0));
+}
+
+/// GUIManager::PlayGUISound (0x00522C30) and StopGUISound (0x00522DC0) both test the cell's length.
+/// Whitespace names a path of its own. Only an empty cell falls back to the loop in row zero.
+#[cfg(feature = "gui")]
+#[test]
+fn gui_stop_uses_play_lookup() {
+    use super::interface::interface_sounds;
+    use crate::audio::mixer::{
+        Mixer,
+        tests::{event_named, test_mixer, test_spec},
+    };
+    use crate::scripting::install_data::test_table;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_formats::gda::Cell::{Int, Text};
+
+    let install = paragon_assets::Index::build(&std::env::temp_dir().join("paragon-gui-stop"), None, None).unwrap();
+    install.add_virtual_file(
+        "test",
+        "sound_gui.gda",
+        test_table(
+            &["ID", "Click"],
+            &[
+                &[Int(0), Text("gui/loop".into())],
+                &[Int(1), Text(" \t ".into())],
+                &[Int(2), Text(String::new())],
+            ],
+        ),
+    );
+    let mut mixer = test_mixer();
+    let mut spec = test_spec();
+    spec.looping = true;
+    let id = mixer.play(spec);
+    mixer.on_start(&[id], &event_named("gui/loop", &[]));
+    let mut world = World::new();
+    world.insert_resource(crate::world::level::Install(Arc::new(install)));
+    world.insert_resource(mixer);
+    world.init_resource::<crate::audio::mixer::Listener>();
+    world.init_resource::<InterfaceSounds>();
+    world.resource::<InterfaceSounds>().stop(1, "Click");
+    world.run_system_once(interface_sounds).unwrap();
+    assert!(!world.resource::<Mixer>().is_stopping(id));
+    world.resource::<InterfaceSounds>().stop(2, " \tCLICK ");
+    world.run_system_once(interface_sounds).unwrap();
+    assert!(world.resource::<Mixer>().is_stopping(id));
+}
+
+/// CCCreature::PlaySoundSet 0x006B5740 uses the current project before ForScript_SetSoundSet
+/// 0x006BD0E0 can unload it. Set B has no matching entry.
+#[test]
+fn play_a_then_assign_b_same_tick() {
+    use crate::audio::mixer::Mixer;
+    use paragon_core::game_modes::chargen::sound_set_messages::{
+        handle_message_set_sound_set, handle_message_test_sound_set,
+    };
+    let (mut app, hero, _) = cry_app();
+    let mixer = app.world().resource::<Mixer>();
+    let event = crate::audio::mixer::tests::event_named("ss_a/VO/7_m", &["#music:from_a,1,0"]);
+    let mut project = mixer.bank.project("ss_a").unwrap();
+    Arc::make_mut(&mut project).events[0].event.parameters = event.event().parameters.clone();
+    mixer.bank.cache_test_project("ss_a", project);
+    let world = rules::rules_mut(app.world_mut());
+    assert!(handle_message_test_sound_set(world, true, Some(hero), 1));
+    assert!(handle_message_set_sound_set(world, true, Some(hero), "ss_b"));
+    app.update();
+    let orders = app.world_mut().resource_mut::<Mixer>().take_music_orders();
+    assert_eq!(
+        orders.iter().map(|order| order.track.as_str()).collect::<Vec<_>>(),
+        ["from_a"]
+    );
 }

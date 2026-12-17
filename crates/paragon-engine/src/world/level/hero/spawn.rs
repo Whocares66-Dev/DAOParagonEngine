@@ -51,7 +51,7 @@ pub fn spawn_character(
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
-    if let Some(ground) = ground.as_deref().and_then(Ground::walk) {
+    if let Some(ground) = ground.as_deref() {
         at.z = ground.height(at.to_array());
     }
     let hero = hero.0;

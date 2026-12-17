@@ -145,8 +145,8 @@ impl CutsceneMode {
 
     /// `HandleMessage_SkipCutsceneMessage` (0x00691D60): the player jumps to its next skip marker; with none left its
     /// skipped-to-end byte is set and it is skipped to its end (0x00691E32, 0x00691E3F).
-    pub fn skip(player: &mut CutscenePlayer) -> CutsceneSkip {
-        if player.seek_to_next_skip_marker() {
+    pub fn skip(player: &mut CutscenePlayer, world: &mut crate::world::World) -> CutsceneSkip {
+        if player.seek_to_next_skip_marker(world) {
             CutsceneSkip::ToMarker
         } else {
             player.skip_to_end();

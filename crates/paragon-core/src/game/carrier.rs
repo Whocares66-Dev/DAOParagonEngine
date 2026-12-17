@@ -157,13 +157,29 @@ pub(crate) mod recorded {
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
         pub marks: HashMap<i32, Vec<(f32, u32, &'static str)>>,
-        /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at
-        /// what speed: the playhead whose marks a stage raises.
+        /// The row it last played (core's [`crate::animation::play::Played`]), when it began and at what speed: the
+        /// playhead whose marks a stage raises.
         pub playing: Option<(i32, f32, f32)>,
+        /// How many of the world's plays it has heard ([`Self::hear_plays`]).
+        pub heard: usize,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub launched: Vec<(Vec3, Vec3)>,
         /// The last ray handed to [`CarrierHost::point_sight`].
         pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
+    }
+
+    impl Recorded {
+        /// The plays core made of `object`'s rows since the last hearing, recorded as the body was asked them
+        /// (`play_at`), the last one's playhead begun now.
+        pub(crate) fn hear_plays(&mut self, world: &World, object: u32) {
+            let told: Vec<_> = world.told_iter::<crate::animation::play::Played>().copied().collect();
+            for p in told.iter().skip(self.heard).filter(|p| p.object == object) {
+                self.asked.push("play_at");
+                self.played.push(p.row);
+                self.playing = Some((p.row, self.now, p.speed));
+            }
+            self.heard = told.len();
+        }
     }
 
     impl CarrierHost for Recorded {

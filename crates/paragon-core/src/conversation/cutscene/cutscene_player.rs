@@ -188,9 +188,14 @@ impl CutscenePlayer {
     }
 
     /// `CutscenePlayer::SeekToNextSkipMarker` (0x007CF2E0): the next update jumps to the first skip marker the seconds
-    /// have not reached; false where none is left.
-    pub fn seek_to_next_skip_marker(&mut self) -> bool {
-        self.clock.seek_to_next_skip_marker(&self.skip_markers)
+    /// have not reached; false where none is left, the music then handed back to `main` where its track asks
+    /// (`ReturnToMainIfFlagged` 0x005B73F0, told to the host as [`crate::gui::sound::SoundRequest::MusicReturnToMain`]).
+    pub fn seek_to_next_skip_marker(&mut self, world: &mut crate::world::World) -> bool {
+        let sought = self.clock.seek_to_next_skip_marker(&self.skip_markers);
+        if !sought {
+            world.tell(crate::gui::sound::SoundRequest::MusicReturnToMain);
+        }
+        sought
     }
 
     /// `CutscenePlayer::Skip` (0x007CD0F0): the running bit cleared and the cut over (state 7), its played-through byte

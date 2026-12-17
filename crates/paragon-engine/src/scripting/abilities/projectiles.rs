@@ -48,7 +48,7 @@ pub(in crate::scripting) fn abilities_frame(world: &mut bevy::ecs::world::World,
         return;
     };
     // Every projectile flies as its own object, swept by the level's ray (0x007E9170) and its objects' shapes.
-    let ground = Ground::walk_of(world).cloned();
+    let ground = world.get_resource::<Ground>().cloned();
     let mut frame = ProjectileFrame {
         ground: ground.as_ref(),
         shapes: &shapes,

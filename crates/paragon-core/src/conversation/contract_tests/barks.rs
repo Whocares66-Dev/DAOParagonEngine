@@ -25,12 +25,12 @@ fn bark_pair_world() -> (World, u32, u32, u32) {
 /// Another live bark as `Arm` and `Clear` compare it: its owner, its conversation's participants, when it was made.
 type Other = (u32, &'static [u32], f64);
 
-fn live(others: &[Other]) -> Vec<ActiveBark<'static>> {
+fn live(others: &[Other]) -> Vec<ActiveBark> {
     others
         .iter()
         .map(|&(owner, participants, started)| ActiveBark {
             owner,
-            participants,
+            participants: participants.to_vec(),
             started,
         })
         .collect()
@@ -38,7 +38,7 @@ fn live(others: &[Other]) -> Vec<ActiveBark<'static>> {
 
 /// `Arm` for the line of the bark owned by 9, made at 1.0, said by `speaker`, the speaker near and out of any dialogue.
 fn arm(speaker: u32, others: &[Other]) -> (Request, Vec<usize>) {
-    arm_ambient_dialog(false, speaker, 9, 1.0, &live(others), true)
+    arm_ambient_dialog(false, speaker, 9, 1.0, &live(others), &BarkBuckets::default(), || true)
 }
 
 /// A world with the hero, the controlled creature, at the origin of an area, and that area.
@@ -128,7 +128,8 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
         let in_dialogue = speaker_in_dialogue(&w, speaker);
         assert_eq!(in_dialogue, refused, "{case}");
         let older = live(&[(speaker, &[], 0.0)]);
-        let (request, ended) = arm_ambient_dialog(in_dialogue, speaker, 9, 1.0, &older, true);
+        let (request, ended) =
+            arm_ambient_dialog(in_dialogue, speaker, 9, 1.0, &older, &BarkBuckets::default(), || true);
         if refused {
             assert_eq!(
                 (request, ended),
@@ -179,10 +180,10 @@ fn a_bark_line_ends_the_older_barks_of_its_speaker() {
         ),
         ("no other bark: the range alone answers", &[], Request::Plays, &[]),
         (
-            "older ones met before a refusal stay ended",
-            &[(2, &[1], 0.5), (3, &[1], 0.25), (1, &[], 3.0)],
+            "older ones met before a refusal, in the map's order, stay ended",
+            &[(4, &[1], 3.0), (2, &[1], 0.5), (3, &[1], 0.25)],
             Request::Refused,
-            &[0, 1],
+            &[1, 2],
         ),
     ];
     for (case, others, request, ended) in cases {
@@ -312,7 +313,7 @@ fn a_bark_line_shows_only_near_the_controlled_creature() {
     for (case, speaker, shown) in cases {
         let near = near_hero(&w, speaker);
         assert_eq!(near, shown, "{case}");
-        let answer = arm_ambient_dialog(false, speaker, 9, 0.0, &[], near);
+        let answer = arm_ambient_dialog(false, speaker, 9, 0.0, &[], &BarkBuckets::default(), || near);
         let request = if shown { Request::Plays } else { Request::Silent };
         assert_eq!(answer, (request, vec![]), "{case}: answered true either way");
     }
@@ -731,8 +732,8 @@ fn loaded_barks_start_first_then_from_the_back() {
     }
 }
 
-/// Update 0x006FF570 drains the whole saved list. Open 0x007EF310 needs no live owner, so a missing one holds back no
-/// other bark. Paragon's load accommodation keeps the missing owner's own bark waiting for it.
+/// Update 0x006FF570 drains the whole saved list on its first running update. Open 0x007EF310 needs no live owner, so
+/// a missing one holds back no other bark, and its own bark is made too, its line unarmed (Arm 0x006FF190: silent).
 #[test]
 fn a_missing_owner_does_not_block_saved_barks() {
     let mut s = Stage::new(bark_lines());
@@ -746,5 +747,12 @@ fn a_missing_owner_does_not_block_saved_barks() {
     s.barks.read_from_save(&saved);
     s.barks(0.0, &|_| None);
     assert_eq!(s.bark_events().0, [10]);
-    assert_eq!(s.barks.saved_waiting(), [0x123456]);
+    assert!(s.barks.entry(0x123456).is_some(), "the missing owner's bark is made");
+}
+
+/// `Arm` (0x006FF190) visits the other entries in the map's order (its buckets, then the owners), so a newer bark of the
+/// speaker keyed lower in the bucket refuses the line before an older one later in the bucket is ended.
+#[test]
+fn arm_visits_the_lower_owner_before_an_older_conflict_in_the_same_bucket() {
+    assert_eq!(arm(1, &[(3, &[1], 0.25), (1, &[], 3.0)]), (Request::Refused, vec![]));
 }

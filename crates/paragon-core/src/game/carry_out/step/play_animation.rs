@@ -165,6 +165,8 @@ pub(super) fn run<N>(
         adjust_controller_interaction_count(cx.game.world, object, true);
         step.playing.count_in();
     }
+    // The set-up's clip is played at the play's speed (float 3, 0x007A4390), any clip after it at 1.0.
+    let speed = step.playing.speed();
     match next {
         AnimationStep::Run {
             first,
@@ -173,15 +175,22 @@ pub(super) fn run<N>(
             blend,
         } => {
             // The set-up's play and its placement come first (0x007A45B3, 0x007A460D), and the next clip after it where
-            // this same run takes it up.
+            // this same run takes it up: each `CCCreature::Play(anim, speed, rate, 1)`.
             if let Some((row, first_blend)) = first {
-                let loops = object_animation_loops(cx.game.world, cx.game.tables, object, row);
-                host.play_row(cx.game.world, row, first_blend, loops);
+                crate::animation::play::played(
+                    cx.game.world,
+                    cx.game.tables,
+                    object,
+                    row,
+                    speed,
+                    first_blend.code(),
+                    true,
+                );
                 place(cx, host, &step.playing, row);
             }
             if let Some(row) = play {
-                let loops = object_animation_loops(cx.game.world, cx.game.tables, object, row);
-                host.play_row(cx.game.world, row, blend, loops);
+                let speed = if setting_up && first.is_none() { speed } else { 1.0 };
+                crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
             }
             if setting_up && first.is_none() {
                 place(cx, host, &step.playing, step.playing.animation);
@@ -195,7 +204,10 @@ pub(super) fn run<N>(
             *length_ms = spent_ms + (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
             Answer::GoingOn
         }
-        AnimationStep::End { status, play, blend } => end(cx, host, step.added_by, status, play, blend),
+        AnimationStep::End { status, play, blend } => {
+            let speed = if setting_up { speed } else { 1.0 };
+            end(cx, host, step.added_by, status, play, (speed, blend))
+        }
     }
 }
 
@@ -250,7 +262,7 @@ fn end<N>(
     added_by: PlayAddedBy,
     status: i32,
     play: Option<i32>,
-    blend: Blend,
+    (speed, blend): (f32, Blend),
 ) -> Answer {
     let (object, now) = (cx.object, cx.now);
     announce(
@@ -259,7 +271,9 @@ fn end<N>(
     );
     match play {
         // A loop reached with nLoops below 0 ends the command at once and goes on looping on the creature.
-        Some(row) if status == LOOPING => host.play_row(cx.game.world, row, blend, true),
+        Some(row) if status == LOOPING => {
+            crate::animation::play::played(cx.game.world, cx.game.tables, object, row, speed, blend.code(), true);
+        }
         _ if status == LOOPING || added_by == PlayAddedBy::Flight => {}
         _ => host.let_clip_run_out(cx.game.world, Some(play.unwrap_or(PAUSE_ROW))),
     }

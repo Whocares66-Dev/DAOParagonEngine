@@ -1,4 +1,19 @@
-use super::clip::{gad, record_clip, stop_clip_travel_left, totals};
+use super::clip::{gad, record_clip, totals};
+
+/// Core's `stop_clip_travel_left` of a clip's `.gad` at `playhead` seconds, as the walker's measure hands it.
+fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&paragon_assets::Gad, f32)>) -> f32 {
+    use paragon_core::math::Vec3;
+    paragon_core::ai::movement::stop_clip_travel_left(
+        has_anim,
+        speed,
+        clip.map(|(gad, at)| {
+            (
+                Vec3::from_array(gad.travel()),
+                gad.position_at(at).map(Vec3::from_array),
+            )
+        }),
+    )
+}
 use super::frame::{SteppedRecords, apply, step_records};
 use super::placement::{CapsuleBodies, read_capsules};
 use super::sync::{SyncRootMotionOut, apply_sync};

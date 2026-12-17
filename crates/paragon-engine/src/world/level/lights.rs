@@ -122,7 +122,7 @@ impl LevelLights {
     /// A figure's first lights at a place in game space: the layout lamps and probe that reach its body.
     /// Figure lamp indices start at `fills_from` in the loader's lamps.
     pub(super) fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
-        let room = crate::movement::ground::walk_scene().map(|g| g.room_at(at.to_array()));
+        let room = crate::movement::ground::current().map(|g| g.room_at(at.to_array()));
         let (lamps, figure_roles, probe) = self.scene.figure_choice(at, room, fills_from);
         ObjectLighting {
             lamps,
@@ -137,7 +137,7 @@ impl LevelLights {
     /// gives it in its room, and the ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of
     /// its place raised by its height; the callers give a metre above the place.
     pub(super) fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
-        let room = crate::movement::ground::walk_scene().map(|g| g.room_at(centre.to_array()));
+        let room = crate::movement::ground::current().map(|g| g.room_at(centre.to_array()));
         let LevelChoice { lamps, probe, .. } = self.scene.level_choice(LevelBody {
             centre,
             radius,

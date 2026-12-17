@@ -548,19 +548,25 @@ use paragon_core::math::Vec3 as Point;
 use paragon_core::world::state::object::ObjectType;
 use std::sync::Arc;
 
-/// An otherwise empty ARE with a script, so the same fixture can run on both campaign indexes.
+/// An otherwise empty ARE with a script, so the same fixture can run on both campaign indexes. The script is a ResRef
+/// (GFF type 11, a length byte and its characters), the one type `CCArea::ReadAreaFields` (0x00682A70) takes for
+/// `ScriptResRefID` (`CResGFF::ReadFieldCResRef` 0x00A37130 refuses any other); the tag and layout are Strings (10).
 fn probe_area(tag: &str) -> Vec<u8> {
     let fields = [
-        ("Tag", tag),
-        ("Layout", "probe_layout"),
-        ("ScriptResRefID", "probe_arrival"),
+        ("Tag", tag, 10),
+        ("Layout", "probe_layout", 10),
+        ("ScriptResRefID", "probe_arrival", 11),
     ];
     let mut bytes = b"ARE V3.2".to_vec();
     let mut data = Vec::new();
     let mut descriptors = Vec::new();
-    for (i, (_, value)) in fields.iter().enumerate() {
-        descriptors.extend([10, i as u32, data.len() as u32]);
-        data.extend((value.len() as u32).to_le_bytes());
+    for (i, (_, value, kind)) in fields.iter().enumerate() {
+        descriptors.extend([*kind, i as u32, data.len() as u32]);
+        if *kind == 11 {
+            data.push(value.len() as u8);
+        } else {
+            data.extend((value.len() as u32).to_le_bytes());
+        }
         data.extend(value.as_bytes());
     }
     let end = 152 + data.len() as u32;
@@ -586,7 +592,7 @@ fn probe_area(tag: &str) -> Vec<u8> {
     {
         bytes.extend(word.to_le_bytes());
     }
-    for (label, _) in fields {
+    for (label, _, _) in fields {
         bytes.extend(label.as_bytes());
         bytes.resize(bytes.len() + 16 - label.len(), 0);
     }

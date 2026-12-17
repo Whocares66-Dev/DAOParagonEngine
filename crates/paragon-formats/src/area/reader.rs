@@ -38,7 +38,12 @@ pub fn read(bytes: &[u8]) -> Result<Area, ReadError> {
         creatures: root.map_list("CreatureList", |entry| creature(&entry)).collect(),
         placeables: root.map_list("PlaceableList", |entry| placeable(&entry)).collect(),
         triggers: root.map_list("TriggerList", |entry| trigger(&entry)).collect(),
-        stores: root.map_list("StoreList", |entry| placed(&entry)).collect(),
+        stores: root
+            .map_list("StoreList", |entry| super::Store {
+                placed: placed(&entry),
+                store: crate::template::Store::of(entry).read(),
+            })
+            .collect(),
         stages: root.map_list("StageList", |entry| placed(&entry)).collect(),
         waypoints: root.map_list("WaypointList", |entry| waypoint(&entry)).collect(),
         sounds: root.map_list("SoundList", |entry| sound(&entry)).collect(),

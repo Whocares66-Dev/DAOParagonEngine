@@ -110,9 +110,9 @@ pub struct LoopWeights {
     pub backward: f32,
 }
 
-/// Part of `MovementAnimController::OnAnimEvent` (0x00A6BFA0) case 0x19 (`MvmtSetTransition`): whether the row the
-/// event's text names (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it
-/// (`GetAnimId` 0x005CB780 of the event's clip name, +0x18; `raising`):
+/// Part of `MovementAnimController::OnAnimEvent` (0x00A6BFA0), case 0x19 (`MvmtSetTransition`): whether the row the event's text
+/// names (+0x1C) is stored as the stop to play next (+0x60), by the row of the clip raising it (`GetAnimId` 0x005CB780
+/// of the event's clip name, +0x18; `raising`):
 /// - one of [`RUN_LOOP_ROWS`] (`VectorContains` 0x008663A0 at 0x00A6C0FF): only in the anim controller's mode 2 (+0x54,
 ///   the loops played: `moving_mode`) and with `paramWalk` not above `paramRun` (`FCOMP` / `TEST AH, 0x41` at
 ///   0x00A6C134..0x00A6C13D: an unordered compare stores too);

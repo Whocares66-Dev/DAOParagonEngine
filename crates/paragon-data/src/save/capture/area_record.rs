@@ -5,6 +5,7 @@ use crate::save::capture::object_records::{
 };
 use crate::save::savecommand::Live;
 use paragon_core::world::World;
+use paragon_core::world::objects::trigger::TriggerClass;
 use paragon_core::world::state::object::ObjectType;
 use paragon_formats::save::{SavedArea, SavedTrigger, SavedWaypoint};
 
@@ -60,11 +61,20 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                 let (commands, current_command, current_subactions) =
                     crate::save::savecommand::commands_of(world, id, live);
                 let shape = fixtures.triggers.get(&id).filter(|_| whole);
-                let (detect_check, disarm_check) = match world.trigger(id).map(|t| &t.class) {
-                    Some(paragon_core::world::objects::trigger::TriggerClass::Trap(trap)) => {
-                        (Some(trap.checks.detection), Some(trap.checks.disarm))
-                    }
-                    _ => (None, None),
+                let (detect_check, disarm_check, music) = match world.trigger(id).map(|t| &t.class) {
+                    Some(TriggerClass::Trap(trap)) => (Some(trap.checks.detection), Some(trap.checks.disarm), None),
+                    // A music region's states and delays (its writer 0x00799FA0), not whether one is inside.
+                    Some(TriggerClass::MusicVolume(m)) => (
+                        None,
+                        None,
+                        Some(paragon_formats::save::SavedMusic {
+                            enter_state: Some(m.enter_state),
+                            exit_state: Some(m.exit_state),
+                            enter_delay_s: Some(m.enter_delay_s),
+                            exit_delay_s: Some(m.exit_delay_s),
+                        }),
+                    ),
+                    _ => (None, None, None),
                 };
                 let trigger_type = shape
                     .map(|s| s.trigger_type)
@@ -91,10 +101,10 @@ pub fn area_of(world: &World, area: u32, fixtures: &crate::save::area::Fixtures,
                     trigger_type,
                     detect_check,
                     disarm_check,
-                    // The audio regions' fields are the audio host's (`AudioNow`).
+                    // The reverb and sounds regions' fields are the audio host's (`AudioNow`).
                     reverb: None,
                     sounds: Vec::new(),
-                    music: None,
+                    music,
                 });
             }
             ObjectType::Store => out.stores.push(store_of(world, id, o, place)),

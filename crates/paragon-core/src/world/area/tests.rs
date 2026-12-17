@@ -40,6 +40,7 @@ fn trigger_with(w: &mut World, reactions: &InstanceReactions) -> u32 {
             }),
             region_script: "",
             reactions,
+            music: None,
         },
         |_| {},
     )

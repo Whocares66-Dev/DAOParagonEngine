@@ -2352,3 +2352,24 @@ fn band_distance_0x006170f0_halves_a_doors() {
     assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, true), 2.5);
     assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, false), 5.0);
 }
+
+/// `CSSubActionHandler::PlayAnimation` (0x007A4390): a play whose float 3 is above 0 is set up at that speed, its
+/// length divided by it; at 0 or under, at 1.0. [0x007A4390: `if (data->GetFloat(3) > 0) { speed = ...; length /=
+/// speed }`; `QueueAimFireIfSeen` 0x007A4DD0 sets it to the aim's length over the attack's duration]
+#[test]
+fn play_animation_0x007a4390_float_3_is_the_set_ups_speed() {
+    for (float, speed, seconds) in [(2.0, 2.0, 0.25), (0.0, 1.0, 0.5), (-1.0, 1.0, 0.5)] {
+        let command = CommandData {
+            kind: crate::game::commands::PLAY_ANIMATION,
+            ints: vec![EVADE_V1],
+            floats: vec![0.0, 0.0, 0.0, float],
+            ..Default::default()
+        };
+        let mut playing = PlayingAnimation::new(&command);
+        assert_eq!(playing.speed(), speed, "{float}");
+        let AnimationStep::Run { seconds: wake, .. } = evade_step(&mut playing, 0.5) else {
+            panic!("{float}: the set-up runs");
+        };
+        assert!((wake - seconds).abs() < 1e-3, "{float}: {wake}");
+    }
+}

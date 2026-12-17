@@ -165,7 +165,7 @@ pub(crate) fn prepare_lights(
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|t| t.translation);
-    let ground = crate::movement::ground::walk_scene();
+    let ground = crate::movement::ground::current();
     let camera = cutscenes
         .as_ref()
         .and_then(|c| c.playing.as_ref())

@@ -102,56 +102,9 @@ impl Host<'_, '_, Shown<'_>> {
             None => unreachable!("an attacker has a performer"),
         }
     }
-
-    /// The attacker's own components, as the other commands' steps take them.
-    fn attacker(&mut self) -> Body<'_> {
-        let body = &mut *self.body;
-        match (
-            body.performer.as_deref_mut(),
-            body.player.as_deref_mut(),
-            body.transitions.as_deref_mut(),
-            body.rows.as_deref_mut(),
-        ) {
-            (Some(performer), Some(player), Some(transitions), Some(rows)) => Body {
-                performer,
-                player,
-                transitions,
-                rows,
-                walker: &mut *body.walker,
-            },
-            _ => unreachable!("an attacker has a performer"),
-        }
-    }
 }
 
 impl AttackHost for Host<'_, '_, Shown<'_>> {
-    fn play_at(&mut self, row: i32, speed: f32, fade: Option<f32>) {
-        let Body {
-            performer,
-            player,
-            transitions,
-            rows,
-            ..
-        } = self.attacker();
-        if let Some(&(node, _)) = performer.clips.get(&row) {
-            let fade = fade.map_or(BLEND, Duration::from_secs_f32);
-            transitions.play(rows, player, row, node, fade).set_speed(speed);
-        }
-    }
-
-    fn play_pause(&mut self) {
-        let Body {
-            performer,
-            player,
-            transitions,
-            rows,
-            ..
-        } = self.attacker();
-        transitions
-            .play(rows, player, PAUSE_ROW, performer.pause, BLEND)
-            .repeat();
-    }
-
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }

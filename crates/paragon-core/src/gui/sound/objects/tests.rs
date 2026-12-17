@@ -267,13 +267,14 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             },
             SoundRequest::StopObject(fire),
             SoundRequest::StartObject(fire),
-            SoundRequest::MusicIntensity(3.0),
-            SoundRequest::MusicVolumeState {
-                trigger: music,
-                state: 2
-            },
+            // The music region stores the state; no one is inside it, so it asks nothing (0x00799350).
+            SoundRequest::MusicIntensity(crate::audio::music_volume_trigger::MusicStateOrder {
+                state: 3,
+                delay_s: 0.0
+            }),
             SoundRequest::SoundSet {
                 creature: hero,
+                set: String::new(),
                 entry: 18,
                 probability: 0.0,
                 force: false

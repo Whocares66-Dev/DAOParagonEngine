@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// ACSP instances by actor and action. Two actions can play the same path on one actor.
 #[derive(Resource, Default)]
-pub(super) struct CutsceneVoices(HashMap<(usize, usize), Vec<VoiceId>>);
+pub(super) struct CutsceneVoices(pub(super) HashMap<(usize, usize), Vec<VoiceId>>);
 
 pub(super) fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
@@ -68,10 +68,18 @@ pub(super) fn cutscene_sounds(
                     "cutscene",
                 );
             }
-            CutsceneSound::StopAll | CutsceneSound::Release { stop: true } => {
-                for id in kept.0.drain().flat_map(|(_, ids)| ids) {
-                    mixer.stop_event(id);
-                }
+            // A seek's `ActionSound::Stop` (0x007CD2D0) is `Stop(1)`, at once; the destructor's delete
+            // (`~SoundEventInstance` 0x005BA350) is `Stop(false)`, by the event's fade.
+            CutsceneSound::StopAll => kept
+                .0
+                .drain()
+                .flat_map(|(_, v)| v)
+                .for_each(|v| mixer.stop_event(v, true)),
+            CutsceneSound::Release { stop: true } => {
+                kept.0
+                    .drain()
+                    .flat_map(|(_, v)| v)
+                    .for_each(|v| mixer.stop_event(v, false));
             }
             CutsceneSound::Release { stop: false } => {
                 for (_, ids) in kept.0.drain() {

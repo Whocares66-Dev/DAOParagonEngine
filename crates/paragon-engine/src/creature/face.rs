@@ -37,7 +37,7 @@
 //! peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates (the jaw, the
 //! lips) does not gather it up.
 
-use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speak, Speaking, StartVoice, VoiceSlot, VoiceSpeaker};
+use crate::audio::{CancelFadeOut, Hush, RestartVoice, Speaking, StartVoice, VoiceAnswered, VoiceSlot};
 use crate::creature::figure::{FigureOf, HasFigure};
 use crate::vector::ToGlam;
 use bevy::app::AnimationSystems;
@@ -60,7 +60,10 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
         (
-            (begin, clock).chain().before(crate::audio::SpeakSet),
+            (begin, clock)
+                .chain()
+                .after(crate::audio::VoiceDecideSet)
+                .before(crate::audio::SpeakSet),
             restore.after(AnimationSystems).before(crate::creature::lookat::look_at),
             apply
                 .after(crate::creature::lookat::look_at)
@@ -122,6 +125,11 @@ impl FacePlay {
     /// the speaker's face player.
     pub fn plays_conversation_voice(&self) -> bool {
         self.slot == Some(VoiceSlot::Conversation) && self.instance.is_playing()
+    }
+
+    /// Whether it plays a voice's face, what `AnimBase::IsVoiceFinished` (0x00A5D440) asks of the face player.
+    pub fn plays_voice(&self) -> bool {
+        self.slot.is_some() && self.instance.is_playing()
     }
 
     /// Whether it is a conversation's voice, playing or run to its end.
@@ -412,33 +420,27 @@ pub fn named(install: &Index, name: &str) -> Option<Option<FacePlay>> {
 /// The level `PlayVO` (0x00A5DA60) plays a line's face at: 0, every bound bone.
 const VOICE_LEVEL: i32 = 0;
 
-/// A voice begun starts its speaker's face; a voice stopped stops it (PlayVO and StopVO).
+/// Part of `AnimBase::PlayVoice` (0x00A5DA60) and `StopVoice` (0x00A5D360): a voice `PlayVoice` let through
+/// (`audio::speak`'s answer, [`VoiceAnswered`]) starts its speaker's face; a voice stopped stops it.
 #[allow(clippy::too_many_arguments)]
 fn begin(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    mut speaks: MessageReader<Speak>,
+    mut answered: MessageReader<VoiceAnswered>,
     mut hushes: MessageReader<Hush>,
+    mut stops: MessageReader<paragon_core::animation::play::StopVoice>,
     mut cancels: MessageReader<CancelFadeOut>,
     mut cancelled: Local<Vec<VoiceSlot>>,
     mut starts: MessageWriter<StartVoice>,
     speakers: Query<(Entity, &HasFigure)>,
-    objects: crate::scripting::ObjectDrawings,
-    #[cfg(feature = "gui")] stage: Query<(Entity, &crate::ui::picker_stage::PickerClone)>,
+    entities: crate::audio::SpeakerEntities,
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
-    active_voices: Query<(&Speaking, Option<&VoiceSpeaker>)>,
 ) {
-    if cancels.is_empty() && hushes.is_empty() && speaks.is_empty() {
+    if cancels.is_empty() && hushes.is_empty() && answered.is_empty() && stops.is_empty() {
         return;
     }
-    let resolve_speaker = |who: u32| -> Option<Entity> {
-        #[cfg(feature = "gui")]
-        if let Some((e, _)) = stage.iter().find(|(_, c)| c.0 == who) {
-            return Some(e);
-        }
-        objects.entity(who)
-    };
+    let resolve_speaker = |who: u32| entities.entity(who);
     // StopVO: `StopAnimation(0, 1)` (slot 0x1C, CALL EAX at 0x00A5D396), then `CancelFadeOut` (slot 0x20) where its
     // resetFace is set (0x00A5D39D to 0x00A5D3AB), which ends the fade: the face is left as it was last put on.
     cancelled.clear();
@@ -451,24 +453,22 @@ fn begin(
             stop_animation(&mut creature, false, false, cancel_fade);
         });
     };
-    let mut hushed_slots = Vec::new();
     for Hush(slot) in hushes.read() {
-        hushed_slots.push(*slot);
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
                 stop(&mut commands, e, p);
             }
         }
     }
-    for s in speaks.read() {
-        if s.keep_previous == Some(true)
-            && active_voices.iter().any(|(slot, speaker)| {
-                !hushed_slots.contains(&slot.0)
-                    && (slot.0 == s.slot || s.speaker.is_some_and(|who| speaker == Some(&VoiceSpeaker(who))))
-            })
-        {
-            continue;
+    // `AnimBase::StopVoice` (0x00A5D360) asked of an object: its face stopped, reset at once where its cancelFade is set.
+    for &paragon_core::animation::play::StopVoice { object, cancel_fade } in stops.read() {
+        if let Some(e) = resolve_speaker(object).filter(|&e| playing.contains(e)) {
+            commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
+                stop_animation(&mut creature, false, false, cancel_fade);
+            });
         }
+    }
+    for s in answered.read().filter(|a| a.started).map(|a| &a.speak) {
         let speaker_entity = s.speaker.and_then(resolve_speaker);
         for (e, p) in &playing {
             if p.slot == Some(s.slot) || speaker_entity == Some(e) {
@@ -555,8 +555,8 @@ fn clock(
     #[cfg(feature = "gui")]
     let real_now = real_time.as_ref().map_or(virtual_now, |t| t.elapsed_secs_f64());
     for (of, mut rig) in &mut rigs {
-        // Party picker clones run on the real clock while `ClockHolds.picker` freezes the virtual clock
-        // (matching `PickerPose::tick` and `PartyPickerEntry::Update` 0x00765880).
+        // Party picker clones run on the real clock (matching `PickerPose::tick` and `PartyPickerEntry::Update`
+        // 0x00765880).
         #[cfg(feature = "gui")]
         let now = if clones.contains(of.0) { real_now } else { virtual_now };
         #[cfg(not(feature = "gui"))]
@@ -785,7 +785,7 @@ mod tests {
     }
 
     /// Party picker clones must tick their face player on `Time<Real>` and emit `StartVoice` even while
-    /// `Time<Virtual>` is frozen by `ClockHolds.picker`.
+    /// `Time<Virtual>` is frozen.
     #[cfg(feature = "gui")]
     #[test]
     fn picker_clone_face_starts_voice_while_virtual_clock_is_frozen() {

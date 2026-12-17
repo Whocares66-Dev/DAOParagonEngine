@@ -538,3 +538,33 @@ fn taking_a_reply_reverts_the_speaker_in_core() {
     s.answer(0);
     assert_eq!(crate::animation::play::pause_plays_told(&s.world), [s.owner]);
 }
+
+/// `Update` (0x0068DDD0) fades the camera partner out on a line with no cut (`SetFade(0)` at 0x0068E0C2) and
+/// `MarkFinished` (0x0068D810) back in (`SetFade(1)`): its stored fade (`CCObject::SetFade` 0x00695060).
+#[test]
+fn dialogue_updates_the_camera_partners_object_fade() {
+    use crate::world::objects::scene::scene_alpha;
+    let mut s = Stage::new(line_reply_line());
+    let hero = s.world.hero();
+    s.begin();
+    s.update(0.0);
+    assert_eq!(scene_alpha(&s.world, hero), 0.0);
+    assert!(s.world.mark_dialogue_finished());
+    assert_eq!(scene_alpha(&s.world, hero), 1.0);
+}
+
+/// `TakeReply` (0x0068D8F0) first stops the last line's speaker's voice, and `ShowLine` (0x0068E250) does again at its
+/// head, each `StopVoice(true, cancelFade)` where that line had no cut; nothing else in the dialogue stops it.
+#[test]
+fn a_reply_and_the_next_line_each_stop_the_last_speakers_voice() {
+    use crate::animation::play::StopVoice;
+    let mut s = Stage::new(line_reply_line());
+    s.begin();
+    assert!(s.world.take_told::<StopVoice>().is_empty(), "no line before the first");
+    s.answer(0);
+    let stop = StopVoice {
+        object: s.owner,
+        cancel_fade: false,
+    };
+    assert_eq!(s.world.take_told::<StopVoice>(), [stop, stop]);
+}

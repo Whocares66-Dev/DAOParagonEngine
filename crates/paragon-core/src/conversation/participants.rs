@@ -78,10 +78,6 @@ impl Participants {
         self.0.iter_mut().find(|p| p.id == id)
     }
 
-    pub(super) fn contains(&self, id: u32) -> bool {
-        self.0.iter().any(|p| p.id == id)
-    }
-
     /// `AddParticipant` (0x007F19E0).
     pub fn add_participant(&mut self, id: u32) {
         match self.find(id) {
@@ -253,7 +249,8 @@ pub fn bind_object(
 ///   it (cutscene.rs, `ClipSet::cleared`). `StopAll` also makes the next animation 1 (+0x140 at 0x00A5C94A), which
 ///   `ClipSet::cleared` keeps as it was: `AnimBase::StopAll` is not ported.
 /// - `HardStop`, the look-at's reset, `StopAllSounds`, the equip events 5 and 6, `SetCombatTrees(0)` and the
-///   appearance's snapshot act on what the app holds too (performer.rs `bound_to_cut`, lookat.rs, the cut's weapons).
+///   appearance's snapshot act on what the app holds too: the creature is told to the host as [`BoundForScene`]
+///   (performer.rs `bound_to_cut`), the look-at is lookat.rs', the weapons the cut's.
 pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -> bool {
     // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90,
     // `CCPlaceable::SetActive` 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C,
@@ -270,6 +267,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
     }
     let kind = world.get(object).map(|o| o.kind);
     if kind == Some(ObjectType::Creature) {
+        world.tell(BoundForScene { creature: object });
         enters_dialogue(world, scripts, object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD),
         // so its `IsMoving` (0x00A630E0) answers false until the release.
@@ -284,6 +282,14 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -
         });
     }
     world.insert_frozen(object)
+}
+
+/// A creature bound for a scene (`Conversation::BindLookAt` 0x007F2460, its creature branch), told to the host for what
+/// the bind does to its body: `HardStop`, `StopAllSounds` (0x0069E590) and `SetCombatTrees(0)` (0x006A7F30). A line
+/// cut's participant is bound on its first bind only (`BindParticipant` 0x007F1E90), so it is told once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct BoundForScene {
+    pub creature: u32,
 }
 
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature and delivered at once

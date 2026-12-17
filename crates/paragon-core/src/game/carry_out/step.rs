@@ -182,8 +182,8 @@ pub trait CommandHost<N> {
 
     /// The pause played, looping, at the commands' blend.
     fn play_pause(&mut self, world: &mut World);
-    /// Part of `EnterIdle` (0x00A6ABF0) (the host's): the movement controller goes idle, the pause over the movement
-    /// tree (0x00A6AC81).
+    /// The movement controller goes idle: the pause the rule [`crate::ai::movement::transition::enter_idle`] asks over
+    /// the movement tree.
     fn enter_idle(&mut self, world: &mut World);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self, world: &mut World);
@@ -197,8 +197,6 @@ pub trait CommandHost<N> {
     fn let_clip_run_out(&mut self, world: &mut World, row: Option<i32>);
     /// The row's clip played, looping, at the commands' blend, where the creature has one.
     fn play_looping(&mut self, world: &mut World, row: i32);
-    /// The row's clip played at `blend`, looping or once (`CCCreature::Play` 0x006AA7E0), where the creature has one.
-    fn play_row(&mut self, world: &mut World, row: i32, blend: Blend, looping: bool);
     /// The row's clip, playing, given its placement (`ApplyAnimationPlacement` 0x007A3370): its root motion eased to
     /// the placement's target over `seconds`, the step's length.
     fn clip_placed(&mut self, world: &World, row: i32, seconds: f32, placement: Placement);

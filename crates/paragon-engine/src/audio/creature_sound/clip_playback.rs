@@ -451,7 +451,7 @@ pub(super) fn clip_sounds(
             }
         }
         for old in to_stop.drain(..) {
-            mixer.stop_event(old);
+            mixer.stop_event(old, false);
         }
         state.unregister_ended(&mixer);
     }

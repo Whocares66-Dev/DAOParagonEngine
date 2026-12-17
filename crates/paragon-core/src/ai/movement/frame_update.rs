@@ -68,31 +68,31 @@ pub trait MovementAnimation<N>: StopClip<N> {
     fn root_motion_clip_held(&self) -> bool;
     /// How long the clip on `node` has played, whole milliseconds (`AnimBase::GetAnimationTime` 0x00A5F1E0).
     fn played_ms(&self, node: &N) -> i32;
-    /// Part of `EnterStart` (0x00A6AE30) (the host's play): the start clip [`MovementController::start_clip`] names,
-    /// its translation made the distance `remaining`, played with its root motion; with none (a walk, a fight) the
-    /// loops. The clip begun, which the controller holds as its mode.
+    /// The creature's side of the controller's start ([`MovementController::enter_start`]): the start clip
+    /// [`MovementController::start_clip`] names, its translation made the distance `remaining`, played with its root
+    /// motion; with none (a walk, a fight) the loops. The clip begun, which the controller holds as its mode.
     fn enter_start(
         &mut self,
         controller: &mut MovementController<N>,
         remaining: f32,
         target_speed: f32,
     ) -> Option<Held<N>>;
-    /// Part of `EnterStop` (0x00A6AD50) (the host's play): the stop clip the controller's clips last named, its
-    /// translation made the distance `remaining` (a quarter of its travel at least; whole for a negative one), played
-    /// with its root motion. The clip begun.
+    /// The creature's side of the controller's stop ([`MovementController::enter_stop`]): the stop clip the
+    /// controller's clips last named, its translation made the distance `remaining` (a quarter of its travel at least;
+    /// whole for a negative one), played with its root motion. The clip begun.
     fn enter_stop(&mut self, controller: &MovementController<N>, remaining: f32) -> Option<Held<N>>;
     /// Part of `EnterTurnInPlace` (0x00A6AFF0) (the host's play): the turn clip for the turn's angle and side, at the
     /// rate that makes it last the angle over 120 degrees a second, played with its root motion. The clip begun.
     fn enter_turn_in_place(&mut self, controller: &MovementController<N>, turn: StandingTurn) -> Option<Held<N>>;
-    /// Part of `ClearTransition` (0x00A6A2B0) (the host's fade): the clip `held`, which the controller has just let go
-    /// of, faded out, and its root motion dropped.
+    /// The creature's side of the controller's letting go of a transition clip ([`MovementController::clear_transition`]):
+    /// the clip `held` faded out, and its root motion dropped.
     fn clear_transition(&mut self, held: &Held<N>);
     /// `EndTransition` to the loops (`OnEnterMotionMode` 0x00A6A830): the gait's cycle taken up where a clip's
     /// `MvmtSetOffset` said (`StartLeafClips` 0x00A69AD0).
     fn resume_loops(&mut self, anim: &mut MovementAnimController<N>, running: bool);
-    /// Part of `MovementAnimController::EnterIdle` (0x00A6ABF0) (the host's play): where the current animation is the
-    /// movement tree (`rows.current() == MOVEMENT_ANIMATION`), play the pause over `MOVE_BLEND`; any other current
-    /// animation (a cast, a swing, a scripted row) is left untouched.
+    /// The pause the rule [`crate::ai::movement::transition::enter_idle`] asks played on the body, over `MOVE_BLEND`,
+    /// where the current animation is the movement tree; any other current animation (a cast, a swing, a scripted
+    /// row) is left untouched.
     fn enter_idle(&mut self);
     /// The loops weighed by the anim input and its flags (`UpdateMotionWeights` 0x00A6B7A0, `UpdateStrafeWeights`
     /// 0x00A6B9B0, `UpdatePlayRate` 0x00A6B5D0) for the frame's `ms`.

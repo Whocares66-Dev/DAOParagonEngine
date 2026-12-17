@@ -48,7 +48,7 @@ mod target;
 
 use self::chargen::{char_gen_save_info, hero_stats_taken, hero_stats_xml, save_info_steps, update_character_portrait};
 pub use self::studio::Studio;
-use self::studio::{ask, make, subject, sync_generation};
+use self::studio::{ask, make, release, subject, sync_generation};
 pub(crate) use crate::ui::loadscreen::Compiling;
 use bevy::prelude::*;
 use paragon_core::gui::PortraitRender;
@@ -74,6 +74,13 @@ pub use paragon_plugin::gui::RegisteredPortraits as Registered;
 
 /// Each party member's `Portrait` token, by object, once there is a picture (or a static one) to ask for.
 pub use paragon_plugin::gui::PortraitNames;
+
+/// A portrait made (again) under its renderer's name, the picture registered: the movies' live target of that name is
+/// drawn into (gui's drive, `PortraitRenderer::Render` 0x007F46E0 rendering into the target `Setup` 0x007F3E20 made).
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PortraitDrawn {
+    pub(crate) name: String,
+}
 
 /// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58,
 /// turn +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
@@ -112,6 +119,8 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<Registered>()
         .add_message::<Invoke>()
         .add_message::<PortraitRender>()
+        .add_message::<paragon_core::gui::PortraitRelease>()
+        .add_message::<PortraitDrawn>()
         .init_resource::<PortraitNames>()
         .init_resource::<Studio>()
         .init_resource::<crate::save::savewrite::HeroFolder>()
@@ -120,6 +129,7 @@ pub(crate) fn register(app: &mut App) {
             (
                 sync_generation,
                 read_rig,
+                release,
                 ask,
                 subject.pipe(make).run_if(|studio: Res<Studio>| studio.has_work()),
                 save_info_steps.pipe(char_gen_save_info),

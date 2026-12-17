@@ -358,7 +358,7 @@ pub(crate) fn reset_pooled_creature(game: &mut Game<'_>, id: u32) {
     // creature out of the scene has no movement update (`ClientAIMaster::Update` 0x0064A2D0 walks its list alone), so
     // a clip begun there (a knockback's) is never stepped to its end; left held, it would carry the creature taken
     // back to where that clip began once it is shown.
-    crate::animation::play::played(game.world, game.tables, id, PAUSE_ROW, -1.0, true);
+    crate::animation::play::played(game.world, game.tables, id, PAUSE_ROW, 1.0, -1.0, true);
 }
 
 /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each

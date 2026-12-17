@@ -67,48 +67,28 @@ pub(super) fn interface_sounds(
         }
         std::mem::swap(&mut *taken, &mut *queue);
     }
+    // `GUIManager::PlayGUISound` (0x00522C30) and `StopGUISound` (0x00522DC0) find the path alike: core's
+    // `play_gui_sound`.
+    let cell = |row: i32, column: &str| match install.0.table_cell("sound_gui.gda", row, column) {
+        Ok(paragon_data::tables::Cell::Text(t)) => Some(t),
+        _ => None,
+    };
     for sound in taken.drain(..) {
-        let path = match sound {
+        let (path, stop) = match sound {
             #[cfg(any(feature = "gui", test))]
-            InterfaceSound::Event(path) => path,
+            InterfaceSound::Event(path) => (Some(path), false),
             #[cfg(feature = "gui")]
-            InterfaceSound::Stop(row, column) => {
-                if row < 0 {
-                    continue;
-                }
-                let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, &column) {
-                    Ok(paragon_data::tables::Cell::Text(t)) => {
-                        let trimmed = t.trim();
-                        if trimmed.is_empty() {
-                            None
-                        } else if trimmed.len() == t.len() {
-                            Some(t)
-                        } else {
-                            Some(trimmed.to_owned())
-                        }
-                    }
-                    _ => None,
-                };
-                let Some(path) = cell(row).or_else(|| cell(0)) else {
-                    debug!("interface sound {row} {column}: none");
-                    continue;
-                };
-                mixer.stop_sound(&path);
-                continue;
-            }
-            InterfaceSound::Play(row, column) => {
-                // `GUIManager::PlayGUISound` (0x00522C30): core's `play_gui_sound` finds the path.
-                let cell = |row: i32, column: &str| match install.0.table_cell("sound_gui.gda", row, column) {
-                    Ok(paragon_data::tables::Cell::Text(t)) => Some(t),
-                    _ => None,
-                };
-                let Some(path) = paragon_core::gui::sound::play_gui_sound(row, &column, cell) else {
-                    debug!("interface sound {row} {column}: none");
-                    continue;
-                };
-                path
-            }
+            InterfaceSound::Stop(row, column) => (paragon_core::gui::sound::play_gui_sound(row, &column, cell), true),
+            InterfaceSound::Play(row, column) => (paragon_core::gui::sound::play_gui_sound(row, &column, cell), false),
         };
+        let Some(path) = path else {
+            debug!("interface sound: none");
+            continue;
+        };
+        if stop {
+            mixer.stop_sound(&path);
+            continue;
+        }
         crate::audio::creature_sound::start_event(
             &mut mixer,
             &listener,

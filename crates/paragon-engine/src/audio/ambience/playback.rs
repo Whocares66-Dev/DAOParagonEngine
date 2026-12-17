@@ -1,6 +1,7 @@
 use super::Ambience;
 use super::object::{Object, Region, fields, sound_forward};
 use super::reverb::area_reverb_preset_at;
+use crate::audio::creature_sound::resolve_event;
 use crate::audio::mixer::EventOwner;
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceSpec};
 use crate::vector::ToCore;
@@ -17,7 +18,8 @@ use paragon_core::world::interact::contains_point;
 use paragon_core::world::objects::sound::SoundObjects;
 use std::sync::Arc;
 
-/// Some random encounters still name the old generic wind group (dev/AREAS.md).
+/// Improvement over the exe, whose `CCSoundObject::CreateEventInstance` (0x007C23D0) deletes an instance that does
+/// not resolve: some random encounters still name the old generic wind group (dev/AREAS.md).
 /// Keep overrides and restrict the fallback to the global wind group. Area-specific
 /// projects such as kings_camp also contain events with these names.
 pub(super) fn area_event<T>(path: &str, mut lookup: impl FnMut(&str) -> Option<T>) -> Option<T> {
@@ -62,14 +64,13 @@ pub(super) fn area_sounds(mut f: AreaSounds, mut sounds: SoundObjects) {
                 continue;
             }
             for v in o.take_voices() {
-                mixer.stop(v);
+                mixer.stop_event(v, true);
             }
         }
-        ambience.playing = 0;
         let objects = &mut ambience.objects;
         let mut add = |sound: &AreaSound, region: Option<(usize, Arc<Region>)>| {
             let event = (!sound.event.is_empty())
-                .then(|| area_event(&sound.event, |path| mixer.bank.event(path)))
+                .then(|| area_event(&sound.event, |path| resolve_event(mixer, path, "ambience")))
                 .flatten();
             if event.is_none() && !sound.event.is_empty() {
                 warn!("ambience: no event {}", sound.event);
@@ -207,7 +208,11 @@ pub(super) struct SoundsFrame<'w> {
 }
 
 /// The area's own objects followed from the rules' world, ticked and played by the mixer, and their flags given back.
-fn play(
+/// Each object's tick is `CCSoundObject::AIUpdate` (0x007C2150, core's `SoundObjectState::ai_update_plays`): an active
+/// object in the world whose playing flag is clear is played, once; the listener's distance is FMOD's, which hears the
+/// event at the gain its distance gives it and keeps it running out of earshot, so walking out of range and back
+/// neither stops nor restarts it.
+pub(super) fn play(
     random: &mut paragon_core::random::Randoms,
     ambience: &mut Ambience,
     mixer: &mut Mixer,
@@ -218,7 +223,6 @@ fn play(
     if !listener.placed {
         return;
     }
-    let mut playing = ambience.playing();
     let listener_at = listener.at.core();
     let listener_xy = listener.at.truncate().core();
     let mut region_at_listener = None;
@@ -227,11 +231,8 @@ fn play(
         // 0x007C2090) is stopped and its instance deleted at once, which cuts the fade as the area's teardown does
         // (INFERRED, #169), and nothing of it sounds until it is put back.
         if !o.in_world {
-            if o.playing() {
-                for v in o.take_voices() {
-                    mixer.stop(v);
-                }
-                playing -= 1;
+            for v in o.take_voices() {
+                mixer.stop_event(v, true);
             }
             continue;
         }
@@ -247,103 +248,85 @@ fn play(
             // Each object's timer draws its own random value.
             o.pannable_ai_update(seconds, mixer.mode, listener_at, range, inside, || random.crt_rand());
         }
-        let Some(event) = &o.event else { continue };
-        let at = o.heard;
-        let d = at.distance(listener.at);
-        // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
-        // alone), within the event's range.
-        let max = sound_event::max_distance(event.event().mode, range);
-        let near = (o.sound.active || o.started) && d < max;
-        if !near {
-            if o.playing() {
-                for v in o.take_voices() {
-                    mixer.stop_event(v);
-                }
-                playing -= 1;
-            }
-            continue;
+        for &v in &o.voices {
+            mixer.set_at(v, o.heard);
+            mixer.set_orientation(v, o.direction);
         }
-        if o.playing() {
-            for &v in &o.voices {
-                mixer.set_at(v, at);
-                mixer.set_orientation(v, o.direction);
-            }
-            continue;
-        }
-        // AIUpdate (0x007C2150) starts an active object whose playing flag is clear, and waits out a load; the
-        // range gate above stands for FMOD's own distance. One whose flag is set has an event already (a script's
-        // play, or the tick's earlier start) that FMOD sounds again on the listener's return.
-        // The exe's sound-object tick has no count of its own (AIUpdate 0x007C2150 starts any active object whose
-        // flag is clear); the bound is FMOD's: `internal_soundsettings` row 1, "Virtual Channels", the event
-        // system's maxchannels (Settings::Load 0x005B5F20 into +0x44, `EventSystem::init`), which every sounding
-        // object takes at least one of. None where the table lacks the row.
-        if mixer
-            .settings
-            .virtual_channels
-            .is_some_and(|channels| playing >= channels)
-        {
-            continue;
-        }
-        if !o.started {
-            if !o.state().ai_update_plays(mode) {
-                continue;
-            }
-            let mut state = o.state();
-            state.play_sound_object();
-            o.started = state.playing;
-        }
-        o.voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
-            let (wave, _, file) = &part.entries[i];
-            // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
-            let custom_rolloff = event.event().mode & MODE_CUSTOM_ROLLOFF != 0;
-            let mut props = EventProperties {
-                volume: 1.0,
-                pitch: part.pitch,
-                fade_in_ms: event.event().fade_in_ms as i32,
-                fade_out_ms: event.event().fade_out_ms as i32,
-                min_distance: event.event().min_distance,
-                max_distance: event.effective_max_distance(),
-                cone_inside: event.event().cone_inside,
-                cone_outside: event.event().cone_outside,
-                cone_outside_volume: event.event().cone_outside_volume,
-                custom_rolloff,
-            };
-            props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
-            let gain = part.gain * props.volume;
-            let pitch = props.pitch;
-            let fade_in = props.fade_in_ms as f32 / 1000.0;
-            let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
-            spec.pitch = pitch;
-            spec.reverb_path = event.path().to_owned();
-            spec.reverb_preset = o.reverb.clone();
-            spec.category = event.event().category.to_ascii_lowercase();
-            spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
-            spec.looping = part.repeat == Repeat::Loop;
-            spec.fade_in = fade_in;
-            spec.spatial = Some(Spatial {
-                at,
-                // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
-                min: props.min_distance_property(event.event().min_distance),
-                max,
-                envelope: part.distance_envelope().cloned(),
-                occludable: o.sound.occludable,
-                scale: 1.0,
-                custom_rolloff,
-                relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
-                cone: Cone::new(
-                    props.cone_inside,
-                    props.cone_outside,
-                    props.cone_outside_volume,
-                    o.direction.core(),
-                ),
-            });
-            spec
-        });
-        if o.playing() {
-            playing += 1;
+        if o.state().ai_update_plays(mode) {
+            play_object(o, mixer, listener);
         }
     }
-    ambience.playing = playing;
+}
+
+/// Part of `CCSoundObject::Play` (0x007C20F0): with an event instance (the object in the world and its event resolved)
+/// the playing flag is set (core's `SoundObjectState::play_sound_object`) and the event started from its beginning
+/// (`Start(false, false)`), every time it is asked, whether or not the flag was set or the event still sounds: what it
+/// still plays is stopped at once and it is played anew. The tick's own play ([`play`]), a script's `PlaySoundObject`
+/// and `SetActive` (0x007C2190) all come here.
+///
+/// Left: the reverb preset looked up again at the object's place (0x007C2122): the object keeps the one its area's load
+/// found there, the area's reverb regions being fixed.
+pub(super) fn play_object(o: &mut Object, mixer: &mut Mixer, listener: &Listener) {
+    let mut state = o.state();
+    if !state.play_sound_object() {
+        return;
+    }
+    o.keep(state);
+    let Some(event) = &o.event else { return };
+    for v in o.voices.drain(..) {
+        mixer.stop_event(v, true);
+    }
+    let range = o.range(event);
+    let at = o.heard;
+    let d = at.distance(listener.at);
+    let max = sound_event::max_distance(event.event().mode, range);
+    o.voices = mixer.play_fev(event, &[("(distance)", d)], EventOwner::Caller, true, |part, i| {
+        let (wave, _, file) = &part.entries[i];
+        // CreateEventInstance (0x007C23D0) step 5 over the event's properties, core's `EventProperties`.
+        let custom_rolloff = event.event().mode & MODE_CUSTOM_ROLLOFF != 0;
+        let mut props = EventProperties {
+            volume: 1.0,
+            pitch: part.pitch,
+            fade_in_ms: event.event().fade_in_ms as i32,
+            fade_out_ms: event.event().fade_out_ms as i32,
+            min_distance: event.event().min_distance,
+            max_distance: event.effective_max_distance(),
+            cone_inside: event.event().cone_inside,
+            cone_outside: event.event().cone_outside,
+            cone_outside_volume: event.event().cone_outside_volume,
+            custom_rolloff,
+        };
+        props.apply_object_fields_to_event(&fields(&o.sound), o.region.is_some());
+        let gain = part.gain * props.volume;
+        let pitch = props.pitch;
+        let fade_in = props.fade_in_ms as f32 / 1000.0;
+        let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
+        spec.pitch = pitch;
+        spec.reverb_path = event.path().to_owned();
+        spec.reverb_preset = o.reverb.clone();
+        spec.category = event.event().category.to_ascii_lowercase();
+        spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
+        spec.looping = part.repeat == Repeat::Loop;
+        spec.fade_in = fade_in;
+        spec.spatial = Some(Spatial {
+            at,
+            // SetEventProperties (0x005BEC30) writes the block's minimum only where it is 0 or more.
+            min: props.min_distance_property(event.event().min_distance),
+            max,
+            envelope: part.distance_envelope().cloned(),
+            occludable: o.sound.occludable,
+            scale: 1.0,
+            custom_rolloff,
+            relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
+            cone: Cone::new(
+                props.cone_inside,
+                props.cone_outside,
+                props.cone_outside_volume,
+                o.direction.core(),
+            ),
+        });
+        spec
+    });
 }
 
 #[cfg(test)]
@@ -424,13 +407,15 @@ fn ambient_log_rolloff_survives_authored_max_distance() {
         0.016,
         GameMode::Explore,
     );
-    assert!(!ambience.objects[1].playing());
-    assert!(ambience.objects[0].playing());
+    // AIUpdate (0x007C2150) starts both, whatever the listener's distance, which is FMOD's: the custom rolloff's is
+    // silent past its reach, the logarithmic one's is not.
+    assert!(ambience.objects.iter().all(|o| !o.voices.is_empty()));
     let mut gains = vec![];
     mixer.each_spatial(&Default::default(), |s, _, gain, _| {
         let (l, r, _) = spatial_gains(&listener, s);
         gains.push((l + r) * gain);
     });
-    assert_eq!(gains.len(), 1);
+    assert_eq!(gains.len(), 2);
     assert!(gains[0] > 0.0);
+    assert_eq!(gains[1], 0.0);
 }

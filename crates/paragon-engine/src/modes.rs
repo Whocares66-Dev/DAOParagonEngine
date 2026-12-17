@@ -93,20 +93,20 @@ mod tests {
         ClientPass, ClientProjectiles, CreatureStatue, CreatureStep, CreatureTwitch, FrameSwitched,
     };
 
-    /// What the probes saw: the enters of the picker's mode, the transitions, and the mode the client pass found.
+    /// What the probes saw: the enters of the GUI mode, the transitions, and the mode the client pass found.
     #[derive(Resource, Default)]
     struct Seen {
         enters: usize,
         transitions: usize,
-        /// Per client pass: the published mode, core's mode, and the picker's enters run by then.
+        /// Per client pass: the published mode, core's mode, and the GUI mode's enters run by then.
         client: Vec<(GameMode, GameMode, usize)>,
     }
 
-    /// The world's frame alone over the install, the script world in character creation (which takes a queued request,
-    /// and like the picker runs no objects' pass), the host parts' schedules empty but for the client pass's probe.
+    /// The world's frame alone over the install, the script world exploring (a mode that runs the world, so the client
+    /// pass runs, and takes a queued request), the host parts' schedules empty but for the client pass's probe.
     fn frame_app(install: std::sync::Arc<paragon_assets::Index>) -> App {
         let mut world = paragon_core::world::World::default();
-        world.game_mode_controller_mut().set_mode_for_test(GameMode::CharGen);
+        world.game_mode_controller_mut().set_mode_for_test(GameMode::Explore);
         let mut app = App::new();
         world.move_into(app.world_mut());
         app.add_plugins(bevy::time::TimePlugin)
@@ -121,7 +121,7 @@ mod tests {
             .init_schedule(CreatureTwitch)
             .init_schedule(CreatureStatue)
             .init_schedule(CreatureStep)
-            .add_systems(OnEnter(GameMode::PartyPicker), |mut seen: ResMut<Seen>| {
+            .add_systems(OnEnter(GameMode::Gui), |mut seen: ResMut<Seen>| {
                 seen.enters += 1;
             })
             .add_systems(
@@ -156,13 +156,13 @@ mod tests {
             assert_eq!(seen.transitions, 1, "the start's alone");
             assert_eq!(
                 seen.client,
-                [(GameMode::CharGen, GameMode::CharGen, 0)],
+                [(GameMode::Explore, GameMode::Explore, 0)],
                 "no request: no switch"
             );
         }
         app.world_mut()
             .resource_mut::<GameModeController>()
-            .set_game_mode(GameMode::PartyPicker, false, None);
+            .set_game_mode(GameMode::Gui, false, None);
         app.update();
         {
             let seen = app.world().resource::<Seen>();
@@ -170,7 +170,7 @@ mod tests {
             assert_eq!(seen.transitions, 2);
             assert_eq!(
                 seen.client[1],
-                (GameMode::PartyPicker, GameMode::PartyPicker, 1),
+                (GameMode::Gui, GameMode::Gui, 1),
                 "published, and entered, before the client pass of the switch's frame"
             );
         }
@@ -181,7 +181,7 @@ mod tests {
             (1, 2),
             "a frame with no switch runs no transition"
         );
-        assert_eq!(seen.client[2], (GameMode::PartyPicker, GameMode::PartyPicker, 1));
+        assert_eq!(seen.client[2], (GameMode::Gui, GameMode::Gui, 1));
     }
 
     /// What the hooks of a switch ran, in order.

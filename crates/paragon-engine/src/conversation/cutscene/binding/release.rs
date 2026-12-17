@@ -127,6 +127,7 @@ pub(in super::super) fn release(
             });
         }
         on_entity(queue, entity, |mut e| {
+            super::bind::give_back_trees(&mut e);
             e.remove::<Acting>()
                 .remove::<CutHidden>()
                 .remove::<crate::render::lights::HeldSubset>()

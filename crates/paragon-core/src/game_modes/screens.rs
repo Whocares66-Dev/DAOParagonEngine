@@ -306,11 +306,15 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
 /// order; then PARTYPICKER_CLOSED. The slots order the ADDED events alone: a member already active keeps its place, and
 /// where a joining one goes is `CCParty::Add`'s (0x00637560, by rank).
 /// Nothing is set on the picked: the scripts make them ACTIVE (module_core's 66 sets IN_PARTY, whose plot script runs
-/// WR_SetFollowerState(ACTIVE)); the dropped are AVAILABLE here, and 67's IN_CAMP case puts them in camp. Escape raises
-/// nothing.
+/// WR_SetFollowerState(ACTIVE)); the dropped are AVAILABLE here, and 67's IN_CAMP case puts them in camp. Each dropped
+/// first lets its portrait go where the party is not in camp (`CCParty::IsInCamp` 0x0062F250,
+/// `CCCreature::ReleasePortrait` 0x0069F470: a [`crate::gui::PortraitRelease`] told). Escape raises nothing.
 pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     for &o in offered {
         if togglable(world, o) && !chosen.contains(&o) {
+            if !crate::game::party::membership::in_camp(world) {
+                world.tell(crate::gui::PortraitRelease { creature: o });
+            }
             crate::game::party::membership::set_follower_state(world, o, AVAILABLE);
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }

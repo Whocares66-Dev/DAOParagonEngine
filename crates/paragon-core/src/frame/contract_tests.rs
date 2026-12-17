@@ -22,25 +22,27 @@ fn walk(w: &mut World, at: &mut dyn FnMut(&World, HostPart)) -> Dispatched {
 }
 
 /// When a frame begins, the game shall in this order advance the world clock, switch the mode, run the switch's host
-/// part, then the client pass's host part, both under the mode entered and the frame's clock.
-/// [FrameUpdate 0x005D7560: WorldTimer::Advance 0x00A35A10 before GameModeController::Update 0x00641F90; SwitchMode
-/// at 0x00641F9A before ClientAIMaster::Update at 0x00641FC0]
+/// part, then the client pass's host part, both under the mode entered and the frame's clock; a mode entered that runs
+/// no world (the party picker's) runs no client pass at all. [FrameUpdate 0x005D7560: WorldTimer::Advance 0x00A35A10
+/// before GameModeController::Update 0x00641F90; SwitchMode at 0x00641F9A before ClientAIMaster::Update at 0x00641FC0,
+/// which runs only where the mode's RunsWorld (slot +0x48, 0x00641FA8) answers true]
 #[test]
 fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
-    let mut w = World::default();
-    w.set_game_mode(GameMode::PartyPicker, false);
-    let mut seen = Vec::new();
-    walk(&mut w, &mut |w, part| {
-        seen.push((part, w.game_mode_controller().mode(), w.clock().now));
-    });
-    assert_eq!(
-        seen[..2],
-        [
-            (HostPart::Switched, GameMode::PartyPicker, ELAPSED),
-            (HostPart::Client, GameMode::PartyPicker, ELAPSED)
-        ],
-        "{seen:?}"
-    );
+    for (mode, client) in [(GameMode::Gui, true), (GameMode::PartyPicker, false)] {
+        let mut w = World::default();
+        w.set_game_mode(mode, false);
+        let mut seen = Vec::new();
+        walk(&mut w, &mut |w, part| {
+            if matches!(part, HostPart::Switched | HostPart::Client) {
+                seen.push((part, w.game_mode_controller().mode(), w.clock().now));
+            }
+        });
+        let mut expected = vec![(HostPart::Switched, mode, ELAPSED)];
+        if client {
+            expected.push((HostPart::Client, mode, ELAPSED));
+        }
+        assert_eq!(seen, expected, "{mode:?}");
+    }
 }
 
 /// When the frame's switch leaves a finished conversation, the game shall run the switch's host part with the mode

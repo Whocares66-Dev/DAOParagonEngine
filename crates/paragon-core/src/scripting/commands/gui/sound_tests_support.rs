@@ -43,6 +43,7 @@ pub(crate) mod tests {
     pub(crate) fn sound_set(creature: u32, entry: i32, probability: f32) -> SoundRequest {
         SoundRequest::SoundSet {
             creature,
+            set: String::new(),
             entry,
             probability,
             force: false,

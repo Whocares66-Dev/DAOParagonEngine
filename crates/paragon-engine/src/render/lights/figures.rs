@@ -293,7 +293,7 @@ pub(super) fn light_figures(
     if parts.is_empty() {
         return Arc::clone(&scratch);
     }
-    let ground = crate::movement::ground::walk_scene();
+    let ground = crate::movement::ground::current();
     let area = shown
         .and_then(|shown| shown.0)
         .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);

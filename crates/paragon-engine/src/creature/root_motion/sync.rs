@@ -1,7 +1,6 @@
 use super::frame::{Creature, Drawings};
 use super::placement::{Move, Placement, Sweep, turn_walker};
 use crate::creature::model_parts::CrustHook;
-use crate::movement::ground::Ground;
 use crate::scripting::ObjectDrawings;
 use crate::scripting::install_data::{InstallData, as_data};
 use crate::scripting::performer::places::NamedNode;
@@ -181,7 +180,7 @@ pub(super) fn apply_sync(
             continue;
         };
         let goal = goal.glam();
-        let ground = frame.ground.as_deref().and_then(Ground::walk);
+        let ground = frame.ground.as_deref();
         let placed = if frame.plain(c.object, c.held) {
             let z = ground.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
             plain_placement(goal.core(), z).glam()

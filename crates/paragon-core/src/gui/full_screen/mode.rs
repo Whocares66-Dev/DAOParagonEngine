@@ -1,5 +1,5 @@
 use super::{Screen, Tree};
-use crate::gui::{GameMode, system, tree::IN_GAME};
+use crate::gui::{GameMode, tree::IN_GAME};
 use crate::world::World;
 
 /// The host's memory of the screens and the GUI mode between frames, for [`Tree::follow_gui_mode`].
@@ -43,9 +43,9 @@ impl Tree {
     /// The GUI mode as the screens make it, once a frame, the one rule the host's frame runs (its system only finds
     /// the tree and the world): a full-screen screen up asks for it (`World::ask_gui_mode`),
     /// the last one gone finishes it (`World::finish_gui_mode`); its enter selects the screens' default character
-    /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895); a mode that takes 3 away by itself (a conversation, a
-    /// cutscene, a load) is its leave, which pops every screen (0x007188C0's call of `PopAllFullScreens` behind +0x95)
-    /// unless the world map is the load's screen.
+    /// (`SelectDefaultCharacter` 0x0060C890, at 0x00718895). A mode that takes 3 away by itself (a conversation, a
+    /// cutscene, a load) is its leave, whose pop of every screen is told ([`crate::gui::PopAllFullScreens`],
+    /// [`Self::pop_full_screens`]).
     ///
     /// Which screens ask: not the party picker's (its own mode, 12) nor the level-up's (character creation's, 11, shown
     /// by that mode's enter); and not the death screen's load screen, pushed with no mode asked
@@ -79,24 +79,14 @@ impl Tree {
             follow.entered = true;
             let redirect = default_character_redirect(world);
             self.select_default_character(redirect);
-        } else if mode != GameMode::Gui && follow.entered {
+        } else if mode != GameMode::Gui {
             follow.entered = false;
-            let map_loading = mode == GameMode::Loading && world.interface().loading_world_map_asked;
-            let map_loading = system::keeps_world_map_up(
-                map_loading,
-                self.up(Screen::WorldMap),
-                world.world_map().travel_state().number(),
-            );
-            if !map_loading {
-                self.pop_full_screens();
-            }
         }
     }
 
-    /// Part of `GameModeGUI::Leave` (0x007188C0): its pop of every full-screen screen (the GUI's slot 0x40), behind the
-    /// mode's byte +0x95, which the enter sets (0x0071880C) and the loading mode clears when the world map serves as
-    /// the loading screen (0x006C60A8): every scene closed, the top first, and what the store, the Chanter's board and
-    /// crafting held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
+    /// Part of `GameModeGUI::Leave` (0x007188C0): its [`crate::gui::PopAllFullScreens`] carried out (the GUI's slot
+    /// 0x40), every scene closed, the top first, and what the store, the Chanter's board and crafting
+    /// held of the world let go with their scenes (`GUIStore::Close` 0x00729820 and the others' closes).
     pub fn pop_full_screens(&mut self) {
         self.full_screens.pop_all();
         self.store = None;

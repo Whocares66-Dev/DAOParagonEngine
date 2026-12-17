@@ -27,6 +27,18 @@ impl Screen {
         self.npc_line = Some(line);
     }
 
+    /// The last line's voice stopped where that line had no cut and its speaker is there (`StopVoice(true, cancelFade)`:
+    /// `ShowLine` 0x0068E250 at its head, `TakeReply` 0x0068D8F0 first), told to the host
+    /// ([`crate::animation::play::StopVoice`]).
+    pub(super) fn stop_voice(&self, world: &mut crate::world::World) {
+        if self.cut == LineCut::Ordinary && world.get(self.speaker).is_some() {
+            world.tell(crate::animation::play::StopVoice {
+                object: self.speaker,
+                cancel_fade: self.cancel_fade.resets_face(),
+            });
+        }
+    }
+
     /// `OfferReplies`'s pass-through writes the line's timer 0 (0x007F1E66).
     pub(in crate::conversation) fn passed_on(&mut self) {
         self.timer = LineTimer::default();
@@ -116,6 +128,7 @@ pub(in crate::conversation) fn show_line(
     speaker: u32,
     line: u32,
 ) {
+    screen.stop_voice(talk.world);
     let text = conversation.file().text(line);
     let has_cut = conversation.file().line(line).is_some_and(|l| l.cutscene && !l.skip);
     let name = speaker_name_strref(talk.world, speaker);
@@ -187,11 +200,6 @@ impl DialogueMode {
 
     pub fn voice_over(&self) -> bool {
         self.screen.voice_over
-    }
-
-    /// Whether a voice stopped now has its speaker's face reset at once (`StopVoice`'s cancelFade, 0x00A5D360).
-    pub fn resets_face(&self) -> bool {
-        self.screen.cancel_fade.resets_face()
     }
 
     /// The line shown is staged (`ShowLine` 0x0068E476): not a slideshow's.

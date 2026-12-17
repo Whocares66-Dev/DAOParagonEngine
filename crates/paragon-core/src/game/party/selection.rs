@@ -145,8 +145,10 @@ fn on_selection_changed(world: &mut World, previous: &[u32]) {
 }
 
 /// The selection made one creature (`CCParty::SetSelection` 0x006368F0): false where it already is just that. In order:
-/// - the old first creature's music regions are left (its triggers told, 0x00636A1B) and the new one's entered
-///   (0x00636B05): the host is told ([`SelectionSet`]);
+/// - the old first creature's triggers are left (`OnExit(1)` of each in its set, 0x00636A1B) and, once the list holds
+///   the new one, its triggers entered (`OnEnter(1)`, 0x00636B05): the music regions each stands in are crossed again
+///   for the creature now controlled ([`crate::game::combat::aoe::trigger_entered_or_exited`]); between them the host
+///   is told ([`SelectionSet`]) for the old creature's steering;
 /// - the list is emptied and, for a creature, holds the id; its triggers told and its input groups refreshed
 ///   (`RefreshInputEffectGroups` 0x0069F200); the training mode hears of a selection other than the leader's
 ///   (`TutorialControl::SendEvent(0x424, 0)` 0x00636B73);
@@ -162,12 +164,22 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
         return false;
     }
     let previous = selection(world);
+    let crossed = |world: &mut World, creature: Option<&u32>, enter: bool| {
+        let regions = creature
+            .and_then(|&c| world.creature(c))
+            .map_or_default(|c| c.regions.clone());
+        for trigger in regions {
+            crate::game::combat::aoe::trigger_entered_or_exited(world, trigger, enter, true);
+        }
+    };
+    crossed(world, previous.first(), false); // 0x00636A1B
     let found = is_creature(world, o);
     world.party_state_mut().selection.ids = if found { vec![o] } else { Vec::new() };
     world.tell(SelectionSet {
         from: previous.first().copied().unwrap_or(OBJECT_INVALID),
         to: if found { o } else { OBJECT_INVALID },
     });
+    crossed(world, found.then_some(&o), true); // 0x00636B05
     let s = &mut world.party_state_mut().selection;
     // A change of control requests the refresh in store_controlled, including box selection.
     // Single selection also refreshes when narrowing a group to its existing controller.
@@ -188,10 +200,10 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     found
 }
 
-/// A `SetSelection` (0x006368F0) that changed the selection, told the host at each call: `from`'s triggers are left
-/// (`OnExit` of each, 0x00636A1B) and, where it is not `to`, its steering reset (`PlayerSteering::Reset` 0x00763830)
-/// and its look-at offset zeroed (0x00636A61); then `to`'s triggers entered (0x00636B05). Either is OBJECT_INVALID for
-/// none (an empty selection before, no creature found).
+/// A `SetSelection` (0x006368F0) that changed the selection, told the host at each call: where `from` is not `to`, its
+/// steering reset (`PlayerSteering::Reset` 0x00763830) and its look-at offset zeroed (0x00636A61); the triggers each
+/// stands in are left and entered by [`set_selection`] itself. Either is OBJECT_INVALID for none (an empty selection
+/// before, no creature found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
 pub struct SelectionSet {
     pub from: u32,

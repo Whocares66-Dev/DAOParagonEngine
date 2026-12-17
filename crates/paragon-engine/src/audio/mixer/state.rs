@@ -3,7 +3,7 @@
 use super::voice::{Entry, State};
 use super::{Spatial, VoiceId, VoiceSpec, Volumes};
 use crate::audio::reverb::ReverbBuses;
-use crate::audio::soundbank::{AudioRng, EventRef, SoundBank};
+use crate::audio::soundbank::{AudioRng, SoundBank};
 use bevy::prelude::*;
 #[cfg(test)]
 use paragon_core::audio::categories::category_is_paused;
@@ -41,13 +41,14 @@ pub struct Mixer {
     /// The categories the backend holds paused (`EventCategory::setPaused`, asked by 0x005C1A70), lower case: a voice
     /// of one does not move on, whether it began before the pause or after.
     pub(super) paused_categories: HashSet<String>,
-    /// Only instances with pause orders need an entry. A silent timeline also has an instance ID.
-    pub(super) instance_pauses: BTreeMap<VoiceId, Vec<String>>,
+    /// The event instances, by their first voice or silent timeline ([`Mixer::on_start`]).
+    pub(super) instances: BTreeMap<VoiceId, super::events::Instance>,
+    /// The instances registered for their event's playback limit, by the path they were asked by (the manager's map at
+    /// +0xB8: `Resolve` 0x005BA530 appends, `~SoundEventInstance` 0x005BA350 removes), each group in the order the
+    /// last [`Mixer::update_playback_limits`] sorted it to.
+    pub(super) limit_groups: BTreeMap<String, Vec<VoiceId>>,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
-    /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which
-    /// stands for the instance: their ducks run while it sounds (ducking.rs).
-    pub(super) ducking: Vec<(VoiceId, EventRef)>,
     /// The tracks the events started since the last frame hand the music controller ([`Mixer::on_start`],
     /// `paragon_core::audio::event::start_track`), taken by gamesound.rs.
     pub(super) music: Vec<paragon_core::audio::event::MusicOrder>,
@@ -100,9 +101,9 @@ impl Mixer {
             settings: SoundSettings::default(),
             buses: Arc::default(),
             paused_categories: Default::default(),
-            instance_pauses: BTreeMap::new(),
+            instances: BTreeMap::new(),
+            limit_groups: BTreeMap::new(),
             mode: GameMode::default(),
-            ducking: Vec::new(),
             music: Vec::new(),
             category_ducking: CategoryDucking::default(),
             category_volumes: HashMap::new(),
@@ -318,12 +319,6 @@ impl Mixer {
         } else if self.timelines.remove(&id).is_some() {
             self.end_voice(id);
         }
-    }
-
-    /// Ends the voice at once.
-    pub fn stop(&mut self, id: VoiceId) {
-        self.count_stop(id);
-        self.fade_out(id, 0.0);
     }
 
     /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB,
