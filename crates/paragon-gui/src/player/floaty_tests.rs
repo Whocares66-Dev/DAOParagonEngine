@@ -347,3 +347,94 @@ fn invoke_drains_action_queue_for_attached_child_clips() {
         );
     }
 }
+
+#[test]
+fn army_counter_rebinds_after_recreating_the_buttons() {
+    use paragon_core::gui::panels::army::{self, ArmySlot, ArmyView};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Default)]
+    struct Army(Rc<RefCell<ArmyView>>);
+    impl Army {
+        fn read(&self, path: &str) -> Option<String> {
+            army::get(Some(&self.0.borrow()), path).flatten()
+        }
+    }
+    impl Host for Army {
+        fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+            if name != "GetValue" {
+                return None;
+            }
+            self.read(args).map(|s| ExternalValue::String(s).into())
+        }
+        fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+            if let ("GetValue" | "GetString", [ExternalValue::String(path)]) = (name, args) {
+                return self.read(path).map_or(ExternalValue::Null, ExternalValue::String);
+            }
+            ExternalValue::Undefined
+        }
+    }
+    let Some(mut gui) = super::tests::installed_movie("armycontrol") else {
+        return;
+    };
+    let view = Army::default();
+    gui.set_host(Box::new(view.clone()));
+    gui.preload_hud();
+    gui.start_scene_from_game(true);
+    gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+    let button = "_root.ArmyGroupShifter_mc.ButtonGroupFader_mc.ArmyButtonGroup_mc.Army0_mc";
+    let mut show = |set, health| {
+        *view.0.borrow_mut() = ArmyView {
+            action_set: set,
+            enabled: true,
+            new_action_set: set != 0,
+            slots: if set == 0 {
+                vec![]
+            } else {
+                vec![ArmySlot {
+                    id: 1,
+                    state: 1,
+                    health,
+                    ..Default::default()
+                }]
+            },
+        };
+        // Let the frame change, the button initializers and their token batches all run.
+        for _ in 0..8 {
+            gui.tick(50.0);
+            gui.process_observer_batches();
+            gui.pump_tokens(
+                0.05,
+                || (),
+                |_, path| paragon_core::gui::tree::observer::Walk {
+                    text: view.read(path),
+                    ..Default::default()
+                },
+            );
+        }
+        gui.get_variable(&format!("{button}.Counter_mc.TextField.text"))
+    };
+    for (set, count) in [
+        (0, -1),
+        (1, 37),
+        (1, 42),
+        (0, -1),
+        (1, 42),
+        (1, 51),
+        (10, 55),
+        (1, 56),
+        (2, -1),
+        (11, -1),
+        (1, 77),
+        (0, -1),
+        (1, 83),
+    ] {
+        let expected = if count < 0 {
+            ExternalValue::Undefined
+        } else {
+            ExternalValue::String(count.to_string())
+        };
+        assert_eq!(show(set, count), expected, "action set {set}, count {count}");
+    }
+}

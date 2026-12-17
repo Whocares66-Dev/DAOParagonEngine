@@ -114,6 +114,7 @@ pub struct Gui {
     shared: Rc<Shared>,
     scale_mode: MovieScaleMode,
     preloaded: bool,
+    army_control: bool,
     /// The movie root's IMM32 block (`ime.rs`).
     imm: Imm,
     /// Host-side dirty flag set whenever bridge/input calls mutate the movie outside Ruffle's 30 Hz `run_frame()`,
@@ -271,6 +272,7 @@ impl Gui {
             shared,
             scale_mode,
             preloaded: false,
+            army_control: name.eq_ignore_ascii_case("armycontrol.swf"),
             imm: Imm::present(),
             dirty: true,
             last_mouse: None,

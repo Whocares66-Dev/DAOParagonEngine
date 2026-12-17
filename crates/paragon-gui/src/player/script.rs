@@ -32,6 +32,23 @@ fn value_list(value: Value) -> Vec<Value> {
     }
 }
 
+/// Root frames selected by armycontrol.gfx's UpdateArmyControl. The expansion sets share
+/// the original frames, so switching between the two IDs keeps the same buttons.
+#[derive(PartialEq, Eq)]
+enum ArmyLayout {
+    Hidden,
+    Army,
+    Shapeshift,
+}
+
+fn army_layout(set: Option<&str>) -> ArmyLayout {
+    match set {
+        Some("1" | "10") => ArmyLayout::Army,
+        Some("2" | "11") => ArmyLayout::Shapeshift,
+        _ => ArmyLayout::Hidden,
+    }
+}
+
 impl Gui {
     /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs):
     /// `daoGet` answers something. Check `hasOwnProperty("")` first so plain ActionScript objects (`TokenManager`,
@@ -146,6 +163,21 @@ impl Gui {
                 let tree = lock_tree();
                 // Each observer's look (`TokenStringObserver::UpdateAll` 0x005C6430): told, it queues its value
                 // (`OnTokenChanged` 0x00524BA0); the frame's time counts toward a delay here.
+                // ArmyControl replaces its buttons on a frame change. Ruffle can resolve a removed
+                // clip by path to its replacement. An old ArmyId callback then sets m_nArmyId before
+                // FinalizeInstance, so the new callback sees the same ID and skips UpdateHealth.
+                // Retire just the outgoing button subscriptions before assembling this batch.
+                if self.army_control
+                    && let Some(set) = observers
+                        .list
+                        .iter()
+                        .find(|o| o.token.path() == "ArmyControl.ActionSet")
+                    && army_layout(set.token.told()) != army_layout(walk(&tree, set.token.path()).text.as_deref())
+                {
+                    observers
+                        .list
+                        .retain(|o| !o.token.path().starts_with("ArmyControl.Armies."));
+                }
                 for observer in &mut observers.list {
                     if observer.token.update(walk(&tree, observer.token.path()), dt) {
                         pending.queue_token_value(observer.id, token_text(observer.token.told()));
