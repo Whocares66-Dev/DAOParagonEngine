@@ -282,6 +282,9 @@ impl World {
     /// `RemoveFromObjectLists` 0x0067FC10).
     fn leave_lists(&mut self, object: u32, area: u32) {
         if self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+            // RemoveFromArea and destruction can leave a standing creature's obstacle behind
+            // in vanilla. Lift while its place still identifies the grid it is leaving.
+            crate::ai::movement::creature_stamps::lift_obstacle(self, object);
             self.remove_from_creature_tree(object, area);
         }
         self.remove_from_team(object, area);

@@ -321,6 +321,39 @@ mod order_tests {
         }
     }
 
+    /// The next world pass must see the final feet from the client pass, including root motion.
+    #[test]
+    fn the_client_pass_moves_obstacles_before_the_next_command() {
+        use crate::scripting::world_pass::ClientPass;
+        use paragon_core::math::Vec3 as Position;
+        use paragon_core::world::{World as Rules, state::object::ObjectType};
+        let mut app = App::new();
+        app.add_plugins(crate::scripting::ScriptPlugin);
+        let grid = crate::movement::walkgrid::tests::test_grid(vec![1; 64 * 64], 64);
+        let (start, end) = (grid.centre(32, 15), grid.centre(32, 33));
+        let rules = Rules::from_ecs_mut(app.world_mut());
+        let area = rules.add(ObjectType::Area, "area", "", rules.module(), Position::ZERO);
+        let id = rules.add(ObjectType::Creature, "walker", "", area, start);
+        paragon_core::world::objects::script_commands::set_health(
+            &mut paragon_core::scripting::delivery::functions(rules).game,
+            id,
+            5,
+        );
+        rules.set_walk_grid(area, grid, std::sync::Arc::new(NoPlaceableTypes));
+        let index = paragon_assets::Index::build(&std::env::temp_dir().join("ecs-proof"), None, None).unwrap();
+        app.insert_resource(crate::world::level::Install(index.into()))
+            .insert_resource(ShownArea(Some(area)));
+        crate::scripting::objects::spawn_drawing(app.world_mut(), id, crate::world::level::hero::Walker::default());
+        let move_feet = move |world: &mut World| Rules::from_ecs_mut(world).place_mut(id).unwrap().position = end;
+        app.add_systems(
+            ClientPass,
+            move_feet.in_set(crate::creature::root_motion::RootMotionSet),
+        );
+        app.world_mut().run_schedule(ClientPass);
+        let grid = shown_grid_in(app.world()).unwrap();
+        assert_eq!(grid.creature_stamp(id).map(|s| s.position), Some(end.xy()));
+    }
+
     /// Live creature stamps mutate `WalkGrid` cells without bumping `AreaGrids::revision()`. Borrowing `&WalkGrid`
     /// directly from `AreaGrids` (with no process-wide snapshot copy) ensures stamps and un-stamps are immediately
     /// visible to grid queries (`straight_walk` / `is_location_safe` / `shown_grid_in`) without stale ghosts.

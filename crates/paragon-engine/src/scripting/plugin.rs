@@ -116,7 +116,6 @@ impl Plugin for ScriptPlugin {
                     teleport_drawings,
                     draw_places,
                     places_to_world,
-                    crate::movement::creature_stamps::sync,
                     crate::save::capture::save_slots::autosave,
                     crate::save::capture::save_slots::post_campaign_save,
                     chargen::auto_level_party
@@ -168,7 +167,12 @@ impl Plugin for ScriptPlugin {
             // `UpdateMovement` (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
             .add_systems(
                 world_pass::ClientPass,
-                scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                (
+                    scene_fades.before(crate::creature::update_gate::UpdateGateSet),
+                    // Final feet are available after root motion. The event drain and every
+                    // command step that follows the client pass must see them on the grid.
+                    crate::movement::creature_stamps::sync.after(crate::creature::root_motion::RootMotionSet),
+                ),
             )
             .init_resource::<abilities::ProjectileShapes>()
             .add_systems(

@@ -753,6 +753,45 @@ fn stamp_of(w: &World, area: u32, c: u32) -> Option<CreatureStamp> {
     w.walk_grid(area).unwrap().creature_stamp(c).copied()
 }
 
+/// An object that leaves a loaded area cannot block that area's next route.
+#[test]
+fn an_area_transfer_moves_the_obstacle_and_destruction_removes_it() {
+    use crate::game::commands::script_commands::{SET_LOCATION_MODE_MOVE, class_set_location};
+    let (mut world, id, old) = alive_in_its_area();
+    let mut sync = StampSync::default();
+    sync_drawn(&mut sync, &mut world, old, &Decay(DECAYS), &[id]);
+    assert!(stamp_of(&world, old, id).is_some());
+    let next = world.add(
+        crate::world::state::object::ObjectType::Area,
+        "new",
+        "new",
+        world.module(),
+        Vec3::ZERO,
+    );
+    let to = Vec3::new(6.0, 4.0, 0.0);
+    class_set_location(
+        &mut crate::game::Game::bare(&mut world),
+        id,
+        next,
+        to,
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(stamp_of(&world, old, id).is_none(), "the old area is clear immediately");
+    // The drawing can outlive the area change. Syncing the previous area must not put it back.
+    sync_drawn(&mut sync, &mut world, old, &Decay(DECAYS), &[id]);
+    assert!(stamp_of(&world, old, id).is_none());
+    class_set_location(
+        &mut crate::game::Game::bare(&mut world),
+        id,
+        old,
+        to,
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert_eq!(stamp_of(&world, old, id).map(|s| s.position), Some(to.xy()));
+    world.destroy(id).unwrap();
+    assert!(stamp_of(&world, old, id).is_none());
+}
+
 /// SetActive (0x006B5E27, 0x006B5E30) updates the grid while processing a script.
 #[test]
 fn activity_changes_block_and_open_a_route_before_frame_sync() {
@@ -783,7 +822,7 @@ fn ghost_changes_replace_the_live_footprint_before_frame_sync() {
     }
 }
 
-/// Open item W3: at the host's sync after the world's pass, the creature's movement shall stamp a drawn creature that
+/// Open item W3: at the host's sync after client movement, the creature's movement shall stamp a drawn creature that
 /// is alive and active, hard where it stands, and lift the stamp of one that has died, been made inactive or is no
 /// longer drawn. [PlaceObstacle 0x006A3BC0: 0x006A3BCC, 0x006A3BD2; the death hook 0x006B3620; SetActive 0x006B5D90; a
 /// creature gone lifted, where the engine's Destroy never lifts (DAOLib dev/PATHFINDING.md section 12, :265)]

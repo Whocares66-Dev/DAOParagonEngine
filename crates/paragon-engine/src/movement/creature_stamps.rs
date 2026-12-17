@@ -1,4 +1,4 @@
-//! The creatures' stamps on the walk grid (issue #130), once a frame after the world's pass: the rule, which creature
+//! The creatures' stamps on the walk grid (issue #130), after client root motion: the rule, which creature
 //! has a stamp, where and how, is core's ([`paragon_core::ai::movement::creature_stamps`]); this hands it the creatures
 //! drawn in the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the
 //! remote.
@@ -69,10 +69,10 @@ pub fn sync(
     let mut creatures = drawings
         .iter_mut()
         .filter_map(|(draws, mut walker)| {
-            bodies
-                .get(draws.0)
-                .ok()?
-                .for_sync(walker.as_mut().map(|w| &mut w.bypass_change_detection().controller))
+            bodies.get(draws.0).ok()?.for_sync(
+                area,
+                walker.as_mut().map(|w| &mut w.bypass_change_detection().controller),
+            )
         })
         .peekable();
     let placed = if creatures.peek().is_some() || grid.stamped_creatures().next().is_some() {

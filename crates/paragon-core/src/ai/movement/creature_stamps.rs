@@ -85,8 +85,8 @@ pub struct StampInput<'a, 's> {
 
 impl<'a, 's> StampComponentsItem<'a, 's> {
     /// Consume the stop request once, even if the creature has since died or become inactive.
-    pub fn for_sync<N>(self, mut walker: Option<&mut MovementController<N>>) -> Option<StampInput<'a, 's>> {
-        if self.object.kind != ObjectType::Creature {
+    pub fn for_sync<N>(self, area: u32, mut walker: Option<&mut MovementController<N>>) -> Option<StampInput<'a, 's>> {
+        if self.object.kind != ObjectType::Creature || self.place.area != area {
             return None;
         }
         Some(StampInput {
@@ -184,7 +184,7 @@ impl StampSync {
                     data,
                     creatures
                         .into_iter()
-                        .filter_map(|(id, walker)| StampComponentsItem::of(world, id)?.for_sync(walker)),
+                        .filter_map(|(id, walker)| StampComponentsItem::of(world, id)?.for_sync(area, walker)),
                 )
             })
     }

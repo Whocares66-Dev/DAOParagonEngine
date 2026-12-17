@@ -512,4 +512,20 @@ pub fn carry_attached(game: &mut Game<'_>, creature: u32) {
     if had || gathered {
         enter_regions(game.world, creature, set);
     }
+    // ReattachAreasOfEffect (0x006B31E3) also updates a standing creature's obstacle after
+    // the area change. The IsActive call here includes pending deactivation.
+    if game.world.walk_grid_of(creature).is_some()
+        && game.tables.controller_motion(game.world, creature).unwrap_or_default() == crate::ai::movement::Motion::Idle
+    {
+        use crate::ai::movement::{Motion, creature_stamps};
+        if game
+            .world
+            .activity(creature)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
+        {
+            creature_stamps::place_current_obstacle(game.world, game.tables, creature, Some(Motion::Idle));
+        } else {
+            creature_stamps::lift_obstacle(game.world, creature);
+        }
+    }
 }

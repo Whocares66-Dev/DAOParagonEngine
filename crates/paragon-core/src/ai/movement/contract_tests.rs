@@ -50,9 +50,9 @@
 //!   with its drawn byte already 0, so a walking one would be stepped by both the client pass and its sub-action in a
 //!   frame (`UpdateMovement` 0x006BB890 and `MoveUpdate` 0x007A9130 at 0x007A950A): read from the code, not run, not
 //!   yet decided whether a player or a script can tell; on the running-game list.
-//! - W3. Drawing movement and remaining host-only stops update the grid at frame sync. A command's own
-//!   StopMovement places its obstacle immediately (0x006A9455), as do searches, death and revival.
-//!   The pending flag is still needed when the host has only the controller, without access to the grid.
+//! - W3. Drawn movement updates the grid after client root motion, before the event drain and command
+//!   steps. The exe places each walker during its individual update. Host-only stops without access to the
+//!   grid still leave a pending request for the next client sync.
 
 use crate::ai::pathfinding::contract_support::*;
 
