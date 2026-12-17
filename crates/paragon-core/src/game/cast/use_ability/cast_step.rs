@@ -1,11 +1,11 @@
 use super::{CastPhase, Casting, Launched, PROPERTY_MANA_STAMINA, UseHost, current_of};
 use crate::game::Game;
-use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{CAST_SECONDS, Impacts, cast_impacts, impact_event, sub_action_begin};
+use crate::game::commands::animation::Blend;
 use crate::game::commands::{SUBACTION_ANIMATION, SUCCESSFUL};
 use crate::game::performing::CASTS;
-use crate::game::swing::{self, AIM_LOOP, FIRE, WITHDRAW};
+use crate::game::swing::{self, ShotStep};
 use crate::world::World;
 use crate::world::game::Data;
 
@@ -67,16 +67,14 @@ impl Casting {
                         return (self.end(host, object, status), None);
                     }
                 }
-                for (at, row, repeat, blend) in [
-                    (&mut loop_at, AIM_LOOP, true, Blend::Transition),
-                    (&mut fire_at, FIRE, false, Blend::Usual),
-                    (&mut withdraw_at, WITHDRAW, false, Blend::Transition),
+                for (at, step) in [
+                    (&mut loop_at, ShotStep::AimLoop),
+                    (&mut fire_at, ShotStep::Fire),
+                    (&mut withdraw_at, ShotStep::Withdraw),
                 ] {
                     if at.is_some_and(|t| now >= t) {
                         *at = None;
-                        if host.clip(row).is_some() {
-                            host.play(row, repeat, blend);
-                        }
+                        step.play(game, host, object);
                     }
                 }
                 let mut launched = None;
@@ -234,7 +232,17 @@ impl Casting {
             .flatten();
         let seconds = match clip {
             Some(length) => {
-                host.play(cast_anim, false, Blend::Usual);
+                // PlayAnimation (0x007A4390) uses the same Play as AttackEnd. Recording the
+                // cast here also puts it after any pause already issued in this frame.
+                crate::animation::play::played(
+                    game.world,
+                    game.tables,
+                    object,
+                    cast_anim,
+                    1.0,
+                    Blend::DEFAULT.code(),
+                    true,
+                );
                 own.as_ref().map_or(length, |own| own.command)
             }
             None => own.as_ref().map_or(CAST_SECONDS, |own| own.command),
@@ -279,10 +287,6 @@ impl Casting {
             (Some(length), Some(end_length)) => Some((now + length, end_row, end_length, false)),
             _ => None,
         };
-        // The cast clip's TransitionTo, played when it is done (Done, 0x00696C50, at 3.0).
-        if then.is_some() {
-            host.then_once(end_row);
-        }
         self.phase = CastPhase::Cast {
             impacts,
             until: now + command.max(hold),

@@ -472,6 +472,10 @@ fn attack_prepare_0x007a6150_strikes_a_side_target_with_the_turn_attack_alone() 
     );
     assert!(!host.asked.contains(&"turn_toward"));
     assert_eq!(host.played, [PENDING_TURN_RIGHT]);
+    let creature = f.game.world.creature(attacker).unwrap();
+    assert_eq!(creature.facing_asked, Some(crate::math::Vec3::ZERO));
+    let ms = (host.clips[&PENDING_TURN_RIGHT] * 1000.0).round() as i32;
+    assert_eq!(creature.root_motion.end_ms(), crate::game::sync::end_ms(0.25, ms));
 }
 
 /// Without `HasTurnAttacks`, or with the target ahead (under 45 degrees off), the attacker turns to face (39)

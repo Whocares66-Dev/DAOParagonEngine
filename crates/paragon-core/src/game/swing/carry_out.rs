@@ -42,7 +42,6 @@ pub use strike::{Strike, StrikeKind};
 
 use crate::game::carrier::CarrierHost;
 use crate::game::carry_out::sub_actions::Answer;
-use crate::game::sync::Placement;
 use crate::world::World;
 
 /// What an attack asks of its host beside what every carrier asks ([`CarrierHost`]): the attacker's body as the
@@ -56,8 +55,6 @@ pub trait AttackHost: CarrierHost {
     /// own rows, the engine's one builder `stepping::step_length_ms`): the clip and what it runs on into, up to the
     /// first loop.
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32;
-    /// The row's clip, of `seconds`, given an animation placement (`ApplyAnimationPlacement` 0x007A3370).
-    fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);
 }
 
 /// A step's failure with `status`: the trace told; the runner ends the command with the answer

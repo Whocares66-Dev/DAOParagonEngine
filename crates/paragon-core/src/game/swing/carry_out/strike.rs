@@ -4,9 +4,9 @@ use super::super::{ATTACK_SWING, AttackOrder, SwingState, check_aim};
 use super::ranged::{advance_projectile, shoot};
 use super::{AttackHost, fail};
 use crate::game::Game;
-use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::combat::attack::attack_record::Swing;
+use crate::game::commands::animation::Blend;
 use crate::game::commands::{SUBACTION_SHOT, SUBACTION_SWING, SUBACTION_TURN_ATTACK};
 use crate::game::sync::Placement;
 
@@ -134,11 +134,11 @@ fn swinging(game: &mut Game<'_>, host: &mut dyn AttackHost, object: u32, target:
     // A shot's clips' events are the animation's: they do not advance while the creature is out of the scene (the band
     // pass's show distance), so they wait for its return, while the command's own time goes on.
     s.wait_for_scene(crate::world::objects::scene::away(game.world, object));
-    while let Some(&(at, row, repeat, blend)) = s.steps.first()
+    while let Some(&(at, step)) = s.steps.first()
         && now >= at
     {
         s.steps.remove(0);
-        host.play(row, repeat, blend);
+        step.play(game, host, object);
     }
 
     advance_projectile(game, object, target, s, now);
@@ -176,12 +176,14 @@ fn pending_turn(
     }
     let seconds = host.step_seconds(f.world, object, turn.clip);
     // Sub-action 37's play at its default rate (int 7 unset: 2.5, `PlayAnimation` 0x007A4390), the usual blend.
-    host.play(turn.clip, false, Blend::Usual);
-    host.placed(
+    crate::animation::play::played(f.world, f.tables, object, turn.clip, 1.0, Blend::DEFAULT.code(), true);
+    // ApplyAnimationPlacement follows Play immediately (0x007A4390). A later
+    // command in the same step can then replace the motion as well as the clip.
+    crate::game::sync::apply_animation_placement(
+        f.world,
         object,
-        turn.clip,
-        seconds,
-        Placement {
+        (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32,
+        &Placement {
             position: None,
             facing: Some(turn.facing),
             percentage: crate::game::combat::attack::turn_toward::PENDING_TURN_BLEND,

@@ -4,21 +4,17 @@ use super::{
     Caster,
     timing::{animation_seconds_of, cast_command_seconds_of, own_cast_timing},
 };
-use crate::creature::clipset::{Next, PAUSE_ROW};
 use crate::scripting::ScriptTrace;
 use crate::scripting::attack::shot_sight;
-use crate::scripting::performer::{BLEND, TRANSITION_BLEND};
 use crate::vector::ToCore;
 use bevy::prelude::*;
-use paragon_core::game::carrier::{Blend, CarrierHost};
+use paragon_core::game::carrier::CarrierHost;
 use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::math::Vec3 as CoreVec3;
 use paragon_core::world::World;
 
-/// What core's carriers ask of their host ([`CarrierHost`]), answered by the frame and the creature's own components;
-/// `own` is what one carrier's own questions need beside (nothing for a use's [`UseHost`], the frame's arrows, sounds
-/// and root motions for an attack's, scripting/attack.rs).
-pub(in crate::scripting) struct Host<'a, 'b, X> {
+/// Shared body and scene for attack and ability commands.
+pub(in crate::scripting) struct Host<'a, 'b> {
     pub(in crate::scripting) ground: Option<&'a crate::movement::ground::Ground>,
     pub(in crate::scripting) now: f32,
     pub(in crate::scripting) ms: f32,
@@ -27,10 +23,9 @@ pub(in crate::scripting) struct Host<'a, 'b, X> {
     pub(in crate::scripting) trace: &'a mut ScriptTrace,
     pub(in crate::scripting) log: bool,
     pub(in crate::scripting) body: &'a mut Caster<'b>,
-    pub(in crate::scripting) own: X,
 }
 
-impl<X> CarrierHost for Host<'_, '_, X> {
+impl CarrierHost for Host<'_, '_> {
     fn now(&self) -> f32 {
         self.now
     }
@@ -62,25 +57,25 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         self.body.cast_events(self.install, row)
     }
 
-    fn play(&mut self, row: i32, repeat: bool, blend: Blend) {
-        if let Some((node, _)) = self.body.clip(row) {
-            let blend = match blend {
-                Blend::Usual => BLEND,
-                Blend::Transition => TRANSITION_BLEND,
-            };
-            self.body.play_with(row, node, repeat, blend);
-        }
-    }
-
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
-        let body = &mut *self.body;
-        if let (Some(performer), Some(player), Some(creature)) = (
-            body.performer.as_deref_mut(),
-            body.player.as_deref_mut(),
-            world.creature(object),
+        let (Some(holder), Some(drawing), Some(performer)) = (
+            world.entity_of(object),
+            self.body.drawing,
+            self.body.performer.as_deref_mut(),
+        ) else {
+            return;
+        };
+        // An overlay only changes the weight of its own node. Borrow the live
+        // player for that operation so no snapshot can replace the main clip.
+        let Ok([holder, mut drawing]) = world.ecs_mut().get_entity_mut([holder, drawing]) else {
+            return;
+        };
+        if let (Some(creature), Some(mut player)) = (
+            holder.get::<paragon_core::game::combat::CreatureData>(),
+            drawing.get_mut::<AnimationPlayer>(),
         ) {
             let mode = if drawn { 1 } else { 2 };
-            crate::scripting::performer::weapons::set_weapon_state(creature, performer, player, mode, self.now);
+            crate::scripting::performer::weapons::set_weapon_state(creature, performer, &mut player, mode, self.now);
         }
     }
 
@@ -131,63 +126,24 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 }
 
-impl UseHost for Host<'_, '_, ()> {
+impl UseHost for Host<'_, '_> {
     fn plays_clips(&self) -> bool {
         self.body.performer.is_some()
-    }
-
-    fn then_once(&mut self, row: i32) {
-        if let Some((node, _)) = self.body.clip(row) {
-            self.body.then(Next::once(node, row));
-        }
-    }
-
-    fn stand(&mut self) {
-        self.body.stand();
     }
 
     fn drop_walk(&mut self) {
         self.body.walker.drop_walk();
     }
 
-    fn hand_back(&mut self, until: Option<(f32, i32)>) {
-        let body = &mut *self.body;
-        let stop_if_undriven = |walker: &mut crate::world::level::Walker| {
-            if walker.driven {
-                walker.path.clear();
-                walker.next = 0;
-            } else {
-                walker.drop_walk();
-            }
-        };
-        let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
-        if let (Some(clip), Some(performer)) = (end_clip, body.performer.as_deref_mut()) {
-            stop_if_undriven(body.walker);
-            // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken
-            // over.
-            if let Some(clips) = body.transitions.as_deref_mut()
-                && clips.main() == Some(clip)
-            {
-                clips.then(Next::looping(performer.pause, PAUSE_ROW));
-            }
+    fn hand_back(&mut self, _until: Option<(f32, i32)>) {
+        // A successful UseAbilityEnd (0x00746BA0) issues no pause. AnimationDone
+        // follows the body's next row, even if the cast started in this step.
+        let walker = &mut self.body.walker;
+        if walker.driven {
+            walker.path.clear();
+            walker.next = 0;
         } else {
-            // A use with no end clip (a talent with no end row) lets its cast clip play on to its own end, where
-            // Done hands to the pause (0x00696C50), rather than cutting it at four fifths; with none playing, the
-            // pause now.
-            let playing = body.performer.is_some()
-                && match (body.player.as_deref(), body.transitions.as_deref()) {
-                    (Some(player), Some(clips)) => clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
-                        a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
-                    }),
-                    _ => false,
-                };
-            if playing {
-                stop_if_undriven(body.walker);
-                let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
-                body.then(Next::looping(pause, PAUSE_ROW));
-            } else {
-                body.stand();
-            }
+            walker.drop_walk();
         }
     }
 

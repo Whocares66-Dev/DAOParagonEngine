@@ -1,6 +1,6 @@
 //! What the carrier of a command asks of its host, whichever command it is: an attack's
 //! ([`crate::game::swing::carry_out`]) and a use's ([`crate::game::cast::use_ability`]) drive the same body through the
-//! same sub-actions (the turn to face, the draw, a clip's play), so the questions they
+//! same sub-actions (the turn to face, the draw, a clip's timing), so the questions they
 //! share are asked once, here. Each carrier's own questions are its own trait's, which extends this one.
 //!
 //! The host is the creature's body as the sub-action handler drives it (its animation object and its movement
@@ -12,14 +12,6 @@ use crate::game::combat::attack::turn_toward::TurnRun;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::state::object::place::Place;
-
-/// How the handler asks a clip to be blended in: the usual blend, or a TransitionTo's (the app's `BLEND` and
-/// `TRANSITION_BLEND`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blend {
-    Usual,
-    Transition,
-}
 
 /// What every carrier asks of its host.
 pub trait CarrierHost {
@@ -39,8 +31,6 @@ pub trait CarrierHost {
     /// The events of a cast or shot clip's row: its ability impact (7), its projectile's load (9) and launch (10),
     /// seconds in.
     fn cast_events(&self, row: i32) -> [Option<f32>; 3];
-    /// The row's clip played, looping where `repeat`; nothing where the creature has no clip for it.
-    fn play(&mut self, row: i32, repeat: bool, blend: Blend);
     /// Part of `CSSubActionHandler::SetWeaponState` (0x007A4F90), the host's: the handler with its overlay set, weapons
     /// not as asked drawn or sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such
     /// clip the combat trees changed at once); as asked, only the combat trees follow, under its guards.
@@ -152,7 +142,6 @@ pub(crate) mod recorded {
         pub playing: Option<(i32, f32, f32)>,
         /// How many of the world's plays it has heard ([`Self::hear_plays`]).
         pub heard: usize,
-        pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         /// The last ray handed to [`CarrierHost::point_sight`].
         pub last_point_ray: std::cell::Cell<Option<crate::game::combat::attack::line_of_sight::SightRay>>,
     }
@@ -179,20 +168,11 @@ pub(crate) mod recorded {
         fn step_seconds(&self, _world: &World, _object: u32, row: i32) -> f32 {
             self.clips.get(&row).copied().unwrap_or(0.0)
         }
-        fn placed(&mut self, _object: u32, row: i32, seconds: f32, placement: crate::game::sync::Placement) {
-            self.placed.push((row, seconds, placement));
-        }
     }
 
     impl crate::game::cast::use_ability::UseHost for Recorded {
         fn plays_clips(&self) -> bool {
             false
-        }
-        fn then_once(&mut self, _row: i32) {
-            self.asked.push("then_once");
-        }
-        fn stand(&mut self) {
-            self.asked.push("stand");
         }
         fn drop_walk(&mut self) {
             self.asked.push("drop_walk");
@@ -238,11 +218,6 @@ pub(crate) mod recorded {
         }
         fn cast_events(&self, _row: i32) -> [Option<f32>; 3] {
             [None; 3]
-        }
-        fn play(&mut self, row: i32, _repeat: bool, _blend: Blend) {
-            self.asked.push("play");
-            self.played.push(row);
-            self.playing = Some((row, self.now, 1.0));
         }
         fn overlay_stance(&mut self, world: &mut World, object: u32, _drawn: bool) {
             // The plays made before it are heard first, so the order asked is the order made.

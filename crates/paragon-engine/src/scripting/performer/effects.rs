@@ -7,7 +7,7 @@ mod objects;
 mod playback;
 mod sync;
 
-pub(in crate::scripting) use clips::{ability_impacts_of, start_motion};
+pub(in crate::scripting) use clips::ability_impacts_of;
 pub(in crate::scripting) use commands::begin_effect_command;
 pub(in crate::scripting) use objects::PoseObjects;
 pub(in crate::scripting) use playback::effect_poses;

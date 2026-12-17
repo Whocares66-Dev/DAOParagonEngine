@@ -162,7 +162,7 @@ pub(crate) fn clip_event_ms(install: &paragon_assets::Index, file: &str, id: u32
 
 /// The clip a creature plays for `row` (its own tree, or one lent: [`row_file`]), kept where its `.gad` holds a gob
 /// track (field 4008, `AnimClip::HasGobAnim` 0x00A38F20), as `RootMotion::Start` (0x00A65BD0) keeps it and as an
-/// effect's clip is (`effects::start_motion`); none for a clip without one, or no clip.
+/// effect's clip is; none for a clip without one, or no clip.
 pub(crate) fn row_root_clip(
     install: &paragon_assets::Index,
     tree: crate::world::level::ClipTree,

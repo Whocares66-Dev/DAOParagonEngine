@@ -5,7 +5,6 @@ mod host;
 use crate::audio::creature_sound::{ClipNames, NamedClips};
 use crate::creature::anim::ClipCache;
 use crate::creature::clipset::{ClipSet, rows_in};
-use crate::scripting::attack::MotionAsk;
 use crate::scripting::objects::Draws;
 use crate::scripting::objects::drawing_in;
 use crate::scripting::performer::Performer;
@@ -28,8 +27,7 @@ use paragon_core::world::state::object_table::ObjectId;
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`,
 /// the last call of `CCCreature::Update`), after the step's head has ended a finished success
 /// (`paragon_core::scripting::events::end_finished_command`, in the turn). The step's rule is core's; this gives it the
-/// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
-/// side turn attacks are placed.
+/// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it.
 pub(crate) fn carry_out(
     world: &mut World,
     bodies: &mut QueryState<StepBody>,
@@ -50,8 +48,7 @@ pub(crate) fn carry_out(
     let now = creature_clock(rules::rules(world));
     let log = crate::settings::Settings::in_world(world).diagnostics.script_trace;
     let focus = crate::camera::focus(world);
-    let StepOutput { motions, lines, queue } = &mut *output;
-    motions.clear();
+    let StepOutput { lines, queue } = &mut *output;
     lines.clear();
     // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
     // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
@@ -199,7 +196,6 @@ pub(crate) fn carry_out(
                 clips,
                 figure: graph.as_ref().zip(rest.as_ref()),
                 blow_target,
-                motions,
             };
             with_world_functions(rules, install, cache, talks, |f| {
                 let mut cx = StepCx {
@@ -244,21 +240,17 @@ pub(crate) fn carry_out(
             paragon_core::game::carry_out::step_object_commands(game, pass_id, update_ms);
         });
     }
-    if !motions.is_empty() {
-        let _ = world.run_system_cached_with(apply_motions, (motions, &mut *queue));
-    }
     queue.apply(world);
 }
 
 #[derive(Default)]
 pub(crate) struct StepOutput {
-    motions: Vec<MotionAsk>,
     lines: Vec<String>,
     /// Commands recorded during the turn and applied after core releases the world.
     queue: CommandQueue,
 }
 
-/// What the command step needs of the drawing, both before the turn and when applying motions.
+/// What the command step needs of the drawing before the turn.
 #[derive(QueryData)]
 #[query_data(mutable)]
 pub(crate) struct StepBody {
@@ -272,56 +264,6 @@ pub(crate) struct StepBody {
     tree: Option<&'static ClipTree>,
     graph: Option<&'static AnimationGraphHandle>,
     rest: Option<&'static ClipRest>,
-}
-
-/// What the command step needs to place a side turn attack.
-#[derive(SystemParam)]
-pub(crate) struct StepFrame<'w, 's> {
-    install: Res<'w, Install>,
-    creatures: Query<'w, 's, StepBody>,
-    objects: crate::scripting::ObjectDrawings<'w, 's>,
-}
-
-fn apply_motions(
-    (InMut(motions), InMut(queue)): (InMut<Vec<MotionAsk>>, InMut<CommandQueue>),
-    StepFrame {
-        install,
-        mut creatures,
-        objects,
-    }: super::StepFrame,
-) {
-    for MotionAsk {
-        object,
-        row,
-        seconds,
-        placement,
-    } in motions.drain(..)
-    {
-        let Some(StepBodyItem {
-            entity,
-            performer,
-            at,
-            walker,
-            tree,
-            ..
-        }) = objects.entity(object).and_then(|e| creatures.get_mut(e).ok())
-        else {
-            continue;
-        };
-        if let Some(tree) = tree {
-            queue.push(crate::scripting::performer::effects::start_motion(
-                entity,
-                &install.0,
-                tree,
-                &performer,
-                row,
-                seconds,
-                at.translation,
-                walker.orientation,
-                Some(placement),
-            ));
-        }
-    }
 }
 
 /// Animation data borrowed together when a deathblow asks for additional rows.

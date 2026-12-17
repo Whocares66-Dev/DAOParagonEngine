@@ -1,10 +1,10 @@
 use super::{CastPhase, Casting, UseHost};
 use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::game::Game;
-use crate::game::carrier::Blend;
 use crate::game::carry_out::sub_actions::Answer;
 use crate::game::cast::{conjure_loop_from, sub_action_end};
 use crate::game::commands::SUBACTION_CONJURE;
+use crate::game::commands::animation::Blend;
 use crate::game::effects::engine_adds;
 use crate::game::performing::BLEND_CODE_FIFTH;
 use crate::world::World;
@@ -52,7 +52,7 @@ impl Casting {
             && now >= at
         {
             if host.clip(row).is_some() {
-                host.play(row, true, Blend::Transition);
+                crate::animation::play::played(world, tables, object, row, 1.0, Blend::TRANSITION.code(), false);
             }
             self.phase = CastPhase::Conjure {
                 from,

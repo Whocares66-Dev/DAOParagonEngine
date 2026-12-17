@@ -54,20 +54,7 @@ pub(super) fn shot_sight(
     })
 }
 
-/// A root motion an attack asks for, put on the creature once the frame's commands are done (commands.rs).
-pub(super) struct MotionAsk {
-    pub(super) object: u32,
-    pub(super) row: i32,
-    pub(super) seconds: f32,
-    pub(super) placement: paragon_core::game::sync::Placement,
-}
-
-/// A side turn attack's root motion, applied after the carrier releases the body.
-pub(super) struct Shown<'a> {
-    pub(super) motions: &'a mut Vec<MotionAsk>,
-}
-
-impl Host<'_, '_, Shown<'_>> {
+impl Host<'_, '_> {
     /// The attacker's performer: an attack is carried out only for a creature that has one (its state is kept there
     /// between frames, commands.rs), with its player and its clips.
     fn performer(&self) -> &Performer {
@@ -78,21 +65,12 @@ impl Host<'_, '_, Shown<'_>> {
     }
 }
 
-impl AttackHost for Host<'_, '_, Shown<'_>> {
+impl AttackHost for Host<'_, '_> {
     fn built_dual_wield(&self) -> bool {
         self.performer().dual_wield
     }
 
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
         super::performer::stepping::step_seconds(self.install, self.talks, world, object, self.performer(), row)
-    }
-
-    fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement) {
-        self.own.motions.push(MotionAsk {
-            object,
-            row,
-            seconds,
-            placement,
-        });
     }
 }

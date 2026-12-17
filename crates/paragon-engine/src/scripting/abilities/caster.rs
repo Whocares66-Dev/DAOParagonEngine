@@ -1,24 +1,17 @@
 //! Read and animate the caster’s body.
 
-use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
-use crate::scripting::performer::{BLEND, Performer, weapons::play_stance};
+use crate::scripting::performer::{Performer, weapons::play_stance};
 use bevy::prelude::*;
-use paragon_core::animation::playing::PlayingRows;
 use paragon_core::world::World;
-use std::time::Duration;
 
-/// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and players where it has
-/// them.
+/// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and drawing.
 pub(in crate::scripting) struct Caster<'a> {
     pub(in crate::scripting) at: &'a Transform,
     /// The trees its animations are looked up by (its weapon set's among them), where it has a body.
     pub(in crate::scripting) tree: Option<crate::world::level::ClipTree>,
     pub(in crate::scripting) walker: &'a mut crate::world::level::Walker,
     pub(in crate::scripting) performer: Option<&'a mut Performer>,
-    pub(in crate::scripting) player: Option<&'a mut AnimationPlayer>,
-    pub(in crate::scripting) transitions: Option<&'a mut ClipSet>,
-    /// The rows its plays record (core's `PlayingRows`, on its object), with its clip set.
-    pub(in crate::scripting) rows: Option<&'a mut PlayingRows>,
+    pub(in crate::scripting) drawing: Option<Entity>,
 }
 
 impl Caster<'_> {
@@ -35,11 +28,6 @@ impl Caster<'_> {
             .filter(|p| p.clips.contains_key(&row))
             .and_then(|p| crate::scripting::performer::clips::tree_file(install, p.clips.trees(), row))
             .map_or([None; 3], |file| super::cast_events(install, &file))
-    }
-
-    /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
-    pub(in crate::scripting) fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
-        self.play_with(row, node, repeat, BLEND);
     }
 
     /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 and the attack's `AttackPrepare` (0x007A6150)
@@ -77,34 +65,5 @@ impl Caster<'_> {
                 .set_weapons_drawn(drawn, paragon_core::game::combat::combat_data::DrawnHand::Both);
         }
         None
-    }
-
-    /// What the main clip hands to when it is done (`ClipSet::then`).
-    pub(super) fn then(&mut self, next: Next) {
-        if let Some(clips) = self.transitions.as_deref_mut() {
-            clips.then(next);
-        }
-    }
-
-    /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
-    pub(super) fn play_with(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
-        if let (Some(player), Some(transitions), Some(rows)) = (
-            self.player.as_deref_mut(),
-            self.transitions.as_deref_mut(),
-            self.rows.as_deref_mut(),
-        ) {
-            let active = transitions.play(rows, player, row, node, blend);
-            if repeat {
-                active.repeat();
-            }
-        }
-    }
-
-    /// Stopped where it is, its pause playing (a Performer's; the hero's walk.rs plays its own).
-    pub(super) fn stand(&mut self) {
-        self.walker.stop_movement(true);
-        if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
-            self.play(PAUSE_ROW, pause, true);
-        }
     }
 }

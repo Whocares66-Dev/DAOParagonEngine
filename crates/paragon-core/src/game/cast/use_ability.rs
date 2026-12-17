@@ -56,14 +56,9 @@ pub struct OwnCast {
 pub trait UseHost: CarrierHost {
     /// Whether the creature has a body that plays clips (the hero's use is timed without them).
     fn plays_clips(&self) -> bool;
-    /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
-    fn then_once(&mut self, row: i32);
-    /// Stopped where it is, its pause playing.
-    fn stand(&mut self);
     /// The walk dropped where it stands (the conjure's first run with a ConjureAnim).
     fn drop_walk(&mut self);
-    /// The body handed back as the use's cast is done: with `until` (a time and a row) that end clip handing to the
-    /// pause when it is done; else its cast clip left to play out where one still plays; else the pause now.
+    /// Release the walker. The current clip and any successor belong to AnimationDone.
     fn hand_back(&mut self, until: Option<(f32, i32)>);
     /// A cast row the creature has no clip loaded for, timed from the files of its own trees; none where its trees have
     /// no clip of their own for the row.

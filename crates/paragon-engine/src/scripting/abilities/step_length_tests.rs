@@ -38,9 +38,7 @@ fn loaded_events(
         tree: None,
         walker: &mut Default::default(),
         performer: Some(performer),
-        player: None,
-        transitions: None,
-        rows: None,
+        drawing: None,
     };
     body.cast_events(install, row)
 }

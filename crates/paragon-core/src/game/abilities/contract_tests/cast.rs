@@ -151,6 +151,7 @@ fn use_step(
         let (answer, _) = state.cast(&mut f.game, host, caster);
         (!matches!(answer, Answer::Failed(_))).then_some(state)
     });
+    host.hear_plays(&world, caster);
     (left, impacts_queued(&mut world), caster, target)
 }
 
@@ -557,12 +558,8 @@ fn an_aim_plays_for_the_scripts_attack_time() {
                 assert_eq!(wait.0, until, "{}", row.case);
             }
             (CastPhase::Cast { .. }, None) => {
-                assert!(
-                    !host.played.contains(&AIM) && host.speeds.is_empty(),
-                    "{}: {:?}",
-                    row.case,
-                    host.played
-                );
+                assert_eq!(host.played, [CAST_ROW], "{}", row.case);
+                assert_eq!(host.speeds, [(CAST_ROW, 1.0)], "{}", row.case);
             }
             (_, _) => panic!("{}: another phase", row.case),
         }
@@ -901,4 +898,39 @@ fn a_saved_use_recovers_its_own_target_item_and_conjure() {
         (0.7, 345, 1.25)
     );
     assert_eq!(resumed.stance, Some(false));
+}
+
+/// AttackEnd asks for pause before a replacement command's PlayAnimation in the same frame.
+/// Both calls must reach the renderer in order, including when the cast finishes in this step.
+#[test]
+fn a_cast_after_a_ranged_pause_uses_the_same_play_stream() {
+    use crate::animation::play::{Played, played};
+    use crate::animation::playing::{PAUSE, PlayingRows};
+    use crate::game::performing::BLEND_CODE_FIFTH;
+
+    for step_ms in [0, 1200] {
+        let mut world = World::default();
+        let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
+        let holder = world.entity_of(caster).unwrap();
+        world.ecs_mut().entity_mut(holder).insert(PlayingRows::default());
+        state.row.cast_anim = CAST_ROW;
+        let mut host = Recorded {
+            clips: [(CAST_ROW, 1.2)].into_iter().collect(),
+            step_ms,
+            ..Recorded::default()
+        };
+        let tables = TableRows::default().int(crate::tables::anim_base::ID, "TransitionTo", CAST_ROW, 291);
+        rule_with(&mut world, &tables, |f| {
+            played(f.game.world, f.game.tables, caster, PAUSE, 1.0, BLEND_CODE_FIFTH, true);
+            state.cast_run(&mut f.game, &mut host, caster);
+        });
+        let shown: Vec<_> = world
+            .told_iter::<Played>()
+            .filter(|p| p.object == caster)
+            .map(|p| p.row)
+            .collect();
+        assert_eq!(shown, [PAUSE, CAST_ROW]);
+        let rows = world.playing_rows(caster).unwrap();
+        assert_eq!((rows.previous(), rows.current(), rows.next()), (PAUSE, CAST_ROW, 291));
+    }
 }

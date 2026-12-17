@@ -4,26 +4,22 @@ use super::{CommandBody, RulesWorld};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptTrace;
 use crate::scripting::abilities::{Caster, Host};
-use crate::scripting::attack::Shown;
 use crate::scripting::performer::Performer;
 use bevy::prelude::*;
 use paragon_core::animation::playing::PlayingRows;
 use paragon_core::game::Game;
-use paragon_core::game::carrier::{Blend, CarrierHost};
+use paragon_core::game::carrier::CarrierHost;
 use paragon_core::game::cast::use_ability::{OwnCast, UseHost};
 use paragon_core::game::combat::attack::line_of_sight::SightRay;
 use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::math::Vec3 as CoreVec3;
 
 /// The animation state an attack or ability carrier reads and can change while it runs rules or scripts.
-/// The drawing remains readable in Bevy during the call. Only the carrier's edits are applied afterward.
+/// Only weapon overlays are edited here. Main clips all go through core's Play
+/// in issue order. Writing a snapshot of PlayingRows or ClipSet back here would
+/// overwrite plays issued by rules or scripts during the call.
 struct CarrierAnimation {
     performer: Performer,
-    player: AnimationPlayer,
-    transitions: ClipSet,
-    rows: PlayingRows,
-    began_plays: u32,
-    next_changed: bool,
 }
 
 impl CarrierAnimation {
@@ -39,23 +35,16 @@ impl CarrierAnimation {
         performer.upper = source.upper;
         performer.drawing = source.drawing;
         performer.dual_wield = source.dual_wield;
-        let rows = world.get::<PlayingRows>(holder)?.clone();
-        Some(Self {
-            performer,
-            player: world.get::<AnimationPlayer>(drawing)?.clone(),
-            transitions: world.get::<ClipSet>(drawing)?.clone(),
-            began_plays: rows.plays(),
-            rows,
-            next_changed: false,
-        })
+        world.get::<PlayingRows>(holder)?;
+        world.get::<ClipSet>(drawing)?;
+        world.get::<AnimationPlayer>(drawing)?;
+        Some(Self { performer })
     }
 
-    fn apply(self, world: &mut RulesWorld, drawing: Entity, holder: Entity) {
+    fn apply(self, world: &mut RulesWorld, drawing: Entity) {
         let world = world.ecs_mut();
-        let mut overlay_changed = false;
         if let Some(mut performer) = world.get_mut::<Performer>(drawing) {
-            overlay_changed = performer.upper != self.performer.upper;
-            if overlay_changed {
+            if performer.upper != self.performer.upper {
                 performer.upper = self.performer.upper;
             }
             if performer.drawing != self.performer.drawing {
@@ -64,30 +53,6 @@ impl CarrierAnimation {
             if performer.stance_wanted != self.performer.stance_wanted {
                 performer.stance_wanted = self.performer.stance_wanted;
             }
-        }
-        let played = self.began_plays != self.rows.plays();
-        if played && let Some(mut rows) = world.get_mut::<PlayingRows>(holder) {
-            *rows = self.rows;
-        }
-        // A repeated overlay can reset the player's weight without changing the overlay record.
-        let overlay_weight_changed = self.performer.upper.is_some_and(|(node, ..)| {
-            let weight = |animation: &bevy::animation::ActiveAnimation| animation.weight().to_bits();
-            let before = world
-                .get::<AnimationPlayer>(drawing)
-                .and_then(|player| player.animation(node))
-                .map(weight);
-            let after = self.player.animation(node).map(weight);
-            before != after
-        });
-        if (played || overlay_changed || overlay_weight_changed)
-            && let Some(mut player) = world.get_mut::<AnimationPlayer>(drawing)
-        {
-            *player = self.player;
-        }
-        if (played || self.next_changed)
-            && let Some(mut transitions) = world.get_mut::<ClipSet>(drawing)
-        {
-            *transitions = self.transitions;
         }
     }
 }
@@ -109,13 +74,13 @@ impl CommandBody<'_> {
             command,
             now,
         );
-        animation.apply(world, self.entity, self.holder);
+        animation.apply(world, self.entity);
         seconds
     }
 }
 
 macro_rules! with_carrier {
-    ($step:ident, $game:ident, $now:ident, $ms:ident, $own:expr, $run:ident) => {{
+    ($step:ident, $game:ident, $now:ident, $ms:ident, $run:ident) => {{
         let Some(mut animation) = CarrierAnimation::read($game.world, $step.entity, $step.holder) else {
             return;
         };
@@ -129,9 +94,7 @@ macro_rules! with_carrier {
             tree: $step.clip_tree.copied(),
             walker: &mut $step.walker,
             performer: Some(&mut animation.performer),
-            player: Some(&mut animation.player),
-            transitions: Some(&mut animation.transitions),
-            rows: Some(&mut animation.rows),
+            drawing: Some($step.entity),
         };
         let mut carrier = Carrier {
             host: Host {
@@ -143,11 +106,9 @@ macro_rules! with_carrier {
                 trace: &mut trace,
                 log: $step.log,
                 body: &mut caster,
-                own: $own,
             },
             drawing: $step.entity,
             walker_changed: &mut $step.walker_changed,
-            next_changed: &mut animation.next_changed,
         };
         $run($game, &mut carrier);
         *$game.world.ecs_mut().resource_mut::<ScriptTrace>() = trace;
@@ -156,7 +117,7 @@ macro_rules! with_carrier {
             $step.carrying.blocked = blocked;
             $step.carrying_changed = true;
         }
-        animation.apply($game.world, $step.entity, $step.holder);
+        animation.apply($game.world, $step.entity);
     }};
 }
 
@@ -168,7 +129,7 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn AttackHost),
     ) {
-        with_carrier!(self, game, now, ms, Shown { motions: self.motions }, run);
+        with_carrier!(self, game, now, ms, run);
     }
 
     pub(super) fn use_ability(
@@ -178,15 +139,14 @@ impl CommandBody<'_> {
         ms: f32,
         run: &mut dyn FnMut(&mut Game<'_>, &mut dyn UseHost),
     ) {
-        with_carrier!(self, game, now, ms, (), run);
+        with_carrier!(self, game, now, ms, run);
     }
 }
 
-struct Carrier<'a, 'b, X> {
-    host: Host<'a, 'b, X>,
+struct Carrier<'a, 'b> {
+    host: Host<'a, 'b>,
     drawing: Entity,
     walker_changed: &'a mut bool,
-    next_changed: &'a mut bool,
 }
 
 macro_rules! delegate {
@@ -197,7 +157,7 @@ macro_rules! delegate {
     };
 }
 
-impl<X> CarrierHost for Carrier<'_, '_, X> {
+impl CarrierHost for Carrier<'_, '_> {
     delegate! {
         fn now([&] self) -> f32;
         fn ms([&] self) -> f32;
@@ -206,7 +166,6 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
         fn orientation([&] self) -> CoreVec3;
         fn clip([&] self, row: i32) -> Option<f32>;
         fn cast_events([&] self, row: i32) -> [Option<f32>; 3];
-        fn play([&mut] self, row: i32, repeat: bool, blend: Blend);
         fn overlay_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool);
         fn full_stance([&mut] self, world: &mut RulesWorld, object: u32, drawn: bool) -> Option<f32>;
         fn stop_left([&] self, world: &RulesWorld, object: u32) -> f32;
@@ -225,22 +184,12 @@ impl<X> CarrierHost for Carrier<'_, '_, X> {
     }
 }
 
-impl UseHost for Carrier<'_, '_, ()> {
+impl UseHost for Carrier<'_, '_> {
     delegate! {
         fn plays_clips([&] self) -> bool;
         fn own_cast_timing([&] self, world: &RulesWorld, object: u32, row: i32) -> Option<OwnCast>;
         fn cast_command_seconds([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
         fn animation_length([&] self, world: &RulesWorld, object: u32, row: i32) -> f32;
-    }
-
-    fn then_once(&mut self, row: i32) {
-        *self.next_changed |= self.host.body.clip(row).is_some();
-        self.host.then_once(row);
-    }
-
-    fn stand(&mut self) {
-        *self.walker_changed = true;
-        self.host.stand();
     }
 
     fn drop_walk(&mut self) {
@@ -250,15 +199,13 @@ impl UseHost for Carrier<'_, '_, ()> {
 
     fn hand_back(&mut self, until: Option<(f32, i32)>) {
         *self.walker_changed = true;
-        *self.next_changed = true;
         self.host.hand_back(until);
     }
 }
 
-impl AttackHost for Carrier<'_, '_, Shown<'_>> {
+impl AttackHost for Carrier<'_, '_> {
     delegate! {
         fn built_dual_wield([&] self) -> bool;
-        fn placed([&mut] self, object: u32, row: i32, seconds: f32, placement: paragon_core::game::sync::Placement);
     }
 
     fn step_seconds(&self, world: &RulesWorld, object: u32, row: i32) -> f32 {
@@ -280,7 +227,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn carrier_animation_marks_playback_changes_only_when_it_plays() {
+    fn carrier_overlay_leaves_main_playback_to_the_rules() {
         let mut world = RulesWorld::default();
         let pause = bevy::animation::graph::AnimationNodeIndex::new(0);
         let holder = world.ecs_mut().spawn_empty().id();
@@ -297,7 +244,7 @@ mod tests {
         world.ecs_mut().clear_trackers();
 
         let animation = CarrierAnimation::read(&world, drawing, holder).unwrap();
-        animation.apply(&mut world, drawing, holder);
+        animation.apply(&mut world, drawing);
 
         let ticks = world.ecs().entity(drawing);
         assert!(!ticks.get_ref::<Performer>().unwrap().is_changed());
@@ -313,31 +260,20 @@ mod tests {
         );
 
         let mut animation = CarrierAnimation::read(&world, drawing, holder).unwrap();
-        animation
-            .transitions
-            .play(
-                &mut animation.rows,
-                &mut animation.player,
-                crate::creature::clipset::PAUSE_ROW,
-                pause,
-                crate::scripting::performer::BLEND,
-            )
-            .repeat();
-        animation.apply(&mut world, drawing, holder);
+        let overlay = AnimationNodeIndex::new(1);
+        world
+            .ecs_mut()
+            .get_mut::<AnimationPlayer>(drawing)
+            .unwrap()
+            .start(pause);
+        animation.performer.upper = Some((overlay, 1.0, 0.0));
+        world.ecs_mut().get_mut::<PlayingRows>(holder).unwrap().play(257, None);
+        animation.apply(&mut world, drawing);
 
         let body = world.ecs().entity(drawing);
-        assert!(!body.get_ref::<Performer>().unwrap().is_changed());
-        let player = body.get_ref::<AnimationPlayer>().unwrap();
-        assert!(player.is_changed());
-        assert_eq!(
-            player.animation(pause).unwrap().repeat_mode(),
-            bevy::animation::RepeatAnimation::Forever
-        );
-        let transitions = body.get_ref::<ClipSet>().unwrap();
-        assert!(transitions.is_changed());
-        assert_eq!(transitions.main(), Some(pause));
-        let rows = world.ecs().entity(holder).get_ref::<PlayingRows>().unwrap();
-        assert!(rows.is_changed());
-        assert_eq!(rows.plays(), 1);
+        assert_eq!(body.get::<Performer>().unwrap().upper, Some((overlay, 1.0, 0.0)));
+        assert!(body.get::<AnimationPlayer>().unwrap().animation(pause).is_some());
+        assert!(!body.get_ref::<ClipSet>().unwrap().is_changed());
+        assert_eq!(world.ecs().get::<PlayingRows>(holder).unwrap().current(), 257);
     }
 }

@@ -3,8 +3,8 @@
 //! the rules that plan them from clip lengths and events. The command's carrier ([`carry_out`]) runs them over its
 //! host, the app, which reads the creature's clips, plays them and draws the arrows.
 
-use crate::game::carrier::Blend;
 use crate::game::carry_out::{ApproachMelee, ApproachRanged, Entry, SubAction};
+use crate::game::commands::animation::Blend;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
@@ -22,6 +22,41 @@ pub(crate) const WITHDRAW: i32 = 248;
 /// play (Eluvian's animation.played, a bandit archer at 8 m): Aim 249 at 1.044 for 1.50 s, Aim Loop 242 for 0.30 s,
 /// Fire 243 for 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
 pub(crate) const AIM_LOOP: i32 = 242;
+
+/// Fire is a new PlayAnimation sub-action. The other two are transitions from the
+/// previous clip. Attacks and aimed abilities share this sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShotStep {
+    AimLoop,
+    Fire,
+    Withdraw,
+}
+
+impl ShotStep {
+    pub(crate) fn play(
+        self,
+        game: &mut crate::game::Game<'_>,
+        host: &dyn crate::game::carrier::CarrierHost,
+        object: u32,
+    ) {
+        let (row, blend) = match self {
+            Self::AimLoop => (AIM_LOOP, Blend::TRANSITION),
+            Self::Fire => (FIRE, Blend::DEFAULT),
+            Self::Withdraw => (WITHDRAW, Blend::TRANSITION),
+        };
+        if host.clip(row).is_some() {
+            crate::animation::play::played(
+                game.world,
+                game.tables,
+                object,
+                row,
+                1.0,
+                blend.code(),
+                self == Self::Fire,
+            );
+        }
+    }
+}
 
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub(crate) const NO_SPACE: i32 = -5;
@@ -117,9 +152,8 @@ pub struct SwingState {
     /// A melee swing (the evade's gate: not a shot).
     pub melee: bool,
     pub until: f32,
-    /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when
-    /// it plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
-    pub steps: Vec<(f32, i32, bool, Blend)>,
+    /// The clips that follow the first, in order: the start time and step of each shot.
+    pub steps: Vec<(f32, ShotStep)>,
     /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
     pub aim_wait: Option<(f32, f32)>,
     /// A shot's arrow until it is loosed: none for a swing, a weapon whose ammunition makes no projectile, or once
@@ -270,14 +304,14 @@ pub(crate) struct ShotPlan {
 
 impl ShotPlan {
     /// The attack carrier's plays following Aim.
-    fn steps(&self) -> Vec<(f32, i32, bool, Blend)> {
+    fn steps(&self) -> Vec<(f32, ShotStep)> {
         [
-            (self.loop_at, AIM_LOOP, true, Blend::Transition),
-            (self.fire_at, FIRE, false, Blend::Usual),
-            (self.withdraw_at, WITHDRAW, false, Blend::Transition),
+            (self.loop_at, ShotStep::AimLoop),
+            (self.fire_at, ShotStep::Fire),
+            (self.withdraw_at, ShotStep::Withdraw),
         ]
         .into_iter()
-        .filter_map(|(at, row, repeat, blend)| Some((at?, row, repeat, blend)))
+        .filter_map(|(at, step)| Some((at?, step)))
         .collect()
     }
 }
@@ -311,7 +345,7 @@ pub(crate) fn begin_aim(
             fire_launch,
         },
     );
-    let blend = crate::game::commands::animation::Blend::DEFAULT.code();
+    let blend = Blend::DEFAULT.code();
     crate::animation::play::played(game.world, game.tables, object, AIM, plan.aim_speed, blend, true);
     plan
 }
@@ -339,8 +373,8 @@ pub(crate) fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
 /// time on it, the Aim too whatever the attack time. The arrow is made at the shot's ProjectileLoad event (9), Aim's
 /// (played at its speed) or else Fire's, held at Prop01 until Fire's ProjectileFire event (10, 0x00694EE0), and lands its blow when it arrives (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's
 /// flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
-/// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
-/// ([`Blend::Usual`]).
+/// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::TRANSITION`]), Fire the step's own play
+/// ([`Blend::DEFAULT`]).
 pub(crate) fn plan_shot(
     now: f32,
     attack_duration_ms: i32,
@@ -549,7 +583,7 @@ mod tests {
             is_swing: false,
             melee: false,
             until: 2.0,
-            steps: vec![(1.5, 7, false, Blend::Usual)],
+            steps: vec![(1.5, ShotStep::Fire)],
             aim_wait: None,
             shot: Some(Shot {
                 row: 1,
@@ -678,9 +712,9 @@ mod tests {
         assert_eq!(
             plan.steps(),
             [
-                (7.0, 242, true, Blend::Transition),
-                (7.5, 243, false, Blend::Usual),
-                (8.3, 248, false, Blend::Transition),
+                (7.0, ShotStep::AimLoop),
+                (7.5, ShotStep::Fire),
+                (8.3, ShotStep::Withdraw),
             ],
             "anim_base Aim Loop, Fire, Withdraw"
         );
@@ -695,7 +729,7 @@ mod tests {
         // A creature with no Fire clip fires nothing and has no Withdraw to play.
         let none = ShotClips { fire: None, ..clips };
         let plan = plan_shot(now, 0, 0, &none, &events);
-        assert!(plan.steps().iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
+        assert!(plan.steps().iter().all(|s| s.1 == ShotStep::AimLoop));
         assert_eq!(plan.until, 6.0);
         assert_eq!((plan.load_at, plan.launch_at), (None, None));
     }
