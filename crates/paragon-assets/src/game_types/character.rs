@@ -332,6 +332,8 @@ pub struct Look {
     pub gender: i32,
     /// A .mor with its extension, or empty.
     pub head_morph: String,
+    /// Only the hero in their own form may use the player's saved head if the named morph fails to load.
+    pub player_form: bool,
     pub hair_color: i32,
     pub skin_tint: i32,
     pub eyes_color: i32,
@@ -484,9 +486,8 @@ impl Resolved {
         let has_ammo = slots.any(|slot| slot == character::INVENTORY_AMMO);
         let mut launcher = None;
         for (at, (slot, name, look)) in entries.enumerate() {
-            // Made ammunition has no template (CCItem::CCItem in MakeAmmunition 0x006A0750).
             let mut item = if name.is_empty() {
-                look.filter(|look| look.base_item > 0).map(|_| Item::default())
+                None
             } else {
                 let cached = match templates.entry(name) {
                     Entry::Occupied(entry) => entry.into_mut(),
@@ -495,6 +496,12 @@ impl Resolved {
                 cached.clone()
             };
 
+            // SetSlotFromItem (0x00748DA0) takes the live item's fields even when it
+            // was made without a template (MakeAmmunition) or the template is missing.
+            // A template reference alone supplies no item in that case.
+            if item.is_none() && look.is_some_and(|look| look.base_item > 0) {
+                item = Some(Item::default());
+            }
             if let (Some(item), Some(look)) = (&mut item, look) {
                 if look.base_item > 0 {
                     item.base_item = look.base_item;

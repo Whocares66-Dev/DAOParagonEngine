@@ -58,7 +58,6 @@ pub(crate) struct PreparsedAreaAssets {
 pub(crate) fn prepare_area_assets_off_thread(
     install: &Index,
     definitions: &paragon_assets::Materials,
-    morphs: Option<&crate::creature::character::HeroMorphs>,
     area: &Area,
 ) -> PreparsedAreaAssets {
     let creature_looks = creature_looks_of(install, area);
@@ -75,7 +74,6 @@ pub(crate) fn prepare_area_assets_off_thread(
     let creatures_batch = prepare_creatures_batch(
         install,
         Some(definitions),
-        morphs,
         area.creatures
             .iter()
             .zip(&creature_looks)

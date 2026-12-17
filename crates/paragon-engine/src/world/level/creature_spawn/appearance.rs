@@ -74,6 +74,7 @@ pub fn creature_look_from_parts(
                 appearance,
                 gender: paragon_core::world::creature::appearance::gender(creature),
                 head_morph: String::new(),
+                player_form: false,
                 hair_color: 0,
                 skin_tint: 0,
                 eyes_color: 0,

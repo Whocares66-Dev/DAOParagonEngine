@@ -7,7 +7,7 @@ use paragon_core::animation::character::{
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
 
-use super::morph::{HeroMorphs, morph_bytes};
+use super::morph::{EMBEDDED_MORPH_NAME, HeroMorphs};
 use super::{CharacterParts, WeaponPart};
 use crate::scripting::install_data::InstallData;
 
@@ -83,7 +83,7 @@ fn resolution_error(message: String) -> String {
 pub fn assemble_look(install: &Index, look: &Look, morphs: Option<&HeroMorphs>) -> Result<CharacterParts, String> {
     let resolved = Resolved::resolve_look(install, look)
         .map_err(|e| resolution_error(format!("appearance {}: {e}", look.appearance)))?;
-    Ok(parts_of(install, resolved, morphs))
+    Ok(parts_of(install, resolved, morphs.filter(|_| look.player_form)))
 }
 
 /// A text cell of a merged table, none where it is empty.
@@ -185,9 +185,14 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
     if !build_appearance_model_takes_head(kind) {
         return parts;
     }
+    // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
+    // .mop (see the one-model branch above).
+    if resolved.parts || !is_head_preset(&resolved.head_morph) {
+        head_morph(install, &resolved, morphs, &mut parts);
+    }
     // A creature without a head morph: its head's parts from its template (core's Head, from
     // the PartList), each the helmet leaves: face, eyes, hair, beard.
-    if resolved.head_morph.is_empty() {
+    if parts.head.is_none() {
         let kept = [
             resolved.face && !resolved.full_face,
             true,
@@ -200,11 +205,6 @@ fn parts_of(install: &Index, mut resolved: Resolved, morphs: Option<&HeroMorphs>
                 parts.pieces.push(found);
             }
         }
-    }
-    // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
-    // .mop (see the one-model branch above).
-    if resolved.parts || !is_head_preset(&resolved.head_morph) {
-        head_morph(install, &resolved, morphs, &mut parts);
     }
     parts
 }
@@ -244,7 +244,19 @@ fn head_morph(install: &Index, resolved: &Resolved, morphs: Option<&HeroMorphs>,
                 .read(&resolved.head_morph)
                 .and_then(|bytes| Morph::compose(install, &bytes)),
             None => {
-                morph_bytes(install, morphs, &morph_file(&resolved.head_morph)).and_then(|bytes| Morph::parse(&bytes))
+                // BuildAppearanceModel (0x006C0DE0) checks the result of GetHeadMorph, not just
+                // the name. A missing add-in or an editor-only name can leave a valid saved head.
+                let saved = morphs.map(HeroMorphs::hero_morph_bytes).filter(|b| !b.is_empty());
+                let named = || {
+                    install
+                        .read(&morph_file(&resolved.head_morph))
+                        .and_then(|bytes| Morph::parse(&bytes))
+                };
+                match saved {
+                    Some(bytes) if resolved.head_morph == EMBEDDED_MORPH_NAME => Morph::parse(bytes),
+                    Some(bytes) => named().or_else(|_| Morph::parse(bytes)),
+                    None => named(),
+                }
             }
         };
         match read {

@@ -1,5 +1,5 @@
 use bevy::prelude::Resource;
-use paragon_assets::{Index, Morph};
+use paragon_assets::Morph;
 use std::sync::Arc;
 
 /// The name the saved hero's morph goes by.
@@ -34,7 +34,7 @@ struct MadeHead {
 pub struct HeroMorphs {
     /// The save's morph field for the hero (SavegamePlayerMorph, 16950): the head morph a loaded save carries
     /// (savegame.rs) or creation committed (`commit_head_morph`), under the name `hero_look` gives it.
-    embedded: Option<Arc<(String, Vec<u8>)>>,
+    embedded: Option<Arc<Vec<u8>>>,
     /// The head character creation's sliders made last (gui_appearance.rs), under its name, with its morph file: the
     /// engine's editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count
     /// (0x00802E60, DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written
@@ -77,9 +77,16 @@ impl HeroMorphs {
         self.set_saved_morph(bytes);
     }
 
+    /// The saved file follows the incoming hero. Drop the old editor preview and keep the process-wide
+    /// composition counter (0x00C3930C) across module changes.
+    pub(crate) fn load_saved_head(&mut self, incoming: Self) {
+        self.make_head(None);
+        self.embedded = incoming.embedded;
+    }
+
     /// Replace just the save field, keeping the working head on the figure.
     pub(crate) fn set_saved_morph(&mut self, bytes: Vec<u8>) {
-        self.embedded = (!bytes.is_empty()).then(|| Arc::new((EMBEDDED_MORPH_NAME.to_owned(), bytes)));
+        self.embedded = (!bytes.is_empty()).then(|| Arc::new(bytes));
     }
 
     /// Keeps the head the sliders made and its morph file, under a new name ([`compose_morph_name`]); none lets it go
@@ -112,29 +119,10 @@ impl HeroMorphs {
     /// (`CommitHeadMorph` 0x00803000 is the field's writer; a head the sliders made and the page did not commit is not
     /// in it), else the one the loaded save held; empty where there is none.
     pub fn hero_morph_bytes(&self) -> &[u8] {
-        self.embedded.as_deref().map_or(&[], |(_, bytes)| bytes.as_slice())
+        self.embedded.as_deref().map_or(&[], Vec::as_slice)
     }
 
     pub(super) fn embedded_morph(&self) -> Option<String> {
-        self.embedded.as_deref().map(|(name, _)| name.clone())
+        self.embedded.as_ref().map(|_| EMBEDDED_MORPH_NAME.to_owned())
     }
-
-    fn embedded_bytes(&self, name: &str) -> Option<&[u8]> {
-        self.embedded
-            .as_deref()
-            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, bytes)| bytes.as_slice())
-    }
-}
-
-/// A morph's file: the saved hero's embedded one, else the install's.
-pub(super) fn morph_bytes(
-    install: &Index,
-    morphs: Option<&HeroMorphs>,
-    name: &str,
-) -> Result<Vec<u8>, paragon_assets::Error> {
-    if let Some(bytes) = morphs.and_then(|m| m.embedded_bytes(name)) {
-        return Ok(bytes.to_vec());
-    }
-    install.read(name)
 }

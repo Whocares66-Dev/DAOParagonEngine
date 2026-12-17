@@ -162,26 +162,13 @@ fn take_the_load(world: &mut World) {
 /// save tree; or the start menu, with no module loaded, the game's camera on and the start-up movies before it.
 fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start_menu: bool) {
     if let Some(l) = loaded {
-        // The hero starts where the save left it, facing as it did.
         info!("loaded game {}", l.name);
-        let h_pos = l.save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
-        let h_ori = l
-            .save
-            .hero
-            .as_ref()
-            .and_then(|h| h.orientation)
-            .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-        app.insert_resource(world::level::StartAt(
-            Some(Vec2::new(h_pos[0], h_pos[1])),
-            Some(save::savegame::saved_objects::hero_turn(h_ori)),
-        ));
-        app.insert_resource(world::level::module_events::ModuleLoaded::RESTORED);
-        let tree = match l.raw.clone() {
-            Some(raw) => save::savegame::SaveTree::of_file(l.save.clone(), raw),
-            None => save::savegame::SaveTree::of(l.save.clone()),
-        };
-        app.insert_resource(tree);
-        app.insert_resource(l);
+        let path = save::savegame::save_path(&l.name);
+        save::savegame::loading::install_saved_game(app.world_mut(), l);
+        // As in finish_save_load, restore mod state after building the area and before the first Update.
+        app.add_systems(PostStartup, move |world: &mut World| {
+            crate::mods::cosave::load_cosave(world, path.as_deref());
+        });
     } else if start_menu {
         // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's
         // explore camera follows the hero creation makes.
@@ -199,6 +186,77 @@ fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start
 mod tests {
     use super::*;
     use paragon_core::gui::{GameMode, Interface, mode_effects::LoadKind};
+
+    #[test]
+    fn startup_load_keeps_hero_and_companion_animations_before_their_first_draw() {
+        use paragon_core::world::state::object::ObjectType;
+        use paragon_formats::save::{Save, SavedCreature, SavedParty};
+
+        let mut app = App::new();
+        let rules = RulesWorld::install(app.world_mut());
+        let companion = rules.add(
+            ObjectType::Creature,
+            "companion",
+            "companion",
+            rules.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        let saved = |id, row| SavedCreature {
+            id: Some(id),
+            looping_animation: Some(row),
+            ..default()
+        };
+        let mut file = Save::from_parts(
+            default(),
+            saved(rules.hero(), 912),
+            SavedParty {
+                pool: vec![saved(companion, 802)],
+                ..default()
+            },
+            vec![],
+            0,
+            companion,
+        );
+        let loaded = save::savegame::LoadedGame {
+            name: "startup".into(),
+            save: file.clone().into(),
+            story: default(),
+            raw: None,
+        };
+        insert_start(&mut app, Some(loaded), false);
+
+        file.hero.as_mut().unwrap().looping_animation = None;
+        file.party.as_mut().unwrap().pool[0].looping_animation = None;
+        save::capture::looping::snapshot(app.world()).apply_save(&mut file);
+        assert_eq!(file.hero.unwrap().looping_animation, Some(912));
+        assert_eq!(file.party.unwrap().pool[0].looping_animation, Some(802));
+    }
+
+    #[test]
+    fn startup_load_signals_mod_restore_after_startup_even_without_a_sidecar() {
+        use paragon_core::modding::ModCoreEvents;
+        use paragon_plugin::hooks::ModSaveLifecycle;
+        use paragon_plugin::options::ModCoSave;
+
+        let mut app = App::new();
+        let loaded = save::savegame::LoadedGame {
+            name: "no-sidecar".into(),
+            save: default(),
+            story: default(),
+            raw: None,
+        };
+        insert_start(&mut app, Some(loaded), false);
+        app.init_resource::<ModSaveLifecycle>().init_resource::<ModCoreEvents>();
+        let mut prior = ModCoSave::default();
+        prior.write("prior", &true).unwrap();
+        app.insert_resource(prior);
+
+        app.world_mut().run_schedule(PostStartup);
+
+        assert!(app.world().resource::<ModSaveLifecycle>().restoring);
+        assert!(app.world().resource::<ModCoSave>().entries().is_empty());
+        assert!(app.world_mut().resource_mut::<ModCoreEvents>().take_game_loaded());
+    }
 
     #[test]
     fn startup_publishes_the_save_load_before_building_the_level() {

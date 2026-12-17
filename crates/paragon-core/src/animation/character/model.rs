@@ -126,9 +126,7 @@ pub fn build_appearance_model_takes_player_morph(appearance: i32, original: Opti
 /// (0x00674C80) keeps the name (`CopyFrom`, then an empty `morphRef`), so only the named morph, and with none the head
 /// is the shape's own, of its head rows in its worksheets (`PartModelName` 0x0074AB40, kind `h`: the Fade's spirit
 /// form is an arcane horror with the arcane horror's head).
-///
-/// Left: a named morph the install lacks loads none in the exe, which then takes the save's; here the name is kept
-/// and the host finds no such morph.
+/// The host tries the saved file if reading the selected named resource fails.
 pub fn hero_head_morph(own_appearance: bool, embedded: Option<String>, named: Option<String>) -> String {
     named
         .filter(|name| !name.is_empty())

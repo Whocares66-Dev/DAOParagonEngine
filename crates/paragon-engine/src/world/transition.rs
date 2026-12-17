@@ -592,7 +592,6 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
     let definitions = world
         .get_resource::<crate::world::level::MaterialDefinitions>()
         .map(|d| d.0.clone());
-    let hero_morphs = world.get_resource::<crate::creature::character::HeroMorphs>().cloned();
     let detail = world
         .get_resource::<Interface>()
         .map_or(0, |ui| ui.graphics_detail_level);
@@ -622,12 +621,7 @@ fn spawn_area_background_prep(world: &World, tag: &str) -> Task<Result<PreparedA
                 } else {
                     preview.select_creatures(detail);
                 }
-                prepared.area_assets = Some(area_contents::prepare_area_assets_off_thread(
-                    &install,
-                    defs,
-                    hero_morphs.as_ref(),
-                    &preview,
-                ));
+                prepared.area_assets = Some(area_contents::prepare_area_assets_off_thread(&install, defs, &preview));
             }
             Ok(prepared)
         })

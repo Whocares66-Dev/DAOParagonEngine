@@ -5,6 +5,7 @@
 
 use super::{ScriptCache, with_world_functions};
 use crate::conversation::dialogue::talks::Talks;
+use crate::creature::character::HeroMorphs;
 use bevy::prelude::*;
 use paragon_core::world::ActiveModule;
 
@@ -44,7 +45,8 @@ pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
 
 /// `world` made the app's rules' world, in place of the one it held (core's `World::move_into`): its objects and state
 /// moved in, the app's own entities and resources kept.
-pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
+pub(crate) fn rules_into(app: &mut World, mut world: paragon_core::world::World) {
+    transfer_hero_morph(app, &mut world);
     world.move_into(app);
     replaced(app);
 }
@@ -52,9 +54,20 @@ pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
 /// Part of `CClientExoApp::UnloadModule` (0x005D6A50): core's `World::unload_module` over the app's rules' world, `made`
 /// the next module's world in place of the one the app held (a load, a new game), the process's own kept, and the
 /// replacement counted.
-pub(crate) fn unload_module(app: &mut World, made: paragon_core::world::World) {
+pub(crate) fn unload_module(app: &mut World, mut made: paragon_core::world::World) {
+    transfer_hero_morph(app, &mut made);
     rules_mut(app).unload_module(made);
+    // ScriptDelivery came from the prepared world. Party placement needs the installed tables
+    // for collision and effect reapplication before the next frame's ensure_script_host.
+    super::refresh_script_host_now(app);
     replaced(app);
+}
+
+/// Core only moves its own resources. Take the saved head from the incoming world before core consumes it.
+/// A fresh game has no saved head and must leave the creation paperdoll free of the previous hero's face (#301).
+fn transfer_hero_morph(app: &mut World, incoming: &mut paragon_core::world::World) {
+    let saved = incoming.ecs_mut().remove_resource::<HeroMorphs>().unwrap_or_default();
+    app.get_resource_or_init::<HeroMorphs>().load_saved_head(saved);
 }
 
 /// How many times the app's rules' world has been replaced ([`rules_into`], [`unload_module`]), wrapping: a reader that
@@ -111,6 +124,69 @@ pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn saved_hero(bytes: &[u8]) -> paragon_core::world::World {
+        let mut world = paragon_core::world::World::default();
+        world
+            .ecs_mut()
+            .get_resource_or_init::<HeroMorphs>()
+            .embed_morph(bytes.to_vec());
+        world
+    }
+
+    #[test]
+    fn rules_into_installs_the_saved_hero_morph_at_startup() {
+        let mut app = World::new();
+        rules_into(&mut app, saved_hero(b"saved head"));
+        assert_eq!(app.resource::<HeroMorphs>().hero_morph_bytes(), b"saved head");
+    }
+
+    #[test]
+    fn unload_module_replaces_the_hero_and_keeps_the_composed_name_counter() {
+        let mut app = World::new();
+        rules_into(&mut app, saved_hero(b"first"));
+        let compose = |app: &mut World| {
+            let mut morphs = app.resource_mut::<HeroMorphs>();
+            let morph = paragon_assets::Morph {
+                parts: vec!["face".into()],
+                tints: Vec::new(),
+                meshes: Vec::new(),
+                bones: Vec::new(),
+                parameters: Vec::new(),
+            };
+            morphs.make_head(Some((morph, b"working head".to_vec())));
+            morphs.made_head()
+        };
+        assert_eq!(compose(&mut app).as_deref(), Some("Head_Morph0"));
+
+        unload_module(&mut app, saved_hero(b"second"));
+        let loaded = app.resource::<HeroMorphs>();
+        assert_eq!(loaded.hero_morph_bytes(), b"second");
+        assert!(loaded.made_head().is_none());
+        assert_eq!(compose(&mut app).as_deref(), Some("Head_Morph1"));
+
+        unload_module(&mut app, paragon_core::world::World::default());
+        let fresh = app.resource::<HeroMorphs>();
+        assert!(fresh.hero_morph_bytes().is_empty());
+        assert!(fresh.made_head().is_none());
+        assert_eq!(compose(&mut app).as_deref(), Some("Head_Morph2"));
+    }
+
+    #[test]
+    fn module_replacement_has_installed_tables_before_the_next_frame() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut app = World::new();
+        rules_into(&mut app, paragon_core::world::World::default());
+        app.insert_resource(crate::world::level::Install(install));
+        app.init_resource::<ScriptCache>();
+        crate::scripting::refresh_script_host_now(&mut app);
+
+        unload_module(&mut app, paragon_core::world::World::default());
+
+        assert!(rules_mut(&mut app).with_installed_tables(|game| game.tables.has_install()));
+    }
 
     /// Fixture: the time the call sets.
     const SET_AT: f64 = 5.0;

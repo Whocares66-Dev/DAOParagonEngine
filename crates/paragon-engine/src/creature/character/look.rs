@@ -1,6 +1,6 @@
 use paragon_assets::{Index, Look, LookItem};
 use paragon_core::animation::character::{build_appearance_model_takes_player_morph, cut_keeps, saved_morph_name};
-use paragon_formats::template::{AppearanceData, InventoryEntry, Template};
+use paragon_formats::template::{AppearanceData, Template};
 
 use super::morph::HeroMorphs;
 
@@ -108,7 +108,9 @@ pub fn hero_look_from_parts(
 ) -> Option<Look> {
     (appearance > 0).then(|| {
         worn_in_cut(Some(creature), &mut equipment);
+        let player_form = build_appearance_model_takes_player_morph(appearance, creature.original_appearance);
         Look {
+            player_form,
             appearance,
             gender: paragon_core::world::creature::appearance::gender(Some(creature)),
             // The hero's head morph: CharGen sliders' in-memory head first, else core's `hero_head_morph` (the
@@ -116,7 +118,7 @@ pub fn hero_look_from_parts(
             // save's embedded morph in its own appearance; none leaves the head to the model).
             head_morph: morphs.and_then(HeroMorphs::made_head).unwrap_or_else(|| {
                 paragon_core::animation::character::hero_head_morph(
-                    build_appearance_model_takes_player_morph(appearance, creature.original_appearance),
+                    player_form,
                     morphs.and_then(HeroMorphs::embedded_morph),
                     saved_morph_name(&creature.morph_name).map(str::to_owned),
                 )
@@ -153,6 +155,7 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
         }
     }
     Some(Look {
+        player_form: false,
         appearance: look
             .as_ref()
             .and_then(AppearanceData::appearance_type)
@@ -171,50 +174,15 @@ pub fn template_look(install: &Index, utc: &str, equipment: Option<Vec<LookItem>
         tattoo: i32::from(look.as_ref().and_then(AppearanceData::tattoo).unwrap_or_default()),
         head_rows,
         equipment: {
-            // When live worn items are supplied (`Some`), the template's item is only a fallback for an absent
-            // item in the same slot; an empty list means the creature is wearing nothing. When `None` (no live
-            // creature), fall back to the template's starting equipment list.
-            let mut equipment = match equipment {
-                None => {
-                    let started = creature.equip_item_list();
-                    let mut list = Vec::with_capacity(started.len());
-                    list.extend(
-                        started
-                            .into_iter()
-                            .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?))),
-                    );
-                    list
-                }
-                Some(mut list) => {
-                    let mut started = None;
-                    let mut file = String::new();
-                    list.retain_mut(|item| {
-                        if item.template.is_empty() {
-                            return true;
-                        }
-                        item.template.as_str().clone_into(&mut file);
-                        file.push_str(".uti");
-                        match install.read_with_campaign_fallback(&file) {
-                            Ok(_) => return true,
-                            Err(e) if e.is_read_error() => return true,
-                            Err(_) => {}
-                        }
-                        let entries = started.get_or_insert_with(|| creature.equip_item_list());
-                        let fallback = entries
-                            .iter()
-                            .rev()
-                            .filter(|entry| entry.id() as i32 == item.slot)
-                            .find_map(InventoryEntry::resource);
-                        if let Some(template) = fallback {
-                            *item = LookItem::of_template(item.slot, template);
-                            true
-                        } else {
-                            false
-                        }
-                    });
-                    list
-                }
-            };
+            // RebuildAppearanceFromEquipment (0x006C1BF0) clears slots and repopulates them
+            // from the equipped items. Only a figure without live equipment reads the starter list.
+            let mut equipment = equipment.unwrap_or_else(|| {
+                creature
+                    .equip_item_list()
+                    .into_iter()
+                    .filter_map(|entry| Some(LookItem::of_template(entry.id() as i32, entry.resource()?)))
+                    .collect()
+            });
             // The last accepted entry for each slot wins, and the resolver receives slots in ascending order.
             equipment.reverse();
             equipment.sort_by_key(|item| item.slot);

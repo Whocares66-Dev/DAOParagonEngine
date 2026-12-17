@@ -442,6 +442,7 @@ mod hero_redraw_tests {
             appearance,
             gender: 1,
             head_morph: String::new(),
+            player_form: false,
             hair_color: 0,
             skin_tint: 0,
             eyes_color: 0,

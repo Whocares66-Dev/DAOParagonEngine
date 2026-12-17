@@ -383,10 +383,6 @@ pub(crate) fn switch_campaign_if_needed(
             }
             rules::unload_module(world, fresh);
             clear_area_list(world);
-            crate::scripting::refresh_script_host_now(world);
-            if let Some(mut morphs) = world.get_resource_mut::<crate::creature::character::HeroMorphs>() {
-                morphs.embed_morph(Vec::new());
-            }
             if let Some(area) = stage {
                 spawn_held_stage(world, area)?;
             }
@@ -487,7 +483,6 @@ pub(crate) fn spawn_save_background_prep(
     let definitions = world
         .get_resource::<crate::world::level::MaterialDefinitions>()
         .map(|d| d.0.clone());
-    let hero_morphs = world.get_resource::<crate::creature::character::HeroMorphs>().cloned();
     let save = loaded.save.clone();
     let raw = loaded.raw.clone();
     let detail = world.resource::<Interface>().graphics_detail_level;
@@ -505,12 +500,7 @@ pub(crate) fn spawn_save_background_prep(
             let mut prepared =
                 PreparedAreaLoad::prepare_level(&install, definitions.as_deref(), area, collision_enabled)?;
             prepared.area_assets = definitions.as_deref().map(|defs| {
-                crate::world::level::area_contents::prepare_area_assets_off_thread(
-                    &install,
-                    defs,
-                    hero_morphs.as_ref(),
-                    &prepared.area,
-                )
+                crate::world::level::area_contents::prepare_area_assets_off_thread(&install, defs, &prepared.area)
             });
             Ok(prepared)
         })
@@ -532,6 +522,31 @@ fn teardown_session(world: &mut World, operation: &str) {
     crate::world::transition::despawn_level(world);
 }
 
+/// Install the saved state kept by the host before either startup or an in-game load builds the level.
+/// Keep the party's animation rows until each creature is drawn, including companions left in camp.
+pub(crate) fn install_saved_game(world: &mut World, loaded: LoadedGame) {
+    use crate::world::level::{ModuleLoaded, StartAt};
+
+    let save = &loaded.save;
+    world.insert_resource(ModuleLoaded::RESTORED);
+    let h_pos = save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
+    let h_ori = save
+        .hero
+        .as_ref()
+        .and_then(|h| h.orientation)
+        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
+    let turn = hero_turn(h_ori);
+    world.insert_resource(StartAt(Some(Vec2::new(h_pos[0], h_pos[1])), Some(turn)));
+    let tree = match loaded.raw.clone() {
+        Some(raw) => SaveTree::of_file(save.clone(), raw),
+        None => SaveTree::of(save.clone()),
+    };
+    world.insert_resource(tree);
+    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(save));
+    world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
+    world.insert_resource(loaded);
+}
+
 /// Teardown and level spawn step of a saved game load's atomic swap: tear down conversations/cutscenes/level,
 /// unload the old script world and install the save's script world, populate area resources, and spawn the level.
 pub(crate) fn teardown_and_level_from_save(
@@ -541,10 +556,9 @@ pub(crate) fn teardown_and_level_from_save(
     grade: Option<crate::render::grade::AreaGrade>,
     level_assets: Option<crate::world::level::layout::PreparsedLevel>,
 ) -> Result<(), (i32, String)> {
-    use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName, ModuleLoaded, StartAt};
+    use crate::world::level::{AreaToShow, Install, LevelBounds, LevelName};
 
     let install = world.resource::<Install>().0.clone();
-    let save = loaded.save.clone();
     // The conversations asked and waiting go with the world (#245: Jowan's wake-up, asked in the mage origin's tower
     // behind its opening cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's
     // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode
@@ -570,31 +584,14 @@ pub(crate) fn teardown_and_level_from_save(
     // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
     clear_area_list(world);
-    world.insert_resource(ModuleLoaded::RESTORED);
-    let h_pos = save.hero.as_ref().and_then(|h| h.position).unwrap_or([0.0; 3]);
-    let h_ori = save
-        .hero
-        .as_ref()
-        .and_then(|h| h.orientation)
-        .unwrap_or([0.0, 0.0, 0.0, 1.0]);
-    let turn = hero_turn(h_ori);
+    install_saved_game(world, loaded);
     world.insert_resource(crate::render::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
-    world.insert_resource(StartAt(Some(Vec2::new(h_pos[0], h_pos[1])), Some(turn)));
     // The game loaded is played through its explore camera, behind the hero (#180): a load into the level viewer's
     // free camera left it where the viewer had it, over the level's middle.
     world.resource_mut::<crate::camera::GameCamera>().set_on(true);
     world.insert_resource(AreaToShow(Some(area)));
-    let tree = match loaded.raw.clone() {
-        Some(raw) => SaveTree::of_file(save.clone(), raw),
-        None => SaveTree::of(save.clone()),
-    };
-    world.insert_resource(tree);
-    // The rows the hero and the pool were saved looping, played when each is drawn (#571); the last game's go with it.
-    world.insert_resource(crate::scripting::performer::play_rows::LoopingRows::of_party(&save));
-    world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
-    world.insert_resource(loaded);
     if let Some(level_assets) = level_assets {
         world.insert_resource(level_assets);
     }
@@ -654,12 +651,6 @@ pub fn start_over(world: &mut World) -> Result<(), String> {
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
     // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
-    // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
-    // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old
-    // hero's face, #301).
-    world
-        .get_resource_or_init::<crate::creature::character::HeroMorphs>()
-        .embed_morph(Vec::new());
     clear_area_list(world);
     spawn_held_stage(world, area)
 }

@@ -107,6 +107,30 @@ fn alistair() {
 }
 
 #[test]
+fn a_missing_item_does_not_restore_the_creatures_starting_armour() {
+    let Some(install) = crate::test_support::install() else {
+        return;
+    };
+    let missing = LookItem::of_template(4, "missing_gear_525");
+    let look = template_look(&install, ALISTAIR, Some(vec![missing.clone()])).unwrap();
+    assert_eq!(Resolved::resolve_look(&install, &look).unwrap().body[0], "hm_arm_nuda");
+
+    // An existing item can still supply its slot data independently of the template.
+    let bytes = install.read("gen_im_arm_cht_med_spl.uti").unwrap();
+    let item = paragon_formats::character::item_of(&paragon_formats::gff3::File::parse(&bytes).unwrap()).unwrap();
+    let live = LookItem {
+        base_item: item.base_item,
+        variation: item.variation,
+        material: 50,
+        ..missing
+    };
+    let look = template_look(&install, ALISTAIR, Some(vec![live])).unwrap();
+    let resolved = Resolved::resolve_look(&install, &look).unwrap();
+    assert_eq!(resolved.body[0], "hm_arm_medd");
+    assert_eq!(resolved.body_items[0], Some((50, 0)));
+}
+
+#[test]
 fn alistair_chest_template_failure_reaches_both_assembly_paths() {
     const UTC: &str = "gen00fl_alistair";
     const CHEST: &str = "gen_im_arm_cht_med_spl";
