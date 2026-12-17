@@ -1,5 +1,4 @@
 use crate::game::combat::CreatureData;
-use crate::game::combat::attack::deathblow_start::combat_humanoid_look;
 use crate::game::combat::attack::reach;
 use crate::game::combat::melee_ring;
 use crate::game::items::equipment;
@@ -73,10 +72,7 @@ pub fn within_approach_range(
         (target_position, 0.0)
     };
     let mover_appearance = appearance(mover);
-    // The type check avoids fetching the owned CombatModelTree string for an unarmed or melee fighter.
-    if matches!(equipment::main_hand_type(world, tables, me), Some(5 | 6))
-        && combat_humanoid_look(tables, mover_appearance)
-    {
+    if equipment::ranged_weapon(world, tables, me, Some(mover_appearance)).is_some() {
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };

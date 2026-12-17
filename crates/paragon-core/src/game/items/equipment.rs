@@ -28,7 +28,7 @@ pub(super) use stats::{add_stat_modifiers, add_stats, remove_stat_modifiers, rem
 pub(crate) use stats::{item_stat, scale_equipped_items};
 pub(crate) use weapons::{
     ability_projectile, ammunition, ammunition_base_item, main_hand_piercing, main_hand_type, ranged_attack_range,
-    weapon_column, weapon_projectile, weapon_projectile_crust, weapon_projectile_offset,
+    ranged_weapon, weapon_column, weapon_projectile, weapon_projectile_crust, weapon_projectile_offset,
 };
 pub use weapons::{get_piercing_type, has_ranged_weapon};
 
