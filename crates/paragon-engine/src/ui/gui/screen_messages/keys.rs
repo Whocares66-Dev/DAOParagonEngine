@@ -1,7 +1,6 @@
 use crate::ui::gui::scene_host::QuickSaveKey;
 use crate::ui::gui::{Messages, SharedTree};
 use bevy::prelude::*;
-use paragon_core::gui::full_screen::Screen;
 
 /// Dispatch the bindings in the order InputMapper::Dispatch (0x0087D690) delivered them.
 /// CollectMessages (0x0087C950) already checked the mode, cursor and movie contexts before
@@ -34,11 +33,6 @@ pub(in crate::ui::gui) fn screen_keys(
     let mut out = messages.0.lock().unwrap();
     for m in keys.read() {
         match *m {
-            // The loot panel's hide also checks for emptied body bags (Container.InventoryClosedMessage,
-            // 0x0074E8D0). A pop over it leaves the container open.
-            KeyMessage::PopGUIScreen if tree.container.is_some() && tree.full_screens.ids() == [Screen::Inventory] => {
-                out.push("GUI.HideFullScreenGUI".into());
-            }
             KeyMessage::PopGUIScreen => out.push("PopGUIScreenMessage".into()),
             KeyMessage::ToggleScreen(scene) => out.push(format!("ToggleFullScreenGUIMessage {scene}")),
             KeyMessage::CycleScreen(right) => out.push(
@@ -74,6 +68,7 @@ pub(in crate::ui::gui) fn screen_keys(
 mod tests {
     use super::*;
     use crate::input::KeyMessage;
+    use paragon_core::gui::full_screen::Screen;
     use paragon_core::input::bindings::{ActionKeys, Event as InputEvent, Mapper};
     use paragon_core::input::contexts::{ContextCommand, apply};
     use paragon_core::input::modes::{InputModes, Slot};
@@ -157,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn popping_a_screen_over_loot_leaves_the_container_open() {
+    fn escape_pops_one_screen_even_when_loot_is_open() {
         let mut app = game();
         let mut modes = InputModes::default();
         modes.activate(Slot::GameMode, Group::GameModeGUI);
@@ -170,7 +165,7 @@ mod tests {
         }
         assert_eq!(press(&mut app, &modes, &escape), ["PopGUIScreenMessage"]);
         app.world().resource::<SharedTree>().lock().full_screens.pop();
-        assert_eq!(press(&mut app, &modes, &escape), ["GUI.HideFullScreenGUI"]);
+        assert_eq!(press(&mut app, &modes, &escape), ["PopGUIScreenMessage"]);
     }
 
     #[test]

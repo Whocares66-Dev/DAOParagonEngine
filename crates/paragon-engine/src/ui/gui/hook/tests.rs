@@ -271,6 +271,43 @@ fn party_movie() -> (App, Hook, u32, u32) {
     (app, hook, hero, follower)
 }
 
+#[test]
+fn only_the_loot_panels_close_message_marks_an_empty_bag_noninteractive() {
+    use crate::ui::scenes::{SceneChange, hooks};
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::world::state::object::ObjectType;
+
+    for explicit_close in [false, true] {
+        let (mut app, mut hook, hero, _) = party_movie();
+        hook.movie = Screen::Inventory.movie().into();
+        app.add_message::<SceneChange>();
+        let world = app.world_mut();
+        let w = rules::rules_mut(world);
+        let area = w.place(hero).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "", area, default());
+        w.placeable_mut(bag).unwrap().container.cannot_add_items = true;
+        w.standing_mut(bag).unwrap().interaction.interactive = true;
+        w.interface_mut().open_container = Some(bag);
+        hook.tree.lock().full_screens.show_and_push(Screen::Inventory);
+        world.run_system_once(hooks).unwrap();
+        let lend = hook.lend.clone();
+        let mut spare = None;
+        {
+            let _loan = Lending::new(&lend, world, &mut spare);
+            if explicit_close {
+                hook.fscommand("SendMessage", "Container.InventoryClosedMessage");
+                assert!(hook.tree.lock().up(Screen::Inventory));
+            }
+            hook.fscommand("SendMessage", "GUI.HideFullScreenGUI");
+            assert!(!hook.tree.lock().up(Screen::Inventory));
+        }
+        world.run_system_once(hooks).unwrap();
+        let w = rules::rules(world);
+        assert_eq!(w.interface().open_container, None);
+        assert_eq!(w.standing(bag).unwrap().interaction.interactive, !explicit_close);
+    }
+}
+
 /// GUIChanters uses the generic scene close. Chanters.FinishScene sends the journal's
 /// ClearChanterBoardMessage (0x006F3BC0) through the movie's SendMessage fscommand.
 #[test]
