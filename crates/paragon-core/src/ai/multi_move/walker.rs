@@ -61,13 +61,17 @@ impl Points {
     /// and `mode`, its int 2. None for a command with no place.
     pub fn of(command: &crate::game::commands::CommandData, mode: i32) -> Option<Self> {
         let (walk, range) = MultiMove::of_command(command)?;
-        Some(Self {
-            command: command.id,
+        Some(Self::new(command.id, walk, range, mode))
+    }
+
+    pub(crate) fn new(command: u64, walk: MultiMove, range: (f32, f32), mode: i32) -> Self {
+        Self {
+            command,
             walk,
             slots: PathSlots::new(SlotPath::default()),
             range,
             mode,
-        })
+        }
     }
 
     /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, [`MultiMove::saved`]), where `command` is the

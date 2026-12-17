@@ -53,24 +53,35 @@ impl PointsWalk {
             walk: Walk::default(),
         }
     }
-}
 
-impl PointsWalk {
-    /// The walk a save's record holds: the command's walk from the place it was walking to (its int 5), with the mode
-    /// it was started with (int 2, kept as saved: a load does not call the start again, DAOLib dev/SAVES.md, "The
-    /// command's start handler is not called"). None for a command with no place.
+    /// MoveToMultiLocations (0x007A9CF3) replans from the adjusted points
+    /// in step 52. Only a sparse step without a route needs the original order.
     pub(in crate::game::carry_out) fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
-        let mut from = command.clone();
-        let place = record
-            .data
-            .ints()
-            .get(crate::ai::multi_move::FIRST_PLACE_INT)
-            .copied()
-            .unwrap_or(0)
-            .max(0);
-        from.set_int(crate::ai::multi_move::FIRST_PLACE_INT, place);
-        let mode = record.data.ints().get(MODE_INT).copied().unwrap_or(0);
-        Points::of(&from, mode).map(Self::new)
+        use crate::ai::multi_move::{FIRST_PLACE_INT, LOOP_FLAG, PLACES_FIRST_VECTOR};
+        use crate::game::data_arrays::{Float, Int};
+        let data = &record.data;
+        let mode = data.get(Int::at(MODE_INT));
+        let current = data.get(Int::at(FIRST_PLACE_INT));
+        let (places, range, looped) = if data.vectors().len() > PLACES_FIRST_VECTOR {
+            (
+                &data.vectors()[PLACES_FIRST_VECTOR..],
+                (data.get(Float::at(0)), data.get(Float::at(1))),
+                data.is_flag_set(LOOP_FLAG),
+            )
+        } else {
+            (
+                command.points(),
+                (command.get_float(0), command.get_float(1)),
+                command.flag(LOOP_FLAG),
+            )
+        };
+        let mut walk = MultiMove::new(places.to_vec(), current, looped, range.0, range.1)?;
+        if let Some(&ahead) = data.ints().get(6)
+            && (ahead as usize) < places.len()
+        {
+            walk.ahead = ahead as usize;
+        }
+        Some(Self::new(Points::new(command.id, walk, range, mode)))
     }
 }
 

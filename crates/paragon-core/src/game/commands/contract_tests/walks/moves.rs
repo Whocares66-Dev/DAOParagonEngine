@@ -1248,6 +1248,44 @@ fn through_xs(places: &[f32]) -> CommandData {
     command
 }
 
+/// A save clears flag 0, so the first run after loading searches again about the adjusted places in sub-action 52.
+/// The command keeps the original places. [SubAction::Write 0x00743D2E, MoveToMultiLocations 0x007A9CF3-0x007A9D32]
+#[test]
+fn a_loaded_multi_move_replans_from_its_saved_waypoints() {
+    use crate::ai::multi_move::PLACES_FIRST_VECTOR;
+
+    let (mut before, c) = mover(through_xs(&[3.0, 3.5]));
+    // Both places snap to the same free spot between them.
+    let adjusted = Vec3::new(3.25, 0.25, 0.0);
+    let mut host = Bare {
+        landing: Some(adjusted),
+        ..Bare::default()
+    };
+    step_on(&mut before, &mut host, c, 0.0, &mut open_ground());
+    let (queue, current, steps) = before.saved_commands(c, &|_, _| None);
+    let original = &current.as_ref().unwrap().data.vectors()[PLACES_FIRST_VECTOR..];
+    let saved = &steps.as_ref().unwrap()[0];
+    assert_eq!(saved.kind, SUBACTION_MOVE_POINTS);
+    assert_eq!(&saved.data.vectors()[PLACES_FIRST_VECTOR..], &[adjusted; 2]);
+    assert_ne!(original, &[adjusted; 2]);
+    assert_eq!(&saved.data.ints()[5..=6], &[0, 1]);
+
+    let (mut after, _, d) = live();
+    after.load_commands(d, current.as_ref(), &queue, steps);
+    let walk = &points_walk(&after, d).unwrap().points.walk;
+    assert!(!walk.begun);
+    assert_eq!(walk.places, [adjusted; 2]);
+    assert_eq!((walk.current, walk.ahead), (0, 1));
+
+    // With no further adjustment, the saved goals must survive the first step and a second save.
+    let mut resumed = Bare::default();
+    step_on(&mut after, &mut resumed, d, 0.0, &mut open_ground());
+    assert_eq!(resumed.jump_asked.take().unwrap().0, adjusted);
+    let (_, command, steps) = after.saved_commands(d, &|_, _| None);
+    assert_eq!(&command.unwrap().data.vectors()[PLACES_FIRST_VECTOR..], original);
+    assert_eq!(&steps.unwrap()[0].data.vectors()[PLACES_FIRST_VECTOR..], &[adjusted; 2]);
+}
+
 /// When a walk through places runs its move update (the walks' one, with 7), the move update shall answer 0 with
 /// nothing searched while its walker waits out a creature in its way, answer -4 with no path (flag 4 still set: the
 /// walk's failure) and 1 within the last place's band in the update that searched (the walk done). [MoveUpdate
